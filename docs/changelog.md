@@ -1,0 +1,13 @@
+# Changelog
+
+## 2026-12-09: first version
+
+- FastAPI + SQLite server: recipes, ingredients, steps, grocery list (aisle guessing, merges
+  duplicates), meal plan, food diary, profiles with calorie/macro/portion targets, weight log,
+  photos, notes, food calorie reference, change counter for live sync, JSON export.
+- Web app for phone and PC (PWA): Today, Recipes (editor, scaling, portions), Grocery, Plan,
+  Diary (30-day chart), Health, Photos, Ideas & notes, Settings (Gist + key, one-tap setup link).
+- Importer for the "Meal Prep, Juicin'! Blendin' + Food Recipes" sheet: 15 recipes, 66 reference
+  foods, smoothie guide, juice colour guide, quick meal ideas.
+- Windows: install.ps1 (scheduled tasks), tunnel.ps1 (cloudflared quick tunnel → Gist),
+  backup.py (nightly to Google Drive, keeps 30).

@@ -1,0 +1,814 @@
+"""
+Meal Prep API: recipes, grocery list, food diary, meal plan, photos, health stats.
+
+Same pattern as SmartCamper: FastAPI on the home PC, X-API-Key header auth,
+exposed to the internet through a cloudflared quick tunnel whose URL is
+published to a GitHub Gist (see scripts/windows/).
+
+Run from the repo root:
+    python -m uvicorn server.app:app --host 0.0.0.0 --port 8770
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import secrets
+import sqlite3
+import threading
+import time
+from contextlib import contextmanager
+from datetime import date, datetime
+from pathlib import Path
+from typing import Any, Optional
+
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.security.api_key import APIKeyHeader
+from fastapi.staticfiles import StaticFiles
+
+try:
+    from dotenv import load_dotenv
+
+    load_dotenv(Path(__file__).resolve().parent.parent / ".env")
+except ImportError:  # optional
+    pass
+
+ROOT = Path(__file__).resolve().parent.parent
+DATA_DIR = Path(os.environ.get("MEALPREP_DATA_DIR", ROOT / "data"))
+DB_PATH = DATA_DIR / "mealprep.db"
+PHOTO_DIR = DATA_DIR / "photos"
+API_KEY = os.environ.get("API_KEY", "")
+ALLOWED_ORIGINS = [
+    o.strip()
+    for o in os.environ.get(
+        "ALLOWED_ORIGINS",
+        "https://cmheisner.github.io,http://localhost:8770,http://127.0.0.1:8770,http://localhost:8000",
+    ).split(",")
+    if o.strip()
+]
+
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+PHOTO_DIR.mkdir(parents=True, exist_ok=True)
+
+_lock = threading.Lock()
+
+SCHEMA = """
+PRAGMA journal_mode=WAL;
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS profiles (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, sex TEXT DEFAULT 'female',
+  birthdate TEXT, height_in REAL, weight_lb REAL, goal_weight_lb REAL,
+  goal_rate_lb_week REAL DEFAULT 1.0, activity TEXT DEFAULT 'light',
+  color TEXT DEFAULT '#3b7d5a'
+);
+CREATE TABLE IF NOT EXISTS weight_log (
+  id INTEGER PRIMARY KEY, profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  date TEXT NOT NULL, weight_lb REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS recipes (
+  id INTEGER PRIMARY KEY, title TEXT NOT NULL, category TEXT DEFAULT 'Meals',
+  servings REAL DEFAULT 4, kcal_per_serving REAL, protein_g REAL, carbs_g REAL, fat_g REAL,
+  prep_min INTEGER, cook_min INTEGER, notes TEXT DEFAULT '', source TEXT DEFAULT '',
+  tags TEXT DEFAULT '', favorite INTEGER DEFAULT 0, meal_prep INTEGER DEFAULT 0,
+  cover_photo_id INTEGER, created_at TEXT, updated_at TEXT
+);
+CREATE TABLE IF NOT EXISTS ingredients (
+  id INTEGER PRIMARY KEY, recipe_id INTEGER NOT NULL REFERENCES recipes(id) ON DELETE CASCADE,
+  pos INTEGER, section TEXT DEFAULT '', qty TEXT DEFAULT '', unit TEXT DEFAULT '',
+  item TEXT NOT NULL, prep TEXT DEFAULT '', is_alt INTEGER DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS steps (
+  id INTEGER PRIMARY KEY, recipe_id INTEGER NOT NULL REFERENCES recipes(id) ON DELETE CASCADE,
+  pos INTEGER, text TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS photos (
+  id INTEGER PRIMARY KEY, recipe_id INTEGER REFERENCES recipes(id) ON DELETE SET NULL,
+  kind TEXT DEFAULT 'personal', caption TEXT DEFAULT '', filename TEXT NOT NULL,
+  content_type TEXT, created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS grocery (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, qty TEXT DEFAULT '', aisle TEXT DEFAULT 'Other',
+  checked INTEGER DEFAULT 0, recipe_id INTEGER REFERENCES recipes(id) ON DELETE SET NULL,
+  note TEXT DEFAULT '', created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS diary (
+  id INTEGER PRIMARY KEY, profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  date TEXT NOT NULL, slot TEXT DEFAULT 'Lunch', recipe_id INTEGER REFERENCES recipes(id) ON DELETE SET NULL,
+  text TEXT DEFAULT '', servings REAL DEFAULT 1, kcal REAL, protein_g REAL, carbs_g REAL, fat_g REAL,
+  note TEXT DEFAULT '', created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS plan (
+  id INTEGER PRIMARY KEY, date TEXT NOT NULL, slot TEXT DEFAULT 'Dinner',
+  recipe_id INTEGER REFERENCES recipes(id) ON DELETE CASCADE, servings REAL DEFAULT 2,
+  note TEXT DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS foods (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, food_group TEXT DEFAULT '', serving TEXT DEFAULT '',
+  kcal REAL, carbs_g REAL, protein_g REAL, fat_g REAL
+);
+CREATE TABLE IF NOT EXISTS notes (
+  id INTEGER PRIMARY KEY, title TEXT NOT NULL, body TEXT DEFAULT '', kind TEXT DEFAULT 'idea',
+  created_at TEXT, updated_at TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_diary_profile_date ON diary(profile_id, date);
+CREATE INDEX IF NOT EXISTS ix_plan_date ON plan(date);
+"""
+
+
+def now() -> str:
+    return datetime.now().isoformat(timespec="seconds")
+
+
+def connect() -> sqlite3.Connection:
+    con = sqlite3.connect(DB_PATH, check_same_thread=False, timeout=10)
+    con.row_factory = sqlite3.Row
+    con.execute("PRAGMA foreign_keys=ON")
+    return con
+
+
+@contextmanager
+def db(write: bool = False):
+    con = connect()
+    try:
+        if write:
+            with _lock:
+                yield con
+                con.execute(
+                    "INSERT INTO meta(key,value) VALUES('version','1') "
+                    "ON CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+1"
+                )
+                con.commit()
+        else:
+            yield con
+    finally:
+        con.close()
+
+
+def init_db() -> None:
+    con = connect()
+    con.executescript(SCHEMA)
+    if not con.execute("SELECT 1 FROM profiles LIMIT 1").fetchone():
+        # First run: people from DEFAULT_PROFILES in .env, e.g. "Alex:female,Jordan:male"
+        for entry in os.environ.get("DEFAULT_PROFILES", "Me:female").split(","):
+            name, _, sex = entry.strip().partition(":")
+            if name:
+                con.execute("INSERT INTO profiles(name, sex) VALUES(?, ?)", (name, sex or "female"))
+    con.commit()
+    con.close()
+
+
+init_db()
+
+# ---------------------------------------------------------------- auth / app
+
+_api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
+
+
+def require_key(api_key: Optional[str] = Depends(_api_key_header)):
+    if API_KEY and not (api_key and secrets.compare_digest(api_key, API_KEY)):
+        raise HTTPException(status_code=403, detail="Invalid or missing API key")
+
+
+if not API_KEY:
+    print("WARNING: API_KEY is empty, so anyone who finds the tunnel URL can read and change the data. "
+          "Set API_KEY in .env.", flush=True)
+
+app = FastAPI(title="Meal Prep API", version="1.0")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=ALLOWED_ORIGINS,
+    allow_methods=["*"],
+    allow_headers=["X-API-Key", "Content-Type"],
+)
+auth = [Depends(require_key)]
+
+
+def rows(cur) -> list[dict]:
+    return [dict(r) for r in cur.fetchall()]
+
+
+def one(cur) -> Optional[dict]:
+    r = cur.fetchone()
+    return dict(r) if r else None
+
+
+def _clean(body: dict, allowed: set[str]) -> dict:
+    return {k: v for k, v in body.items() if k in allowed}
+
+
+def _insert(con, table: str, data: dict) -> int:
+    if not data:
+        raise HTTPException(400, "empty body")
+    cols = ",".join(data)
+    qs = ",".join("?" for _ in data)
+    return con.execute(f"INSERT INTO {table}({cols}) VALUES({qs})", list(data.values())).lastrowid
+
+
+def _update(con, table: str, id_: int, data: dict) -> None:
+    if not data:
+        return
+    sets = ",".join(f"{k}=?" for k in data)
+    cur = con.execute(f"UPDATE {table} SET {sets} WHERE id=?", [*data.values(), id_])
+    if cur.rowcount == 0:
+        raise HTTPException(404, f"{table} {id_} not found")
+
+
+# ---------------------------------------------------------------- health / sync
+
+@app.get("/health")
+def health():
+    return {"ok": True, "time": now()}
+
+
+@app.get("/api/version", dependencies=auth, summary="Change counter; clients poll this for live updates")
+def version():
+    with db() as con:
+        r = con.execute("SELECT value FROM meta WHERE key='version'").fetchone()
+        return {"version": int(r["value"]) if r else 0}
+
+
+@app.get("/tunnel-url", summary="Current cloudflared quick-tunnel URL (no auth, LAN debugging)")
+def tunnel_url():
+    port = os.environ.get("CLOUDFLARED_METRICS_PORT", "20243")
+    try:
+        import json
+        import urllib.request
+
+        with urllib.request.urlopen(f"http://localhost:{port}/quicktunnel", timeout=2) as r:
+            host = json.loads(r.read()).get("hostname", "")
+            return {"url": f"https://{host}" if host else None}
+    except Exception:
+        return {"url": None, "error": "cloudflared not running"}
+
+
+# ---------------------------------------------------------------- profiles + health stats
+
+PROFILE_COLS = {"name", "sex", "birthdate", "height_in", "weight_lb", "goal_weight_lb",
+                "goal_rate_lb_week", "activity", "color"}
+ACTIVITY = {"sedentary": 1.2, "light": 1.375, "moderate": 1.55, "active": 1.725, "very_active": 1.9}
+
+
+def compute_stats(p: dict) -> dict:
+    """Mifflin-St Jeor BMR x activity factor, adjusted for the goal rate."""
+    out: dict[str, Any] = {"complete": False}
+    try:
+        h_cm = float(p["height_in"]) * 2.54
+        w_kg = float(p["weight_lb"]) * 0.453592
+        bd = date.fromisoformat(p["birthdate"])
+    except (TypeError, ValueError, KeyError):
+        return out
+    today = date.today()
+    age = today.year - bd.year - ((today.month, today.day) < (bd.month, bd.day))
+    male = (p.get("sex") or "").lower().startswith("m")
+    bmr = 10 * w_kg + 6.25 * h_cm - 5 * age + (5 if male else -161)
+    tdee = bmr * ACTIVITY.get(p.get("activity") or "light", 1.375)
+    goal = p.get("goal_weight_lb")
+    rate = abs(float(p.get("goal_rate_lb_week") or 0))
+    direction = 0
+    if goal:
+        diff = float(goal) - float(p["weight_lb"])
+        direction = 0 if abs(diff) < 1 else (1 if diff > 0 else -1)
+    target = tdee + direction * rate * 500  # ~3500 kcal per lb
+    floor = 1500 if male else 1200
+    clamped = target < floor
+    target = max(target, floor)
+    bmi = w_kg / ((h_cm / 100) ** 2)
+    weeks = None
+    if direction and rate:
+        weeks = round(abs(float(goal) - float(p["weight_lb"])) / rate, 1)
+    # Macro split: protein ~0.8 g per lb of goal (or current) weight, fat 30%, rest carbs.
+    ref_w = float(goal or p["weight_lb"])
+    protein_g = round(0.8 * ref_w)
+    fat_g = round(target * 0.30 / 9)
+    carbs_g = max(0, round((target - protein_g * 4 - fat_g * 9) / 4))
+    meal_split = {"Breakfast": 0.25, "Lunch": 0.30, "Dinner": 0.35, "Snack": 0.10}
+    out.update(
+        complete=True, age=age, bmr=round(bmr), tdee=round(tdee), target_kcal=round(target),
+        floor_applied=clamped, direction=direction, weeks_to_goal=weeks, bmi=round(bmi, 1),
+        protein_g=protein_g, fat_g=fat_g, carbs_g=carbs_g,
+        per_meal={k: round(target * v) for k, v in meal_split.items()},
+        water_oz=round(float(p["weight_lb"]) * 0.5),
+    )
+    return out
+
+
+@app.get("/api/profiles", dependencies=auth)
+def list_profiles():
+    with db() as con:
+        ps = rows(con.execute("SELECT * FROM profiles ORDER BY id"))
+    for p in ps:
+        p["stats"] = compute_stats(p)
+    return ps
+
+
+@app.post("/api/profiles", dependencies=auth)
+def create_profile(body: dict):
+    with db(True) as con:
+        return {"id": _insert(con, "profiles", _clean(body, PROFILE_COLS))}
+
+
+@app.put("/api/profiles/{pid}", dependencies=auth)
+def update_profile(pid: int, body: dict):
+    data = _clean(body, PROFILE_COLS)
+    with db(True) as con:
+        old = one(con.execute("SELECT weight_lb FROM profiles WHERE id=?", (pid,)))
+        _update(con, "profiles", pid, data)
+        if old and data.get("weight_lb") and float(data["weight_lb"]) != (old["weight_lb"] or 0):
+            con.execute("INSERT INTO weight_log(profile_id,date,weight_lb) VALUES(?,?,?)",
+                        (pid, date.today().isoformat(), float(data["weight_lb"])))
+    return {"ok": True}
+
+
+@app.delete("/api/profiles/{pid}", dependencies=auth)
+def delete_profile(pid: int):
+    with db(True) as con:
+        con.execute("DELETE FROM profiles WHERE id=?", (pid,))
+    return {"ok": True}
+
+
+@app.get("/api/profiles/{pid}/weights", dependencies=auth)
+def weights(pid: int):
+    with db() as con:
+        return rows(con.execute("SELECT * FROM weight_log WHERE profile_id=? ORDER BY date", (pid,)))
+
+
+@app.post("/api/profiles/{pid}/weights", dependencies=auth)
+def add_weight(pid: int, body: dict):
+    d = body.get("date") or date.today().isoformat()
+    w = float(body["weight_lb"])
+    with db(True) as con:
+        con.execute("INSERT INTO weight_log(profile_id,date,weight_lb) VALUES(?,?,?)", (pid, d, w))
+        con.execute("UPDATE profiles SET weight_lb=? WHERE id=?", (w, pid))
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- recipes
+
+RECIPE_COLS = {"title", "category", "servings", "kcal_per_serving", "protein_g", "carbs_g", "fat_g",
+               "prep_min", "cook_min", "notes", "source", "tags", "favorite", "meal_prep",
+               "cover_photo_id"}
+
+
+def _recipe_children(con, rid: int, body: dict) -> None:
+    if "ingredients" in body:
+        con.execute("DELETE FROM ingredients WHERE recipe_id=?", (rid,))
+        for i, ing in enumerate(body["ingredients"] or []):
+            if not (ing.get("item") or "").strip():
+                continue
+            con.execute(
+                "INSERT INTO ingredients(recipe_id,pos,section,qty,unit,item,prep,is_alt) VALUES(?,?,?,?,?,?,?,?)",
+                (rid, i, ing.get("section", ""), str(ing.get("qty", "") or ""), ing.get("unit", ""),
+                 ing["item"].strip(), ing.get("prep", ""), 1 if ing.get("is_alt") else 0),
+            )
+    if "steps" in body:
+        con.execute("DELETE FROM steps WHERE recipe_id=?", (rid,))
+        for i, s in enumerate(body["steps"] or []):
+            text = s.get("text") if isinstance(s, dict) else s
+            if text and text.strip():
+                con.execute("INSERT INTO steps(recipe_id,pos,text) VALUES(?,?,?)", (rid, i, text.strip()))
+
+
+def _full_recipe(con, rid: int) -> dict:
+    r = one(con.execute("SELECT * FROM recipes WHERE id=?", (rid,)))
+    if not r:
+        raise HTTPException(404, "recipe not found")
+    r["ingredients"] = rows(con.execute("SELECT * FROM ingredients WHERE recipe_id=? ORDER BY pos", (rid,)))
+    r["steps"] = rows(con.execute("SELECT * FROM steps WHERE recipe_id=? ORDER BY pos", (rid,)))
+    r["photos"] = rows(con.execute("SELECT * FROM photos WHERE recipe_id=? ORDER BY id", (rid,)))
+    return r
+
+
+@app.get("/api/recipes", dependencies=auth)
+def list_recipes(q: str = "", category: str = ""):
+    sql = ("SELECT r.*, (SELECT COUNT(*) FROM ingredients i WHERE i.recipe_id=r.id) AS n_ing, "
+           "(SELECT id FROM photos p WHERE p.recipe_id=r.id ORDER BY p.id LIMIT 1) AS first_photo_id "
+           "FROM recipes r WHERE 1=1")
+    args: list = []
+    if category:
+        sql += " AND r.category=?"
+        args.append(category)
+    if q:
+        sql += (" AND (r.title LIKE ? OR r.tags LIKE ? OR EXISTS (SELECT 1 FROM ingredients i "
+                "WHERE i.recipe_id=r.id AND i.item LIKE ?))")
+        args += [f"%{q}%"] * 3
+    sql += " ORDER BY r.favorite DESC, r.title COLLATE NOCASE"
+    with db() as con:
+        return rows(con.execute(sql, args))
+
+
+@app.get("/api/recipes/{rid}", dependencies=auth)
+def get_recipe(rid: int):
+    with db() as con:
+        return _full_recipe(con, rid)
+
+
+@app.post("/api/recipes", dependencies=auth)
+def create_recipe(body: dict):
+    data = _clean(body, RECIPE_COLS)
+    data["created_at"] = data["updated_at"] = now()
+    with db(True) as con:
+        rid = _insert(con, "recipes", data)
+        _recipe_children(con, rid, body)
+    return {"id": rid}
+
+
+@app.put("/api/recipes/{rid}", dependencies=auth)
+def update_recipe(rid: int, body: dict):
+    data = _clean(body, RECIPE_COLS)
+    data["updated_at"] = now()
+    with db(True) as con:
+        _update(con, "recipes", rid, data)
+        _recipe_children(con, rid, body)
+    return {"ok": True}
+
+
+@app.delete("/api/recipes/{rid}", dependencies=auth)
+def delete_recipe(rid: int):
+    with db(True) as con:
+        con.execute("DELETE FROM recipes WHERE id=?", (rid,))
+    return {"ok": True}
+
+
+@app.get("/api/categories", dependencies=auth)
+def categories():
+    with db() as con:
+        return rows(con.execute("SELECT category, COUNT(*) AS n FROM recipes GROUP BY category ORDER BY category"))
+
+
+# ---------------------------------------------------------------- grocery
+
+AISLES = [
+    # Checked in order; '_' joins a phrase so 'black_pepper' wins before Produce's 'pepper'.
+    ("Pantry & Spices", "black_pepper ground_pepper peppercorn cayenne paprika chili_powder garlic_powder onion_powder "
+                        "ground_ginger dried_ginger ground_cinnamon maple_syrup"),
+    ("Produce", "apple banana berry berries lemon lime orange pear grape kiwi mango pineapple melon cantaloupe "
+                "spinach kale lettuce romaine cabbage celery carrot cucumber tomato pepper jalapeno onion garlic "
+                "ginger parsley cilantro chives basil herb potato avocado broccoli zucchini squash beet mushroom "
+                "clementine grapefruit pomegranate turmeric scallion strawberr blueberr raspberr"),
+    ("Meat & Seafood", "chicken beef pork veal turkey salmon fish shrimp bacon sausage ground steak tuna"),
+    ("Dairy & Eggs", "milk cheese butter yogurt cream egg mozzarella parmesan romano sour cream"),
+    ("Bakery & Bread", "bread bagel bun tortilla pita roll crumbs panko"),
+    ("Baking", "flour sugar yeast baking powder baking soda vanilla cinnamon cocoa chocolate chip corn syrup "
+               "brown_sugar condensed evaporated pecan walnut almond corn_syrup"),
+    ("Pantry & Spices", "salt pepper paprika chipotle oregano spice seasoning oil vinegar mustard soy sauce honey "
+                        "maple syrup marinara sauce rice pasta noodle oat oatmeal bean lentil broth stock "
+                        "peanut butter marmalade jam chia flax hemp seed nut"),
+    ("Frozen", "frozen ice"),
+    ("Drinks", "juice coffee tea water soda"),
+]
+
+
+EXACT_AISLE = {"pepper": "Pantry & Spices", "salt": "Pantry & Spices", "salt and pepper": "Pantry & Spices",
+               "orange juice": "Drinks", "apple juice": "Drinks", "orange marmalade": "Pantry & Spices"}
+
+
+def guess_aisle(name: str) -> str:
+    n = name.lower().strip()
+    if n in EXACT_AISLE:
+        return EXACT_AISLE[n]
+    for aisle, words in AISLES:
+        if any(w.replace("_", " ") in n for w in words.split()):
+            return aisle
+    return "Other"
+
+
+UNIT_ALIASES = {
+    "tsp": "tsp", "tsp.": "tsp", "teaspoon": "tsp", "teaspoons": "tsp",
+    "tbsp": "tbsp", "tbsp.": "tbsp", "tablespoon": "tbsp", "tablespoons": "tbsp",
+    "cup": "cup", "cups": "cup", "oz": "oz", "ounce": "oz", "ounces": "oz",
+    "lb": "lb", "lbs": "lb", "pound": "lb", "pounds": "lb", "g": "g", "gram": "g", "grams": "g",
+    "clove": "clove", "cloves": "clove", "can": "can", "cans": "can", "": "",
+    "large": "large", "medium": "medium", "small": "small", "slice": "slice", "slices": "slice",
+    "stalk": "stalk", "stalks": "stalk", "leaves": "leaf", "leaf": "leaf", "package": "pkg", "packages": "pkg",
+}
+_NUM = re.compile(r"^\s*(\d+\s+\d+/\d+|\d+/\d+|\d+(?:\.\d+)?)\s*(.*)$")
+
+
+def _num(t: str) -> float:
+    t = t.strip()
+    if " " in t:
+        w, f = t.split(None, 1)
+        return float(w) + _num(f)
+    if "/" in t:
+        a, b = t.split("/")
+        return float(a) / float(b)
+    return float(t)
+
+
+def _fmt(x: float) -> str:
+    whole = int(x)
+    frac = x - whole
+    best = min(((abs(frac - v), s) for v, s in ((0, ""), (.125, "1/8"), (.25, "1/4"), (1 / 3, "1/3"), (.375, "3/8"),
+                (.5, "1/2"), (.625, "5/8"), (2 / 3, "2/3"), (.75, "3/4"), (.875, "7/8"), (1, "+1"))))[1]
+    if best == "+1":
+        whole, best = whole + 1, ""
+    return " ".join(p for p in (str(whole) if whole else "", best) if p) or "0"
+
+
+def merge_qty(old: str, new: str) -> str:
+    """'1/8 teaspoon' + '1/2 tsp' -> '5/8 tsp'. Terms with different units stay as 'a + b'."""
+    terms = [t for t in (old or "").split(" + ") if t]
+    if not new:
+        return " + ".join(terms)
+    m = _NUM.match(new)
+    if m and m.group(2).lower() in UNIT_ALIASES:
+        unit = UNIT_ALIASES[m.group(2).lower()]
+        for i, t in enumerate(terms):
+            mt = _NUM.match(t)
+            if mt and UNIT_ALIASES.get(mt.group(2).lower(), None) == unit:
+                total = _num(mt.group(1)) + _num(m.group(1))
+                terms[i] = f"{_fmt(total)} {mt.group(2)}".strip()
+                return " + ".join(terms)
+    terms.append(new)
+    return " + ".join(terms)
+
+
+@app.get("/api/grocery", dependencies=auth)
+def grocery_list():
+    with db() as con:
+        return rows(con.execute(
+            "SELECT g.*, r.title AS recipe_title FROM grocery g LEFT JOIN recipes r ON r.id=g.recipe_id "
+            "ORDER BY g.checked, g.aisle, g.name COLLATE NOCASE"))
+
+
+@app.post("/api/grocery", dependencies=auth)
+def add_grocery(body: dict):
+    items = body.get("items") or [body]
+    ids = []
+    with db(True) as con:
+        for it in items:
+            name = (it.get("name") or "").strip()
+            if not name:
+                continue
+            qty = (it.get("qty") or "").strip()
+            # Same item already on the list and not bought yet: combine quantities instead of a duplicate row.
+            dup = one(con.execute("SELECT id, qty FROM grocery WHERE checked=0 AND lower(name)=lower(?)", (name,)))
+            if dup:
+                merged = merge_qty(dup["qty"], qty)
+                con.execute("UPDATE grocery SET qty=? WHERE id=?", (merged, dup["id"]))
+                ids.append(dup["id"])
+                continue
+            ids.append(_insert(con, "grocery", {
+                "name": name, "qty": it.get("qty", ""), "aisle": it.get("aisle") or guess_aisle(name),
+                "recipe_id": it.get("recipe_id"), "note": it.get("note", ""), "created_at": now(),
+            }))
+    return {"ids": ids}
+
+
+@app.put("/api/grocery/{gid}", dependencies=auth)
+def update_grocery(gid: int, body: dict):
+    with db(True) as con:
+        _update(con, "grocery", gid, _clean(body, {"name", "qty", "aisle", "checked", "note"}))
+    return {"ok": True}
+
+
+@app.delete("/api/grocery/{gid}", dependencies=auth)
+def delete_grocery(gid: int):
+    with db(True) as con:
+        con.execute("DELETE FROM grocery WHERE id=?", (gid,))
+    return {"ok": True}
+
+
+@app.post("/api/grocery/clear", dependencies=auth, summary="Remove checked items (or all with all=true)")
+def clear_grocery(body: dict | None = None):
+    with db(True) as con:
+        if body and body.get("all"):
+            con.execute("DELETE FROM grocery")
+        else:
+            con.execute("DELETE FROM grocery WHERE checked=1")
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- diary
+
+DIARY_COLS = {"profile_id", "date", "slot", "recipe_id", "text", "servings", "kcal", "protein_g",
+              "carbs_g", "fat_g", "note"}
+
+
+@app.get("/api/diary", dependencies=auth)
+def diary(profile_id: int, start: str, end: str = ""):
+    end = end or start
+    with db() as con:
+        return rows(con.execute(
+            "SELECT d.*, r.title AS recipe_title FROM diary d LEFT JOIN recipes r ON r.id=d.recipe_id "
+            "WHERE d.profile_id=? AND d.date BETWEEN ? AND ? ORDER BY d.date, "
+            "CASE d.slot WHEN 'Breakfast' THEN 0 WHEN 'Lunch' THEN 1 WHEN 'Dinner' THEN 2 ELSE 3 END, d.id",
+            (profile_id, start, end)))
+
+
+@app.post("/api/diary", dependencies=auth)
+def add_diary(body: dict):
+    data = _clean(body, DIARY_COLS)
+    if data.get("recipe_id") and data.get("kcal") in (None, ""):
+        with db() as con:
+            r = one(con.execute("SELECT * FROM recipes WHERE id=?", (data["recipe_id"],)))
+        if r:
+            s = float(data.get("servings") or 1)
+            for k in ("kcal", "protein_g", "carbs_g", "fat_g"):
+                src = "kcal_per_serving" if k == "kcal" else k
+                if r.get(src) is not None:
+                    data[k] = round(r[src] * s, 1)
+            data.setdefault("text", r["title"])
+    data["created_at"] = now()
+    with db(True) as con:
+        return {"id": _insert(con, "diary", data)}
+
+
+@app.put("/api/diary/{did}", dependencies=auth)
+def update_diary(did: int, body: dict):
+    with db(True) as con:
+        _update(con, "diary", did, _clean(body, DIARY_COLS))
+    return {"ok": True}
+
+
+@app.delete("/api/diary/{did}", dependencies=auth)
+def delete_diary(did: int):
+    with db(True) as con:
+        con.execute("DELETE FROM diary WHERE id=?", (did,))
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- meal plan + ideas
+
+@app.get("/api/plan", dependencies=auth)
+def get_plan(start: str, end: str):
+    with db() as con:
+        return rows(con.execute(
+            "SELECT p.*, r.title AS recipe_title, r.kcal_per_serving, r.category FROM plan p "
+            "LEFT JOIN recipes r ON r.id=p.recipe_id WHERE p.date BETWEEN ? AND ? ORDER BY p.date, p.id",
+            (start, end)))
+
+
+@app.post("/api/plan", dependencies=auth)
+def add_plan(body: dict):
+    with db(True) as con:
+        return {"id": _insert(con, "plan", _clean(body, {"date", "slot", "recipe_id", "servings", "note"}))}
+
+
+@app.put("/api/plan/{pid}", dependencies=auth)
+def update_plan(pid: int, body: dict):
+    with db(True) as con:
+        _update(con, "plan", pid, _clean(body, {"date", "slot", "recipe_id", "servings", "note"}))
+    return {"ok": True}
+
+
+@app.delete("/api/plan/{pid}", dependencies=auth)
+def delete_plan(pid: int):
+    with db(True) as con:
+        con.execute("DELETE FROM plan WHERE id=?", (pid,))
+    return {"ok": True}
+
+
+@app.get("/api/ideas", dependencies=auth, summary="Recipes not eaten or planned recently, favourites first")
+def ideas(limit: int = 6, category: str = ""):
+    sql = ("SELECT r.id, r.title, r.category, r.kcal_per_serving, r.favorite, r.meal_prep, "
+           "(SELECT MAX(date) FROM diary d WHERE d.recipe_id=r.id) AS last_eaten, "
+           "(SELECT MAX(date) FROM plan p WHERE p.recipe_id=r.id) AS last_planned "
+           "FROM recipes r WHERE r.category NOT IN ('Reference')")
+    args: list = []
+    if category:
+        sql += " AND r.category=?"
+        args.append(category)
+    sql += (" ORDER BY COALESCE(MAX(COALESCE(last_eaten,''), COALESCE(last_planned,'')), '') ASC, "
+            "r.favorite DESC, RANDOM() LIMIT ?")
+    args.append(limit)
+    with db() as con:
+        return rows(con.execute(sql, args))
+
+
+# ---------------------------------------------------------------- foods reference + notes
+
+@app.get("/api/foods", dependencies=auth)
+def foods(q: str = ""):
+    with db() as con:
+        return rows(con.execute("SELECT * FROM foods WHERE name LIKE ? ORDER BY food_group, name LIMIT 100",
+                                (f"%{q}%",)))
+
+
+@app.post("/api/foods", dependencies=auth)
+def add_food(body: dict):
+    with db(True) as con:
+        return {"id": _insert(con, "foods", _clean(body, {"name", "food_group", "serving", "kcal", "carbs_g",
+                                                           "protein_g", "fat_g"}))}
+
+
+@app.get("/api/notes", dependencies=auth)
+def list_notes():
+    with db() as con:
+        return rows(con.execute("SELECT * FROM notes ORDER BY updated_at DESC"))
+
+
+@app.post("/api/notes", dependencies=auth)
+def add_note(body: dict):
+    data = _clean(body, {"title", "body", "kind"})
+    data["created_at"] = data["updated_at"] = now()
+    with db(True) as con:
+        return {"id": _insert(con, "notes", data)}
+
+
+@app.put("/api/notes/{nid}", dependencies=auth)
+def update_note(nid: int, body: dict):
+    data = _clean(body, {"title", "body", "kind"})
+    data["updated_at"] = now()
+    with db(True) as con:
+        _update(con, "notes", nid, data)
+    return {"ok": True}
+
+
+@app.delete("/api/notes/{nid}", dependencies=auth)
+def delete_note(nid: int):
+    with db(True) as con:
+        con.execute("DELETE FROM notes WHERE id=?", (nid,))
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- photos
+
+ALLOWED_IMG = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/gif": ".gif",
+               "image/heic": ".heic"}
+MAX_PHOTO = 15 * 1024 * 1024
+
+
+@app.get("/api/photos", dependencies=auth)
+def list_photos(kind: str = "", recipe_id: Optional[int] = None):
+    sql = "SELECT p.*, r.title AS recipe_title FROM photos p LEFT JOIN recipes r ON r.id=p.recipe_id WHERE 1=1"
+    args: list = []
+    if kind:
+        sql += " AND p.kind=?"
+        args.append(kind)
+    if recipe_id:
+        sql += " AND p.recipe_id=?"
+        args.append(recipe_id)
+    with db() as con:
+        return rows(con.execute(sql + " ORDER BY p.id DESC", args))
+
+
+@app.post("/api/photos", dependencies=auth)
+async def upload_photo(file: UploadFile = File(...), kind: str = Form("personal"), caption: str = Form(""),
+                       recipe_id: Optional[int] = Form(None)):
+    ext = ALLOWED_IMG.get(file.content_type or "")
+    if not ext:
+        raise HTTPException(400, "unsupported image type")
+    blob = await file.read()
+    if len(blob) > MAX_PHOTO:
+        raise HTTPException(413, "photo too large (15 MB max)")
+    name = f"{int(time.time())}_{secrets.token_hex(4)}{ext}"
+    (PHOTO_DIR / name).write_bytes(blob)
+    with db(True) as con:
+        pid = _insert(con, "photos", {"recipe_id": recipe_id, "kind": kind if kind in ("personal", "professional")
+                                      else "personal", "caption": caption, "filename": name,
+                                      "content_type": file.content_type, "created_at": now()})
+    return {"id": pid}
+
+
+@app.put("/api/photos/{pid}", dependencies=auth)
+def update_photo(pid: int, body: dict):
+    with db(True) as con:
+        _update(con, "photos", pid, _clean(body, {"recipe_id", "kind", "caption"}))
+    return {"ok": True}
+
+
+@app.get("/api/photos/{pid}/file", dependencies=auth)
+def photo_file(pid: int):
+    with db() as con:
+        p = one(con.execute("SELECT * FROM photos WHERE id=?", (pid,)))
+    if not p:
+        raise HTTPException(404)
+    path = PHOTO_DIR / Path(p["filename"]).name
+    if not path.exists():
+        raise HTTPException(404)
+    return FileResponse(path, media_type=p["content_type"], headers={"Cache-Control": "private, max-age=86400"})
+
+
+@app.delete("/api/photos/{pid}", dependencies=auth)
+def delete_photo(pid: int):
+    with db(True) as con:
+        p = one(con.execute("SELECT filename FROM photos WHERE id=?", (pid,)))
+        con.execute("DELETE FROM photos WHERE id=?", (pid,))
+    if p:
+        (PHOTO_DIR / Path(p["filename"]).name).unlink(missing_ok=True)
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- export (for manual backup)
+
+@app.get("/api/export", dependencies=auth)
+def export_all():
+    out = {}
+    with db() as con:
+        for t in ("profiles", "weight_log", "recipes", "ingredients", "steps", "photos", "grocery", "diary",
+                  "plan", "foods", "notes"):
+            out[t] = rows(con.execute(f"SELECT * FROM {t}"))
+    return out
+
+
+# The same web UI is also served locally, e.g. http://<pc>:8770/app/ on the home Wi-Fi.
+_web = ROOT / "web"
+if _web.exists():
+    app.mount("/app", StaticFiles(directory=_web, html=True), name="web")
+
+    @app.get("/")
+    def _root(request: Request):
+        return RedirectResponse("/app/")
