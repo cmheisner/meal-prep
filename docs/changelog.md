@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-09: PC setup prompt
+
+- `docs/pc-setup-agent-prompt.md`: a copy-paste prompt for a Claude agent on the Windows PC to do
+  the whole server, tunnel, backup and recipe-import setup.
+
 ## 2026-12-09: first version
 
 - FastAPI + SQLite server: recipes, ingredients, steps, grocery list (aisle guessing, merges

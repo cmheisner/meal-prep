@@ -33,7 +33,8 @@ Phone / PC browser  ──HTTPS──>  https://<random>.trycloudflare.com  ─�
 
 ## Setup
 
-PC setup is in [docs/setup.md](docs/setup.md). Short version: clone on the PC, run
+PC setup is in [docs/setup.md](docs/setup.md). To have an agent do it all, paste
+[docs/pc-setup-agent-prompt.md](docs/pc-setup-agent-prompt.md) into Claude Code on the PC. Short version: clone on the PC, run
 `scripts\windows\install.ps1` as admin, fill in `.env`, import the recipe sheet, then open the
 site and paste the Gist link and API key into Settings.
 

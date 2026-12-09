@@ -1,5 +1,8 @@
 # Setup
 
+Prefer to hand this off? Paste [pc-setup-agent-prompt.md](pc-setup-agent-prompt.md) into Claude Code
+on the PC and it does sections 1 and 2 for you.
+
 ## 1. The PC (once)
 
 1. Install Python 3.10+ (python.org, tick "Add to PATH") and Git.
