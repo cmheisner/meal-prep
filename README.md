@@ -3,7 +3,8 @@
 A personal meal-prep site for phone and PC: recipes, a shared grocery list, a weekly
 meal plan, a food diary per person, calorie and portion targets, and photos.
 
-- **Website:** GitHub Pages serves `web/` (static HTML/JS, no build step). It holds no data.
+- **Website:** https://cmheisner.github.io/meal-prep/ — GitHub Pages serves `web/` (static HTML/JS,
+  no build step, deployed by `.github/workflows/pages.yml`). It holds no data.
 - **Data:** a SQLite database and photo folder on the home Windows PC, served by a small
   FastAPI app (`server/`). It is backed up to Google Drive every night.
 - **Live sync:** every open page checks for changes every 5 seconds, so a grocery item

@@ -13,7 +13,7 @@
    ```powershell
    powershell -ExecutionPolicy Bypass -File scripts\windows\install.ps1
    ```
-   It installs Python packages and cloudflared, creates `.env` with a random `API_KEY`, and opens
+   It creates a `venv`, installs the Python packages and cloudflared, creates `.env` with a random `API_KEY`, and opens
    it in Notepad. Fill in `GIST_ID`, `GITHUB_TOKEN`, `BACKUP_DIR` (a folder inside Google Drive,
    e.g. `G:\My Drive\Meal Prep Backups`) and `DEFAULT_PROFILES` (e.g. `Alex:female,Jordan:male`).
    Then it registers and starts the `MealPrepAPI`, `MealPrepTunnel` and `MealPrepBackup` tasks.
@@ -26,8 +26,8 @@ In Google Sheets open "Meal Prep, Juicin'! Blendin' + Food Recipes" → File →
 Microsoft Excel. Then on the PC:
 
 ```powershell
-python importer\import_sheet.py "$HOME\Downloads\Meal Prep, Juicin'! Blendin' + Food Recipes.xlsx" --out data\seed.json
-python importer\import_sheet.py "$HOME\Downloads\Meal Prep, Juicin'! Blendin' + Food Recipes.xlsx" --api http://localhost:8770 --key <API_KEY from .env>
+venv\Scripts\python importer\import_sheet.py "$HOME\Downloads\Meal Prep, Juicin'! Blendin' + Food Recipes.xlsx" --out data\seed.json
+venv\Scripts\python importer\import_sheet.py "$HOME\Downloads\Meal Prep, Juicin'! Blendin' + Food Recipes.xlsx" --api http://localhost:8770 --key <API_KEY from .env>
 ```
 
 The first command only previews into `data\seed.json`. Running the import again skips recipes
@@ -45,6 +45,7 @@ that already exist. The "my dimensions" tab is skipped.
 
 | Task | How |
 |---|---|
+| Server log | `Get-Content data\server.log -Tail 30` |
 | Restart the server | `Stop-ScheduledTask MealPrepAPI; Start-ScheduledTask MealPrepAPI` |
 | See the current public URL | `Get-Content data\tunnel.log -Tail 3` or http://localhost:8770/tunnel-url |
 | Update after a code change | `git pull`, then restart MealPrepAPI (the website itself updates on push) |

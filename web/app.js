@@ -80,27 +80,39 @@ async function rawFetch(base, path, opts = {}) {
   return res.json();
 }
 
-let gistRefreshAt = 0;
-async function refreshFromGist() {
+// The GitHub API allows 60 unauthenticated calls an hour, so lookups back off while the
+// PC is off: 15 s after the first failure, then doubling up to 10 minutes.
+let gistRefreshAt = 0, gistMisses = 0;
+async function refreshFromGist({ force = false } = {}) {
   const g = (S.get('gistUrl') || '').trim();
-  if (!g || Date.now() - gistRefreshAt < 10000) return false;
+  const wait = gistMisses ? Math.min(600000, 15000 * 2 ** (gistMisses - 1)) : 0;
+  if (!g || (!force && Date.now() - gistRefreshAt < wait)) return false;
   gistRefreshAt = Date.now();
   try {
-    let url;
-    const id = (g.match(/gist\.github\.com\/[^/]+\/([0-9a-f]+)/i) || g.match(/^([0-9a-f]{20,})$/i) || [])[1];
+    let url = '';
+    const m = g.match(/gist\.github\.com\/([^/]+)\/([0-9a-f]+)/i);
+    const id = (m && m[2]) || (g.match(/^([0-9a-f]{20,})$/i) || [])[1];
     if (id) {
       // The API is not CDN-cached, so it sees a new URL right away.
-      const j = await (await fetch(`https://api.github.com/gists/${id}`, { cache: 'no-store' })).json();
-      const file = Object.values(j.files || {}).find((f) => /meal/i.test(f.filename)) || Object.values(j.files || {})[0];
-      url = (file && file.content || '').trim();
+      const res = await fetch(`https://api.github.com/gists/${id}`, { cache: 'no-store' });
+      if (res.ok) {
+        const j = await res.json();
+        const file = Object.values(j.files || {}).find((f) => /meal/i.test(f.filename)) || Object.values(j.files || {})[0];
+        url = (file && file.content || '').trim();
+      } else if (m) {
+        // Rate limited: the raw URL (no commit id) can lag a few minutes but has no limit.
+        url = (await (await fetch(`https://gist.githubusercontent.com/${m[1]}/${id}/raw/mealprep-url.txt?t=${Date.now()}`, { cache: 'no-store' })).text()).trim();
+      }
     } else {
       url = (await (await fetch(g + (g.includes('?') ? '&' : '?') + 't=' + Date.now(), { cache: 'no-store' })).text()).trim();
     }
     if (/^https?:\/\//.test(url) && url.replace(/\/+$/, '') !== apiBase()) {
       S.set('apiBase', url.replace(/\/+$/, ''));
+      gistMisses = 0;
       return true;
     }
   } catch { /* gist unreachable */ }
+  gistMisses++;
   return false;
 }
 
@@ -111,6 +123,7 @@ async function api(path, opts = {}) {
     if (!base) { if (await refreshFromGist()) return api(path, opts); throw new ApiError('Server not set up yet. Open Settings.', 0, true); }
     const data = await rawFetch(base, path, opts);
     setConnected(true);
+    gistMisses = 0;
     if (method === 'GET' && !opts.blob && !opts.nocache) { try { localStorage.setItem('mp.cache.' + path, JSON.stringify(data)); } catch { /* full */ } }
     return data;
   } catch (e) {
@@ -321,8 +334,8 @@ function bindSettingsForm(root) {
     S.set('apiBase', $('#s-base', root).value.trim().replace(/\/+$/, ''));
     S.set('apiKey', $('#s-key', root).value.trim());
     const msg = $('#s-msg', root); msg.textContent = 'Connecting...';
-    gistRefreshAt = 0;
-    if (!S.get('apiBase')) await refreshFromGist();
+    gistMisses = 0;
+    if (!S.get('apiBase')) await refreshFromGist({ force: true });
     try {
       await api('/api/version', { nocache: true });
       await loadProfiles();

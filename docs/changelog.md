@@ -11,3 +11,7 @@
   foods, smoothie guide, juice colour guide, quick meal ideas.
 - Windows: install.ps1 (scheduled tasks), tunnel.ps1 (cloudflared quick tunnel → Gist),
   backup.py (nightly to Google Drive, keeps 30).
+- API runs from a venv with output in data\server.log (SmartCamper's wrapper pattern); API key is
+  64 random hex chars; Gist lookups back off up to 10 min and fall back to the raw URL when the
+  GitHub API rate-limits.
+- GitHub Actions workflow publishes web/ to GitHub Pages.

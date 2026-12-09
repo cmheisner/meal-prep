@@ -15,12 +15,15 @@ Set-Location $root
 $python = (Get-Command python -ErrorAction SilentlyContinue).Source
 if (-not $python) { throw "Python not found on PATH. Install Python 3.10+ first." }
 
-Write-Host "==> Installing Python packages"
-& $python -m pip install -q -r server\requirements.txt
+Write-Host "==> Creating venv and installing Python packages"
+if (-not (Test-Path venv\Scripts\python.exe)) { & $python -m venv venv }
+$venvPy = Join-Path $root "venv\Scripts\python.exe"
+& $venvPy -m pip install -q --upgrade pip
+& $venvPy -m pip install -q -r server\requirements.txt
 
 if (-not (Test-Path .env)) {
     Copy-Item .env.example .env
-    $key = -join ((48..57) + (97..102) | Get-Random -Count 40 | ForEach-Object { [char]$_ })
+    $key = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')  # 64 random hex chars
     (Get-Content .env) -replace '^API_KEY=.*', "API_KEY=$key" | Set-Content .env
     Write-Host "==> Created .env with a new API key. Edit it now: set BACKUP_DIR, GIST_ID, GITHUB_TOKEN." -ForegroundColor Yellow
     notepad .env
@@ -45,15 +48,13 @@ function Register($name, $action, $trigger) {
 }
 
 Write-Host "==> Registering scheduled tasks"
-$pythonw = $python -replace "python.exe$", "pythonw.exe"
-if (-not (Test-Path $pythonw)) { $pythonw = $python }
-$api = New-ScheduledTaskAction -Execute $pythonw -Argument "-m uvicorn server.app:app --host 0.0.0.0 --port 8770" -WorkingDirectory $root
+$api = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$root\scripts\windows\run_api.ps1`"" -WorkingDirectory $root
 Register "MealPrepAPI" $api (New-ScheduledTaskTrigger -AtLogOn -User $user)
 
 $tun = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$root\scripts\windows\tunnel.ps1`"" -WorkingDirectory $root
 Register "MealPrepTunnel" $tun (New-ScheduledTaskTrigger -AtLogOn -User $user)
 
-$bak = New-ScheduledTaskAction -Execute $python -Argument "server\backup.py" -WorkingDirectory $root
+$bak = New-ScheduledTaskAction -Execute $venvPy -Argument "server\backup.py" -WorkingDirectory $root
 Register "MealPrepBackup" $bak (New-ScheduledTaskTrigger -Daily -At 3:15am)
 
 Start-ScheduledTask -TaskName MealPrepAPI
@@ -61,4 +62,4 @@ Start-ScheduledTask -TaskName MealPrepTunnel
 Start-Sleep -Seconds 6
 try { Invoke-RestMethod http://localhost:8770/health | Out-Null; Write-Host "==> API is up: http://localhost:8770/app/" -ForegroundColor Green }
 catch { Write-Host "==> API did not answer yet; check Task Scheduler > MealPrepAPI" -ForegroundColor Yellow }
-Write-Host "Tunnel log: data\tunnel.log (the public URL appears there within ~30s)"
+Write-Host "Logs: data\server.log (API), data\tunnel.log (public URL appears within ~30s)"
