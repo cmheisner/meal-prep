@@ -4,6 +4,8 @@
 
 - **Grocery → Paste** adds many items at once: one per line, amount after the last comma
   ("Chicken breasts, 2 lb"). Bullets are stripped; one Undo removes the whole batch.
+- Pasting several lines into the "Add an item" box does the same, instead of the phone joining
+  them into one long item (a one-line input turns newlines into spaces). Shell cache bumped to v6.
 - Aisle guesses now know asparagus (Produce), cheddar and hummus (Dairy), sweet/canned corn and
   pretzels (Pantry). Server change: restart `MealPrepAPI` after pulling.
 

@@ -915,21 +915,29 @@ async function viewGrocery(main) {
   };
   if ($('#stockall')) $('#stockall').onclick = async () => { try { for (const i of done) await POST(`/api/grocery/${i.id}/to-fridge`); toast(`Moved ${done.length} to the fridge`); render(); } catch (e) { fail(e); } };
   if ($('#clearall')) $('#clearall').onclick = async () => { if (await confirmSheet('Clear the whole grocery list?', 'Clear')) { try { await POST('/api/grocery/clear', { all: true }); render(); } catch (e) { fail(e); } } };
+  // Pasting several lines into the one-line Add box adds them as separate items (the box would join them).
+  $('#g-name').addEventListener('paste', (e) => {
+    const t = (e.clipboardData || window.clipboardData)?.getData('text') || '';
+    if (t.split('\n').filter((l) => l.trim()).length < 2) return;
+    e.preventDefault();
+    addPasted(t);
+  });
+  async function addPasted(text, s) {
+    const list = text.split('\n').map((l) => l.replace(/^[-•*\s\u200b]+/, '').trim()).filter(Boolean).map((l) => {
+      const k = l.lastIndexOf(',');
+      return k > 0 ? { name: l.slice(0, k).trim(), qty: l.slice(k + 1).trim() } : { name: l, qty: '' };
+    });
+    if (!list.length) return;
+    try {
+      const res = await POST('/api/grocery', { items: list });
+      if (s) s.close();
+      toast(`Added ${list.length} items`, 6000, { label: 'Undo', run: async () => { try { await POST('/api/grocery/undo', { added: res.added || [], merged: res.merged || [] }); render(); } catch (e) { fail(e); } } });
+      render();
+    } catch (e) { fail(e); }
+  }
   $('#pasteg').onclick = () => {
     const s = sheet(`<h2>Paste a list</h2><p class="muted">One item per line. Put the amount after a comma, like "Chicken breasts, 2 lb". Headings or blank lines are fine to leave out.</p><textarea id="pg" style="min-height:220px"></textarea><div class="row end" style="margin-top:10px"><button class="btn primary" id="ok">Add</button></div>`);
-    $('#ok', s.el).onclick = async () => {
-      const list = $('#pg', s.el).value.split('\n').map((l) => l.replace(/^[-•*\s\u200b]+/, '').trim()).filter(Boolean).map((l) => {
-        const k = l.lastIndexOf(',');
-        return k > 0 ? { name: l.slice(0, k).trim(), qty: l.slice(k + 1).trim() } : { name: l, qty: '' };
-      });
-      if (!list.length) return;
-      try {
-        const res = await POST('/api/grocery', { items: list });
-        s.close();
-        toast(`Added ${list.length} items`, 6000, { label: 'Undo', run: async () => { try { await POST('/api/grocery/undo', { added: res.added || [], merged: res.merged || [] }); render(); } catch (e) { fail(e); } } });
-        render();
-      } catch (e) { fail(e); }
-    };
+    $('#ok', s.el).onclick = () => addPasted($('#pg', s.el).value, s);
   };
   $('#copy').onclick = async () => {
     const txt = order.filter((a) => byAisle[a]).map((a) => `${a}\n` + byAisle[a].map((i) => `- ${i.name}${i.qty ? ' (' + i.qty + ')' : ''}`).join('\n')).join('\n\n');
