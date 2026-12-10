@@ -382,3 +382,4 @@ main.has-selbar { padding-bottom: calc(var(--tabbar-h) + 90px); }
 .ithumb.sm { width: 28px; height: 28px; border-radius: 7px; padding: 2px; font-size: .8rem; align-self: center; }
 .ithumb.blank { background: transparent; cursor: default; }
 .ibig { border-radius: 12px; background: var(--surface-2); max-height: 36vh; width: 100%; object-fit: contain; padding: 12px; }
+.exp.inrow { display: inline-block; margin: 4px 0 2px; }

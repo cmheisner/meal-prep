@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-10: Fridge rows fit on a phone again
+
+- With the food picture added, the "Expired / Use by" badge squeezed the item name into a narrow
+  column. The badge now sits under the name. Shell cache v21.
+
 ## 2026-12-10: pictures of single foods (rice, apples, milk)
 
 - Grocery and Fridge rows show a small picture of the food, and so do recipe ingredients that have
