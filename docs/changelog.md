@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-10: bulk edit on the Fridge tab
+
+- Fridge → **Select**: tap items (or "Select all" per section), then from the bar at the bottom
+  change the bought date (optionally the frozen or use-by date), move them to fridge/freezer/pantry,
+  "Buy again" (add to the grocery list, they stay), "Used up" (optionally + buy again) or "Tossed".
+  Each action shows Undo. Shell cache v14.
+- Server: `POST /api/fridge/batch` (`set`, `move`, `grocery`, `delete`, `restore`), one transaction.
+  `fridge_update`/`fridge_move` logic moved into `_fridge_edit`/`_fridge_move` so single and bulk
+  edits behave the same.
+
 ## 2026-12-10: "Used up" and "Buy again" are separate buttons
 
 - The fridge item sheet's **Used up, buy again** button is now two: **Used up** removes the item

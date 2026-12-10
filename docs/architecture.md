@@ -30,6 +30,9 @@ expires_at, expires_manual, frozen_at, kind), `autophoto` (which recipes the pho
 Fridge: `POST /api/grocery/{id}/to-fridge` moves a ticked item in one transaction. The use-by date
 comes from `server/shelf_life.py` (keyword rules, then the grocery aisle); `POST /api/fridge/{id}/move`
 recalculates it when frozen, thawed or moved to the pantry. Household items aren't stocked.
+`POST /api/fridge/batch` applies one action to many items in one transaction (`set` dates/note,
+`move`, `grocery`, `delete` [+ `grocery`]) and returns the old rows plus their `plan_use` rows;
+`action=restore` puts them back (the app's Undo). The Fridge tab's select mode (`fsel`) uses it.
 
 Meals and the fridge: planning a meal (`_shop`) matches each ingredient to fridge items by name
 (`same_food`: same words after singularising, differences only in descriptors like "boneless",

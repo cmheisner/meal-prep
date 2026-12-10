@@ -734,40 +734,105 @@ def fridge_bulk(body: dict):
     return {"ids": ids}
 
 
+FRIDGE_RESTORE_COLS = ("id", "name", "qty", "kind", "location", "purchased_at", "expires_at", "expires_manual",
+                       "frozen_at", "aisle", "note", "recipe_id")
+
+
+@app.post("/api/fridge/batch", dependencies=auth,
+          summary="Act on several items at once: set (dates/note), move, grocery, delete, restore (undo)")
+def fridge_batch(body: dict):
+    """All or nothing, in one transaction. Returns 'before' (the old rows) so the app can undo
+    with action=restore, which puts deleted rows back and edited ones as they were."""
+    action = body.get("action")
+    ids = [int(i) for i in body.get("ids") or []]
+    if action == "restore":
+        with db(True) as con:
+            for r in body.get("rows") or []:
+                data = {k: r.get(k) for k in FRIDGE_RESTORE_COLS if k in r}
+                if one(con.execute("SELECT id FROM fridge WHERE id=?", (int(data["id"]),))):
+                    _update(con, "fridge", int(data["id"]), {k: v for k, v in data.items() if k != "id"})
+                else:
+                    _insert(con, "fridge", data)
+            for u in body.get("uses") or []:  # meal set-asides that went with a delete
+                if not one(con.execute("SELECT id FROM plan_use WHERE id=?", (int(u["id"]),))) \
+                        and one(con.execute("SELECT id FROM plan WHERE id=?", (int(u["plan_id"]),))):
+                    _insert(con, "plan_use", {k: u.get(k) for k in ("id", "plan_id", "fridge_id", "qty")})
+        return {"ok": True}
+    if not ids:
+        raise HTTPException(400, "ids required")
+    with db(True) as con:
+        before = rows(con.execute(f"SELECT * FROM fridge WHERE id IN ({','.join('?' * len(ids))})", ids))
+        if len(before) != len(set(ids)):
+            raise HTTPException(404, "some items are gone (refresh and try again)")
+        uses = rows(con.execute(f"SELECT * FROM plan_use WHERE fridge_id IN ({','.join('?' * len(ids))})", ids))
+        res: dict = {"before": before, "uses": uses}
+        if action == "set":
+            data = _clean(body.get("set") or {}, {"purchased_at", "frozen_at", "expires_at", "note"})
+            if not data:
+                raise HTTPException(400, "nothing to set")
+            for it in before:
+                d = dict(data)
+                if "frozen_at" in d and it["location"] != "freezer":
+                    d.pop("frozen_at")  # only freezer items have a frozen date
+                if d:
+                    _fridge_edit(con, it["id"], d)
+        elif action == "move":
+            to = body.get("location")
+            if to not in LOCATIONS:
+                raise HTTPException(400, "bad location")
+            for it in before:
+                if it["location"] != to:
+                    _fridge_move(con, it["id"], to)
+        elif action == "grocery":  # running low: on the list, still in the fridge
+            res.update(_grocery_add(con, [{"name": it["name"], "qty": it["qty"], "aisle": it["aisle"]} for it in before]))
+            res.pop("before"); res.pop("uses")
+        elif action == "delete":  # tossed / used up; with grocery=true it also goes on the list
+            con.execute(f"DELETE FROM fridge WHERE id IN ({','.join('?' * len(ids))})", ids)
+            if body.get("grocery"):
+                res.update(_grocery_add(con, [{"name": it["name"], "qty": it["qty"], "aisle": it["aisle"]} for it in before]))
+        else:
+            raise HTTPException(400, "bad action")
+    return res
+
+
 @app.put("/api/fridge/{fid}", dependencies=auth, summary="Edit; a hand-set expires_at sticks until the item moves")
 def fridge_update(fid: int, body: dict):
     data = _clean(body, FRIDGE_COLS)
     if "location" in data and data["location"] not in LOCATIONS:
         raise HTTPException(400, "bad location")
     with db(True) as con:
-        it = one(con.execute("SELECT * FROM fridge WHERE id=?", (fid,)))
-        if not it:
-            raise HTTPException(404, "not found")
-        if "expires_at" in data:
-            data["expires_manual"] = 1
-        # Bought/frozen date changed: keep the old time of day, and re-work the use-by date unless set by hand.
-        for col in ("purchased_at", "frozen_at"):
-            if col in data:
-                try:
-                    d = date.fromisoformat(str(data[col])[:10])
-                except ValueError:
-                    raise HTTPException(400, f"bad {col}")
-                old = it[col] or ""
-                data[col] = d.isoformat() + (old[10:] if len(old) > 10 else "T12:00:00")
-        start_col = "frozen_at" if it["location"] == "freezer" else "purchased_at"
-        if start_col in data and data[start_col] != it[start_col] and not it["expires_manual"] \
-                and "expires_at" not in data:
-            info = shelf_life.classify(data.get("name") or it["name"], it["aisle"])
-            data["expires_at"] = shelf_life.expiry(info, it["location"], date.fromisoformat(data[start_col][:10]))
-        if "name" in data:  # renamed: re-guess the kind, and the date unless it was set by hand
-            if data["name"] != it["name"]:
-                info = shelf_life.classify(data["name"], it["aisle"])
-                data["kind"] = info["kind"]
-                if not it["expires_manual"] and "expires_at" not in data:
-                    start = date.fromisoformat((data.get(start_col) or it[start_col] or now())[:10])
-                    data["expires_at"] = shelf_life.expiry(info, it["location"], start)
-        _update(con, "fridge", fid, data)
+        _fridge_edit(con, fid, data)
     return {"ok": True}
+
+
+def _fridge_edit(con, fid: int, data: dict) -> None:
+    it = one(con.execute("SELECT * FROM fridge WHERE id=?", (fid,)))
+    if not it:
+        raise HTTPException(404, "not found")
+    if "expires_at" in data:
+        data["expires_manual"] = 1
+    # Bought/frozen date changed: keep the old time of day, and re-work the use-by date unless set by hand.
+    for col in ("purchased_at", "frozen_at"):
+        if col in data:
+            try:
+                d = date.fromisoformat(str(data[col])[:10])
+            except ValueError:
+                raise HTTPException(400, f"bad {col}")
+            old = it[col] or ""
+            data[col] = d.isoformat() + (old[10:] if len(old) > 10 else "T12:00:00")
+    start_col = "frozen_at" if it["location"] == "freezer" else "purchased_at"
+    if start_col in data and data[start_col] != it[start_col] and not it["expires_manual"] \
+            and "expires_at" not in data:
+        info = shelf_life.classify(data.get("name") or it["name"], it["aisle"])
+        data["expires_at"] = shelf_life.expiry(info, it["location"], date.fromisoformat(data[start_col][:10]))
+    if "name" in data:  # renamed: re-guess the kind, and the date unless it was set by hand
+        if data["name"] != it["name"]:
+            info = shelf_life.classify(data["name"], it["aisle"])
+            data["kind"] = info["kind"]
+            if not it["expires_manual"] and "expires_at" not in data:
+                start = date.fromisoformat((data.get(start_col) or it[start_col] or now())[:10])
+                data["expires_at"] = shelf_life.expiry(info, it["location"], start)
+    _update(con, "fridge", fid, data)
 
 
 @app.post("/api/fridge/{fid}/move", dependencies=auth,
@@ -777,19 +842,24 @@ def fridge_move(fid: int, body: dict):
     if to not in LOCATIONS:
         raise HTTPException(400, "bad location")
     with db(True) as con:
-        it = one(con.execute("SELECT * FROM fridge WHERE id=?", (fid,)))
-        if not it:
-            raise HTTPException(404, "not found")
-        info = shelf_life.classify(it["name"], it["aisle"])
-        if to == "freezer":
-            exp, frozen = shelf_life.expiry(info, "freezer"), now()
-        elif it["location"] == "freezer":  # thawing
-            exp, frozen = (shelf_life.thawed_expiry(info) if to == "fridge" else shelf_life.expiry(info, to)), None
-        else:
-            exp, frozen = shelf_life.expiry(info, to), None
-        con.execute("UPDATE fridge SET location=?, expires_at=?, expires_manual=0, frozen_at=? WHERE id=?",
-                    (to, exp, frozen, fid))
+        exp = _fridge_move(con, fid, to)
     return {"ok": True, "expires_at": exp}
+
+
+def _fridge_move(con, fid: int, to: str):
+    it = one(con.execute("SELECT * FROM fridge WHERE id=?", (fid,)))
+    if not it:
+        raise HTTPException(404, "not found")
+    info = shelf_life.classify(it["name"], it["aisle"])
+    if to == "freezer":
+        exp, frozen = shelf_life.expiry(info, "freezer"), now()
+    elif it["location"] == "freezer":  # thawing
+        exp, frozen = (shelf_life.thawed_expiry(info) if to == "fridge" else shelf_life.expiry(info, to)), None
+    else:
+        exp, frozen = shelf_life.expiry(info, to), None
+    con.execute("UPDATE fridge SET location=?, expires_at=?, expires_manual=0, frozen_at=? WHERE id=?",
+                (to, exp, frozen, fid))
+    return exp
 
 
 @app.post("/api/fridge/{fid}/rebuy", dependencies=auth, summary="Used up: remove it and put it back on the grocery list")

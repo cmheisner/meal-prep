@@ -365,6 +365,7 @@ async function render() {
       today: viewToday, recipes: viewRecipes, recipe: viewRecipe, grocery: viewGrocery, fridge: viewFridge, plan: viewPlan, diary: viewDiary,
       health: viewHealth, photos: viewPhotos, notes: viewNotes, settings: viewSettings, more: viewMore,
     }[parts[0]] || viewToday;
+    if (parts[0] !== 'fridge') fsel = null; // leaving the Fridge ends select mode
     await v(main, parts.slice(1));
     hydratePhotos(main);
   } catch (e) {
@@ -1021,13 +1022,23 @@ function expInfo(it) {
   return { cls, text, d };
 }
 const fmtWhen = (ts) => (ts ? new Date(ts).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '');
+// Select mode (fsel = Set of ids, null when off): tick several items, then act on them all at once
+// from the bar at the bottom. Kept outside the view so the 5 s live refresh doesn't drop the ticks.
+let fsel = null;
 async function viewFridge(main) {
   const items = await GET('/api/fridge');
   const where = S.get('fridgeLoc', '');
   const shown = where ? items.filter((i) => i.location === where) : items;
   const alerts = items.filter((i) => expInfo(i).cls !== 'ok').length;
+  if (fsel) fsel = new Set([...fsel].filter((id) => items.some((i) => i.id === id))); // drop ones someone else removed
   const row = (it) => {
     const x = expInfo(it);
+    if (fsel) {
+      const on = fsel.has(it.id);
+      return `<li class="fitem sel exp-${x.cls} ${on ? 'picked' : ''}" data-pick="${it.id}"><span class="check ${on ? 'on' : ''}" aria-hidden="true">${on ? icon('check') : ''}</span>
+        <div class="grow"><div>${esc(it.name)}${it.qty ? ` <span class="muted">· ${esc(it.qty)}</span>` : ''}</div><div class="sub">${it.location === 'freezer' && it.frozen_at ? 'Frozen ' + fmtWhen(it.frozen_at) : 'Got ' + fmtWhen(it.purchased_at)}</div></div>
+        ${x.text ? `<span class="exp exp-${x.cls}">${x.text}</span>` : ''}</li>`;
+    }
     return `<li class="fitem exp-${x.cls}"><div class="grow" data-fedit="${it.id}" style="cursor:pointer"><div>${esc(it.name)}${it.qty ? ` <span class="muted">· ${esc(it.qty)}</span>` : ''}</div>
       <div class="sub">${it.location === 'freezer' && it.frozen_at ? 'Frozen ' + fmtWhen(it.frozen_at) : 'Got ' + fmtWhen(it.purchased_at)}${it.kind ? ' · ' + esc(it.kind) : ''}${it.expires_manual ? ' · date set by hand' : ''}${(it.planned || []).length ? ` · <span class="held">for ${it.planned.map((u) => `${esc(u.title || 'a meal')} (${fmtDay(u.date, { weekday: 'short' })}${u.qty ? ', ' + esc(u.qty) : ''})`).join(', ')}</span>` : ''}</div></div>
       ${x.text ? `<span class="exp exp-${x.cls}">${x.text}</span>` : ''}
@@ -1035,16 +1046,34 @@ async function viewFridge(main) {
         : `<button class="btn sm" data-move="${it.id}" data-to="freezer" title="I froze it">${icon('snow')}<span class="wide-only">Freeze</span></button>`}
       <button class="btn sm icon" data-used="${it.id}" title="Used it up" aria-label="Used up ${esc(it.name)}">${icon('check')}</button></li>`;
   };
-  main.innerHTML = topbar('Fridge', canScan() ? `<button class="btn primary" id="snap" title="Take a photo of groceries to add them">${icon('camera')}<span>Snap</span></button>` : '') + `
-    <form id="fadd" class="row" style="margin-bottom:12px;flex-wrap:nowrap"><input type="text" id="f-name" placeholder="Add something (leftovers, a gift...)" autocomplete="off" style="flex:3">
+  const nSel = fsel ? fsel.size : 0;
+  const right = (items.length ? `<button class="btn ${fsel ? 'primary' : ''}" id="fselect" title="Pick several items to change at once">${fsel ? 'Done' : `${icon('check')}<span>Select</span>`}</button>` : '')
+    + (canScan() && !fsel ? `<button class="btn primary" id="snap" title="Take a photo of groceries to add them">${icon('camera')}<span>Snap</span></button>` : '');
+  const secHead = (k, l, ic) => {
+    const ids = shown.filter((i) => i.location === k).map((i) => i.id), all = fsel && ids.every((id) => fsel.has(id));
+    return `<div class="section-title"><h2 class="row" style="gap:8px">${icon(ic)}${l}</h2>${fsel ? `<button class="btn sm ghost" data-pickall="${k}">${all ? 'Clear' : 'Select all'}</button>` : ''}</div>`;
+  };
+  main.innerHTML = topbar('Fridge', right) + `
+    ${fsel ? '' : `<form id="fadd" class="row" style="margin-bottom:12px;flex-wrap:nowrap"><input type="text" id="f-name" placeholder="Add something (leftovers, a gift...)" autocomplete="off" style="flex:3">
       <select id="f-loc" style="flex:1;min-width:96px;width:auto"><option value="">Auto</option>${LOCS.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select>
-      <button class="btn primary icon" aria-label="Add">${icon('plus')}</button></form>
+      <button class="btn primary icon" aria-label="Add">${icon('plus')}</button></form>`}
     <div class="chips" id="floc" style="margin-bottom:12px"><button class="chip ${!where ? 'on' : ''}" data-l="">All (${items.length})</button>${LOCS.map(([k, l]) => `<button class="chip ${where === k ? 'on' : ''}" data-l="${k}">${l} (${items.filter((i) => i.location === k).length})</button>`).join('')}</div>
     ${alerts ? `<div class="banner">${icon('fridge')}<span>${alerts} item${alerts === 1 ? '' : 's'} expired or close to it. They're at the top.</span></div>` : ''}
-    ${shown.length ? LOCS.filter(([k]) => shown.some((i) => i.location === k)).map(([k, l, ic]) => `<div class="section-title"><h2 class="row" style="gap:8px">${icon(ic)}${l}</h2></div>
+    ${fsel ? `<p class="muted hint">Tap items to pick them, then choose what to do below.</p>` : ''}
+    ${shown.length ? LOCS.filter(([k]) => shown.some((i) => i.location === k)).map(([k, l, ic]) => `${secHead(k, l, ic)}
       <div class="card"><ul class="list">${shown.filter((i) => i.location === k).map(row).join('')}</ul></div>`).join('')
       : `<div class="card empty">Nothing here yet. Tick items on the <a href="#/grocery">grocery list</a> once you buy them and they show up here with a use-by date.</div>`}
-    <p class="muted" style="font-size:.8rem;margin-top:14px">Use-by dates are typical home-storage times, worked out automatically. Trust your nose and the package too.</p>`;
+    <p class="muted" style="font-size:.8rem;margin-top:14px">Use-by dates are typical home-storage times, worked out automatically. Trust your nose and the package too.</p>
+    ${fsel ? `<div class="selbar" role="toolbar" aria-label="Selected items"><div class="selbar-in">
+      <span class="selcount">${nSel} selected</span>
+      <button class="btn sm" data-bulk="date" ${nSel ? '' : 'disabled'}>${icon('cal')}Bought date</button>
+      <button class="btn sm" data-bulk="move" ${nSel ? '' : 'disabled'}>${icon('box')}Move to…</button>
+      <button class="btn sm" data-bulk="grocery" ${nSel ? '' : 'disabled'} title="Running low: add to the grocery list (they stay here)">${icon('cart')}Buy again</button>
+      <button class="btn sm" data-bulk="used" ${nSel ? '' : 'disabled'}>${icon('check')}Used up</button>
+      <button class="btn sm danger" data-bulk="toss" ${nSel ? '' : 'disabled'}>${icon('trash')}Tossed</button></div></div>` : ''}`;
+  main.classList.toggle('has-selbar', !!fsel);
+  $('#fselect')?.addEventListener('click', () => { fsel = fsel ? null : new Set(); render(); });
+  if (fsel) { main.onclick = (e) => fridgeSelectClick(e, items, shown); return; }
   $('#fadd').onsubmit = async (e) => {
     e.preventDefault();
     const name = $('#f-name').value.trim(); if (!name) return;
@@ -1072,6 +1101,58 @@ async function viewFridge(main) {
     const ed = e.target.closest('[data-fedit]');
     if (ed) fridgeEdit(items.find((i) => i.id === Number(ed.dataset.fedit)));
   };
+}
+// Select-mode taps: pick/unpick rows, select a whole section, or run a bulk action.
+async function fridgeSelectClick(e, items, shown) {
+  const pa = e.target.closest('[data-pickall]');
+  if (pa) {
+    const ids = shown.filter((i) => i.location === pa.dataset.pickall).map((i) => i.id);
+    const all = ids.every((id) => fsel.has(id));
+    ids.forEach((id) => (all ? fsel.delete(id) : fsel.add(id)));
+    return render();
+  }
+  const pk = e.target.closest('[data-pick]');
+  if (pk) { const id = Number(pk.dataset.pick); fsel.has(id) ? fsel.delete(id) : fsel.add(id); return render(); }
+  const b = e.target.closest('[data-bulk]');
+  if (!b || !fsel.size) return;
+  const ids = [...fsel], picked = items.filter((i) => fsel.has(i.id)), n = ids.length, word = `${n} item${n === 1 ? '' : 's'}`;
+  const undoRows = (r) => ({ label: 'Undo', run: async () => { try { await POST('/api/fridge/batch', { action: 'restore', rows: r.before, uses: r.uses }); if (r.added || r.merged) await POST('/api/grocery/undo', { added: r.added || [], merged: r.merged || [] }); toast('Undone'); render(); } catch (err) { fail(err); } } });
+  const run = async (body, msg, done = true) => {
+    try { const r = await POST('/api/fridge/batch', { ids, ...body }); if (done) fsel = null; toast(msg, 6000, r.before ? undoRows(r) : { label: 'Undo', run: async () => { try { await POST('/api/grocery/undo', { added: r.added || [], merged: r.merged || [] }); toast('Undone'); } catch (err) { fail(err); } } }); render(); return true; } catch (err) { fail(err); return false; }
+  };
+  const k = b.dataset.bulk;
+  if (k === 'date') {
+    const frozen = picked.some((i) => i.location === 'freezer');
+    const s = sheet(`<h2>Change dates for ${word}</h2><div class="stack">
+      <label class="f"><span>Bought on</span><input type="date" id="bd-b" value="${todayISO()}"></label>
+      ${frozen ? `<label class="row" style="gap:8px"><input type="checkbox" id="bd-fz"> Also set the frozen date (freezer items)</label>` : ''}
+      <label class="row" style="gap:8px"><input type="checkbox" id="bd-x-on"> Set the use-by date by hand</label>
+      <label class="f hide" id="bd-x-f"><span>Use by</span><input type="date" id="bd-x"></label>
+      <small class="muted">Use-by dates are worked out again from the new date, except ones set by hand.</small>
+      <div class="row"><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="bd-s">Apply to ${word}</button></div></div>`);
+    $('#bd-x-on', s.el).onchange = (ev) => $('#bd-x-f', s.el).classList.toggle('hide', !ev.target.checked);
+    $('#bd-s', s.el).onclick = async () => {
+      const set = {}, d = $('#bd-b', s.el).value;
+      if (d) set.purchased_at = d;
+      if (d && $('#bd-fz', s.el)?.checked) set.frozen_at = d;
+      if ($('#bd-x-on', s.el).checked && $('#bd-x', s.el).value) set.expires_at = $('#bd-x', s.el).value;
+      if (!Object.keys(set).length) return toast('Pick a date');
+      if (await run({ action: 'set', set }, `Updated ${word}`)) s.close();
+    };
+  } else if (k === 'move') {
+    const s = sheet(`<h2>Move ${word} to…</h2><div class="stack">${LOCS.map(([l, t, ic]) => `<button class="btn" data-to="${l}">${icon(ic)}${t}</button>`).join('')}
+      <small class="muted">Use-by dates are worked out again (frozen keeps for months).</small><div class="row"><span class="spacer"></span><button class="btn" data-close>Cancel</button></div></div>`);
+    s.el.onclick = async (ev) => { const t = ev.target.closest('[data-to]'); if (t && await run({ action: 'move', location: t.dataset.to }, `Moved ${word} to the ${t.dataset.to}`)) s.close(); };
+  } else if (k === 'grocery') {
+    run({ action: 'grocery' }, `${word} on the grocery list`);
+  } else if (k === 'used') {
+    const s = sheet(`<h2>Used up ${word}</h2><div class="stack"><p class="muted">${picked.map((i) => esc(i.name)).join(', ')}</p>
+      <div class="row" style="flex-wrap:wrap"><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn" id="uu-r">${icon('cart')}Used up + buy again</button><button class="btn primary" id="uu-d">Used up</button></div></div>`);
+    $('#uu-d', s.el).onclick = async () => { if (await run({ action: 'delete' }, `${word} used up`)) s.close(); };
+    $('#uu-r', s.el).onclick = async () => { if (await run({ action: 'delete', grocery: true }, `${word} used up and on the grocery list`)) s.close(); };
+  } else if (k === 'toss') {
+    run({ action: 'delete' }, `Removed ${word}`);
+  }
 }
 function fridgeEdit(it) {
   const s = sheet(`<h2>${esc(it.name)}</h2><div class="stack">
