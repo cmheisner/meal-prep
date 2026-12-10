@@ -230,13 +230,13 @@ function toast(msg, ms = 2400, action = null) {
 }
 function fail(e) { console.error(e); toast(e.message || String(e), 3500); }
 
-function sheet(html, { wide = false, cls = '' } = {}) {
+function sheet(html, { wide = false, cls = '', onClose = null } = {}) {
   const scrim = document.createElement('div');
   scrim.className = 'scrim';
   scrim.innerHTML = `<div class="sheet ${wide ? 'wide' : ''} ${cls}" role="dialog" aria-modal="true">${html}</div>`;
   document.body.appendChild(scrim);
   state.modal = true;
-  const close = () => { scrim.remove(); state.modal = !!$('.scrim'); };
+  const close = (quiet) => { scrim.remove(); state.modal = !!$('.scrim'); if (onClose && quiet !== true) onClose(); };
   scrim.addEventListener('click', (e) => { if (e.target === scrim || e.target.closest('[data-close]')) close(); });
   const onKey = (e) => { if (e.key === 'Escape') { close(); document.removeEventListener('keydown', onKey); } };
   document.addEventListener('keydown', onKey);
@@ -1137,16 +1137,31 @@ async function snapPhoto(mode = 'auto', opts = {}) {
   let res;
   try { res = await api('/api/scan', { method: 'POST', body: fd, timeout: 90000 }); } catch (e) {
     busy.close();
+    if (opts.prev) opts.prev.show();
     if (e.status === 401) { S.set('scanToken', null); render(); } // turned off by the owner
     return fail(e);
   }
   busy.close();
   if (res.kind === 'meal' && res.meal) return scanMealSheet(res.meal, blob, opts);
   if (res.kind === 'groceries' && res.items.length) return scanGrocerySheet(res.items, blob, opts);
+  if (opts.prev) { opts.prev.show(); return toast(mode === 'meal' ? 'No meal found in that photo' : 'No groceries found in that photo', 3500); }
   const s = sheet(`<h2>No food found</h2><p class="muted">Couldn't spot any food in that photo.</p>
     <div class="row end" style="margin-top:12px"><button class="btn" id="as-g">It's groceries</button><button class="btn" id="as-m">It's a meal</button><button class="btn primary" data-close>OK</button></div>`);
   $('#as-g', s.el).onclick = () => { s.close(); snapPhoto('groceries', { ...opts, blob }); };
   $('#as-m', s.el).onclick = () => { s.close(); snapPhoto('meal', { ...opts, blob }); };
+}
+// "It's a meal" / "It's groceries" hides this sheet with its edits and asks again; the new sheet's
+// Back button brings it back as it was. Finishing or cancelling the new sheet discards the hidden one.
+function switchScan(s, mode, opts, blob) {
+  const scrim = s.el.parentElement;
+  scrim.classList.add('hide');
+  snapPhoto(mode, { ...opts, blob, prev: { show: () => scrim.classList.remove('hide'), close: () => s.close() } });
+}
+const backBtn = (id) => `<button class="btn sm ghost" id="${id}">${icon('left')}Back</button>`;
+function bindSwitch(s, id, mode, opts, blob) {
+  $('#' + id, s.el).onclick = () => {
+    if (opts.prev) { s.close(true); opts.prev.show(); } else switchScan(s, mode, opts, blob);
+  };
 }
 function scanGrocerySheet(items, blob, opts) {
   const row = (it, i) => `<li class="scanrow" data-i="${i}"><input type="checkbox" class="sc-on" checked aria-label="Add ${esc(it.name)}">
@@ -1155,7 +1170,7 @@ function scanGrocerySheet(items, blob, opts) {
   const s = sheet(`<h2>${icon('camera')} Found ${items.length} item${items.length === 1 ? '' : 's'}</h2>
     <p class="muted" style="margin-top:0">Untick anything wrong, fix names or amounts, then add.</p>
     <ul class="list">${items.map(row).join('')}</ul>
-    <div class="row" style="margin-top:12px"><button class="btn sm ghost" id="sc-meal">It's a meal</button><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="sc-add">Add to fridge</button></div>`, { wide: true });
+    <div class="row" style="margin-top:12px">${opts.prev ? backBtn('sc-meal') : `<button class="btn sm ghost" id="sc-meal">It's a meal</button>`}<span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="sc-add">Add to fridge</button></div>`, { wide: true, onClose: () => opts.prev && opts.prev.close() });
   const upd = () => {
     $$('.scanrow', s.el).forEach((li) => {
       const it = items[li.dataset.i], loc = $('.sc-l', li).value;
@@ -1167,7 +1182,7 @@ function scanGrocerySheet(items, blob, opts) {
     $('#sc-add', s.el).disabled = !n;
   };
   s.el.addEventListener('change', upd); upd();
-  $('#sc-meal', s.el).onclick = () => { s.close(); snapPhoto('meal', { ...opts, blob }); };
+  bindSwitch(s, 'sc-meal', 'meal', opts, blob);
   $('#sc-add', s.el).onclick = async () => {
     const chosen = $$('.scanrow', s.el).filter((li) => $('.sc-on', li).checked)
       .map((li) => ({ name: $('.sc-n', li).value.trim(), qty: $('.sc-q', li).value.trim(), location: $('.sc-l', li).value })).filter((x) => x.name);
@@ -1200,8 +1215,8 @@ function scanMealSheet(m, blob, opts) {
       <small class="muted">Amounts are estimates from the photo. Adjust if you know better.</small>
       <label class="row" style="gap:8px"><input type="checkbox" id="sm-lo"> Save leftovers to the fridge</label>
       <div class="grid2 hide" id="sm-lob"><label class="f"><span>Leftovers</span><input type="text" id="sm-lon" value="Leftovers: ${esc(m.description)}"></label><label class="f"><span>How much</span><input type="text" id="sm-loq" placeholder="2 portions"></label></div>
-      <div class="row"><button class="btn sm ghost" id="sm-g">It's groceries</button><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="sm-save">${icon('check')}Log it</button></div>
-    </div>`, { wide: true });
+      <div class="row">${opts.prev ? backBtn('sm-g') : `<button class="btn sm ghost" id="sm-g">It's groceries</button>`}<span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="sm-save">${icon('check')}Log it</button></div>
+    </div>`, { wide: true, onClose: () => opts.prev && opts.prev.close() });
   const per1 = (v) => (typeof v === 'number' && m.servings ? v / m.servings : null); // per serving; unknown stays unknown, never 0
   const per = m.recipe_id ? { k: per1(m.kcal), p: per1(m.protein_g), c: per1(m.carbs_g), f: per1(m.fat_g) } : null;
   if (per && $('#sm-s', s.el)) $('#sm-s', s.el).oninput = (e) => { // servings changed: rescale the recipe's numbers
@@ -1209,7 +1224,7 @@ function scanMealSheet(m, blob, opts) {
     [['sm-k', 'k'], ['sm-p', 'p'], ['sm-c', 'c'], ['sm-f', 'f']].forEach(([id, k]) => { if (per[k] != null) $('#' + id, s.el).value = round(per[k] * n); });
   };
   $('#sm-lo', s.el).onchange = (e) => $('#sm-lob', s.el).classList.toggle('hide', !e.target.checked);
-  $('#sm-g', s.el).onclick = () => { s.close(); snapPhoto('groceries', { ...opts, blob }); };
+  bindSwitch(s, 'sm-g', 'groceries', opts, blob);
   $('#sm-save', s.el).onclick = async () => {
     const val = (id) => { const v = $('#' + id, s.el)?.value; return v === '' || v == null ? null : +v; };
     const text = $('#sm-t', s.el).value.trim() || m.description;

@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-10: switching meal/groceries keeps your edits
+
+- In a scan review, **It's groceries** / **It's a meal** now hides the first sheet instead of closing
+  it. The new sheet has a **Back** button that returns to the first one exactly as you left it
+  (edited name, calories, etc.). Saving or cancelling the second sheet discards the hidden one; if
+  the re-ask fails or finds nothing, the first sheet comes back. `sheet()` takes an `onClose`.
+
 ## 2026-12-10: Claude workspace ID
 
 - Optional `ANTHROPIC_WORKSPACE_ID` in `.env`, sent as the `anthropic-workspace-id` header. Needed
