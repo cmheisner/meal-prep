@@ -717,7 +717,8 @@ async function viewRecipe(main, [id, sub]) {
   const per = p && p.stats && p.stats.per_meal;
   const slot = ['Breakfast', 'Lunch', 'Snacks'].includes(r.category) ? (r.category === 'Snacks' ? 'Snack' : r.category) : 'Dinner';
   const portion = per && r.kcal_per_serving ? Math.max(0.25, Math.floor((per[slot] / r.kcal_per_serving) * 4) / 4) : null;
-  const cover = r.cover_photo_id || (r.photos[0] && r.photos[0].id);
+  // a deleted cover photo leaves a stale cover_photo_id: fall back to the first photo
+  const cover = (r.photos.find((x) => x.id === r.cover_photo_id) || r.photos[0] || {}).id;
   const coverPh = r.photos.find((x) => x.id === cover);
   const hasAuto = r.photos.some((x) => x.source_url);
   let section = null;
@@ -734,7 +735,7 @@ async function viewRecipe(main, [id, sub]) {
     </div>
     <div class="cols">
       <div class="stack">
-        ${cover ? `<figure class="hero ${catClass(r.category)}"><img data-photo="${cover}" alt="${esc(r.title)}">${coverPh && coverPh.source_url ? `<figcaption><a href="${esc(coverPh.source_url)}" target="_blank" rel="noopener">${esc(coverPh.caption || 'Photo source')}</a></figcaption>` : ''}</figure>` : ''}
+        ${cover ? `<figure class="hero ${catClass(r.category)}" id="hero" title="Change photo"><img data-photo="${cover}" alt="${esc(r.title)}">${coverPh && coverPh.source_url ? `<figcaption><a href="${esc(coverPh.source_url)}" target="_blank" rel="noopener">${esc(coverPh.caption || 'Photo source')}</a></figcaption>` : ''}</figure>` : ''}
         <div class="card"><div class="kv">
           <div><b>${r.kcal_per_serving ? round(r.kcal_per_serving) : '–'}</b><span>kcal / serving</span></div>
           <div><b>${r.protein_g ?? '–'}</b><span>protein g</span></div><div><b>${r.carbs_g ?? '–'}</b><span>carbs g</span></div><div><b>${r.fat_g ?? '–'}</b><span>fat g</span></div>
@@ -771,6 +772,39 @@ async function viewRecipe(main, [id, sub]) {
     try { await api(`/api/recipes/${r.id}/find-photo`, { method: 'POST', body: { replace: hasAuto }, timeout: 90000 }); toast('Found a photo'); render(); } catch (err) { b.disabled = false; b.lastChild.textContent = hasAuto ? 'Try another' : 'Find one'; fail(err); }
   };
   $$('[data-ph]').forEach((fig) => fig.onclick = () => photoLightbox(r.photos.find((x) => x.id === Number(fig.dataset.ph)), r));
+  if ($('#hero')) $('#hero').onclick = (e) => { if (!e.target.closest('a')) coverSheet(r, coverPh); };
+}
+
+// Tap the big photo on a recipe: rename it, pick another of its photos, find one online, upload, or remove.
+function coverSheet(r, ph) {
+  const others = r.photos.filter((x) => x.id !== ph.id);
+  const s = sheet(`<h2>Recipe photo</h2><div class="stack">
+    <img data-photo="${ph.id}" alt="" style="border-radius:10px;max-height:40vh;object-fit:contain;margin:auto">
+    <label class="f"><span>Caption</span><div class="row"><input type="text" id="cc" class="grow" value="${esc(ph.caption)}"><button class="btn" id="ccs">Save</button></div></label>
+    ${others.length ? `<div><div class="muted" style="margin-bottom:6px">Use another photo of this recipe</div><div class="pgrid">${others.map((x) => `<figure data-use="${x.id}"><img data-photo="${x.id}" alt=""></figure>`).join('')}</div></div>` : ''}
+    <div class="row"><button class="btn" id="cf">${icon('image')}Find another online</button>
+      <label class="btn">${icon('upload')}Upload my own<input type="file" accept="image/*" hidden id="cu"></label>
+      <button class="btn danger" id="cd">${icon('trash')}Remove</button><span class="spacer"></span><button class="btn" data-close>Close</button></div></div>`, { wide: true });
+  hydratePhotos(s.el);
+  const setCover = async (id, msg) => { await PUT(`/api/recipes/${r.id}`, { cover_photo_id: id }); toast(msg); s.close(); render(); };
+  $('#ccs', s.el).onclick = async () => { try { await PUT(`/api/photos/${ph.id}`, { caption: $('#cc', s.el).value }); toast('Caption saved'); s.close(); render(); } catch (e) { fail(e); } };
+  $$('[data-use]', s.el).forEach((f) => f.onclick = async () => { try { await setCover(Number(f.dataset.use), 'Photo changed'); } catch (e) { fail(e); } });
+  $('#cf', s.el).onclick = async (e) => {
+    const b = e.currentTarget; b.disabled = true; b.lastChild.textContent = 'Looking...';
+    try {
+      const res = await api(`/api/recipes/${r.id}/find-photo`, { method: 'POST', body: { replace: !!ph.source_url }, timeout: 90000 });
+      await setCover(res.id, 'Found a new photo');
+    } catch (err) { b.disabled = false; b.lastChild.textContent = 'Find another online'; fail(err); }
+  };
+  $('#cu', s.el).onchange = async (e) => {
+    const file = e.target.files[0]; if (!file) return;
+    const fd = new FormData();
+    fd.append('file', await shrinkImage(file)); fd.append('kind', 'personal'); fd.append('caption', ''); fd.append('recipe_id', r.id);
+    try { const up = await api('/api/photos', { method: 'POST', body: fd, timeout: 60000 }); await setCover(up.id, 'Photo uploaded'); } catch (err) { fail(err); }
+  };
+  $('#cd', s.el).onclick = async () => {
+    try { await DEL(`/api/photos/${ph.id}`); photoCache.delete(ph.id); toast('Photo removed'); s.close(); render(); } catch (e) { fail(e); }
+  };
 }
 
 // The server skips what the fridge already has and lists only the rest.

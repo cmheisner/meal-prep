@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-10: tap a recipe's photo to change it
+
+- Tapping the big photo at the top of a recipe opens a **Recipe photo** sheet. From there you can edit
+  the caption, pick another of the recipe's photos as the cover, find another one online, upload your
+  own (which becomes the cover), or remove it. The source link in the corner still opens the source.
+- If the cover photo was deleted, the recipe now falls back to its first photo instead of showing an
+  empty frame. Shell cache v17.
+
 ## 2026-12-10: no Select button on the Fridge; app updates show up sooner
 
 - The Fridge's **Select** button is gone: press and hold an item to start selecting. **Done** still

@@ -319,6 +319,7 @@ details.card > summary { cursor: pointer; font-weight: 600; }
 .hero[class*=cat-] { box-shadow: 0 0 0 3px color-mix(in srgb, var(--cc) 30%, transparent); }
 .hero figcaption { position: absolute; right: 8px; bottom: 8px; font-size: .7rem; background: rgba(0,0,0,.5); padding: 2px 8px; border-radius: 6px; max-width: 80%; }
 .hero figcaption a { color: #fff; text-decoration: none; }
+#hero { cursor: pointer; }
 
 /* ---------- grocery + fridge */
 .hint { font-size: .85rem; margin: -4px 0 10px; }
