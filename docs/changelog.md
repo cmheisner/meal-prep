@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-10: serving size on recipes
+
+- New `recipes.serving_size` column (text, added on startup). The recipe editor has a
+  **Serving size** field next to Servings (e.g. "1 cup", "1 bowl"). The recipe page shows
+  "One serving is ... Makes N." and logging a recipe shows "1 serving = ..." under Servings eaten.
+  Shell cache v19. Server change: restart MealPrepAPI.
+
 ## 2026-12-10: Save / Cancel / Close always in reach
 
 - The Photos card at the bottom of a recipe is gone: tap the big photo instead. A recipe with no

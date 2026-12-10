@@ -202,6 +202,7 @@ def init_db() -> None:
     _add_column(con, "plan", "made_at", "TEXT")
     _add_column(con, "plan", "shopped", "INTEGER DEFAULT 0")
     _add_column(con, "diary", "photo_id", "INTEGER")
+    _add_column(con, "recipes", "serving_size", "TEXT DEFAULT ''")  # what one serving is, e.g. "1 cup"
     merge_duplicate_profiles(con)
     if not con.execute("SELECT 1 FROM profiles LIMIT 1").fetchone():
         # First run: people from DEFAULT_PROFILES in .env, e.g. "Alex:female,Jordan:male"
@@ -411,7 +412,7 @@ def add_weight(pid: int, body: dict):
 
 # ---------------------------------------------------------------- recipes
 
-RECIPE_COLS = {"title", "category", "servings", "kcal_per_serving", "protein_g", "carbs_g", "fat_g",
+RECIPE_COLS = {"title", "category", "servings", "serving_size", "kcal_per_serving", "protein_g", "carbs_g", "fat_g",
                "prep_min", "cook_min", "notes", "source", "tags", "favorite", "meal_prep",
                "cover_photo_id"}
 

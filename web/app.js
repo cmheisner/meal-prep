@@ -642,7 +642,7 @@ async function logSheet({ date, slot, recipe }) {
         const sugg = budget && r.kcal_per_serving ? Math.max(0.25, Math.floor((budget / r.kcal_per_serving) * 4) / 4) : null;
         body.innerHTML = `<div class="stack"><b>${esc(r.title)}</b>
           ${sugg ? `<div class="banner" style="margin:0">Suggested portion: <b>${fmtNum(sugg)} serving${sugg === 1 ? '' : 's'}</b> (~${round(sugg * r.kcal_per_serving)} kcal of a ${budget} kcal ${esc($('#l-slot', s.el).value.toLowerCase())} budget)</div>` : ''}
-          <div class="row"><span class="grow">Servings eaten</span><div class="stepper"><button id="m">−</button><span id="sv">1</span><button id="p">+</button></div></div>
+          <div class="row"><span class="grow">Servings eaten${r.serving_size ? `<div class="sub muted">1 serving = ${esc(r.serving_size)}</div>` : ''}</span><div class="stepper"><button id="m">−</button><span id="sv">1</span><button id="p">+</button></div></div>
           <div class="muted" id="kc"></div>
           <div class="row end"><button class="btn" id="back">Pick another</button><button class="btn primary" id="go">Log it</button></div></div>`;
         const upd = () => { $('#sv', body).textContent = fmtNum(sv); $('#kc', body).textContent = r.kcal_per_serving ? `${round(sv * r.kcal_per_serving)} kcal` : 'This recipe has no calories set yet; you can add them in the recipe editor.'; };
@@ -744,6 +744,7 @@ async function viewRecipe(main, [id, sub]) {
           <div><b>${r.protein_g ?? '–'}</b><span>protein g</span></div><div><b>${r.carbs_g ?? '–'}</b><span>carbs g</span></div><div><b>${r.fat_g ?? '–'}</b><span>fat g</span></div>
           ${r.prep_min || r.cook_min ? `<div><b>${(r.prep_min || 0) + (r.cook_min || 0)}</b><span>minutes total</span></div>` : ''}
         </div>
+        ${r.serving_size ? `<p style="margin:12px 0 0">One serving is <b>${esc(r.serving_size)}</b>. Makes ${fmtNum(base)}.</p>` : ''}
         ${portion ? `<p style="margin:12px 0 0">For <b>${esc(p.name)}</b>: about <b>${fmtNum(portion)} serving${portion === 1 ? '' : 's'}</b> (~${round(portion * r.kcal_per_serving)} kcal) fits a ${per[slot]} kcal ${slot.toLowerCase()}.</p>` : (!r.kcal_per_serving ? '<p class="muted" style="margin:10px 0 0">Add calories per serving (Edit) to get portion sizes.</p>' : '')}
         </div>
         <div class="card"><div class="section-title" style="margin-top:0"><h2>Ingredients</h2>
@@ -888,6 +889,7 @@ function recipeEditor(main, r) {
         <div class="grid3">
           <label class="f"><span>Category</span><select name="category">${cats.map((c) => `<option ${c === r.category ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
           <label class="f"><span>Servings</span><input type="number" step="0.5" min="0.5" name="servings" value="${esc(r.servings)}"></label>
+          <label class="f"><span>Serving size</span><input type="text" name="serving_size" placeholder="1 cup, 1 bowl, 8 oz..." value="${esc(r.serving_size)}"></label>
           <label class="f"><span>Calories / serving</span><input type="number" inputmode="decimal" name="kcal_per_serving" value="${esc(r.kcal_per_serving)}"></label>
           <label class="f"><span>Protein g</span><input type="number" inputmode="decimal" name="protein_g" value="${esc(r.protein_g)}"></label>
           <label class="f"><span>Carbs g</span><input type="number" inputmode="decimal" name="carbs_g" value="${esc(r.carbs_g)}"></label>
@@ -934,7 +936,7 @@ function recipeEditor(main, r) {
     const fd = new FormData(e.target);
     const num = (k) => (fd.get(k) === '' || fd.get(k) == null ? null : Number(fd.get(k)));
     const body = {
-      title: fd.get('title').trim(), category: fd.get('category'), servings: num('servings') || 1,
+      title: fd.get('title').trim(), category: fd.get('category'), servings: num('servings') || 1, serving_size: (fd.get('serving_size') || '').trim(),
       kcal_per_serving: num('kcal_per_serving'), protein_g: num('protein_g'), carbs_g: num('carbs_g'), fat_g: num('fat_g'),
       prep_min: num('prep_min'), cook_min: num('cook_min'), tags: fd.get('tags'), notes: fd.get('notes'), source: fd.get('source'),
       meal_prep: fd.get('meal_prep') ? 1 : 0,
