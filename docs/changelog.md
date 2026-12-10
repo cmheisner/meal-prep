@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-09: meals use the fridge
+
+- **Planning a meal checks the fridge.** What's there is set aside for that meal (new `plan_use`
+  table, shown on the Fridge tab as "for Parm (Sat, 2 tbsp)"); only what's missing or short goes on
+  the grocery list. A second meal can't count the same stock. Removing the meal frees it.
+- **Made it** (Plan, Today, recipe page) takes what the meal used out of the fridge: quantities are
+  subtracted when units agree, otherwise the item goes. Pantry staples with no amount stay.
+  Undo puts everything back. `plan.made_at` stops it running twice.
+- The recipe page's "Add to grocery list" skips what the fridge has. "Add this week to grocery list"
+  now only shops meals not yet shopped for (`plan.shopped`), so it can't double-add.
+- New endpoints: `POST /api/recipes/{id}/shop`, `/api/recipes/{id}/made`, `/api/plan/{id}/made`,
+  `/api/plan/shop`, `/api/made/undo`. `POST /api/plan` shops unless `shop: false`.
+
 ## 2026-12-09: recipes page fits phones
 
 - **Recipes looked like desktop mode on phones.** The category chip row doesn't wrap, and `main` (a

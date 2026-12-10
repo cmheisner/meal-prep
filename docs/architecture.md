@@ -31,6 +31,14 @@ Fridge: `POST /api/grocery/{id}/to-fridge` moves a ticked item in one transactio
 comes from `server/shelf_life.py` (keyword rules, then the grocery aisle); `POST /api/fridge/{id}/move`
 recalculates it when frozen, thawed or moved to the pantry. Household items aren't stocked.
 
+Meals and the fridge: planning a meal (`_shop`) matches each ingredient to fridge items by name
+(`same_food`: same words after singularising, differences only in descriptors like "boneless",
+so "butter" never matches "peanut butter"), sets stock aside in `plan_use`, and adds the shortfall
+to the grocery list. Amounts are compared only when units agree (tsp/tbsp/cup and oz/lb/g convert);
+otherwise having the item counts as enough. "Made it" (`_consume`) subtracts or deletes the stock
+(pantry items with no amount stay), clears the meal's set-asides and sets `plan.made_at`; it
+returns the old rows for undo. It is not tied to diary logging, where two people would deduct twice.
+
 Photos: `server/images.py` looks a recipe title up on TheMealDB, then Wikimedia Commons (the file
 name must contain the title's words; drinks must say juice/smoothie/drink). Found images are
 stored like uploads (`kind='professional'`, `source_url`, credit in the caption). A background

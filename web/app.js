@@ -507,7 +507,7 @@ async function viewToday(main) {
           <ul class="list">${useSoon.map((i) => { const x = expInfo(i); return `<li class="fitem exp-${x.cls}"><span class="grow">${esc(i.name)}</span><span class="exp exp-${x.cls}">${x.text}</span></li>`; }).join('')}</ul></div>` : ''}
         <div class="card"><div class="section-title" style="margin-top:0"><h2>On the menu today</h2><a class="btn sm" href="#/plan">Plan</a></div>
           ${plan.length ? `<ul class="list">${plan.map((x) => `<li class="pitem ${catClass(x.category)}"><div class="grow"><a href="#/recipe/${x.recipe_id}">${esc(x.recipe_title || x.note)}</a><div class="sub">${esc(x.slot)} · ${x.servings} servings${x.kcal_per_serving ? ` · ${round(x.kcal_per_serving)} kcal each` : ''}</div></div>
-            <button class="btn sm" data-logplan="${x.id}">Log it</button></li>`).join('')}</ul>` : '<p class="muted">Nothing planned. Pick something below or open the planner.</p>'}
+            ${x.made_at ? '<span class="tag">made</span>' : `<button class="btn sm" data-made="${x.id}" title="Take what it used out of the fridge">${icon('check')}<span class="wide-only">Made it</span></button>`}<button class="btn sm" data-logplan="${x.id}">Log it</button></li>`).join('')}</ul>` : '<p class="muted">Nothing planned. Pick something below or open the planner.</p>'}
         </div>
         <div class="card"><div class="section-title" style="margin-top:0"><h2>Ideas</h2><button class="btn sm" id="moreideas">${icon('spark')}Shuffle</button></div>
           <div class="rgrid" id="ideas">${ideas.map(recipeCard).join('')}</div></div>
@@ -517,6 +517,7 @@ async function viewToday(main) {
   bindDiaryDelete(main);
   $('#log').onclick = () => logSheet({ date: day });
   $('#moreideas').onclick = async () => { $('#ideas').innerHTML = (await api('/api/ideas?limit=4', { nocache: true })).map(recipeCard).join(''); hydratePhotos($('#ideas')); };
+  $$('[data-made]').forEach((b) => b.onclick = () => madePlan(b.dataset.made));
   $$('[data-logplan]').forEach((b) => b.onclick = async () => {
     const x = plan.find((i) => i.id === Number(b.dataset.logplan));
     try { await POST('/api/diary', { profile_id: pid, date: day, slot: x.slot, recipe_id: x.recipe_id, servings: 1 }); toast('Logged 1 serving'); render(); } catch (e) { fail(e); }
@@ -690,7 +691,7 @@ async function viewRecipe(main, [id, sub]) {
         <div class="card"><div class="section-title" style="margin-top:0"><h2>Ingredients</h2>
           <div class="stepper" title="Servings"><button id="sm">−</button><span>${fmtNum(want)} serv.</span><button id="sp">+</button></div></div>
           <ul class="ing">${ingHTML || '<li class="muted">No ingredients yet.</li>'}</ul>
-          <div class="row" style="margin-top:12px"><button class="btn primary" id="togroc">${icon('cart')}Add to grocery list</button><button class="btn" id="tolog">Log it</button><button class="btn" id="toplan">${icon('cal')}Plan it</button></div>
+          <div class="row" style="margin-top:12px"><button class="btn primary" id="togroc">${icon('cart')}Add to grocery list</button><button class="btn" id="made" title="Take what it used out of the fridge">${icon('check')}Made it</button><button class="btn" id="tolog">Log it</button><button class="btn" id="toplan">${icon('cal')}Plan it</button></div>
         </div>
       </div>
       <div class="stack">
@@ -706,7 +707,8 @@ async function viewRecipe(main, [id, sub]) {
   $('#sp').onclick = () => setScale(want + (want >= 2 ? 1 : 0.5));
   $('#steps').onclick = (e) => { const li = e.target.closest('li'); if (li) li.classList.toggle('done'); };
   $('#fav').onclick = async () => { try { await PUT(`/api/recipes/${r.id}`, { favorite: r.favorite ? 0 : 1 }); render(); } catch (e) { fail(e); } };
-  $('#togroc').onclick = () => addRecipeToGrocery(r, f);
+  $('#togroc').onclick = () => addRecipeToGrocery(r, want);
+  $('#made').onclick = () => madeRecipe(r, want);
   $('#tolog').onclick = () => logSheet({ date: todayISO(), recipe: r });
   $('#toplan').onclick = () => planSheet({ date: todayISO(), recipe: r });
   $('#up').onchange = (e) => uploadPhotos(e.target.files, { recipe_id: r.id, kind: 'personal' });
@@ -717,15 +719,36 @@ async function viewRecipe(main, [id, sub]) {
   $$('[data-ph]').forEach((fig) => fig.onclick = () => photoLightbox(r.photos.find((x) => x.id === Number(fig.dataset.ph)), r));
 }
 
-async function addRecipeToGrocery(r, f, { quiet = false } = {}) {
-  const items = r.ingredients.filter((i) => !i.is_alt).map((i) => ({
-    name: i.item.replace(/\s*\(.*?\)\s*/g, ' ').replace(/,.*$/, '').trim(),
-    qty: [scaleQty(i.qty, f), i.unit].filter(Boolean).join(' ').trim(), recipe_id: r.id,
-  }));
+// The server skips what the fridge already has and lists only the rest.
+function shopText(res) {
+  const n = res.ids.length, k = res.from_fridge.length;
+  return [n ? `${n} item${n === 1 ? '' : 's'} to the grocery list` : 'nothing to buy', k ? `${k} from the fridge` : ''].filter(Boolean).join(', ');
+}
+const cap = (t) => t.replace(/^./, (c) => c.toUpperCase());
+async function addRecipeToGrocery(r, servings) {
   try {
-    const res = await POST('/api/grocery', { items });
-    if (!quiet) toast(`Added ${res.ids.length} items to the grocery list`, 6000, { label: 'Undo', run: () => undoGrocery(res) });
+    const res = await POST(`/api/recipes/${r.id}/shop`, { servings });
+    toast(cap(shopText(res)), 6000, res.ids.length ? { label: 'Undo', run: () => undoGrocery(res) } : null);
     return res;
+  } catch (e) { fail(e); }
+}
+// Made it: the server takes what the meal used out of the fridge (pantry staples with no amount stay).
+function madeToast(res) {
+  if (res.already) return toast('Already marked as made');
+  const n = res.used.length;
+  toast(n ? `Made it. Took ${n} item${n === 1 ? '' : 's'} out of the fridge` : 'Made it. Nothing to take out of the fridge', 6000,
+    res.undo ? { label: 'Undo', run: async () => { try { await POST('/api/made/undo', { undo: res.undo }); toast('Put back'); render(); } catch (e) { fail(e); } } } : null);
+}
+async function madePlan(id) {
+  try { const res = await POST(`/api/plan/${id}/made`); madeToast(res); render(); } catch (e) { fail(e); }
+}
+async function madeRecipe(r, servings) {
+  try {
+    // Planned for today and not made yet: mark that one, so its set-aside fridge stock is what gets used.
+    const today = await api(`/api/plan?start=${todayISO()}&end=${todayISO()}`, { nocache: true });
+    const p = today.find((x) => x.recipe_id === r.id && !x.made_at);
+    const res = p ? await POST(`/api/plan/${p.id}/made`) : await POST(`/api/recipes/${r.id}/made`, { servings });
+    madeToast(res);
   } catch (e) { fail(e); }
 }
 
@@ -923,7 +946,7 @@ async function viewFridge(main) {
   const row = (it) => {
     const x = expInfo(it);
     return `<li class="fitem exp-${x.cls}"><div class="grow" data-fedit="${it.id}" style="cursor:pointer"><div>${esc(it.name)}${it.qty ? ` <span class="muted">· ${esc(it.qty)}</span>` : ''}</div>
-      <div class="sub">${it.location === 'freezer' && it.frozen_at ? 'Frozen ' + fmtWhen(it.frozen_at) : 'Got ' + fmtWhen(it.purchased_at)}${it.kind ? ' · ' + esc(it.kind) : ''}${it.expires_manual ? ' · date set by hand' : ''}</div></div>
+      <div class="sub">${it.location === 'freezer' && it.frozen_at ? 'Frozen ' + fmtWhen(it.frozen_at) : 'Got ' + fmtWhen(it.purchased_at)}${it.kind ? ' · ' + esc(it.kind) : ''}${it.expires_manual ? ' · date set by hand' : ''}${(it.planned || []).length ? ` · <span class="held">for ${it.planned.map((u) => `${esc(u.title || 'a meal')} (${fmtDay(u.date, { weekday: 'short' })}${u.qty ? ', ' + esc(u.qty) : ''})`).join(', ')}</span>` : ''}</div></div>
       ${x.text ? `<span class="exp exp-${x.cls}">${x.text}</span>` : ''}
       ${it.location === 'freezer' ? `<button class="btn sm" data-move="${it.id}" data-to="fridge" title="Thaw in the fridge">${icon('sun')}<span class="wide-only">Thaw</span></button>`
         : `<button class="btn sm" data-move="${it.id}" data-to="freezer" title="I froze it">${icon('snow')}<span class="wide-only">Freeze</span></button>`}
@@ -1002,31 +1025,34 @@ async function viewPlan(main) {
       const xs = plan.filter((p) => p.date === d);
       const kc = xs.reduce((s, x) => s + (x.kcal_per_serving || 0), 0);
       return `<div class="day ${d === today ? 'today' : ''}"><h3><span>${fmtDay(d)}</span>${kc ? `<span>${round(kc)} kcal/pp</span>` : ''}</h3>
-        ${xs.map((x) => `<div class="pitem ${catClass(x.category)}"><div class="grow"><a href="#/recipe/${x.recipe_id}">${esc(x.recipe_title || x.note)}</a><div class="muted" style="font-size:.75rem">${esc(x.slot)} · ${x.servings} serv.</div></div><button class="btn sm icon ghost" data-delplan="${x.id}" aria-label="Remove">${icon('x')}</button></div>`).join('')}
+        ${xs.map((x) => `<div class="pitem ${catClass(x.category)} ${x.made_at ? 'made' : ''}"><div class="grow"><a href="#/recipe/${x.recipe_id}">${esc(x.recipe_title || x.note)}</a><div class="muted" style="font-size:.75rem">${esc(x.slot)} · ${x.servings} serv.${x.made_at ? ' · made' : ''}</div></div>${x.made_at ? '' : `<button class="btn sm icon ghost" data-made="${x.id}" aria-label="Made it" title="Made it: take what it used out of the fridge">${icon('check')}</button>`}<button class="btn sm icon ghost" data-delplan="${x.id}" aria-label="Remove">${icon('x')}</button></div>`).join('')}
         <button class="btn sm ghost" data-addplan="${d}">${icon('plus')}Add</button></div>`;
     }).join('')}</div>`;
   const go = (iso) => { S.set('planWeek', iso); render(); };
   $('#pw').onclick = () => go(addDays(start, -7)); $('#nw').onclick = () => go(addDays(start, 7)); $('#tw').onclick = () => go(weekStart(today));
   $$('[data-addplan]').forEach((b) => b.onclick = () => planSheet({ date: b.dataset.addplan }));
+  $$('[data-made]').forEach((b) => b.onclick = () => madePlan(b.dataset.made));
   $$('[data-delplan]').forEach((b) => b.onclick = async () => { try { await DEL(`/api/plan/${b.dataset.delplan}`); render(); } catch (e) { fail(e); } });
+  // Meals are shopped for when they're planned; this catches ones planned before that.
   $('#wk2g').onclick = async () => {
-    let n = 0; const all = { added: [], merged: [] };
-    for (const x of plan) {
-      if (!x.recipe_id) continue;
-      const r = await GET(`/api/recipes/${x.recipe_id}`);
-      const res = await addRecipeToGrocery(r, (x.servings || r.servings) / (r.servings || 1), { quiet: true });
-      if (res) { n += res.ids.length; all.added.push(...(res.added || [])); all.merged.push(...(res.merged || [])); }
-    }
-    toast(`Added ${n} items from ${plan.length} planned meals`, 6000, { label: 'Undo', run: () => undoGrocery(all) });
+    try {
+      const res = await POST('/api/plan/shop', { start, end });
+      if (!res.meals) return toast('Already done: planning a meal adds what it needs');
+      toast(`${res.meals} meal${res.meals === 1 ? '' : 's'}: ${shopText(res)}`, 6000, res.ids.length ? { label: 'Undo', run: () => undoGrocery(res) } : null);
+    } catch (e) { fail(e); }
   };
   $('#fill').onclick = async () => {
     const empty = days.filter((d) => d >= today && !plan.some((p) => p.date === d && p.slot === 'Dinner'));
     if (!empty.length) return toast('Every dinner this week is planned');
     const ideas = await api(`/api/ideas?limit=${empty.length + 4}`, { nocache: true });
     const mains = ideas.filter((r) => !['Desserts', 'Juices & Smoothies', 'Baking'].includes(r.category));
-    let i = 0;
-    for (const d of empty) { const r = mains[i++ % Math.max(1, mains.length)]; if (r) await POST('/api/plan', { date: d, slot: 'Dinner', recipe_id: r.id, servings: 2 }); }
-    toast(`Planned ${Math.min(empty.length, mains.length ? empty.length : 0)} dinners`); render();
+    let i = 0; const all = { ids: [], added: [], merged: [], from_fridge: [] };
+    for (const d of empty) {
+      const r = mains[i++ % Math.max(1, mains.length)]; if (!r) continue;
+      const res = await POST('/api/plan', { date: d, slot: 'Dinner', recipe_id: r.id, servings: 2 });
+      if (res.shop) for (const k in all) all[k].push(...res.shop[k]);
+    }
+    toast(`Planned ${Math.min(empty.length, mains.length ? empty.length : 0)} dinners: ${shopText(all)}`, 6000, all.ids.length ? { label: 'Undo list', run: () => undoGrocery(all) } : null); render();
   };
 }
 async function planSheet({ date, recipe }) {
@@ -1036,7 +1062,15 @@ async function planSheet({ date, recipe }) {
       <label class="f"><span>Servings</span><input type="number" id="p-n" step="0.5" min="0.5" value="${recipe ? recipe.servings || 2 : 2}"></label></div>
     ${recipe ? `<p>Recipe: <b>${esc(recipe.title)}</b></p><div class="row end"><button class="btn primary" id="p-go">Add to plan</button></div>`
     : `<input type="search" id="p-q" placeholder="Search recipes"><div class="muted" style="font-size:.8rem">Not made recently, listed first:</div><ul class="list" id="p-res" style="max-height:44vh;overflow:auto"></ul>`}</div>`);
-  const add = async (rid) => { try { await POST('/api/plan', { date: $('#p-d', s.el).value, slot: $('#p-s', s.el).value, recipe_id: rid, servings: Number($('#p-n', s.el).value) || 2 }); s.close(); toast('Added to plan'); if (location.hash.startsWith('#/plan')) render(); } catch (e) { fail(e); } };
+  const add = async (rid) => {
+    try {
+      const res = await POST('/api/plan', { date: $('#p-d', s.el).value, slot: $('#p-s', s.el).value, recipe_id: rid, servings: Number($('#p-n', s.el).value) || 2 });
+      s.close();
+      // Undo takes the meal off the plan (which frees its fridge stock) and its items off the grocery list.
+      toast(`Planned. ${res.shop ? cap(shopText(res.shop)) : ''}`, 6000, { label: 'Undo', run: async () => { try { await DEL(`/api/plan/${res.id}`); if (res.shop) await undoGrocery(res.shop); render(); } catch (e) { fail(e); } } });
+      if (location.hash.startsWith('#/plan')) render();
+    } catch (e) { fail(e); }
+  };
   if (recipe) { $('#p-go', s.el).onclick = () => add(recipe.id); return; }
   const ideas = await GET('/api/ideas?limit=200');
   const show = (q) => { $('#p-res', s.el).innerHTML = ideas.filter((r) => r.title.toLowerCase().includes(q.toLowerCase())).slice(0, 50).map((r) => `<li data-r="${r.id}" style="cursor:pointer"><div class="grow">${esc(r.title)}<div class="sub">${esc(r.category)}${r.last_eaten ? ' · last eaten ' + fmtDay(r.last_eaten) : ''}</div></div>${icon('plus')}</li>`).join(''); };
