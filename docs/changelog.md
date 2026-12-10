@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-10: Save / Cancel / Close always in reach
+
+- The Photos card at the bottom of a recipe is gone: tap the big photo instead. A recipe with no
+  photo shows an "Add a photo" box there.
+- In the Recipe photo sheet, Save (for the caption) sits next to Cancel at the bottom.
+- In every pop-up sheet, the row with Save / Cancel / Close is pinned to the bottom and the rest
+  scrolls above it. The recipe editor's Save / Cancel row stays in view above the tab bar.
+- The Fridge item sheet has a Cancel button next to Save. Shell cache v18.
+
 ## 2026-12-10: tap a recipe's photo to change it
 
 - Tapping the big photo at the top of a recipe opens a **Recipe photo** sheet. From there you can edit

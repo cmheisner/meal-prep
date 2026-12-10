@@ -235,7 +235,10 @@ function fail(e) { console.error(e); toast(e.message || String(e), 3500); }
 function sheet(html, { wide = false, cls = '', onClose = null, sticky = false } = {}) {
   const scrim = document.createElement('div');
   scrim.className = 'scrim' + (sticky ? ' sticky' : '');
-  scrim.innerHTML = `<div class="sheet ${wide ? 'wide' : ''} ${cls}" role="dialog" aria-modal="true">${html}</div>`;
+  scrim.innerHTML = `<div class="sheet ${wide ? 'wide' : ''} ${cls}" role="dialog" aria-modal="true"><div class="sheet-body">${html}</div></div>`;
+  // The Save / Cancel / Close row is pinned under the scrolling content, so it's always in reach.
+  const foot = [...scrim.querySelectorAll('.foot, .row:has(> [data-close])')].pop();
+  if (foot) { const f = document.createElement('div'); f.className = 'sheet-foot'; foot.style.marginTop = '0'; f.appendChild(foot); scrim.firstElementChild.appendChild(f); }
   document.body.appendChild(scrim);
   state.modal = true;
   if (sticky) guardBack();
@@ -720,7 +723,6 @@ async function viewRecipe(main, [id, sub]) {
   // a deleted cover photo leaves a stale cover_photo_id: fall back to the first photo
   const cover = (r.photos.find((x) => x.id === r.cover_photo_id) || r.photos[0] || {}).id;
   const coverPh = r.photos.find((x) => x.id === cover);
-  const hasAuto = r.photos.some((x) => x.source_url);
   let section = null;
   const ingHTML = r.ingredients.map((i) => {
     let h = '';
@@ -735,7 +737,8 @@ async function viewRecipe(main, [id, sub]) {
     </div>
     <div class="cols">
       <div class="stack">
-        ${cover ? `<figure class="hero ${catClass(r.category)}" id="hero" title="Change photo"><img data-photo="${cover}" alt="${esc(r.title)}">${coverPh && coverPh.source_url ? `<figcaption><a href="${esc(coverPh.source_url)}" target="_blank" rel="noopener">${esc(coverPh.caption || 'Photo source')}</a></figcaption>` : ''}</figure>` : ''}
+        ${cover ? `<figure class="hero ${catClass(r.category)}" id="hero" title="Change photo"><img data-photo="${cover}" alt="${esc(r.title)}">${coverPh && coverPh.source_url ? `<figcaption><a href="${esc(coverPh.source_url)}" target="_blank" rel="noopener">${esc(coverPh.caption || 'Photo source')}</a></figcaption>` : ''}</figure>`
+    : `<figure class="hero empty ${catClass(r.category)}" id="hero"><span>${icon('image')}Add a photo</span></figure>`}
         <div class="card"><div class="kv">
           <div><b>${r.kcal_per_serving ? round(r.kcal_per_serving) : '–'}</b><span>kcal / serving</span></div>
           <div><b>${r.protein_g ?? '–'}</b><span>protein g</span></div><div><b>${r.carbs_g ?? '–'}</b><span>carbs g</span></div><div><b>${r.fat_g ?? '–'}</b><span>fat g</span></div>
@@ -753,8 +756,6 @@ async function viewRecipe(main, [id, sub]) {
         <div class="card"><h2>Steps</h2><ol class="steps" id="steps">${r.steps.map((s) => `<li>${esc(s.text)}</li>`).join('') || '<li class="muted">No steps yet.</li>'}</ol><small class="muted">Tap a step to cross it off while you cook.</small></div>
         ${r.notes ? `<div class="card"><h2>Notes</h2>${md(r.notes)}</div>` : ''}
         ${r.source ? `<div class="card"><h2>Source</h2>${/^https?:/.test(r.source) ? `<a href="${esc(r.source)}" target="_blank" rel="noopener">${esc(r.source)}</a>` : esc(r.source)}</div>` : ''}
-        <div class="card"><div class="section-title" style="margin-top:0"><h2>Photos</h2><button class="btn sm" id="findph" title="Look one up online">${icon('image')}${hasAuto ? 'Try another' : 'Find one'}</button><label class="btn sm">${icon('upload')}Add<input type="file" accept="image/*" multiple hidden id="up"></label></div>
-          <div class="pgrid">${r.photos.map((ph) => `<figure data-ph="${ph.id}"><img data-photo="${ph.id}" alt="${esc(ph.caption)}"></figure>`).join('') || '<p class="muted">No photos yet.</p>'}</div></div>
       </div>
     </div>`;
   const setScale = (v) => { state.recipeScale[r.id] = Math.max(0.5, v); render(); };
@@ -766,35 +767,31 @@ async function viewRecipe(main, [id, sub]) {
   $('#made').onclick = () => madeRecipe(r, want);
   $('#tolog').onclick = () => logSheet({ date: todayISO(), recipe: r });
   $('#toplan').onclick = () => planSheet({ date: todayISO(), recipe: r });
-  $('#up').onchange = (e) => uploadPhotos(e.target.files, { recipe_id: r.id, kind: 'personal' });
-  $('#findph').onclick = async (e) => {
-    const b = e.currentTarget; b.disabled = true; b.lastChild.textContent = 'Looking...';
-    try { await api(`/api/recipes/${r.id}/find-photo`, { method: 'POST', body: { replace: hasAuto }, timeout: 90000 }); toast('Found a photo'); render(); } catch (err) { b.disabled = false; b.lastChild.textContent = hasAuto ? 'Try another' : 'Find one'; fail(err); }
-  };
-  $$('[data-ph]').forEach((fig) => fig.onclick = () => photoLightbox(r.photos.find((x) => x.id === Number(fig.dataset.ph)), r));
   if ($('#hero')) $('#hero').onclick = (e) => { if (!e.target.closest('a')) coverSheet(r, coverPh); };
 }
 
-// Tap the big photo on a recipe: rename it, pick another of its photos, find one online, upload, or remove.
+// Tap the big photo on a recipe (or "Add a photo"): rename it, pick another of its photos,
+// find one online, upload your own, or remove it.
 function coverSheet(r, ph) {
-  const others = r.photos.filter((x) => x.id !== ph.id);
+  const others = r.photos.filter((x) => !ph || x.id !== ph.id);
   const s = sheet(`<h2>Recipe photo</h2><div class="stack">
-    <img data-photo="${ph.id}" alt="" style="border-radius:10px;max-height:40vh;object-fit:contain;margin:auto">
-    <label class="f"><span>Caption</span><div class="row"><input type="text" id="cc" class="grow" value="${esc(ph.caption)}"><button class="btn" id="ccs">Save</button></div></label>
+    ${ph ? `<img data-photo="${ph.id}" alt="" style="border-radius:10px;max-height:40vh;object-fit:contain;margin:auto">
+    <label class="f"><span>Caption</span><input type="text" id="cc" value="${esc(ph.caption)}"></label>` : '<p class="muted" style="margin:0">No photo yet.</p>'}
     ${others.length ? `<div><div class="muted" style="margin-bottom:6px">Use another photo of this recipe</div><div class="pgrid">${others.map((x) => `<figure data-use="${x.id}"><img data-photo="${x.id}" alt=""></figure>`).join('')}</div></div>` : ''}
-    <div class="row"><button class="btn" id="cf">${icon('image')}Find another online</button>
-      <label class="btn">${icon('upload')}Upload my own<input type="file" accept="image/*" hidden id="cu"></label>
-      <button class="btn danger" id="cd">${icon('trash')}Remove</button><span class="spacer"></span><button class="btn" data-close>Close</button></div></div>`, { wide: true });
+    <div class="row"><button class="btn" id="cf">${icon('image')}${ph ? 'Find another online' : 'Find one online'}</button>
+      <label class="btn">${icon('upload')}Upload my own<input type="file" accept="image/*" hidden id="cu"></label></div>
+    <div class="row">${ph ? `<button class="btn danger" id="cd">${icon('trash')}Remove</button>` : ''}<span class="spacer"></span>
+      <button class="btn" data-close>${ph ? 'Cancel' : 'Close'}</button>${ph ? '<button class="btn primary" id="ccs">Save</button>' : ''}</div></div>`, { wide: true });
   hydratePhotos(s.el);
   const setCover = async (id, msg) => { await PUT(`/api/recipes/${r.id}`, { cover_photo_id: id }); toast(msg); s.close(); render(); };
-  $('#ccs', s.el).onclick = async () => { try { await PUT(`/api/photos/${ph.id}`, { caption: $('#cc', s.el).value }); toast('Caption saved'); s.close(); render(); } catch (e) { fail(e); } };
+  if (ph) $('#ccs', s.el).onclick = async () => { try { await PUT(`/api/photos/${ph.id}`, { caption: $('#cc', s.el).value }); toast('Saved'); s.close(); render(); } catch (e) { fail(e); } };
   $$('[data-use]', s.el).forEach((f) => f.onclick = async () => { try { await setCover(Number(f.dataset.use), 'Photo changed'); } catch (e) { fail(e); } });
   $('#cf', s.el).onclick = async (e) => {
-    const b = e.currentTarget; b.disabled = true; b.lastChild.textContent = 'Looking...';
+    const b = e.currentTarget, label = b.lastChild.textContent; b.disabled = true; b.lastChild.textContent = 'Looking...';
     try {
-      const res = await api(`/api/recipes/${r.id}/find-photo`, { method: 'POST', body: { replace: !!ph.source_url }, timeout: 90000 });
-      await setCover(res.id, 'Found a new photo');
-    } catch (err) { b.disabled = false; b.lastChild.textContent = 'Find another online'; fail(err); }
+      const res = await api(`/api/recipes/${r.id}/find-photo`, { method: 'POST', body: { replace: !!(ph && ph.source_url) }, timeout: 90000 });
+      await setCover(res.id, 'Found a photo');
+    } catch (err) { b.disabled = false; b.lastChild.textContent = label; fail(err); }
   };
   $('#cu', s.el).onchange = async (e) => {
     const file = e.target.files[0]; if (!file) return;
@@ -802,7 +799,7 @@ function coverSheet(r, ph) {
     fd.append('file', await shrinkImage(file)); fd.append('kind', 'personal'); fd.append('caption', ''); fd.append('recipe_id', r.id);
     try { const up = await api('/api/photos', { method: 'POST', body: fd, timeout: 60000 }); await setCover(up.id, 'Photo uploaded'); } catch (err) { fail(err); }
   };
-  $('#cd', s.el).onclick = async () => {
+  if (ph) $('#cd', s.el).onclick = async () => {
     try { await DEL(`/api/photos/${ph.id}`); photoCache.delete(ph.id); toast('Photo removed'); s.close(); render(); } catch (e) { fail(e); }
   };
 }
@@ -907,7 +904,7 @@ function recipeEditor(main, r) {
       <div class="card"><h2>Steps</h2><div id="steps">${r.steps.map(stepRow).join('')}</div><button type="button" class="btn sm" id="adds">${icon('plus')}Step</button></div>
       <div class="card stack"><label class="f"><span>Notes</span><textarea name="notes">${esc(r.notes)}</textarea></label>
         <label class="f"><span>Source (link or where it came from)</span><input type="text" name="source" value="${esc(r.source)}"></label></div>
-      <div class="row">${r.id ? `<button type="button" class="btn danger" id="del">${icon('trash')}Delete</button>` : ''}<span class="spacer"></span>
+      <div class="row savebar">${r.id ? `<button type="button" class="btn danger" id="del">${icon('trash')}Delete</button>` : ''}<span class="spacer"></span>
         <a class="btn" href="${r.id ? '#/recipe/' + r.id : '#/recipes'}">Cancel</a><button class="btn primary" type="submit">Save recipe</button></div>
     </form>`;
   const ings = $('#ings'), steps = $('#steps');
@@ -1223,7 +1220,8 @@ function fridgeEdit(it) {
     <div class="grid2"><label class="f"><span>Bought</span><input type="date" id="fe-b" value="${esc((it.purchased_at || '').slice(0, 10))}"></label>${it.location === 'freezer' ? `<label class="f"><span>Frozen</span><input type="date" id="fe-fz" value="${esc((it.frozen_at || '').slice(0, 10))}"></label>` : ''}</div>
     <label class="f"><span>Use by</span><input type="date" id="fe-x" value="${esc(it.expires_at)}"><small class="muted">Worked out for you${it.kind ? ` (${esc(it.kind)})` : ''}. Changing the bought date works it out again; change this only if you know better.</small></label>
     <label class="f"><span>Note</span><input type="text" id="fe-no" value="${esc(it.note)}" placeholder="opened, half left..."></label>
-    <div class="row" style="flex-wrap:wrap"><button class="btn danger" id="fe-d">${icon('trash')}Tossed it</button><button class="btn" id="fe-u">${icon('check')}Used up</button><button class="btn" id="fe-r" title="Add it to the grocery list (it stays here)">${icon('cart')}Buy again</button><span class="spacer"></span><button class="btn primary" id="fe-s">Save</button></div></div>`);
+    <div class="row" style="flex-wrap:wrap"><button class="btn danger" id="fe-d">${icon('trash')}Tossed it</button><button class="btn" id="fe-u">${icon('check')}Used up</button><button class="btn" id="fe-r" title="Add it to the grocery list (it stays here)">${icon('cart')}Buy again</button></div>
+    <div class="row"><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="fe-s">Save</button></div></div>`);
   $('#fe-l', s.el).onclick = async (e) => {
     const b = e.target.closest('[data-l]'); if (!b || b.dataset.l === it.location) return;
     try { await POST(`/api/fridge/${it.id}/move`, { location: b.dataset.l }); s.close(); render(); } catch (err) { fail(err); }
