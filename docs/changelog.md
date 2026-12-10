@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-09: recipes page fits phones
+
+- **Recipes looked like desktop mode on phones.** The category chip row doesn't wrap, and `main` (a
+  grid item) kept its default `min-width: auto`, so the row stretched the page wider than the screen
+  and the phone zoomed out. `main` now has `min-width: 0`, so the chips scroll sideways instead.
+
 ## 2026-12-09: fridge, food photos, warm theme
 
 - **Duplicate person fixed.** The join screen offered "I'm new here" even when the person already
