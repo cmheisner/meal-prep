@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-10: Claude workspace ID
+
+- Optional `ANTHROPIC_WORKSPACE_ID` in `.env`, sent as the `anthropic-workspace-id` header. Needed
+  when the API key isn't scoped to a workspace (scans failed with "must include the
+  anthropic-workspace-id header"). A key created inside a workspace doesn't need it.
+
 ## 2026-12-10: photo scanning is off unless the owner turns it on
 
 - Snap / Snap a meal now only appear on devices the owner approved, so other people can't spend the

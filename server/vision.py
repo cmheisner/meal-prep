@@ -35,7 +35,9 @@ def _get_client():
         except ImportError:
             raise ScanError(412, "Photo scanning needs the anthropic package on the PC: "
                                  "venv\\Scripts\\pip install -r server\\requirements.txt")
-        _client = anthropic.Anthropic()
+        # A key made outside a workspace needs the workspace named on each request.
+        ws = os.environ.get("ANTHROPIC_WORKSPACE_ID", "").strip()
+        _client = anthropic.Anthropic(default_headers={"anthropic-workspace-id": ws} if ws else None)
     return _client
 
 
