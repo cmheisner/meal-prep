@@ -246,3 +246,9 @@ li.done .grow { text-decoration: line-through; color: var(--ink-2); }
 .svgchart text { fill: var(--ink-2); font-size: 11px; }
 .hide { display: none !important; }
 @media print { .side, .tabbar, .fab, .topbar .btn, .noprint { display: none !important; } main { padding: 0; } }
+
+/* join screen (after an invite link) and the welcome screen's "Set up by hand" */
+.join { max-width: 520px; margin: 6vh auto 0; }
+.join .chips { flex-wrap: wrap; }
+.join .chip { font-size: 1rem; padding: 8px 16px; }
+details.card > summary { cursor: pointer; font-weight: 600; }

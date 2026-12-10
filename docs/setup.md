@@ -17,10 +17,16 @@ on the PC and it does sections 1 and 2 for you.
    powershell -ExecutionPolicy Bypass -File scripts\windows\install.ps1
    ```
    It creates a `venv`, installs the Python packages and cloudflared, creates `.env` with a random `API_KEY`, and opens
-   it in Notepad. Fill in `GIST_ID`, `GITHUB_TOKEN`, `BACKUP_DIR` (a folder inside Google Drive,
-   e.g. `G:\My Drive\Meal Prep Backups`) and `DEFAULT_PROFILES` (e.g. `Alex:female,Jordan:male`).
-   Then it registers and starts the `MealPrepAPI`, `MealPrepTunnel` and `MealPrepBackup` tasks.
-5. Check: http://localhost:8770/app/ opens the site straight from the PC, and `data\tunnel.log`
+   it in Notepad. Fill in `GIST_ID`, `GITHUB_TOKEN` and `DEFAULT_PROFILES` (e.g. `Alex:female,Jordan:male`).
+   Then it installs cloudflared and rclone, and registers and starts the `MealPrepAPI`,
+   `MealPrepTunnel` and `MealPrepBackup` tasks.
+5. Google Drive backup (rclone, the same method as the emusync repo; no Drive for desktop needed):
+   put your Google OAuth client (Google Cloud → Credentials → Desktop client, app published
+   "In production") in `.env` as `GDRIVE_CLIENT_ID` / `GDRIVE_CLIENT_SECRET`, then run
+   `powershell -ExecutionPolicy Bypass -File scripts\windows\setup_drive.ps1` and sign in when the
+   browser opens. It creates the rclone remotes `gdrive` and `gdrive-mealprep` (→ `My Drive\Meal Prep Backups`)
+   in `%APPDATA%\rclone\rclone.conf` and sets `RCLONE_REMOTE` in `.env`.
+6. Check: http://localhost:8770/app/ opens the site straight from the PC, and `data\tunnel.log`
    shows `published https://....trycloudflare.com to gist` within about 30 seconds.
 
 ## 2. Import the recipe sheet (once)
@@ -38,11 +44,14 @@ that already exist. The "my dimensions" tab is skipped.
 
 ## 3. Phones and other computers
 
-1. Open https://cmheisner.github.io/meal-prep/
-2. Paste the gist link (`https://gist.github.com/cmheisner/<id>`) and the API key, tap
-   **Save and connect**.
-3. Chrome menu → **Add to Home screen** makes it open like an app.
-4. For a second phone: Settings → **Copy setup link**, send it privately, open it there.
+1. On a device that's already connected: Settings → **Invite someone** → **Share invite link**
+   (or Copy). Send it privately; it contains the API key.
+2. The new person opens the link. It connects in the background and asks only for a name and
+   sex to make their profile (or lets them pick an existing one).
+3. Chrome menu → **Add to Home screen** makes it open like an app. If the link opened inside a chat
+   app's own browser, open the site in Chrome and paste the link into **Got an invite link?**.
+4. By hand instead: open https://cmheisner.github.io/meal-prep/ → **Set up by hand**, paste the gist
+   link (`https://gist.github.com/cmheisner/<id>`) and the API key.
 
 ## Day to day
 
@@ -52,5 +61,6 @@ that already exist. The "my dimensions" tab is skipped.
 | Restart the server | `Stop-ScheduledTask MealPrepAPI; Start-ScheduledTask MealPrepAPI` |
 | See the current public URL | `Get-Content data\tunnel.log -Tail 3` or http://localhost:8770/tunnel-url |
 | Update after a code change | `git pull`, then restart MealPrepAPI (the website itself updates on push) |
-| Restore a backup | Stop MealPrepAPI, copy a `mealprep_*.db` from the Drive folder to `data\mealprep.db`, start it |
+| Backup log | `Get-Content data\backup.log -Tail 20` (Drive copies: `rclone ls gdrive-mealprep:db`) |
+| Restore a backup | Stop MealPrepAPI, `rclone copyto gdrive-mealprep:db/mealprep_<date>.db data\mealprep.db` (or copy one from `BACKUP_DIR\db`), start it |
 | API docs | http://localhost:8770/docs |

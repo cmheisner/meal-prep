@@ -28,11 +28,21 @@ per lb/week of goal pace; floor 1200 (female) / 1500 (male). Protein 0.8 g per l
 fat 30 %, carbs the rest. Per-meal split 25/30/35/10 %. Suggested portion = meal budget ÷ recipe
 kcal per serving, rounded down to ¼ so it stays within the budget.
 
+## Backup (`server/backup.py`)
+
+Nightly task. SQLite online backup to `BACKUP_DIR\db` (local, newest `KEEP_BACKUPS` kept), then
+rclone uploads it to `RCLONE_REMOTE` (`gdrive-mealprep:` = `gdrive:Meal Prep Backups`) and copies
+new photos. Same method as the emusync repo: rclone with the user's own OAuth client, an alias
+remote for one folder, config in `%APPDATA%\rclone\rclone.conf` (never in the repo). Drive for
+desktop is not used. Log in `data\backup.log`; non-zero exit when an upload fails.
+
 ## Web (`web/`)
 
 Single `app.js`, hash routes (`#/today`, `#/recipes`, `#/recipe/12`, `#/recipe/12/edit`,
 `#/grocery`, `#/plan`, `#/diary`, `#/health`, `#/photos`, `#/notes`, `#/settings`).
-Settings in `localStorage` (`mp.*`). GET responses are cached in `localStorage` so the last copy
+Settings in `localStorage` (`mp.*`). Invite links (`#setup=<base64url {gist,key,base}>`, made in
+Settings → Invite someone) store the connection and open `#/join`, where the person creates or
+picks a profile; any connected device with no `mp.profileId` is sent there once. GET responses are cached in `localStorage` so the last copy
 shows when the PC is off. On a network failure the app re-reads the Gist (GitHub API, not the CDN
 raw URL, which caches for minutes) and retries once. Photos are fetched with the key and shown as
 blob URLs. Ingredient quantities scale by parsing numbers/fractions in the qty text.

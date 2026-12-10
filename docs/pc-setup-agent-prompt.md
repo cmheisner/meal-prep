@@ -19,8 +19,8 @@ yourself, and stop only for the items marked **ASK ME**. Work in PowerShell.
   `https://*.trycloudflare.com` URL changes on every restart. `scripts/windows/tunnel.ps1` writes
   the current URL into a file named `mealprep-url.txt` in a secret GitHub Gist. The website
   reads that Gist to find the server.
-- `server/backup.py` copies the database and photos into a Google Drive for desktop folder every
-  night.
+- `server/backup.py` backs up the database and photos every night and uploads them to Google Drive
+  with rclone (same method as my emusync repo). Google Drive for desktop is **not** used.
 - This PC also runs my **SmartCamper** server: port 5000, cloudflared metrics on 20242, ngrok, and
   scheduled task `SmartCamperAPI`. **Do not touch any of that.** Meal Prep uses 8770 and metrics
   port 20243 so the two don't collide.
@@ -56,15 +56,18 @@ Read `README.md`, `docs/architecture.md` and `docs/setup.md` in the repo before 
   and paste it to you. (If I say so, you may use `gh auth token` instead, if `gh auth status`
   shows the `gist` scope. It works, but that token can do much more than edit gists.)
 
-### 4. Google Drive backup folder
-- Find the Google Drive for desktop mount (usually `G:\My Drive`; check `Get-PSDrive -PSProvider FileSystem`).
-  Create `Meal Prep Backups` inside it. If Drive for desktop isn't installed, **ASK ME**.
+### 4. Google Drive backup (rclone)
+- Backups are uploaded with rclone, using my own Google OAuth client (the one my emusync repo uses).
+  **ASK ME** for the client id and secret, or to put them in `.env` myself as `GDRIVE_CLIENT_ID` /
+  `GDRIVE_CLIENT_SECRET`. Do this step after step 6 (the installer installs rclone).
+- Then run `powershell -ExecutionPolicy Bypass -File scripts\windows\setup_drive.ps1`. A browser opens;
+  **ASK ME** to sign in. It creates the remotes and sets `RCLONE_REMOTE` in `.env`.
 
 ### 5. Write `.env` (before running the installer, so it doesn't open Notepad)
 Copy `.env.example` to `.env` and set:
 - `API_KEY` = 64 random hex chars: `[guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')`
 - `DEFAULT_PROFILES` — **ASK ME** for the people and their sex, as `Name:female,Name:male`
-- `BACKUP_DIR` = the folder from step 4
+- `BACKUP_DIR` = a local folder for backup copies (optional; default `data\backups`)
 - `GIST_ID` = the id from step 3; `GIST_FILENAME=mealprep-url.txt`; `GITHUB_TOKEN` = token from step 3
 - Leave `PORT=8770`, `CLOUDFLARED_METRICS_PORT=20243`, and
   `ALLOWED_ORIGINS=https://cmheisner.github.io,http://localhost:8770`
@@ -98,8 +101,8 @@ Copy `.env.example` to `.env` and set:
 - Confirm `GET /api/recipes` returns 15 recipes.
 
 ### 9. Backup
-- Run `Start-ScheduledTask MealPrepBackup` (or `venv\Scripts\python server\backup.py`) and confirm a
-  `mealprep_*.db` file appears in `BACKUP_DIR\db`.
+- Run `Start-ScheduledTask MealPrepBackup` (or `venv\Scripts\python server\backup.py`) and confirm
+  `data\backup.log` shows `uploaded mealprep_*.db` and `rclone ls gdrive-mealprep:db` lists it.
 
 ### 10. Survive a reboot
 - The tasks start at logon. If I'm OK with a reboot, **ASK ME** first, then reboot, log back in,

@@ -6,7 +6,7 @@ meal plan, a food diary per person, calorie and portion targets, and photos.
 - **Website:** https://cmheisner.github.io/meal-prep/ — GitHub Pages serves `web/` (static HTML/JS,
   no build step, deployed by `.github/workflows/pages.yml`). It holds no data.
 - **Data:** a SQLite database and photo folder on the home Windows PC, served by a small
-  FastAPI app (`server/`). It is backed up to Google Drive every night.
+  FastAPI app (`server/`). It is backed up to Google Drive every night with rclone.
 - **Live sync:** every open page checks for changes every 5 seconds, so a grocery item
   checked off on one phone disappears on the other.
 - **Reaching the PC from anywhere:** same setup as SmartCamper. A cloudflared quick tunnel
@@ -42,7 +42,7 @@ site and paste the Gist link and API key into Settings.
 
 ```
 server/app.py        FastAPI + SQLite API (all endpoints)
-server/backup.py     nightly backup into Google Drive
+server/backup.py     nightly backup, uploaded to Google Drive with rclone
 importer/            Google Sheet (.xlsx) → recipes, foods, notes
 web/                 the site (index.html, app.js, app.css, PWA manifest + service worker)
 scripts/windows/     install.ps1 (scheduled tasks), tunnel.ps1 (cloudflared + Gist)

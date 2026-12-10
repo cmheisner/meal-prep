@@ -283,8 +283,11 @@ async function render() {
   state.editing = false;
   try {
     if (!apiBase() && !S.get('gistUrl') && parts[0] !== 'settings') return viewWelcome(main);
+    if (parts[0] === 'join') return viewJoin(main);
     if (!state.profiles.length && parts[0] !== 'settings') await loadProfiles().catch(() => {});
     if (seq !== renderSeq) return;
+    // A device that hasn't said who uses it picks (or creates) a person once.
+    if (state.connected && state.profiles.length && S.get('profileId') == null && parts[0] !== 'settings') { location.hash = '#/join'; return; }
     const v = {
       today: viewToday, recipes: viewRecipes, recipe: viewRecipe, grocery: viewGrocery, plan: viewPlan, diary: viewDiary,
       health: viewHealth, photos: viewPhotos, notes: viewNotes, settings: viewSettings, more: viewMore,
@@ -318,8 +321,49 @@ function viewWelcome(main) {
   main.innerHTML = `<div style="max-width:520px;margin:8vh auto 0" class="stack">
     <h1>Meal Prep</h1>
     <p class="muted">Recipes, grocery list, meal plans and a food diary, stored on the home PC and synced live to every phone and computer.</p>
-    <div class="card stack">${settingsForm()}</div></div>`;
+    <div class="card stack"><h2>Got an invite link?</h2><p class="muted">Just open it on this device. If it opened somewhere else (inside a chat app, say), paste it here.</p>
+      <div class="row" style="flex-wrap:nowrap"><input type="url" id="w-inv" placeholder="https://.../meal-prep/#setup=..." style="flex:1"><button class="btn primary" id="w-join">Join</button></div></div>
+    <details class="card"><summary>Set up by hand</summary><div class="stack" style="margin-top:12px">${settingsForm()}</div></details></div>`;
   bindSettingsForm(main);
+  $('#w-join', main).onclick = () => {
+    if (applyInvite($('#w-inv', main).value)) { location.hash = '#/join'; render(); } else toast('That is not an invite link');
+  };
+}
+
+// ------------------------------------------------------------------ join (after an invite link)
+async function viewJoin(main) {
+  main.innerHTML = `<div class="join stack"><h1>Meal Prep</h1><p class="muted">Connecting to the home PC...</p></div>`;
+  try {
+    gistMisses = 0;
+    if (!apiBase()) await refreshFromGist({ force: true });
+    await api('/api/version', { nocache: true, timeout: 20000 });
+    await loadProfiles();
+  } catch (e) {
+    main.innerHTML = `<div class="join stack"><h1>Meal Prep</h1><div class="card stack"><h2>Can't reach the home PC</h2>
+      <p class="muted">${esc(e.message)}. The PC may be off or restarting. Your invite is saved on this device, so just try again in a minute.</p>
+      <div class="row"><button class="btn primary" id="j-retry">Try again</button><a class="btn" href="#/settings">Settings</a></div></div></div>`;
+    $('#j-retry', main).onclick = () => render();
+    return;
+  }
+  const done = (id, name) => { S.set('profileId', id); toast(`Welcome, ${name}!`); location.hash = '#/today'; };
+  main.innerHTML = `<div class="join stack"><h1>Welcome to Meal Prep</h1>
+    <p class="muted">You're connected. Make your profile so your food diary and calorie targets are your own.</p>
+    <form class="card stack" id="j-new"><h2>I'm new here</h2>
+      <label class="f"><span>Your name</span><input type="text" name="name" autocomplete="given-name" required></label>
+      <div class="f"><span style="font-size:.85rem;color:var(--ink-2);font-weight:500">Sex (used for the calorie formula)</span>
+        <div class="seg" id="j-sex"><button type="button" data-sex="female" class="on">Female</button><button type="button" data-sex="male">Male</button></div></div>
+      <button class="btn primary">Create my profile</button></form>
+    ${state.profiles.length ? `<div class="card stack"><h2>Already have a profile?</h2><div class="chips">${state.profiles.map((p) => `<button class="chip" data-pick="${p.id}">${esc(p.name)}</button>`).join('')}</div></div>` : ''}
+  </div>`;
+  let sex = 'female';
+  $('#j-sex', main).onclick = (e) => { const b = e.target.closest('[data-sex]'); if (!b) return; sex = b.dataset.sex; $$('#j-sex button', main).forEach((x) => x.classList.toggle('on', x === b)); };
+  $('#j-new', main).onsubmit = async (e) => {
+    e.preventDefault();
+    const name = new FormData(e.target).get('name').trim();
+    if (!name) return;
+    try { const { id } = await POST('/api/profiles', { name, sex }); await loadProfiles(); done(id, name); } catch (err) { fail(err); }
+  };
+  $$('[data-pick]', main).forEach((b) => b.onclick = () => done(Number(b.dataset.pick), b.textContent));
 }
 function settingsForm() {
   return `<label class="f"><span>Gist with the server address</span><input type="url" id="s-gist" placeholder="https://gist.github.com/you/abc123" value="${esc(S.get('gistUrl', ''))}">
@@ -348,17 +392,22 @@ function bindSettingsForm(root) {
 function viewSettings(main) {
   main.innerHTML = topbar('Settings') + `<div class="stack" style="max-width:640px">
     <div class="card stack"><h2>Connection</h2>${settingsForm()}<small class="muted">Now using: <code>${esc(apiBase() || 'not set')}</code></small></div>
-    <div class="card stack"><h2>Set up another phone</h2><p class="muted">Copies a link that connects another device in one tap (a partner's phone, say). It contains the API key, so send it privately.</p>
-      <div><button class="btn" id="share">Copy setup link</button></div></div>
-    <div class="card stack"><h2>Backup</h2><p class="muted">The PC backs the database up to Google Drive every night. You can also download everything as a file.</p>
+    <div class="card stack"><h2>Invite someone</h2><p class="muted">Send this link to a new person, or to your own other device. Opening it connects everything; they only make a profile. It contains the API key, so send it privately (a direct text, not a group chat).</p>
+      <div class="row"><button class="btn primary" id="share">${icon('upload')}Share invite link</button><button class="btn" id="copy-inv">${icon('copy')}Copy</button></div></div>
+    <div class="card stack"><h2>Backup</h2><p class="muted">The PC backs the database and photos up to Google Drive every night. You can also download everything as a file.</p>
       <div><button class="btn" id="export">Download data (JSON)</button></div></div>
     <div class="card stack"><h2>Install on your phone</h2><p class="muted">In Chrome, open the menu and choose <b>Add to Home screen</b>. It opens full screen like an app.</p></div>
   </div>`;
   bindSettingsForm(main);
+  const copyInvite = async () => {
+    const link = inviteLink();
+    try { await navigator.clipboard.writeText(link); toast('Invite link copied. Send it privately; it contains the key.'); } catch { prompt('Copy this link', link); }
+  };
+  $('#copy-inv').onclick = copyInvite;
   $('#share').onclick = async () => {
-    const cfg = btoa(JSON.stringify({ gist: S.get('gistUrl', ''), key: S.get('apiKey', '') })).replace(/\+/g, '-').replace(/\//g, '_');
-    const link = location.origin + location.pathname + '#setup=' + cfg;
-    try { await navigator.clipboard.writeText(link); toast('Setup link copied. Send it privately; it contains the key.'); } catch { prompt('Copy this link', link); }
+    if (!navigator.share) return copyInvite();
+    try { await navigator.share({ title: 'Meal Prep', text: 'Join our Meal Prep app: open this link and make your profile.', url: inviteLink() }); }
+    catch (e) { if (e.name !== 'AbortError') copyInvite(); }
   };
   $('#export').onclick = async () => {
     try {
@@ -971,17 +1020,31 @@ function noteSheet(n) {
 }
 
 // ------------------------------------------------------------------ boot
-// One-tap setup link: #setup=<base64 of {"gist":..,"key":..,"base":..}> (made in Settings).
-(function applySetupLink() {
-  const m = location.hash.match(/^#setup=([A-Za-z0-9+/=_-]+)/);
-  if (!m) return;
+// Invite link: #setup=<base64url of {"gist":..,"key":..,"base":..}> (Settings > Invite someone).
+// Opening one stores the connection settings and lands on #/join, where the person makes a profile.
+function inviteLink() {
+  const cfg = { gist: S.get('gistUrl', ''), key: S.get('apiKey', ''), base: apiBase() };
+  const b64 = btoa(JSON.stringify(cfg)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  return location.origin + location.pathname + '#setup=' + b64;
+}
+function applyInvite(text) {
+  const m = String(text || '').match(/#(?:setup|invite)=([A-Za-z0-9+/=_-]+)/);
+  if (!m) return false;
   try {
     const cfg = JSON.parse(atob(m[1].replace(/-/g, '+').replace(/_/g, '/')));
-    if (cfg.gist) S.set('gistUrl', cfg.gist);
-    if (cfg.key) S.set('apiKey', cfg.key);
-    if (cfg.base) S.set('apiBase', cfg.base);
-  } catch { /* bad link */ }
-  history.replaceState(null, '', location.pathname + '#/today'); // keep the key out of history
-})();
+    if (!cfg.key || !(cfg.gist || cfg.base)) return false;
+    S.set('apiKey', cfg.key);
+    S.set('gistUrl', cfg.gist || '');
+    S.set('apiBase', (cfg.base || '').replace(/\/+$/, '')); // the gist corrects it if the tunnel moved
+    S.set('profileId', null); // whoever opened the link picks who they are
+    for (const k of Object.keys(localStorage)) if (k.startsWith('mp.cache.')) localStorage.removeItem(k);
+    state.profiles = [];
+    return true;
+  } catch { return false; }
+}
+if (/^#(setup|invite)=/.test(location.hash)) {
+  const ok = applyInvite(location.hash);
+  history.replaceState(null, '', location.pathname + (ok ? '#/join' : '#/today')); // keep the key out of history
+}
 render();
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});

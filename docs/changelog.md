@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-09: invite links, rclone backup
+
+- Invite links: Settings → **Invite someone** shares a link (phone share sheet, or copy) holding
+  the gist, the key and the current server address. Opening it connects in the background and
+  shows a "Welcome" screen where the person only creates a profile (name, sex) or picks an
+  existing one. Devices that are connected but never picked a person get that screen once.
+  The welcome screen takes a pasted invite link (for links that opened inside a chat app);
+  the manual fields moved under "Set up by hand". Old `#setup=` links still work.
+- Backup: `backup.py` uploads to Google Drive with rclone (same method as emusync: own OAuth
+  client, `gdrive` + `gdrive-mealprep` alias remotes) instead of relying on Google Drive for
+  desktop. New `scripts/windows/setup_drive.ps1` creates the remotes; `install.ps1` installs
+  rclone. Logs to `data\backup.log`, exits non-zero when an upload fails.
+
 ## 2026-12-09: hidden task windows
 
 - `install.ps1`: the three scheduled tasks start through `conhost.exe --headless`. On Windows 11,
