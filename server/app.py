@@ -23,12 +23,13 @@ from pathlib import Path
 from typing import Any, Optional
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.security.api_key import APIKeyHeader
 from fastapi.staticfiles import StaticFiles
 
-from server import images, shelf_life
+from server import images, shelf_life, vision
 
 try:
     from dotenv import load_dotenv
@@ -194,6 +195,7 @@ def init_db() -> None:
     _add_column(con, "photos", "source_url", "TEXT DEFAULT ''")
     _add_column(con, "plan", "made_at", "TEXT")
     _add_column(con, "plan", "shopped", "INTEGER DEFAULT 0")
+    _add_column(con, "diary", "photo_id", "INTEGER")
     merge_duplicate_profiles(con)
     if not con.execute("SELECT 1 FROM profiles LIMIT 1").fetchone():
         # First run: people from DEFAULT_PROFILES in .env, e.g. "Alex:female,Jordan:male"
@@ -715,6 +717,17 @@ def fridge_add(body: dict):
     return {"id": fid}
 
 
+@app.post("/api/fridge/bulk", dependencies=auth, summary="Add several items at once (from a photo scan)")
+def fridge_bulk(body: dict):
+    items = [i for i in (body.get("items") or []) if (i.get("name") or "").strip()]
+    if not items:
+        raise HTTPException(400, "items required")
+    with db(True) as con:
+        ids = [_stock(con, i["name"].strip(), (i.get("qty") or "").strip(), "", None, "", i.get("location") or "")
+               for i in items]
+    return {"ids": ids}
+
+
 @app.put("/api/fridge/{fid}", dependencies=auth, summary="Edit; a hand-set expires_at sticks until the item moves")
 def fridge_update(fid: int, body: dict):
     data = _clean(body, FRIDGE_COLS)
@@ -1025,7 +1038,7 @@ def made_undo(body: dict):
 # ---------------------------------------------------------------- diary
 
 DIARY_COLS = {"profile_id", "date", "slot", "recipe_id", "text", "servings", "kcal", "protein_g",
-              "carbs_g", "fat_g", "note"}
+              "carbs_g", "fat_g", "note", "photo_id"}
 
 
 @app.get("/api/diary", dependencies=auth)
@@ -1264,6 +1277,59 @@ def delete_photo(pid: int):
     if p:
         (PHOTO_DIR / Path(p["filename"]).name).unlink(missing_ok=True)
     return {"ok": True}
+
+
+# ---------------------------------------------------------------- photo scanning
+
+@app.post("/api/scan", dependencies=auth,
+          summary="What's in this photo: groceries to stock, or a meal to log. Saves nothing; the app reviews first")
+async def scan_photo(file: UploadFile = File(...), mode: str = Form("auto"), day: str = Form("")):
+    media = file.content_type or ""
+    if media not in ("image/jpeg", "image/png", "image/webp", "image/gif"):
+        raise HTTPException(400, "unsupported image type (JPEG, PNG, WebP or GIF)")
+    blob = await file.read()
+    if len(blob) > 5 * 1024 * 1024:
+        raise HTTPException(413, "photo too large to scan (5 MB max)")
+    day = day or date.today().isoformat()
+    with db() as con:
+        recipes = rows(con.execute("SELECT id, title, kcal_per_serving FROM recipes ORDER BY title COLLATE NOCASE"))
+        planned = rows(con.execute("SELECT p.slot, p.recipe_id, r.title FROM plan p JOIN recipes r ON r.id=p.recipe_id "
+                                   "WHERE p.date=?", (day,)))
+    try:
+        out = await run_in_threadpool(vision.scan, blob, media, mode if mode in vision.HINTS else "auto",
+                                      recipes, planned)
+    except vision.ScanError as e:
+        raise HTTPException(e.status, e.message)
+    items = []
+    for it in out.get("items") or []:
+        name = (it.get("name") or "").strip()
+        if not name:
+            continue
+        aisle = guess_aisle(name)
+        if aisle in shelf_life.NON_FOOD_AISLES:
+            continue
+        info = shelf_life.classify(name, aisle)
+        loc = it.get("where") if it.get("where") in LOCATIONS else info["location"]
+        items.append({"name": name, "qty": (it.get("qty") or "").strip(), "location": loc, "kind": info["kind"],
+                      "expires": {k: shelf_life.expiry(info, k) for k in LOCATIONS}})
+    meal = out.get("meal")
+    if meal:
+        ids = {r["id"]: r for r in recipes}
+        r = ids.get(meal.get("recipe_id"))
+        if not r:
+            meal["recipe_id"] = None
+        else:  # nutrition from the recipe, scaled by the estimated portion
+            meal["recipe_title"] = r["title"]
+            s = meal.get("servings") or 1
+            with db() as con:
+                full = one(con.execute("SELECT * FROM recipes WHERE id=?", (r["id"],)))
+            for k in ("kcal", "protein_g", "carbs_g", "fat_g"):
+                src = full.get("kcal_per_serving" if k == "kcal" else k)
+                meal[k] = round(src * s, 1) if src is not None else meal.get(k)
+    kind = out.get("kind")
+    if kind == "groceries" and not items:
+        kind = "nothing"
+    return {"kind": kind, "items": items, "meal": meal}
 
 
 # ---------------------------------------------------------------- automatic food photos

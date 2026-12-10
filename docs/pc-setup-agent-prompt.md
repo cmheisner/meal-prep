@@ -68,6 +68,8 @@ Copy `.env.example` to `.env` and set:
 - `API_KEY` = 64 random hex chars: `[guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')`
 - `DEFAULT_PROFILES` — **ASK ME** for the people and their sex, as `Name:female,Name:male`
 - `BACKUP_DIR` = a local folder for backup copies (optional; default `data\backups`)
+- `ANTHROPIC_API_KEY` — **ASK ME** for it (Claude Console → API keys). It's for photo scanning;
+  leave it empty if I don't have one yet.
 - `GIST_ID` = the id from step 3; `GIST_FILENAME=mealprep-url.txt`; `GITHUB_TOKEN` = token from step 3
 - Leave `PORT=8770`, `CLOUDFLARED_METRICS_PORT=20243`, and
   `ALLOWED_ORIGINS=https://cmheisner.github.io,http://localhost:8770`

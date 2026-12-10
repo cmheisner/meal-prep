@@ -42,6 +42,21 @@ venv\Scripts\python importer\import_sheet.py "$HOME\Downloads\Meal Prep, Juicin'
 The first command only previews into `data\seed.json`. Running the import again skips recipes
 that already exist. The "my dimensions" tab is skipped.
 
+## 2b. Photo scanning (optional)
+
+Fridge → **Snap** and **Snap a meal** (Today, Diary) send the photo to Claude to see what's in it.
+Get an API key at https://platform.claude.com → API keys (set a monthly spend limit there if you
+like; it's about a tenth of a cent per photo with Claude Haiku 5.5). Then on the PC:
+
+```powershell
+git pull
+venv\Scripts\pip install -r server\requirements.txt
+notepad .env   # add the line ANTHROPIC_API_KEY=sk-ant-...
+Stop-ScheduledTask MealPrepAPI; Start-ScheduledTask MealPrepAPI
+```
+
+Without a key the Snap buttons answer "Photo scanning needs ANTHROPIC_API_KEY in the PC's .env".
+
 ## 3. Phones and other computers
 
 1. On a device that's already connected: Settings → **Invite someone** → **Share invite link**

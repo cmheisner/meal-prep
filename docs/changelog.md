@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-10: snap a photo to fill the fridge or log a meal
+
+- **Fridge → Snap** opens the camera. Photograph groceries (cans, boxes, produce, a fridge shelf)
+  and a review sheet lists what it found with amounts and Fridge/Freezer/Pantry picked by the
+  shelf-life rules. Untick or fix anything, then **Add to fridge** (one Undo for the batch).
+- **Snap a meal** (Today, Diary) photographs a plate: it names the dish, matches it to one of your
+  recipes when it can (servings = portion size) or estimates calories and macros, and logs it to
+  the diary **with the photo** (thumbnail in the diary; tap to enlarge). Tick **Save leftovers to
+  the fridge** to also add "Leftovers: ..." (4-day use-by).
+- Wrong guess? "It's a meal" / "It's groceries" re-asks with the same photo.
+- New: `server/vision.py`, `POST /api/scan`, `POST /api/fridge/bulk`, `diary.photo_id`.
+  Needs `ANTHROPIC_API_KEY` in the PC's `.env` and `pip install -r server\requirements.txt`
+  (adds `anthropic`); see setup.md 2b. Server change: restart `MealPrepAPI`. Shell cache v8.
+
 ## 2026-12-10: edit the bought date
 
 - **Fridge → tap an item** now has a **Bought** date (and **Frozen** for freezer items). Changing it

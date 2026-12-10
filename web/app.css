@@ -340,3 +340,12 @@ details.card > summary { cursor: pointer; font-weight: 600; }
 #ideas { grid-template-columns: repeat(2, 1fr); }
 @media (max-width: 380px) { #ideas { grid-template-columns: 1fr; } }
 h2 svg, .section-title svg { width: 20px; height: 20px; flex: none; }
+
+/* photo scan */
+.spinner { width: 22px; height: 22px; border-radius: 50%; border: 3px solid var(--line, #ccc); border-top-color: var(--accent); animation: spin .8s linear infinite; flex: none; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.bigphoto { display: block; width: 100%; max-height: 50vh; object-fit: contain; border-radius: 10px; background: #0001; }
+.dthumb { width: 44px; height: 44px; object-fit: cover; border-radius: 8px; flex: none; cursor: zoom-in; }
+.scanrow { align-items: flex-start; gap: 10px; }
+.scanrow > input[type=checkbox] { margin-top: 12px; width: 20px; height: 20px; flex: none; }
+.scanrow.off .grow { opacity: .45; }

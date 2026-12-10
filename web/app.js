@@ -55,6 +55,7 @@ const ICONS = {
   snow: '<path d="M12 2v20M3.3 7l17.4 10M3.3 17 20.7 7M9 4l3 2 3-2M9 20l3-2 3 2"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
   box: '<path d="M21 8 12 3 3 8v8l9 5 9-5zM3 8l9 5 9-5M12 13v8"/>',
+  camera: '<path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/>',
   image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/>',
 };
 const icon = (n) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] || ''}</svg>`;
@@ -500,7 +501,7 @@ async function viewToday(main) {
     <div class="cols" style="margin-top:12px">
       <div class="stack">
         ${calorieCard(p, diary)}
-        <div class="card">${diaryDay(diary, p)}<div class="row" style="margin-top:10px"><button class="btn primary" id="log">${icon('plus')}Log food</button><a class="btn ghost" href="#/diary">Full diary</a></div></div>
+        <div class="card">${diaryDay(diary, p)}<div class="row" style="margin-top:10px"><button class="btn primary" id="log">${icon('plus')}Log food</button><button class="btn" id="snapmeal">${icon('camera')}Snap a meal</button><a class="btn ghost" href="#/diary">Full diary</a></div></div>
       </div>
       <div class="stack">
         ${useSoon.length ? `<div class="card"><div class="section-title" style="margin-top:0"><h2>Use soon</h2><a class="btn sm" href="#/fridge">Fridge</a></div>
@@ -516,6 +517,7 @@ async function viewToday(main) {
   bindProfileChips(main);
   bindDiaryDelete(main);
   $('#log').onclick = () => logSheet({ date: day });
+  $('#snapmeal').onclick = () => snapPhoto('meal', { date: day });
   $('#moreideas').onclick = async () => { $('#ideas').innerHTML = (await api('/api/ideas?limit=4', { nocache: true })).map(recipeCard).join(''); hydratePhotos($('#ideas')); };
   $$('[data-made]').forEach((b) => b.onclick = () => madePlan(b.dataset.made));
   $$('[data-logplan]').forEach((b) => b.onclick = async () => {
@@ -551,12 +553,14 @@ function diaryDay(entries, p) {
     if (!xs.length) return '';
     const sum = totals(xs).kcal;
     return `<div class="aisle">${slot} · ${round(sum)} kcal${per ? ` <span class="muted">of ~${per[slot]}</span>` : ''}</div>
-      <ul class="list">${xs.map((e) => `<li><div class="grow">${e.recipe_id ? `<a href="#/recipe/${e.recipe_id}">${esc(e.recipe_title || e.text)}</a>` : esc(e.text)}
+      <ul class="list">${xs.map((e) => `<li>${e.photo_id ? `<img class="dthumb" data-photo="${e.photo_id}" data-big="${e.photo_id}" alt="">` : ''}<div class="grow">${e.recipe_id ? `<a href="#/recipe/${e.recipe_id}">${esc(e.recipe_title || e.text)}</a>` : esc(e.text)}
         <div class="sub">${e.servings && e.servings != 1 ? e.servings + ' servings · ' : ''}${e.kcal != null ? round(e.kcal) + ' kcal' : 'no calories set'}${e.note ? ' · ' + esc(e.note) : ''}</div></div>
         <button class="btn sm icon ghost" title="Remove" data-deldiary="${e.id}">${icon('x')}</button></li>`).join('')}</ul>`;
   }).join('');
 }
 function bindDiaryDelete(root) {
+  hydratePhotos(root);
+  $$('[data-big]', root).forEach((img) => img.onclick = () => { const s = sheet(`<img class="bigphoto" src="${img.src}" alt=""><div class="row end" style="margin-top:10px"><button class="btn" data-close>Close</button></div>`, { wide: true }); });
   $$('[data-deldiary]', root).forEach((b) => b.onclick = async () => { try { await DEL(`/api/diary/${b.dataset.deldiary}`); render(); } catch (e) { fail(e); } });
 }
 
@@ -983,7 +987,7 @@ async function viewFridge(main) {
         : `<button class="btn sm" data-move="${it.id}" data-to="freezer" title="I froze it">${icon('snow')}<span class="wide-only">Freeze</span></button>`}
       <button class="btn sm icon" data-used="${it.id}" title="Used it up" aria-label="Used up ${esc(it.name)}">${icon('check')}</button></li>`;
   };
-  main.innerHTML = topbar('Fridge') + `
+  main.innerHTML = topbar('Fridge', `<button class="btn primary" id="snap" title="Take a photo of groceries to add them">${icon('camera')}<span>Snap</span></button>`) + `
     <form id="fadd" class="row" style="margin-bottom:12px;flex-wrap:nowrap"><input type="text" id="f-name" placeholder="Add something (leftovers, a gift...)" autocomplete="off" style="flex:3">
       <select id="f-loc" style="flex:1;min-width:96px;width:auto"><option value="">Auto</option>${LOCS.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select>
       <button class="btn primary icon" aria-label="Add">${icon('plus')}</button></form>
@@ -998,6 +1002,7 @@ async function viewFridge(main) {
     const name = $('#f-name').value.trim(); if (!name) return;
     try { await POST('/api/fridge', { name, location: $('#f-loc').value }); await render(); $('#f-name').focus(); } catch (err) { fail(err); }
   };
+  $('#snap').onclick = () => snapPhoto('auto');
   $('#floc').onclick = (e) => { const b = e.target.closest('[data-l]'); if (b) { S.set('fridgeLoc', b.dataset.l); render(); } };
   main.onclick = async (e) => {
     const mv = e.target.closest('[data-move]');
@@ -1042,6 +1047,127 @@ function fridgeEdit(it) {
   };
   $('#fe-d', s.el).onclick = async () => { try { await DEL(`/api/fridge/${it.id}`); s.close(); render(); } catch (e) { fail(e); } };
   $('#fe-r', s.el).onclick = async () => { try { await POST(`/api/fridge/${it.id}/rebuy`); s.close(); toast('Back on the grocery list'); render(); } catch (e) { fail(e); } };
+}
+
+// ------------------------------------------------------------------ PHOTO SCAN
+// Snap a photo: the PC asks Claude what's in it. Groceries go to a review list for the fridge;
+// a plate of food becomes a diary entry with the photo (and optional leftovers in the fridge).
+function pickPhoto() {
+  return new Promise((resolve) => {
+    const inp = document.createElement('input');
+    inp.type = 'file'; inp.accept = 'image/*'; inp.setAttribute('capture', 'environment');
+    inp.onchange = () => resolve(inp.files[0] || null);
+    inp.click();
+  });
+}
+// Phone photos are 3-12 MB; 1568 px on the long side is all the model uses, and uploads fast.
+async function scanImage(file, max = 1568) {
+  try {
+    const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
+    const c = document.createElement('canvas');
+    c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    return await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.85));
+  } catch { return file; }
+}
+async function snapPhoto(mode = 'auto', opts = {}) {
+  const file = opts.blob || await pickPhoto();
+  if (!file) return;
+  const blob = opts.blob || await scanImage(file);
+  const busy = sheet(`<div class="row" style="gap:12px"><span class="spinner"></span><h2 style="margin:0">Looking at your photo...</h2></div>`);
+  const fd = new FormData();
+  fd.append('file', blob, 'photo.jpg'); fd.append('mode', mode); fd.append('day', opts.date || todayISO());
+  let res;
+  try { res = await api('/api/scan', { method: 'POST', body: fd, timeout: 90000 }); } catch (e) { busy.close(); return fail(e); }
+  busy.close();
+  if (res.kind === 'meal' && res.meal) return scanMealSheet(res.meal, blob, opts);
+  if (res.kind === 'groceries' && res.items.length) return scanGrocerySheet(res.items, blob, opts);
+  const s = sheet(`<h2>No food found</h2><p class="muted">Couldn't spot any food in that photo.</p>
+    <div class="row end" style="margin-top:12px"><button class="btn" id="as-g">It's groceries</button><button class="btn" id="as-m">It's a meal</button><button class="btn primary" data-close>OK</button></div>`);
+  $('#as-g', s.el).onclick = () => { s.close(); snapPhoto('groceries', { ...opts, blob }); };
+  $('#as-m', s.el).onclick = () => { s.close(); snapPhoto('meal', { ...opts, blob }); };
+}
+function scanGrocerySheet(items, blob, opts) {
+  const row = (it, i) => `<li class="scanrow" data-i="${i}"><input type="checkbox" class="sc-on" checked aria-label="Add ${esc(it.name)}">
+    <div class="grow stack" style="gap:6px"><div class="grid2"><input type="text" class="sc-n" value="${esc(it.name)}" aria-label="Item"><input type="text" class="sc-q" value="${esc(it.qty)}" placeholder="Qty" aria-label="Qty"></div>
+    <div class="row" style="gap:8px"><select class="sc-l" style="width:auto">${LOCS.map(([k, l]) => `<option value="${k}" ${it.location === k ? 'selected' : ''}>${l}</option>`).join('')}</select><span class="muted sc-x" style="font-size:.8rem"></span></div></div></li>`;
+  const s = sheet(`<h2>${icon('camera')} Found ${items.length} item${items.length === 1 ? '' : 's'}</h2>
+    <p class="muted" style="margin-top:0">Untick anything wrong, fix names or amounts, then add.</p>
+    <ul class="list">${items.map(row).join('')}</ul>
+    <div class="row" style="margin-top:12px"><button class="btn sm ghost" id="sc-meal">It's a meal</button><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="sc-add">Add to fridge</button></div>`, { wide: true });
+  const upd = () => {
+    $$('.scanrow', s.el).forEach((li) => {
+      const it = items[li.dataset.i], loc = $('.sc-l', li).value;
+      $('.sc-x', li).textContent = expInfo({ location: loc, expires_at: it.expires[loc] }).text;
+      li.classList.toggle('off', !$('.sc-on', li).checked);
+    });
+    const n = $$('.sc-on', s.el).filter((c) => c.checked).length;
+    $('#sc-add', s.el).textContent = n ? `Add ${n} to fridge` : 'Nothing ticked';
+    $('#sc-add', s.el).disabled = !n;
+  };
+  s.el.addEventListener('change', upd); upd();
+  $('#sc-meal', s.el).onclick = () => { s.close(); snapPhoto('meal', { ...opts, blob }); };
+  $('#sc-add', s.el).onclick = async () => {
+    const chosen = $$('.scanrow', s.el).filter((li) => $('.sc-on', li).checked)
+      .map((li) => ({ name: $('.sc-n', li).value.trim(), qty: $('.sc-q', li).value.trim(), location: $('.sc-l', li).value })).filter((x) => x.name);
+    try {
+      const r = await POST('/api/fridge/bulk', { items: chosen });
+      s.close();
+      toast(`Added ${r.ids.length} to the fridge`, 6000, { label: 'Undo', run: async () => { try { for (const id of r.ids) await DEL(`/api/fridge/${id}`); toast('Removed'); render(); } catch (e) { fail(e); } } });
+      render();
+    } catch (e) { fail(e); }
+  };
+}
+function scanMealSheet(m, blob, opts) {
+  const pid = profileId();
+  if (!pid) return toast('Add a person in Health first');
+  const hour = new Date().getHours();
+  const slot = opts.slot || (hour < 10.5 ? 'Breakfast' : hour < 15 ? 'Lunch' : hour < 21 ? 'Dinner' : 'Snack');
+  const url = URL.createObjectURL(blob);
+  const num = (id, label, v, exact) => `<label class="f"><span>${label}</span><input type="number" step="any" min="0" id="${id}" value="${v == null ? '' : exact ? v : round(v)}"></label>`;
+  const s = sheet(`<h2>Log this meal for ${esc(currentProfile().name)}</h2>
+    <img class="bigphoto" src="${url}" alt="">
+    <div class="stack" style="margin-top:10px">
+      <label class="f"><span>What it is</span><input type="text" id="sm-t" value="${esc(m.description)}"></label>
+      ${m.recipe_id ? `<p style="margin:0">Looks like <a href="#/recipe/${m.recipe_id}">${esc(m.recipe_title)}</a>. <label style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="sm-r" checked> link it</label></p>` : ''}
+      ${m.portion_note ? `<p class="muted" style="margin:0;font-size:.85rem">${esc(m.portion_note)}</p>` : ''}
+      <div class="grid2"><label class="f"><span>Meal</span><select id="sm-slot">${SLOTS.map((x) => `<option ${x === slot ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
+        <label class="f"><span>Date</span><input type="date" id="sm-d" value="${opts.date || todayISO()}"></label></div>
+      <div class="grid2">${m.recipe_id ? num('sm-s', 'Servings', m.servings, true) : ''}${num('sm-k', 'Calories', m.kcal)}</div>
+      <div class="grid2">${num('sm-p', 'Protein g', m.protein_g)}${num('sm-c', 'Carbs g', m.carbs_g)}</div>
+      <div class="grid2">${num('sm-f', 'Fat g', m.fat_g)}<span></span></div>
+      <small class="muted">Amounts are estimates from the photo. Adjust if you know better.</small>
+      <label class="row" style="gap:8px"><input type="checkbox" id="sm-lo"> Save leftovers to the fridge</label>
+      <div class="grid2 hide" id="sm-lob"><label class="f"><span>Leftovers</span><input type="text" id="sm-lon" value="Leftovers: ${esc(m.description)}"></label><label class="f"><span>How much</span><input type="text" id="sm-loq" placeholder="2 portions"></label></div>
+      <div class="row"><button class="btn sm ghost" id="sm-g">It's groceries</button><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="sm-save">${icon('check')}Log it</button></div>
+    </div>`, { wide: true });
+  const per = m.recipe_id && m.servings ? { k: m.kcal / m.servings, p: m.protein_g / m.servings, c: m.carbs_g / m.servings, f: m.fat_g / m.servings } : null;
+  if (per && $('#sm-s', s.el)) $('#sm-s', s.el).oninput = (e) => { // servings changed: rescale the recipe's numbers
+    const n = +e.target.value || 0;
+    [['sm-k', 'k'], ['sm-p', 'p'], ['sm-c', 'c'], ['sm-f', 'f']].forEach(([id, k]) => { if (isFinite(per[k])) $('#' + id, s.el).value = round(per[k] * n); });
+  };
+  $('#sm-lo', s.el).onchange = (e) => $('#sm-lob', s.el).classList.toggle('hide', !e.target.checked);
+  $('#sm-g', s.el).onclick = () => { s.close(); snapPhoto('groceries', { ...opts, blob }); };
+  $('#sm-save', s.el).onclick = async () => {
+    const val = (id) => { const v = $('#' + id, s.el)?.value; return v === '' || v == null ? null : +v; };
+    const text = $('#sm-t', s.el).value.trim() || m.description;
+    const linked = m.recipe_id && $('#sm-r', s.el)?.checked;
+    try {
+      const fd = new FormData();
+      fd.append('file', blob, 'meal.jpg'); fd.append('kind', 'personal'); fd.append('caption', text);
+      if (linked) fd.append('recipe_id', m.recipe_id);
+      const ph = await api('/api/photos', { method: 'POST', body: fd, timeout: 60000 });
+      await POST('/api/diary', { profile_id: pid, date: $('#sm-d', s.el).value, slot: $('#sm-slot', s.el).value, text, recipe_id: linked ? m.recipe_id : null,
+        servings: linked ? (val('sm-s') ?? 1) : 1, kcal: val('sm-k'), protein_g: val('sm-p'), carbs_g: val('sm-c'), fat_g: val('sm-f'), note: m.portion_note || '', photo_id: ph.id });
+      let msg = 'Logged with photo';
+      if ($('#sm-lo', s.el).checked) {
+        await POST('/api/fridge', { name: $('#sm-lon', s.el).value.trim() || 'Leftovers: ' + text, qty: $('#sm-loq', s.el).value.trim(), location: 'fridge' });
+        msg += ', leftovers in the fridge';
+      }
+      s.close(); URL.revokeObjectURL(url); toast(msg); render();
+    } catch (e) { fail(e); }
+  };
 }
 
 // ------------------------------------------------------------------ PLAN
@@ -1123,7 +1249,7 @@ async function viewDiary(main) {
   const target = p && p.stats && p.stats.target_kcal;
   const byDay = {}; hist.forEach((e) => (byDay[e.date] = (byDay[e.date] || 0) + (+e.kcal || 0)));
   main.innerHTML = topbar('Food diary') + `${profileChips()}
-    <div class="row" style="margin:12px 0"><button class="btn icon" id="dp" aria-label="Previous day">${icon('left')}</button><input type="date" id="dd" value="${day}" style="width:auto;flex:1;max-width:200px"><button class="btn icon" id="dn" aria-label="Next day">${icon('right')}</button>${day !== todayISO() ? '<button class="btn sm" id="dt">Today</button>' : ''}<span class="spacer"></span><button class="btn primary" id="log">${icon('plus')}Log food</button></div>
+    <div class="row" style="margin:12px 0"><button class="btn icon" id="dp" aria-label="Previous day">${icon('left')}</button><input type="date" id="dd" value="${day}" style="width:auto;flex:1;max-width:200px"><button class="btn icon" id="dn" aria-label="Next day">${icon('right')}</button>${day !== todayISO() ? '<button class="btn sm" id="dt">Today</button>' : ''}<span class="spacer"></span><button class="btn" id="snapmeal" aria-label="Snap a meal">${icon('camera')}<span class="wide-only">Snap a meal</span></button><button class="btn primary" id="log">${icon('plus')}Log food</button></div>
     <div class="cols"><div class="stack">${calorieCard(p, entries)}<div class="card">${diaryDay(entries, p)}</div></div>
     <div class="card"><h2>Last 30 days</h2>${historyChart(byDay, from, day, target)}
       <ul class="list" style="margin-top:8px">${Object.keys(byDay).sort().reverse().slice(0, 14).map((d) => `<li data-day="${d}" style="cursor:pointer"><span class="grow">${fmtDay(d)}</span><b>${round(byDay[d])}</b><span class="muted">kcal</span></li>`).join('') || '<li class="muted">No history yet.</li>'}</ul></div></div>`;
@@ -1133,6 +1259,7 @@ async function viewDiary(main) {
   $('#dd').onchange = (e) => e.target.value && go(e.target.value);
   if ($('#dt')) $('#dt').onclick = () => go(todayISO());
   $('#log').onclick = () => logSheet({ date: day });
+  $('#snapmeal').onclick = () => snapPhoto('meal', { date: day });
   $$('[data-day]').forEach((li) => li.onclick = () => go(li.dataset.day));
 }
 function historyChart(byDay, from, to, target) {

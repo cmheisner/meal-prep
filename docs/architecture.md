@@ -39,6 +39,16 @@ otherwise having the item counts as enough. "Made it" (`_consume`) subtracts or 
 (pantry items with no amount stay), clears the meal's set-asides and sets `plan.made_at`; it
 returns the old rows for undo. It is not tied to diary logging, where two people would deduct twice.
 
+Photo scanning (`server/vision.py`): `POST /api/scan` sends the photo (shrunk to 1568 px JPEG in the
+browser) plus the recipe titles and today's plan to Claude Haiku 5.5 with a JSON-schema output
+format. The answer is `groceries` (items with qty and where they're stored) or `meal` (description,
+matched `recipe_id` + servings, or estimated kcal/macros). The server drops non-food items,
+fills location and use-by previews from `shelf_life`, and for a matched recipe recomputes the
+nutrition from the recipe × servings. It saves nothing: the app shows a review sheet, then calls
+`POST /api/fridge/bulk` (groceries) or uploads the photo and logs a diary row with `photo_id`
+(meal, plus an optional "Leftovers: ..." fridge item). Errors use 4xx codes (412 no key, 424
+upstream) because the app treats 502/503 as "PC offline". `SCAN_MODEL` in `.env` overrides the model.
+
 Photos: `server/images.py` looks a recipe title up on TheMealDB, then Wikimedia Commons (the file
 name must contain the title's words; drinks must say juice/smoothie/drink). Found images are
 stored like uploads (`kind='professional'`, `source_url`, credit in the caption). A background
