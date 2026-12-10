@@ -75,6 +75,8 @@ main { padding: 16px 16px calc(var(--tabbar-h) + 24px); max-width: 1100px; width
   text-decoration: none; color: var(--ink-2); font-size: .7rem; font-weight: 500; position: relative;
 }
 .tabbar a .nbadge { position: absolute; top: 6px; left: calc(50% + 6px); }
+/* Default icon size; the more specific rules below (tab bar, buttons...) override it. */
+.ic { width: 20px; height: 20px; flex: none; }
 .tabbar a svg { width: 24px; height: 24px; }
 .tabbar a.on { color: var(--accent); }
 @media (min-width: 900px) {

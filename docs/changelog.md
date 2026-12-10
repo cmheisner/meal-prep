@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-10: icons no longer huge in lists
+
+- Icons outside buttons/tab bar (More page rows, chevrons in the Log food recipe/food pickers) had
+  no size and stretched to fill the row. Every `icon()` now has class `ic`, 20px by default;
+  existing per-context sizes still win. Shell cache v12.
+
 ## 2026-12-10: scan reviews can't be closed by accident
 
 - The photo scan sheets (and the "Looking..." spinner) only close with their own buttons: Cancel,
