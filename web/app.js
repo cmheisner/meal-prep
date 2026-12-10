@@ -81,6 +81,7 @@ async function rawFetch(base, path, opts = {}) {
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), opts.timeout || 15000);
   const headers = { 'X-API-Key': S.get('apiKey', '') };
+  if (S.get('scanToken')) headers['X-Scan-Token'] = S.get('scanToken');
   let body = opts.body;
   if (body && !(body instanceof FormData)) { headers['Content-Type'] = 'application/json'; body = JSON.stringify(body); }
   let res;
@@ -449,7 +450,11 @@ function viewSettings(main) {
   main.innerHTML = topbar('Settings') + `<div class="stack" style="max-width:640px">
     <div class="card stack"><h2>Connection</h2>${settingsForm()}<small class="muted">Now using: <code>${esc(apiBase() || 'not set')}</code></small></div>
     <div class="card stack"><h2>Invite someone</h2><p class="muted">Send this link to a new person, or to your own other device. Opening it connects everything; they only make a profile. It contains the API key, so send it privately (a direct text, not a group chat).</p>
+      <label class="row" style="gap:8px"><input type="checkbox" id="inv-scan"> Let them use photo scanning (needs the owner PIN)</label>
       <div class="row"><button class="btn primary" id="share">${icon('upload')}Share invite link</button><button class="btn" id="copy-inv">${icon('copy')}Copy</button></div></div>
+    <div class="card stack"><h2>Photo scanning</h2><p class="muted">Snap (Fridge) and Snap a meal use the owner's Claude account, so they only appear on devices the owner turns on.</p>
+      <p style="margin:0" id="scan-st">${canScan() ? 'On for this device.' : 'Off for this device.'}</p>
+      <div class="row">${canScan() ? '<button class="btn" id="scan-off">Turn off here</button>' : '<button class="btn primary" id="scan-on">Turn on for this device</button>'}<button class="btn" id="scan-man">Manage devices</button></div></div>
     <div class="card stack"><h2>Look</h2><div class="seg" id="theme">${[['auto', 'Match my device'], ['light', 'Light'], ['dark', 'Dark']].map(([k, l]) => `<button data-th="${k}" class="${S.get('theme', 'auto') === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
     <div class="card stack"><h2>Food photos</h2><p class="muted">Recipes without a photo get one found online automatically (free-licence photos from Wikimedia Commons and TheMealDB, saved on the PC). On a recipe you can swap a wrong match or upload your own.</p>
       <div class="row"><button class="btn" id="autoph">${icon('image')}Find photos now</button><span class="muted" id="autoph-msg"></span></div></div>
@@ -462,14 +467,34 @@ function viewSettings(main) {
   $('#autoph').onclick = async () => {
     try { const r = await POST('/api/photos/autofill', { retry: true }); $('#autoph-msg').textContent = `Looking for photos in the background (${r.left || 'checking'} recipes to go, about 20 s each). They appear as they're found.`; } catch (e) { fail(e); }
   };
+  if ($('#scan-on')) $('#scan-on').onclick = async () => {
+    const t = await newScanToken((currentProfile() ? currentProfile().name + "'s " : '') + 'phone');
+    if (t) { S.set('scanToken', t); toast('Photo scanning is on for this device'); render(); }
+  };
+  if ($('#scan-off')) $('#scan-off').onclick = () => { S.set('scanToken', null); toast('Photo scanning is off here'); render(); };
+  $('#scan-man').onclick = manageScanDevices;
+  api('/api/scan/status', { nocache: true }).then((r) => {
+    if (canScan() && !r.enabled) { S.set('scanToken', null); $('#scan-st').textContent = 'Off for this device (the owner turned it off).'; }
+    else if (r.enabled) $('#scan-st').textContent = `On for this device (${r.label}).`;
+  }).catch(() => {});
+  // A ticked "photo scanning" box makes a fresh scan token for the invite (asks for the PIN once).
+  let invScan = null;
+  const inviteLink = async () => {
+    if (!$('#inv-scan').checked) return baseInviteLink();
+    invScan = invScan || await newScanToken('');
+    if (!invScan) throw new Error('cancelled');
+    return baseInviteLink({ scan: invScan });
+  };
+  $('#inv-scan').onchange = () => { invScan = null; };
   const copyInvite = async () => {
-    const link = inviteLink();
+    let link; try { link = await inviteLink(); } catch { return; }
     try { await navigator.clipboard.writeText(link); toast('Invite link copied. Send it privately; it contains the key.'); } catch { prompt('Copy this link', link); }
   };
   $('#copy-inv').onclick = copyInvite;
   $('#share').onclick = async () => {
     if (!navigator.share) return copyInvite();
-    try { await navigator.share({ title: 'Meal Prep', text: 'Join our Meal Prep app: open this link and make your profile.', url: inviteLink() }); }
+    let url; try { url = await inviteLink(); } catch { return; }
+    try { await navigator.share({ title: 'Meal Prep', text: 'Join our Meal Prep app: open this link and make your profile.', url }); }
     catch (e) { if (e.name !== 'AbortError') copyInvite(); }
   };
   $('#export').onclick = async () => {
@@ -501,7 +526,7 @@ async function viewToday(main) {
     <div class="cols" style="margin-top:12px">
       <div class="stack">
         ${calorieCard(p, diary)}
-        <div class="card">${diaryDay(diary, p)}<div class="row" style="margin-top:10px"><button class="btn primary" id="log">${icon('plus')}Log food</button><button class="btn" id="snapmeal">${icon('camera')}Snap a meal</button><a class="btn ghost" href="#/diary">Full diary</a></div></div>
+        <div class="card">${diaryDay(diary, p)}<div class="row" style="margin-top:10px"><button class="btn primary" id="log">${icon('plus')}Log food</button>${canScan() ? `<button class="btn" id="snapmeal">${icon('camera')}Snap a meal</button>` : ''}<a class="btn ghost" href="#/diary">Full diary</a></div></div>
       </div>
       <div class="stack">
         ${useSoon.length ? `<div class="card"><div class="section-title" style="margin-top:0"><h2>Use soon</h2><a class="btn sm" href="#/fridge">Fridge</a></div>
@@ -517,7 +542,7 @@ async function viewToday(main) {
   bindProfileChips(main);
   bindDiaryDelete(main);
   $('#log').onclick = () => logSheet({ date: day });
-  $('#snapmeal').onclick = () => snapPhoto('meal', { date: day });
+  if ($('#snapmeal')) $('#snapmeal').onclick = () => snapPhoto('meal', { date: day });
   $('#moreideas').onclick = async () => { $('#ideas').innerHTML = (await api('/api/ideas?limit=4', { nocache: true })).map(recipeCard).join(''); hydratePhotos($('#ideas')); };
   $$('[data-made]').forEach((b) => b.onclick = () => madePlan(b.dataset.made));
   $$('[data-logplan]').forEach((b) => b.onclick = async () => {
@@ -987,7 +1012,7 @@ async function viewFridge(main) {
         : `<button class="btn sm" data-move="${it.id}" data-to="freezer" title="I froze it">${icon('snow')}<span class="wide-only">Freeze</span></button>`}
       <button class="btn sm icon" data-used="${it.id}" title="Used it up" aria-label="Used up ${esc(it.name)}">${icon('check')}</button></li>`;
   };
-  main.innerHTML = topbar('Fridge', `<button class="btn primary" id="snap" title="Take a photo of groceries to add them">${icon('camera')}<span>Snap</span></button>`) + `
+  main.innerHTML = topbar('Fridge', canScan() ? `<button class="btn primary" id="snap" title="Take a photo of groceries to add them">${icon('camera')}<span>Snap</span></button>` : '') + `
     <form id="fadd" class="row" style="margin-bottom:12px;flex-wrap:nowrap"><input type="text" id="f-name" placeholder="Add something (leftovers, a gift...)" autocomplete="off" style="flex:3">
       <select id="f-loc" style="flex:1;min-width:96px;width:auto"><option value="">Auto</option>${LOCS.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select>
       <button class="btn primary icon" aria-label="Add">${icon('plus')}</button></form>
@@ -1002,7 +1027,7 @@ async function viewFridge(main) {
     const name = $('#f-name').value.trim(); if (!name) return;
     try { await POST('/api/fridge', { name, location: $('#f-loc').value }); await render(); $('#f-name').focus(); } catch (err) { fail(err); }
   };
-  $('#snap').onclick = () => snapPhoto('auto');
+  if ($('#snap')) $('#snap').onclick = () => snapPhoto('auto');
   $('#floc').onclick = (e) => { const b = e.target.closest('[data-l]'); if (b) { S.set('fridgeLoc', b.dataset.l); render(); } };
   main.onclick = async (e) => {
     const mv = e.target.closest('[data-move]');
@@ -1052,6 +1077,37 @@ function fridgeEdit(it) {
 // ------------------------------------------------------------------ PHOTO SCAN
 // Snap a photo: the PC asks Claude what's in it. Groceries go to a review list for the fridge;
 // a plate of food becomes a diary entry with the photo (and optional leftovers in the fridge).
+// Only devices the owner approved (Settings > Photo scanning, with the PC's ADMIN_PIN) can scan.
+const canScan = () => !!S.get('scanToken');
+let adminPin = ''; // remembered until the page reloads, never stored
+function askPin(title, { label = null } = {}) {
+  return new Promise((resolve) => {
+    const s = sheet(`<h2>${esc(title)}</h2><div class="stack">
+      ${label != null ? `<label class="f"><span>Name for this device</span><input type="text" id="pn-l" value="${esc(label)}" placeholder="Sam's phone"></label>` : ''}
+      <label class="f"><span>Owner PIN</span><input type="password" id="pn-p" inputmode="numeric" autocomplete="off" value="${esc(adminPin)}"><small class="muted">ADMIN_PIN from the PC's .env.</small></label>
+      <div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary" id="pn-ok">OK</button></div></div>`);
+    let done = false;
+    $('#pn-ok', s.el).onclick = () => { done = true; adminPin = $('#pn-p', s.el).value.trim(); const l = $('#pn-l', s.el); s.close(); resolve({ pin: adminPin, label: l ? l.value.trim() : '' }); };
+    s.el.parentElement.addEventListener('click', (e) => { if (!done && (e.target.closest('[data-close]') || e.target === s.el.parentElement)) resolve(null); });
+  });
+}
+async function newScanToken(label) {
+  const a = await askPin('Allow photo scanning', { label });
+  if (!a) return null;
+  try { return (await POST('/api/scan/devices', { pin: a.pin, label: a.label })).token; } catch (e) { if (e.status === 401) adminPin = ''; fail(e); return null; }
+}
+async function manageScanDevices() {
+  const a = await askPin('Devices that can scan');
+  if (!a) return;
+  let list;
+  try { list = await POST('/api/scan/devices/list', { pin: a.pin }); } catch (e) { if (e.status === 401) adminPin = ''; return fail(e); }
+  const s = sheet(`<h2>Devices that can scan</h2>${list.length ? `<ul class="list">${list.map((d) => `<li><div class="grow">${esc(d.label)}<div class="sub">${d.uses || 0} photo${d.uses === 1 ? '' : 's'}${d.last_used ? ' · last ' + fmtWhen(d.last_used) : ''}</div></div><button class="btn sm danger" data-rev="${d.id}">Turn off</button></li>`).join('')}</ul>` : '<p class="muted">None yet.</p>'}
+    <div class="row end" style="margin-top:12px"><button class="btn" data-close>Close</button></div>`);
+  s.el.onclick = async (e) => {
+    const b = e.target.closest('[data-rev]'); if (!b) return;
+    try { await POST(`/api/scan/devices/${b.dataset.rev}/revoke`, { pin: a.pin }); b.closest('li').remove(); toast('Turned off. That device can no longer scan.'); } catch (err) { fail(err); }
+  };
+}
 function pickPhoto() {
   return new Promise((resolve) => {
     const inp = document.createElement('input');
@@ -1079,7 +1135,11 @@ async function snapPhoto(mode = 'auto', opts = {}) {
   const fd = new FormData();
   fd.append('file', blob, 'photo.jpg'); fd.append('mode', mode); fd.append('day', opts.date || todayISO());
   let res;
-  try { res = await api('/api/scan', { method: 'POST', body: fd, timeout: 90000 }); } catch (e) { busy.close(); return fail(e); }
+  try { res = await api('/api/scan', { method: 'POST', body: fd, timeout: 90000 }); } catch (e) {
+    busy.close();
+    if (e.status === 401) { S.set('scanToken', null); render(); } // turned off by the owner
+    return fail(e);
+  }
   busy.close();
   if (res.kind === 'meal' && res.meal) return scanMealSheet(res.meal, blob, opts);
   if (res.kind === 'groceries' && res.items.length) return scanGrocerySheet(res.items, blob, opts);
@@ -1250,7 +1310,7 @@ async function viewDiary(main) {
   const target = p && p.stats && p.stats.target_kcal;
   const byDay = {}; hist.forEach((e) => (byDay[e.date] = (byDay[e.date] || 0) + (+e.kcal || 0)));
   main.innerHTML = topbar('Food diary') + `${profileChips()}
-    <div class="row" style="margin:12px 0"><button class="btn icon" id="dp" aria-label="Previous day">${icon('left')}</button><input type="date" id="dd" value="${day}" style="width:auto;flex:1;max-width:200px"><button class="btn icon" id="dn" aria-label="Next day">${icon('right')}</button>${day !== todayISO() ? '<button class="btn sm" id="dt">Today</button>' : ''}<span class="spacer"></span><button class="btn" id="snapmeal" aria-label="Snap a meal">${icon('camera')}<span class="wide-only">Snap a meal</span></button><button class="btn primary" id="log">${icon('plus')}Log food</button></div>
+    <div class="row" style="margin:12px 0"><button class="btn icon" id="dp" aria-label="Previous day">${icon('left')}</button><input type="date" id="dd" value="${day}" style="width:auto;flex:1;max-width:200px"><button class="btn icon" id="dn" aria-label="Next day">${icon('right')}</button>${day !== todayISO() ? '<button class="btn sm" id="dt">Today</button>' : ''}<span class="spacer"></span>${canScan() ? `<button class="btn" id="snapmeal" aria-label="Snap a meal">${icon('camera')}<span class="wide-only">Snap a meal</span></button>` : ''}<button class="btn primary" id="log">${icon('plus')}Log food</button></div>
     <div class="cols"><div class="stack">${calorieCard(p, entries)}<div class="card">${diaryDay(entries, p)}</div></div>
     <div class="card"><h2>Last 30 days</h2>${historyChart(byDay, from, day, target)}
       <ul class="list" style="margin-top:8px">${Object.keys(byDay).sort().reverse().slice(0, 14).map((d) => `<li data-day="${d}" style="cursor:pointer"><span class="grow">${fmtDay(d)}</span><b>${round(byDay[d])}</b><span class="muted">kcal</span></li>`).join('') || '<li class="muted">No history yet.</li>'}</ul></div></div>`;
@@ -1260,7 +1320,7 @@ async function viewDiary(main) {
   $('#dd').onchange = (e) => e.target.value && go(e.target.value);
   if ($('#dt')) $('#dt').onclick = () => go(todayISO());
   $('#log').onclick = () => logSheet({ date: day });
-  $('#snapmeal').onclick = () => snapPhoto('meal', { date: day });
+  if ($('#snapmeal')) $('#snapmeal').onclick = () => snapPhoto('meal', { date: day });
   $$('[data-day]').forEach((li) => li.onclick = () => go(li.dataset.day));
 }
 function historyChart(byDay, from, to, target) {
@@ -1403,8 +1463,8 @@ function noteSheet(n) {
 // ------------------------------------------------------------------ boot
 // Invite link: #setup=<base64url of {"gist":..,"key":..,"base":..}> (Settings > Invite someone).
 // Opening one stores the connection settings and lands on #/join, where the person makes a profile.
-function inviteLink() {
-  const cfg = { gist: S.get('gistUrl', ''), key: S.get('apiKey', ''), base: apiBase() };
+function baseInviteLink(extra = {}) {
+  const cfg = { gist: S.get('gistUrl', ''), key: S.get('apiKey', ''), base: apiBase(), ...extra };
   const b64 = btoa(JSON.stringify(cfg)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   return location.origin + location.pathname + '#setup=' + b64;
 }
@@ -1418,6 +1478,7 @@ function applyInvite(text) {
     S.set('gistUrl', cfg.gist || '');
     S.set('apiBase', (cfg.base || '').replace(/\/+$/, '')); // the gist corrects it if the tunnel moved
     S.set('profileId', null); // whoever opened the link picks who they are
+    S.set('scanToken', cfg.scan || null); // photo scanning only if the owner allowed it in this invite
     for (const k of Object.keys(localStorage)) if (k.startsWith('mp.cache.')) localStorage.removeItem(k);
     state.profiles = [];
     return true;

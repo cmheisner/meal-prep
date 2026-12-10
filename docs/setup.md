@@ -51,11 +51,18 @@ like; it's about a tenth of a cent per photo with Claude Haiku 5.5). Then on the
 ```powershell
 git pull
 venv\Scripts\pip install -r server\requirements.txt
-notepad .env   # add the line ANTHROPIC_API_KEY=sk-ant-...
+notepad .env   # add ANTHROPIC_API_KEY=sk-ant-...  and  ADMIN_PIN=<a PIN only you know>
 Stop-ScheduledTask MealPrepAPI; Start-ScheduledTask MealPrepAPI
 ```
 
-Without a key the Snap buttons answer "Photo scanning needs ANTHROPIC_API_KEY in the PC's .env".
+Scanning is **off on every device** until you turn it on, so nobody else spends your Claude credit:
+- Your own phone: Settings → Photo scanning → **Turn on for this device**, type the PIN.
+- Someone else: tick **Let them use photo scanning** before sharing their invite link (asks for the PIN),
+  or take their phone and use Turn on for this device.
+- Settings → Photo scanning → **Manage devices** (PIN) lists each device with its photo count and
+  last use; **Turn off** stops it straight away.
+
+The Snap buttons only show on devices that are turned on.
 
 ## 3. Phones and other computers
 

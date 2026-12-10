@@ -47,7 +47,12 @@ fills location and use-by previews from `shelf_life`, and for a matched recipe r
 nutrition from the recipe × servings. It saves nothing: the app shows a review sheet, then calls
 `POST /api/fridge/bulk` (groceries) or uploads the photo and logs a diary row with `photo_id`
 (meal, plus an optional "Leftovers: ..." fridge item). Errors use 4xx codes (412 no key, 424
-upstream) because the app treats 502/503 as "PC offline". `SCAN_MODEL` in `.env` overrides the model.
+upstream) because the app treats 502/503 as "PC offline".
+Scanning is opt-in per device: `scan_devices` holds a label and the SHA-256 of a random token.
+`POST /api/scan/devices` (needs `ADMIN_PIN` from `.env`) makes one; the app keeps it in
+`mp.scanToken` and sends it as `X-Scan-Token`. `/api/scan` returns 401 without a known token (not 403,
+which the app reads as a wrong API key), and the app then forgets the token and hides the buttons.
+An invite link can carry a `scan` token. PIN guesses: 1 s delay, lockout after 5 wrong in 10 min. `SCAN_MODEL` in `.env` overrides the model.
 
 Photos: `server/images.py` looks a recipe title up on TheMealDB, then Wikimedia Commons (the file
 name must contain the title's words; drinks must say juice/smoothie/drink). Found images are

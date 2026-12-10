@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import os
 import re
+import hashlib
 import secrets
 import sqlite3
 import threading
@@ -43,6 +44,7 @@ DATA_DIR = Path(os.environ.get("MEALPREP_DATA_DIR", ROOT / "data"))
 DB_PATH = DATA_DIR / "mealprep.db"
 PHOTO_DIR = DATA_DIR / "photos"
 API_KEY = os.environ.get("API_KEY", "")
+ADMIN_PIN = os.environ.get("ADMIN_PIN", "").strip()  # approves devices for photo scanning
 ALLOWED_ORIGINS = [
     o.strip()
     for o in os.environ.get(
@@ -126,6 +128,10 @@ CREATE TABLE IF NOT EXISTS fridge (
 CREATE TABLE IF NOT EXISTS plan_use (
   id INTEGER PRIMARY KEY, plan_id INTEGER NOT NULL REFERENCES plan(id) ON DELETE CASCADE,
   fridge_id INTEGER NOT NULL REFERENCES fridge(id) ON DELETE CASCADE, qty TEXT DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS scan_devices (
+  id INTEGER PRIMARY KEY, label TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, created_at TEXT,
+  last_used TEXT, uses INTEGER DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS autophoto (
   recipe_id INTEGER PRIMARY KEY REFERENCES recipes(id) ON DELETE CASCADE, tried_at TEXT, found INTEGER
@@ -228,7 +234,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
     allow_methods=["*"],
-    allow_headers=["X-API-Key", "Content-Type"],
+    allow_headers=["X-API-Key", "X-Scan-Token", "Content-Type"],
 )
 auth = [Depends(require_key)]
 
@@ -1280,10 +1286,74 @@ def delete_photo(pid: int):
 
 
 # ---------------------------------------------------------------- photo scanning
+# Scanning costs money (Claude API), so it is off unless the owner approves a device. Approving
+# needs ADMIN_PIN from the PC's .env and hands the device its own token (sent as X-Scan-Token);
+# only a hash is stored. The shared API key alone can't scan, and switching profiles doesn't help.
+
+_pin_fails: list[float] = []
+
+
+def _check_pin(pin) -> None:
+    if not ADMIN_PIN:
+        raise HTTPException(412, "Set ADMIN_PIN in the PC's .env first (then restart MealPrepAPI).")
+    now_t = time.time()
+    _pin_fails[:] = [t for t in _pin_fails if now_t - t < 600]
+    if len(_pin_fails) >= 5:
+        raise HTTPException(429, "Too many wrong PINs. Wait 10 minutes.")
+    if not secrets.compare_digest(str(pin or "").strip().encode(), ADMIN_PIN.encode()):
+        _pin_fails.append(now_t)
+        time.sleep(1)
+        raise HTTPException(401, "Wrong PIN")
+
+
+def _token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _scan_device(token: Optional[str]) -> Optional[dict]:
+    if not token:
+        return None
+    with db() as con:
+        return one(con.execute("SELECT id, label FROM scan_devices WHERE token_hash=?", (_token_hash(token),)))
+
+
+@app.get("/api/scan/status", dependencies=auth, summary="Is photo scanning turned on for this device?")
+def scan_status(request: Request):
+    d = _scan_device(request.headers.get("X-Scan-Token"))
+    return {"enabled": bool(d), "label": d["label"] if d else ""}
+
+
+@app.post("/api/scan/devices", dependencies=auth, summary="Owner (with ADMIN_PIN): allow a device to scan; returns its token")
+def scan_device_add(body: dict):
+    _check_pin(body.get("pin"))
+    label = (body.get("label") or "").strip()[:60] or "A device"
+    token = secrets.token_urlsafe(24)
+    with db(True) as con:
+        did = _insert(con, "scan_devices", {"label": label, "token_hash": _token_hash(token), "created_at": now()})
+    return {"id": did, "label": label, "token": token}
+
+
+@app.post("/api/scan/devices/list", dependencies=auth, summary="Owner (with ADMIN_PIN): devices allowed to scan")
+def scan_device_list(body: dict):
+    _check_pin(body.get("pin"))
+    with db() as con:
+        return rows(con.execute("SELECT id, label, created_at, last_used, uses FROM scan_devices ORDER BY id"))
+
+
+@app.post("/api/scan/devices/{did}/revoke", dependencies=auth, summary="Owner (with ADMIN_PIN): stop a device scanning")
+def scan_device_revoke(did: int, body: dict):
+    _check_pin(body.get("pin"))
+    with db(True) as con:
+        con.execute("DELETE FROM scan_devices WHERE id=?", (did,))
+    return {"ok": True}
+
 
 @app.post("/api/scan", dependencies=auth,
           summary="What's in this photo: groceries to stock, or a meal to log. Saves nothing; the app reviews first")
-async def scan_photo(file: UploadFile = File(...), mode: str = Form("auto"), day: str = Form("")):
+async def scan_photo(request: Request, file: UploadFile = File(...), mode: str = Form("auto"), day: str = Form("")):
+    dev = _scan_device(request.headers.get("X-Scan-Token"))
+    if not dev:  # 401, not 403: the app reads 403 as "wrong API key"
+        raise HTTPException(401, "Photo scanning isn't turned on for this device. Ask the owner to turn it on.")
     media = file.content_type or ""
     if media not in ("image/jpeg", "image/png", "image/webp", "image/gif"):
         raise HTTPException(400, "unsupported image type (JPEG, PNG, WebP or GIF)")
@@ -1300,6 +1370,8 @@ async def scan_photo(file: UploadFile = File(...), mode: str = Form("auto"), day
                                       recipes, planned)
     except vision.ScanError as e:
         raise HTTPException(e.status, e.message)
+    with db(True) as con:
+        con.execute("UPDATE scan_devices SET last_used=?, uses=uses+1 WHERE id=?", (now(), dev["id"]))
     items = []
     for it in out.get("items") or []:
         name = (it.get("name") or "").strip()

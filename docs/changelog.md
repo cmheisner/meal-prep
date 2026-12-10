@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-10: photo scanning is off unless the owner turns it on
+
+- Snap / Snap a meal now only appear on devices the owner approved, so other people can't spend the
+  owner's Claude credit. Approve with the new `ADMIN_PIN` from the PC's `.env`: Settings → Photo
+  scanning → **Turn on for this device**, or tick **Let them use photo scanning** on an invite link.
+- **Manage devices** lists approved devices with photo counts and last use; **Turn off** revokes one.
+- Each device gets its own token (`X-Scan-Token`, hashed in the new `scan_devices` table), so the
+  shared API key or switching profiles isn't enough. Server change: add `ADMIN_PIN`, restart `MealPrepAPI`.
+  Shell cache v9.
+
 ## 2026-12-10: snap a photo to fill the fridge or log a meal
 
 - **Fridge → Snap** opens the camera. Photograph groceries (cans, boxes, produce, a fridge shelf)
