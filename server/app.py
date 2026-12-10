@@ -674,7 +674,7 @@ def clear_grocery(body: dict | None = None):
 
 # ---------------------------------------------------------------- fridge
 
-FRIDGE_COLS = {"name", "qty", "location", "expires_at", "note"}
+FRIDGE_COLS = {"name", "qty", "location", "expires_at", "note", "purchased_at", "frozen_at"}
 LOCATIONS = ("fridge", "freezer", "pantry")
 
 
@@ -721,16 +721,31 @@ def fridge_update(fid: int, body: dict):
     if "location" in data and data["location"] not in LOCATIONS:
         raise HTTPException(400, "bad location")
     with db(True) as con:
+        it = one(con.execute("SELECT * FROM fridge WHERE id=?", (fid,)))
+        if not it:
+            raise HTTPException(404, "not found")
         if "expires_at" in data:
             data["expires_manual"] = 1
+        # Bought/frozen date changed: keep the old time of day, and re-work the use-by date unless set by hand.
+        for col in ("purchased_at", "frozen_at"):
+            if col in data:
+                try:
+                    d = date.fromisoformat(str(data[col])[:10])
+                except ValueError:
+                    raise HTTPException(400, f"bad {col}")
+                old = it[col] or ""
+                data[col] = d.isoformat() + (old[10:] if len(old) > 10 else "T12:00:00")
+        start_col = "frozen_at" if it["location"] == "freezer" else "purchased_at"
+        if start_col in data and data[start_col] != it[start_col] and not it["expires_manual"] \
+                and "expires_at" not in data:
+            info = shelf_life.classify(data.get("name") or it["name"], it["aisle"])
+            data["expires_at"] = shelf_life.expiry(info, it["location"], date.fromisoformat(data[start_col][:10]))
         if "name" in data:  # renamed: re-guess the kind, and the date unless it was set by hand
-            it = one(con.execute("SELECT * FROM fridge WHERE id=?", (fid,)))
-            if it and data["name"] != it["name"]:
+            if data["name"] != it["name"]:
                 info = shelf_life.classify(data["name"], it["aisle"])
                 data["kind"] = info["kind"]
                 if not it["expires_manual"] and "expires_at" not in data:
-                    start = date.fromisoformat((it["frozen_at"] if it["location"] == "freezer" else it["purchased_at"])
-                                               [:10])
+                    start = date.fromisoformat((data.get(start_col) or it[start_col] or now())[:10])
                     data["expires_at"] = shelf_life.expiry(info, it["location"], start)
         _update(con, "fridge", fid, data)
     return {"ok": True}

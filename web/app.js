@@ -1025,7 +1025,8 @@ function fridgeEdit(it) {
     <div class="grid2"><label class="f"><span>Item</span><input type="text" id="fe-n" value="${esc(it.name)}"></label><label class="f"><span>Qty</span><input type="text" id="fe-q" value="${esc(it.qty)}"></label></div>
     <div class="f"><span style="font-size:.85rem;color:var(--ink-2);font-weight:500">Where is it?</span><div class="seg" id="fe-l">${LOCS.map(([k, l]) => `<button type="button" data-l="${k}" class="${it.location === k ? 'on' : ''}">${l}</button>`).join('')}</div>
       <small class="muted">Moving it works out a new use-by date (frozen keeps for months).</small></div>
-    <label class="f"><span>Use by</span><input type="date" id="fe-x" value="${esc(it.expires_at)}"><small class="muted">Worked out for you${it.kind ? ` (${esc(it.kind)})` : ''}. Change it only if you know better.</small></label>
+    <div class="grid2"><label class="f"><span>Bought</span><input type="date" id="fe-b" value="${esc((it.purchased_at || '').slice(0, 10))}"></label>${it.location === 'freezer' ? `<label class="f"><span>Frozen</span><input type="date" id="fe-fz" value="${esc((it.frozen_at || '').slice(0, 10))}"></label>` : ''}</div>
+    <label class="f"><span>Use by</span><input type="date" id="fe-x" value="${esc(it.expires_at)}"><small class="muted">Worked out for you${it.kind ? ` (${esc(it.kind)})` : ''}. Changing the bought date works it out again; change this only if you know better.</small></label>
     <label class="f"><span>Note</span><input type="text" id="fe-no" value="${esc(it.note)}" placeholder="opened, half left..."></label>
     <div class="row"><button class="btn danger" id="fe-d">${icon('trash')}Tossed it</button><button class="btn" id="fe-r">${icon('cart')}Used up, buy again</button><span class="spacer"></span><button class="btn primary" id="fe-s">Save</button></div></div>`);
   $('#fe-l', s.el).onclick = async (e) => {
@@ -1035,6 +1036,8 @@ function fridgeEdit(it) {
   $('#fe-s', s.el).onclick = async () => {
     const body = { name: $('#fe-n', s.el).value.trim() || it.name, qty: $('#fe-q', s.el).value.trim(), note: $('#fe-no', s.el).value.trim() };
     const x = $('#fe-x', s.el).value; if (x && x !== it.expires_at) body.expires_at = x;
+    const b = $('#fe-b', s.el).value; if (b && b !== (it.purchased_at || '').slice(0, 10)) body.purchased_at = b;
+    const fz = $('#fe-fz', s.el)?.value; if (fz && fz !== (it.frozen_at || '').slice(0, 10)) body.frozen_at = fz;
     try { await PUT(`/api/fridge/${it.id}`, body); s.close(); render(); } catch (e) { fail(e); }
   };
   $('#fe-d', s.el).onclick = async () => { try { await DEL(`/api/fridge/${it.id}`); s.close(); render(); } catch (e) { fail(e); } };

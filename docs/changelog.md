@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-10: edit the bought date
+
+- **Fridge → tap an item** now has a **Bought** date (and **Frozen** for freezer items). Changing it
+  re-works the use-by date from the new day, unless the use-by was set by hand. The time of day
+  is kept. `PUT /api/fridge/{id}` accepts `purchased_at` / `frozen_at` (date or ISO datetime) and
+  returns 404 for a missing item. Server change: restart `MealPrepAPI`. Shell cache v7.
+
 ## 2026-12-10: paste a grocery list
 
 - **Grocery → Paste** adds many items at once: one per line, amount after the last comma
