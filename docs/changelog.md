@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-10: restarting MealPrepAPI replaces the old server
+
+- `scripts/windows/run_api.ps1` stops any running `uvicorn server.app:app` on the same port before
+  starting. Ending the scheduled task only killed the wrapper, so the old server kept the port and
+  the new one couldn't start. Now "Restart" is just Start (or End, then Run) on the task.
+
 ## 2026-12-10: bulk edit on the Fridge tab
 
 - Fridge → **Select**: tap items (or "Select all" per section), then from the bar at the bottom
