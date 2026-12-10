@@ -1,5 +1,34 @@
 # Changelog
 
+## 2026-12-09: fridge, food photos, warm theme
+
+- **Duplicate person fixed.** The join screen offered "I'm new here" even when the person already
+  had a profile, so a second one with the same name got made. Now: `POST /api/profiles` returns the
+  existing profile for a name that already exists (`existing: true`), the join screen asks
+  "Is this you?" first, and on startup profiles with the same name are merged into the oldest
+  (diary and weights move over). Removing a person no longer drops the device back to the join
+  screen (which looked like everyone was deleted). Person chips only show with 2+ people.
+- **Fridge tab.** Ticking a grocery item means "got it": it leaves the list and goes to the fridge
+  with the date and time and a use-by date guessed from the food (`server/shelf_life.py`, e.g. raw
+  chicken 2 days, milk 7, frozen months). Freeze / Thaw recalculates it. The date only needs typing
+  to override (then marked "set by hand"). Warnings at 2 days (14 for the freezer); Today shows a
+  "Use soon" card. Household items (paper towels, soap...) just leave the list. "Used up" offers
+  to put it back on the grocery list. Ticks have Undo.
+- **Grocery:** × on every row removes it (with Undo), and adding a recipe or a week to the list
+  has an Undo that takes the items back off (merged quantities are restored).
+- **Nav badges:** open grocery count and fridge items to use soon, from `/api/version`
+  (`grocery_open`, `fridge_alerts`), refreshed on every poll and after each change.
+- **Food photos:** recipes without a photo get one found online (`server/images.py`: TheMealDB,
+  then Wikimedia Commons; the file name has to mention the food). Runs in the background at one
+  recipe every ~20 s, saved as a 'professional' photo with the credit (shown on the recipe photo).
+  Recipe → Photos → **Find one / Try another**; Settings → **Find photos now**. `AUTO_PHOTOS=0`
+  turns the startup run off.
+- **Category highlight:** each category has a colour ring and a label on cards, plan items and
+  filter chips (breakfast honey, lunch sage, dinner terracotta, snack peach, juice lime, drinks
+  blue, cocktails plum, desserts rose, baking caramel). New categories: Drinks, Cocktails.
+- **Warm theme:** oatmeal/cream with a clay-rose accent; dark mode is mocha. Settings → Look picks
+  light, dark or the device setting.
+
 ## 2026-12-09: invite links, rclone backup
 
 - Invite links: Settings → **Invite someone** shares a link (phone share sheet, or copy) holding

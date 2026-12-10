@@ -18,7 +18,7 @@ import sqlite3
 import threading
 import time
 from contextlib import contextmanager
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Optional
 
@@ -27,6 +27,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.security.api_key import APIKeyHeader
 from fastapi.staticfiles import StaticFiles
+
+from server import images, shelf_life
 
 try:
     from dotenv import load_dotenv
@@ -53,6 +55,8 @@ DATA_DIR.mkdir(parents=True, exist_ok=True)
 PHOTO_DIR.mkdir(parents=True, exist_ok=True)
 
 _lock = threading.Lock()
+PROFILE_COLS = {"name", "sex", "birthdate", "height_in", "weight_lb", "goal_weight_lb",
+                "goal_rate_lb_week", "activity", "color"}
 
 SCHEMA = """
 PRAGMA journal_mode=WAL;
@@ -61,7 +65,7 @@ CREATE TABLE IF NOT EXISTS profiles (
   id INTEGER PRIMARY KEY, name TEXT NOT NULL, sex TEXT DEFAULT 'female',
   birthdate TEXT, height_in REAL, weight_lb REAL, goal_weight_lb REAL,
   goal_rate_lb_week REAL DEFAULT 1.0, activity TEXT DEFAULT 'light',
-  color TEXT DEFAULT '#3b7d5a'
+  color TEXT DEFAULT '#b8695e'
 );
 CREATE TABLE IF NOT EXISTS weight_log (
   id INTEGER PRIMARY KEY, profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
@@ -112,6 +116,15 @@ CREATE TABLE IF NOT EXISTS notes (
   id INTEGER PRIMARY KEY, title TEXT NOT NULL, body TEXT DEFAULT '', kind TEXT DEFAULT 'idea',
   created_at TEXT, updated_at TEXT
 );
+CREATE TABLE IF NOT EXISTS fridge (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, qty TEXT DEFAULT '', kind TEXT DEFAULT '',
+  location TEXT DEFAULT 'fridge', purchased_at TEXT, expires_at TEXT, expires_manual INTEGER DEFAULT 0,
+  frozen_at TEXT, aisle TEXT DEFAULT '', note TEXT DEFAULT '',
+  recipe_id INTEGER REFERENCES recipes(id) ON DELETE SET NULL
+);
+CREATE TABLE IF NOT EXISTS autophoto (
+  recipe_id INTEGER PRIMARY KEY REFERENCES recipes(id) ON DELETE CASCADE, tried_at TEXT, found INTEGER
+);
 CREATE INDEX IF NOT EXISTS ix_diary_profile_date ON diary(profile_id, date);
 CREATE INDEX IF NOT EXISTS ix_plan_date ON plan(date);
 """
@@ -146,9 +159,36 @@ def db(write: bool = False):
         con.close()
 
 
+def _add_column(con, table: str, col: str, decl: str) -> None:
+    if col not in {r["name"] for r in con.execute(f"PRAGMA table_info({table})")}:
+        con.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
+
+
+def merge_duplicate_profiles(con) -> None:
+    """Two profiles with the same name are one person (the join screen used to allow a second
+    'I'm new here'). Keep the oldest, move the diary and weights over, fill its empty fields."""
+    dups = con.execute("SELECT lower(trim(name)) AS n, MIN(id) AS keep FROM profiles GROUP BY n HAVING COUNT(*) > 1")
+    for d in dups.fetchall():
+        keep = dict(con.execute("SELECT * FROM profiles WHERE id=?", (d["keep"],)).fetchone())
+        for other in con.execute("SELECT * FROM profiles WHERE lower(trim(name))=? AND id<>? ORDER BY id",
+                                 (d["n"], d["keep"])).fetchall():
+            other = dict(other)
+            fill = {k: v for k, v in other.items() if k in PROFILE_COLS and keep.get(k) in (None, "") and v not in (None, "")}
+            if fill:
+                con.execute(f"UPDATE profiles SET {','.join(f'{k}=?' for k in fill)} WHERE id=?",
+                            [*fill.values(), keep["id"]])
+                keep.update(fill)
+            con.execute("UPDATE diary SET profile_id=? WHERE profile_id=?", (keep["id"], other["id"]))
+            con.execute("UPDATE weight_log SET profile_id=? WHERE profile_id=?", (keep["id"], other["id"]))
+            con.execute("DELETE FROM profiles WHERE id=?", (other["id"],))
+            print(f"Merged duplicate profile {other['id']} into {keep['id']}", flush=True)
+
+
 def init_db() -> None:
     con = connect()
     con.executescript(SCHEMA)
+    _add_column(con, "photos", "source_url", "TEXT DEFAULT ''")
+    merge_duplicate_profiles(con)
     if not con.execute("SELECT 1 FROM profiles LIMIT 1").fetchone():
         # First run: people from DEFAULT_PROFILES in .env, e.g. "Alex:female,Jordan:male"
         for entry in os.environ.get("DEFAULT_PROFILES", "Me:female").split(","):
@@ -222,11 +262,16 @@ def health():
     return {"ok": True, "time": now()}
 
 
-@app.get("/api/version", dependencies=auth, summary="Change counter; clients poll this for live updates")
+@app.get("/api/version", dependencies=auth, summary="Change counter plus nav badge counts; clients poll this")
 def version():
+    soon = (date.today() + timedelta(days=2)).isoformat()
     with db() as con:
         r = con.execute("SELECT value FROM meta WHERE key='version'").fetchone()
-        return {"version": int(r["value"]) if r else 0}
+        g = con.execute("SELECT COUNT(*) FROM grocery WHERE checked=0").fetchone()[0]
+        f = con.execute("SELECT COUNT(*) FROM fridge WHERE location<>'freezer' AND expires_at<=? "
+                        "OR location='freezer' AND expires_at<=?",
+                        (soon, (date.today() + timedelta(days=14)).isoformat())).fetchone()[0]
+        return {"version": int(r["value"]) if r else 0, "grocery_open": g, "fridge_alerts": f}
 
 
 @app.get("/tunnel-url", summary="Current cloudflared quick-tunnel URL (no auth, LAN debugging)")
@@ -245,8 +290,6 @@ def tunnel_url():
 
 # ---------------------------------------------------------------- profiles + health stats
 
-PROFILE_COLS = {"name", "sex", "birthdate", "height_in", "weight_lb", "goal_weight_lb",
-                "goal_rate_lb_week", "activity", "color"}
 ACTIVITY = {"sedentary": 1.2, "light": 1.375, "moderate": 1.55, "active": 1.725, "very_active": 1.9}
 
 
@@ -305,8 +348,16 @@ def list_profiles():
 
 @app.post("/api/profiles", dependencies=auth)
 def create_profile(body: dict):
+    data = _clean(body, PROFILE_COLS)
+    data["name"] = (data.get("name") or "").strip()
+    if not data["name"]:
+        raise HTTPException(400, "name required")
     with db(True) as con:
-        return {"id": _insert(con, "profiles", _clean(body, PROFILE_COLS))}
+        # Same name = same person: hand back the existing profile instead of a twin.
+        same = one(con.execute("SELECT id FROM profiles WHERE lower(trim(name))=lower(?)", (data["name"],)))
+        if same:
+            return {"id": same["id"], "existing": True}
+        return {"id": _insert(con, "profiles", data)}
 
 
 @app.put("/api/profiles/{pid}", dependencies=auth)
@@ -441,6 +492,9 @@ def categories():
 
 AISLES = [
     # Checked in order; '_' joins a phrase so 'black_pepper' wins before Produce's 'pepper'.
+    ("Household", "paper_towel towels toilet_paper tissue napkin foil plastic_wrap parchment trash_bag zip sandwich_bag "
+                  "detergent dish_soap soap sponge bleach cleaner shampoo conditioner toothpaste deodorant batteries "
+                  "light_bulb dryer_sheet"),
     ("Pantry & Spices", "black_pepper ground_pepper peppercorn cayenne paprika chili_powder garlic_powder onion_powder "
                         "ground_ginger dried_ginger ground_cinnamon maple_syrup"),
     ("Produce", "apple banana berry berries lemon lime orange pear grape kiwi mango pineapple melon cantaloupe "
@@ -536,7 +590,7 @@ def grocery_list():
 @app.post("/api/grocery", dependencies=auth)
 def add_grocery(body: dict):
     items = body.get("items") or [body]
-    ids = []
+    ids, added, merged = [], [], []
     with db(True) as con:
         for it in items:
             name = (it.get("name") or "").strip()
@@ -546,15 +600,43 @@ def add_grocery(body: dict):
             # Same item already on the list and not bought yet: combine quantities instead of a duplicate row.
             dup = one(con.execute("SELECT id, qty FROM grocery WHERE checked=0 AND lower(name)=lower(?)", (name,)))
             if dup:
-                merged = merge_qty(dup["qty"], qty)
-                con.execute("UPDATE grocery SET qty=? WHERE id=?", (merged, dup["id"]))
+                merged_qty = merge_qty(dup["qty"], qty)
+                con.execute("UPDATE grocery SET qty=? WHERE id=?", (merged_qty, dup["id"]))
                 ids.append(dup["id"])
+                merged.append({"id": dup["id"], "qty": dup["qty"]})
                 continue
-            ids.append(_insert(con, "grocery", {
+            new_id = _insert(con, "grocery", {
                 "name": name, "qty": it.get("qty", ""), "aisle": it.get("aisle") or guess_aisle(name),
                 "recipe_id": it.get("recipe_id"), "note": it.get("note", ""), "created_at": now(),
-            }))
-    return {"ids": ids}
+            })
+            ids.append(new_id)
+            added.append(new_id)
+    # 'added' and 'merged' (old quantities) let the app undo an add from a recipe by mistake.
+    return {"ids": ids, "added": added, "merged": merged}
+
+
+@app.post("/api/grocery/undo", dependencies=auth, summary="Undo an add: delete 'added' ids, restore 'merged' qty")
+def undo_grocery(body: dict):
+    with db(True) as con:
+        for gid in body.get("added") or []:
+            con.execute("DELETE FROM grocery WHERE id=?", (int(gid),))
+        for m in reversed(body.get("merged") or []):  # oldest quantity wins
+            con.execute("UPDATE grocery SET qty=? WHERE id=?", (m.get("qty") or "", int(m["id"])))
+    return {"ok": True}
+
+
+@app.post("/api/grocery/{gid}/to-fridge", dependencies=auth,
+          summary="Bought it / already have it: leaves the list and goes to the fridge with a guessed use-by date")
+def grocery_to_fridge(gid: int):
+    with db(True) as con:
+        g = one(con.execute("SELECT * FROM grocery WHERE id=?", (gid,)))
+        if not g:
+            raise HTTPException(404, "grocery item not found")
+        con.execute("DELETE FROM grocery WHERE id=?", (gid,))
+        if g["aisle"] in shelf_life.NON_FOOD_AISLES or guess_aisle(g["name"]) in shelf_life.NON_FOOD_AISLES:
+            return {"fridge_id": None, "grocery": g}
+        fid = _stock(con, g["name"], g["qty"], g["aisle"], g.get("recipe_id"), g.get("note") or "")
+    return {"fridge_id": fid, "grocery": g}
 
 
 @app.put("/api/grocery/{gid}", dependencies=auth)
@@ -578,6 +660,117 @@ def clear_grocery(body: dict | None = None):
             con.execute("DELETE FROM grocery")
         else:
             con.execute("DELETE FROM grocery WHERE checked=1")
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- fridge
+
+FRIDGE_COLS = {"name", "qty", "location", "expires_at", "note"}
+LOCATIONS = ("fridge", "freezer", "pantry")
+
+
+def _stock(con, name: str, qty: str = "", aisle: str = "", recipe_id=None, note: str = "",
+           location: str = "") -> int:
+    info = shelf_life.classify(name, aisle or guess_aisle(name))
+    loc = location if location in LOCATIONS else info["location"]
+    return _insert(con, "fridge", {
+        "name": name, "qty": qty or "", "kind": info["kind"], "location": loc, "purchased_at": now(),
+        "expires_at": shelf_life.expiry(info, loc), "frozen_at": now() if loc == "freezer" else None,
+        "aisle": aisle or guess_aisle(name), "recipe_id": recipe_id, "note": note,
+    })
+
+
+@app.get("/api/fridge", dependencies=auth)
+def fridge_list():
+    with db() as con:
+        return rows(con.execute("SELECT * FROM fridge ORDER BY expires_at IS NULL, expires_at, name COLLATE NOCASE"))
+
+
+@app.post("/api/fridge", dependencies=auth, summary="Add something (leftovers, a gift...); the use-by date is guessed")
+def fridge_add(body: dict):
+    name = (body.get("name") or "").strip()
+    if not name:
+        raise HTTPException(400, "name required")
+    with db(True) as con:
+        fid = _stock(con, name, body.get("qty") or "", body.get("aisle") or "", None, body.get("note") or "",
+                     body.get("location") or "")
+    return {"id": fid}
+
+
+@app.put("/api/fridge/{fid}", dependencies=auth, summary="Edit; a hand-set expires_at sticks until the item moves")
+def fridge_update(fid: int, body: dict):
+    data = _clean(body, FRIDGE_COLS)
+    if "location" in data and data["location"] not in LOCATIONS:
+        raise HTTPException(400, "bad location")
+    with db(True) as con:
+        if "expires_at" in data:
+            data["expires_manual"] = 1
+        if "name" in data:  # renamed: re-guess the kind, and the date unless it was set by hand
+            it = one(con.execute("SELECT * FROM fridge WHERE id=?", (fid,)))
+            if it and data["name"] != it["name"]:
+                info = shelf_life.classify(data["name"], it["aisle"])
+                data["kind"] = info["kind"]
+                if not it["expires_manual"] and "expires_at" not in data:
+                    start = date.fromisoformat((it["frozen_at"] if it["location"] == "freezer" else it["purchased_at"])
+                                               [:10])
+                    data["expires_at"] = shelf_life.expiry(info, it["location"], start)
+        _update(con, "fridge", fid, data)
+    return {"ok": True}
+
+
+@app.post("/api/fridge/{fid}/move", dependencies=auth,
+          summary="Freeze, thaw or move to the pantry; the use-by date is recalculated")
+def fridge_move(fid: int, body: dict):
+    to = body.get("location")
+    if to not in LOCATIONS:
+        raise HTTPException(400, "bad location")
+    with db(True) as con:
+        it = one(con.execute("SELECT * FROM fridge WHERE id=?", (fid,)))
+        if not it:
+            raise HTTPException(404, "not found")
+        info = shelf_life.classify(it["name"], it["aisle"])
+        if to == "freezer":
+            exp, frozen = shelf_life.expiry(info, "freezer"), now()
+        elif it["location"] == "freezer":  # thawing
+            exp, frozen = (shelf_life.thawed_expiry(info) if to == "fridge" else shelf_life.expiry(info, to)), None
+        else:
+            exp, frozen = shelf_life.expiry(info, to), None
+        con.execute("UPDATE fridge SET location=?, expires_at=?, expires_manual=0, frozen_at=? WHERE id=?",
+                    (to, exp, frozen, fid))
+    return {"ok": True, "expires_at": exp}
+
+
+@app.post("/api/fridge/{fid}/rebuy", dependencies=auth, summary="Used up: remove it and put it back on the grocery list")
+def fridge_rebuy(fid: int):
+    with db(True) as con:
+        it = one(con.execute("SELECT * FROM fridge WHERE id=?", (fid,)))
+        if not it:
+            raise HTTPException(404, "not found")
+        con.execute("DELETE FROM fridge WHERE id=?", (fid,))
+        if not one(con.execute("SELECT id FROM grocery WHERE checked=0 AND lower(name)=lower(?)", (it["name"],))):
+            _insert(con, "grocery", {"name": it["name"], "qty": it["qty"], "aisle": it["aisle"] or guess_aisle(it["name"]),
+                                     "note": "", "created_at": now()})
+    return {"ok": True}
+
+
+@app.post("/api/fridge/{fid}/unstock", dependencies=auth, summary="Undo a check-off: back to the grocery list")
+def fridge_unstock(fid: int, body: dict | None = None):
+    with db(True) as con:
+        it = one(con.execute("SELECT * FROM fridge WHERE id=?", (fid,)))
+        if it:
+            con.execute("DELETE FROM fridge WHERE id=?", (fid,))
+        g = (body or {}).get("grocery") or it
+        if g:
+            _insert(con, "grocery", {"name": g["name"], "qty": g.get("qty") or "",
+                                     "aisle": g.get("aisle") or guess_aisle(g["name"]),
+                                     "recipe_id": g.get("recipe_id"), "note": g.get("note") or "", "created_at": now()})
+    return {"ok": True}
+
+
+@app.delete("/api/fridge/{fid}", dependencies=auth)
+def fridge_delete(fid: int):
+    with db(True) as con:
+        con.execute("DELETE FROM fridge WHERE id=?", (fid,))
     return {"ok": True}
 
 
@@ -663,7 +856,8 @@ def delete_plan(pid: int):
 
 @app.get("/api/ideas", dependencies=auth, summary="Recipes not eaten or planned recently, favourites first")
 def ideas(limit: int = 6, category: str = ""):
-    sql = ("SELECT r.id, r.title, r.category, r.kcal_per_serving, r.favorite, r.meal_prep, "
+    sql = ("SELECT r.id, r.title, r.category, r.kcal_per_serving, r.favorite, r.meal_prep, r.cover_photo_id, "
+           "(SELECT id FROM photos p WHERE p.recipe_id=r.id ORDER BY p.id LIMIT 1) AS first_photo_id, "
            "(SELECT MAX(date) FROM diary d WHERE d.recipe_id=r.id) AS last_eaten, "
            "(SELECT MAX(date) FROM plan p WHERE p.recipe_id=r.id) AS last_planned "
            "FROM recipes r WHERE r.category NOT IN ('Reference')")
@@ -792,6 +986,108 @@ def delete_photo(pid: int):
     return {"ok": True}
 
 
+# ---------------------------------------------------------------- automatic food photos
+
+def _save_found_photo(rid: int, found: dict) -> int:
+    name = f"{int(time.time())}_{secrets.token_hex(4)}{'.png' if found['content_type'] == 'image/png' else '.jpg'}"
+    (PHOTO_DIR / name).write_bytes(found["bytes"])
+    with db(True) as con:
+        return _insert(con, "photos", {"recipe_id": rid, "kind": "professional", "caption": found["credit"],
+                                       "filename": name, "content_type": found["content_type"], "created_at": now(),
+                                       "source_url": found["page"]})
+
+
+def _used_sources(rid: int) -> set[str]:
+    with db() as con:
+        return {r["source_url"] for r in con.execute("SELECT source_url FROM photos WHERE recipe_id=? AND source_url<>''",
+                                                     (rid,))}
+
+
+@app.post("/api/recipes/{rid}/find-photo", dependencies=auth,
+          summary="Look up a food photo online for this recipe (a different one each time)")
+def find_recipe_photo(rid: int, body: dict | None = None):
+    with db() as con:
+        r = one(con.execute("SELECT id, title, category FROM recipes WHERE id=?", (rid,)))
+    if not r:
+        raise HTTPException(404, "recipe not found")
+    try:
+        found = images.find_photo(r["title"], r["category"] or "", _used_sources(rid))
+    except images.RateLimited:
+        raise HTTPException(503, "The photo site is busy. Try again in a few minutes.")
+    with db(True) as con:
+        con.execute("INSERT OR REPLACE INTO autophoto(recipe_id, tried_at, found) VALUES(?,?,?)",
+                    (rid, now(), 1 if found else 0))
+    if not found:
+        raise HTTPException(404, "No matching photo found online. You can upload your own.")
+    pid = _save_found_photo(rid, found)
+    if (body or {}).get("replace"):  # 'Try another photo': drop the previous automatic one
+        with db(True) as con:
+            old = rows(con.execute("SELECT id, filename FROM photos WHERE recipe_id=? AND source_url<>'' AND id<>?",
+                                   (rid, pid)))
+            for o in old:
+                con.execute("DELETE FROM photos WHERE id=?", (o["id"],))
+                con.execute("UPDATE recipes SET cover_photo_id=NULL WHERE cover_photo_id=?", (o["id"],))
+        for o in old:
+            (PHOTO_DIR / Path(o["filename"]).name).unlink(missing_ok=True)
+    return {"id": pid, "caption": found["credit"]}
+
+
+_autofill = {"running": False, "done": 0, "left": 0}
+
+
+def _autofill_photos() -> None:
+    """Background: one lookup every ~20 s for recipes with no photo that were never tried.
+    Wikimedia rate-limits bursts (HTTP 429), so it waits 10 minutes when that happens."""
+    if _autofill["running"]:
+        return
+    _autofill["running"] = True
+    try:
+        while True:
+            with db() as con:
+                todo = rows(con.execute(
+                    "SELECT id, title, category FROM recipes r WHERE r.category<>'Reference' "
+                    "AND NOT EXISTS (SELECT 1 FROM photos p WHERE p.recipe_id=r.id) "
+                    "AND NOT EXISTS (SELECT 1 FROM autophoto a WHERE a.recipe_id=r.id) ORDER BY id"))
+            _autofill["left"] = len(todo)
+            if not todo:
+                return
+            r = todo[0]
+            try:
+                found = images.find_photo(r["title"], r["category"] or "")
+            except images.RateLimited:
+                time.sleep(600)
+                continue
+            if found:
+                _save_found_photo(r["id"], found)
+                _autofill["done"] += 1
+            with db(True) as con:
+                con.execute("INSERT OR REPLACE INTO autophoto(recipe_id, tried_at, found) VALUES(?,?,?)",
+                            (r["id"], now(), 1 if found else 0))
+            time.sleep(20)
+    except Exception as e:  # never take the API down over photos
+        print("photo autofill stopped:", e, flush=True)
+    finally:
+        _autofill["running"] = False
+
+
+@app.post("/api/photos/autofill", dependencies=auth, summary="Find photos for every recipe without one (background)")
+def start_autofill(body: dict | None = None):
+    if (body or {}).get("retry"):  # also retry the ones that found nothing before
+        with db(True) as con:
+            con.execute("DELETE FROM autophoto WHERE found=0")
+    threading.Thread(target=_autofill_photos, daemon=True).start()
+    return {"ok": True, **_autofill}
+
+
+@app.get("/api/photos/autofill", dependencies=auth)
+def autofill_status():
+    return _autofill
+
+
+if os.environ.get("AUTO_PHOTOS", "1") != "0":
+    threading.Thread(target=_autofill_photos, daemon=True).start()
+
+
 # ---------------------------------------------------------------- export (for manual backup)
 
 @app.get("/api/export", dependencies=auth)
@@ -799,7 +1095,7 @@ def export_all():
     out = {}
     with db() as con:
         for t in ("profiles", "weight_log", "recipes", "ingredients", "steps", "photos", "grocery", "diary",
-                  "plan", "foods", "notes"):
+                  "plan", "foods", "notes", "fridge"):
             out[t] = rows(con.execute(f"SELECT * FROM {t}"))
     return out
 

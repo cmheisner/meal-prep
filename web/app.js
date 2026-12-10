@@ -14,7 +14,17 @@ function addDays(iso, n) { const d = new Date(iso + 'T12:00:00'); d.setDate(d.ge
 function fmtDay(iso, opts = { weekday: 'short', month: 'short', day: 'numeric' }) { return new Date(iso + 'T12:00:00').toLocaleDateString(undefined, opts); }
 const round = (n) => (n == null || n === '' || isNaN(n) ? '' : Math.round(Number(n)));
 const SLOTS = ['Breakfast', 'Lunch', 'Dinner', 'Snack'];
-const CATEGORIES = ['Breakfast', 'Lunch', 'Dinner', 'Snacks', 'Sides', 'Desserts', 'Baking', 'Juices & Smoothies', 'Meal Prep'];
+const CATEGORIES = ['Breakfast', 'Lunch', 'Dinner', 'Snacks', 'Sides', 'Desserts', 'Baking', 'Juices & Smoothies', 'Drinks', 'Cocktails', 'Meal Prep'];
+// Each category gets its own colour ring and label on cards (app.css .cat-*). Unknown ones fall back to neutral.
+function catClass(c) {
+  const k = String(c || '').toLowerCase();
+  const hit = [['cocktail', 'cocktail'], ['juice', 'juice'], ['smoothie', 'juice'], ['drink', 'drink'], ['breakfast', 'breakfast'], ['brunch', 'breakfast'],
+    ['lunch', 'lunch'], ['dinner', 'dinner'], ['main', 'dinner'], ['snack', 'snack'], ['side', 'side'], ['dessert', 'dessert'], ['cake', 'dessert'],
+    ['bak', 'baking'], ['bread', 'baking'], ['prep', 'prep']].find(([w]) => k.includes(w));
+  return 'cat-' + (hit ? hit[1] : 'other');
+}
+const catPill = (c) => (c ? `<span class="catpill ${catClass(c)}">${esc(c)}</span>` : '');
+function daysUntil(iso) { return Math.round((new Date(iso + 'T12:00:00') - new Date(todayISO() + 'T12:00:00')) / 864e5); }
 const AISLES = ['Produce', 'Meat & Seafood', 'Dairy & Eggs', 'Bakery & Bread', 'Baking', 'Pantry & Spices', 'Frozen', 'Drinks', 'Household', 'Other'];
 
 const P = 'M'; // svg path shorthand guard
@@ -41,6 +51,11 @@ const ICONS = {
   upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/>',
   copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
   spark: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8"/>',
+  fridge: '<rect x="5" y="2" width="14" height="20" rx="2"/><path d="M5 10h14M8.5 5v2M8.5 13v3"/>',
+  snow: '<path d="M12 2v20M3.3 7l17.4 10M3.3 17 20.7 7M9 4l3 2 3-2M9 20l3-2 3 2"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+  box: '<path d="M21 8 12 3 3 8v8l9 5 9-5zM3 8l9 5 9-5M12 13v8"/>',
+  image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/>',
 };
 const icon = (n) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 
@@ -52,7 +67,11 @@ const S = {
 const SERVED_BY_API = location.pathname.startsWith('/app/');
 const apiBase = () => (S.get('apiBase') || (SERVED_BY_API ? location.origin : '')).replace(/\/+$/, '');
 
-const state = { version: null, offline: false, connected: null, profiles: [], editing: false, modal: false, recipeScale: {} };
+const state = { version: null, offline: false, connected: null, profiles: [], editing: false, modal: false, recipeScale: {}, counts: S.get('counts', {}) };
+
+// Theme: 'auto' follows the system, or pick light/dark in Settings.
+function applyTheme() { const t = S.get('theme', 'auto'); if (t === 'auto') document.documentElement.removeAttribute('data-theme'); else document.documentElement.dataset.theme = t; }
+applyTheme();
 
 // ------------------------------------------------------------------ API
 class ApiError extends Error { constructor(msg, status, network) { super(msg); this.status = status; this.network = network; } }
@@ -125,6 +144,7 @@ async function api(path, opts = {}) {
     setConnected(true);
     gistMisses = 0;
     if (method === 'GET' && !opts.blob && !opts.nocache) { try { localStorage.setItem('mp.cache.' + path, JSON.stringify(data)); } catch { /* full */ } }
+    if (method !== 'GET') setTimeout(refreshCounts, 150);
     return data;
   } catch (e) {
     if (e.network && !opts._retried && (await refreshFromGist())) return api(path, { ...opts, _retried: true });
@@ -191,9 +211,18 @@ function scaleQty(q, f) {
 }
 
 // ------------------------------------------------------------------ UI primitives
-function toast(msg, ms = 2400) {
+function toast(msg, ms = 2400, action = null) {
+  $$('.toast').forEach((x) => x.remove());
   const t = document.createElement('div');
-  t.className = 'toast'; t.textContent = msg; t.setAttribute('role', 'status');
+  t.className = 'toast'; t.setAttribute('role', 'status');
+  t.innerHTML = `<span>${esc(msg)}</span>`;
+  if (action) {
+    const b = document.createElement('button');
+    b.className = 'toast-act'; b.textContent = action.label;
+    b.onclick = () => { t.remove(); action.run(); };
+    t.appendChild(b);
+    ms = Math.max(ms, 6000);
+  }
   document.body.appendChild(t);
   setTimeout(() => t.remove(), ms);
 }
@@ -228,6 +257,7 @@ function profileId() {
 }
 const currentProfile = () => state.profiles.find((p) => p.id === profileId()) || null;
 function profileChips() {
+  if (state.profiles.length < 2) return '';
   return `<div class="chips" role="tablist">${state.profiles.map((p) => `<button class="chip ${p.id === profileId() ? 'on' : ''}" data-profile="${p.id}">${esc(p.name)}</button>`).join('')}</div>`;
 }
 function bindProfileChips(root) {
@@ -250,21 +280,38 @@ function md(text) {
 
 // ------------------------------------------------------------------ shell / nav
 const NAV = [
-  ['today', 'Today', 'home'], ['recipes', 'Recipes', 'book'], ['grocery', 'Grocery', 'cart'], ['plan', 'Plan', 'cal'],
+  ['today', 'Today', 'home'], ['recipes', 'Recipes', 'book'], ['grocery', 'Grocery', 'cart'], ['fridge', 'Fridge', 'fridge'], ['plan', 'Plan', 'cal'],
   ['diary', 'Food diary', 'diary'], ['health', 'Health', 'heart'], ['photos', 'Photos', 'photo'], ['notes', 'Ideas & notes', 'bulb'],
   ['settings', 'Settings', 'gear'],
 ];
-const TABS = ['today', 'recipes', 'grocery', 'plan', 'more'];
+const TABS = ['today', 'recipes', 'grocery', 'fridge', 'plan', 'more'];
+// Little count bubbles: open grocery items, and fridge food that is expired or about to be.
+function badge(k) {
+  const c = state.counts || {};
+  if (k === 'grocery' && c.grocery_open) return `<span class="nbadge" aria-label="${c.grocery_open} items">${c.grocery_open}</span>`;
+  if (k === 'fridge' && c.fridge_alerts) return `<span class="nbadge alert" aria-label="${c.fridge_alerts} to use soon">${c.fridge_alerts}</span>`;
+  return '';
+}
+function updateBadges(counts) {
+  if (!counts) return;
+  state.counts = { grocery_open: counts.grocery_open || 0, fridge_alerts: counts.fridge_alerts || 0 };
+  S.set('counts', state.counts);
+  $$('[data-nav]').forEach((a) => { const old = $('.nbadge', a); if (old) old.remove(); a.insertAdjacentHTML('beforeend', badge(a.dataset.nav)); });
+}
+async function refreshCounts() {
+  if (!apiBase()) return;
+  try { const v = await api('/api/version', { nocache: true, timeout: 8000 }); updateBadges(v); } catch { /* offline */ }
+}
 function drawNav(route) {
   const top = route.split('/')[0];
   const sideOn = (k) => (k === top || (top === 'recipe' && k === 'recipes') ? 'on' : '');
   $('#side').innerHTML = `<div class="brand">Meal Prep</div>` +
-    NAV.map(([k, l, i]) => `${k === 'settings' ? '<div class="grow"></div>' : ''}<a href="#/${k}" class="${sideOn(k)}">${icon(i)}${l}</a>`).join('');
+    NAV.map(([k, l, i]) => `${k === 'settings' ? '<div class="grow"></div>' : ''}<a href="#/${k}" data-nav="${k}" class="${sideOn(k)}">${icon(i)}<span class="lbl">${l}</span>${badge(k)}</a>`).join('');
   const inMore = ['diary', 'health', 'photos', 'notes', 'settings', 'more'].includes(top);
   $('#tabbar').innerHTML = TABS.map((k) => {
     const n = k === 'more' ? ['more', 'More', 'more'] : NAV.find((x) => x[0] === k);
     const on = k === 'more' ? inMore : sideOn(k);
-    return `<a href="#/${k}" class="${on ? 'on' : ''}">${icon(n[2])}<span>${n[1]}</span></a>`;
+    return `<a href="#/${k}" data-nav="${k}" class="${on ? 'on' : ''}">${icon(n[2])}<span>${n[1]}</span>${badge(k)}</a>`;
   }).join('');
 }
 function topbar(title, right = '') {
@@ -280,6 +327,7 @@ async function render() {
   const parts = route.split('/');
   const seq = ++renderSeq;
   const main = $('#main');
+  main.onclick = null; // a view's delegated click handler must not outlive it
   state.editing = false;
   try {
     if (!apiBase() && !S.get('gistUrl') && parts[0] !== 'settings') return viewWelcome(main);
@@ -289,7 +337,7 @@ async function render() {
     // A device that hasn't said who uses it picks (or creates) a person once.
     if (state.connected && state.profiles.length && S.get('profileId') == null && parts[0] !== 'settings') { location.hash = '#/join'; return; }
     const v = {
-      today: viewToday, recipes: viewRecipes, recipe: viewRecipe, grocery: viewGrocery, plan: viewPlan, diary: viewDiary,
+      today: viewToday, recipes: viewRecipes, recipe: viewRecipe, grocery: viewGrocery, fridge: viewFridge, plan: viewPlan, diary: viewDiary,
       health: viewHealth, photos: viewPhotos, notes: viewNotes, settings: viewSettings, more: viewMore,
     }[parts[0]] || viewToday;
     await v(main, parts.slice(1));
@@ -306,7 +354,9 @@ window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); }
 async function poll() {
   if (document.hidden || !apiBase()) return;
   try {
-    const { version } = await api('/api/version', { nocache: true, timeout: 8000 });
+    const v = await api('/api/version', { nocache: true, timeout: 8000 });
+    const { version } = v;
+    updateBadges(v);
     if (state.version !== null && version !== state.version && !state.editing && !state.modal && !document.activeElement.matches('input,textarea,select')) {
       const y = window.scrollY; await render(); window.scrollTo(0, y);
     }
@@ -348,12 +398,12 @@ async function viewJoin(main) {
   const done = (id, name) => { S.set('profileId', id); toast(`Welcome, ${name}!`); location.hash = '#/today'; };
   main.innerHTML = `<div class="join stack"><h1>Welcome to Meal Prep</h1>
     <p class="muted">You're connected. Make your profile so your food diary and calorie targets are your own.</p>
-    <form class="card stack" id="j-new"><h2>I'm new here</h2>
+    ${state.profiles.length ? `<div class="card stack"><h2>Is this you?</h2><div class="chips">${state.profiles.map((p) => `<button class="chip" data-pick="${p.id}">${esc(p.name)}</button>`).join('')}</div></div>` : ''}
+    <form class="card stack" id="j-new"><h2>${state.profiles.length ? 'Someone new' : "I'm new here"}</h2>
       <label class="f"><span>Your name</span><input type="text" name="name" autocomplete="given-name" required></label>
       <div class="f"><span style="font-size:.85rem;color:var(--ink-2);font-weight:500">Sex (used for the calorie formula)</span>
         <div class="seg" id="j-sex"><button type="button" data-sex="female" class="on">Female</button><button type="button" data-sex="male">Male</button></div></div>
       <button class="btn primary">Create my profile</button></form>
-    ${state.profiles.length ? `<div class="card stack"><h2>Already have a profile?</h2><div class="chips">${state.profiles.map((p) => `<button class="chip" data-pick="${p.id}">${esc(p.name)}</button>`).join('')}</div></div>` : ''}
   </div>`;
   let sex = 'female';
   $('#j-sex', main).onclick = (e) => { const b = e.target.closest('[data-sex]'); if (!b) return; sex = b.dataset.sex; $$('#j-sex button', main).forEach((x) => x.classList.toggle('on', x === b)); };
@@ -361,7 +411,12 @@ async function viewJoin(main) {
     e.preventDefault();
     const name = new FormData(e.target).get('name').trim();
     if (!name) return;
-    try { const { id } = await POST('/api/profiles', { name, sex }); await loadProfiles(); done(id, name); } catch (err) { fail(err); }
+    try {
+      const { id, existing } = await POST('/api/profiles', { name, sex });
+      await loadProfiles();
+      if (existing) toast(`${name} already has a profile, so you're signed in as them.`, 3500);
+      done(id, name);
+    } catch (err) { fail(err); }
   };
   $$('[data-pick]', main).forEach((b) => b.onclick = () => done(Number(b.dataset.pick), b.textContent));
 }
@@ -394,11 +449,18 @@ function viewSettings(main) {
     <div class="card stack"><h2>Connection</h2>${settingsForm()}<small class="muted">Now using: <code>${esc(apiBase() || 'not set')}</code></small></div>
     <div class="card stack"><h2>Invite someone</h2><p class="muted">Send this link to a new person, or to your own other device. Opening it connects everything; they only make a profile. It contains the API key, so send it privately (a direct text, not a group chat).</p>
       <div class="row"><button class="btn primary" id="share">${icon('upload')}Share invite link</button><button class="btn" id="copy-inv">${icon('copy')}Copy</button></div></div>
+    <div class="card stack"><h2>Look</h2><div class="seg" id="theme">${[['auto', 'Match my device'], ['light', 'Light'], ['dark', 'Dark']].map(([k, l]) => `<button data-th="${k}" class="${S.get('theme', 'auto') === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+    <div class="card stack"><h2>Food photos</h2><p class="muted">Recipes without a photo get one found online automatically (free-licence photos from Wikimedia Commons and TheMealDB, saved on the PC). On a recipe you can swap a wrong match or upload your own.</p>
+      <div class="row"><button class="btn" id="autoph">${icon('image')}Find photos now</button><span class="muted" id="autoph-msg"></span></div></div>
     <div class="card stack"><h2>Backup</h2><p class="muted">The PC backs the database and photos up to Google Drive every night. You can also download everything as a file.</p>
       <div><button class="btn" id="export">Download data (JSON)</button></div></div>
     <div class="card stack"><h2>Install on your phone</h2><p class="muted">In Chrome, open the menu and choose <b>Add to Home screen</b>. It opens full screen like an app.</p></div>
   </div>`;
   bindSettingsForm(main);
+  $('#theme').onclick = (e) => { const b = e.target.closest('[data-th]'); if (!b) return; S.set('theme', b.dataset.th); applyTheme(); $$('#theme button').forEach((x) => x.classList.toggle('on', x === b)); };
+  $('#autoph').onclick = async () => {
+    try { const r = await POST('/api/photos/autofill', { retry: true }); $('#autoph-msg').textContent = `Looking for photos in the background (${r.left || 'checking'} recipes to go, about 20 s each). They appear as they're found.`; } catch (e) { fail(e); }
+  };
   const copyInvite = async () => {
     const link = inviteLink();
     try { await navigator.clipboard.writeText(link); toast('Invite link copied. Send it privately; it contains the key.'); } catch { prompt('Copy this link', link); }
@@ -427,9 +489,11 @@ function viewMore(main) {
 async function viewToday(main) {
   const day = todayISO();
   const pid = profileId();
-  const [diary, plan, ideas] = await Promise.all([
+  const [diary, plan, ideas, fridge] = await Promise.all([
     pid ? GET(`/api/diary?profile_id=${pid}&start=${day}`) : [], GET(`/api/plan?start=${day}&end=${day}`), GET('/api/ideas?limit=4'),
+    GET('/api/fridge').catch(() => []),
   ]);
+  const useSoon = fridge.filter((i) => expInfo(i).cls !== 'ok').slice(0, 6);
   const p = currentProfile();
   main.innerHTML = topbar(`${fmtDay(day, { weekday: 'long', month: 'long', day: 'numeric' })}`) + `
     ${profileChips()}
@@ -439,8 +503,10 @@ async function viewToday(main) {
         <div class="card">${diaryDay(diary, p)}<div class="row" style="margin-top:10px"><button class="btn primary" id="log">${icon('plus')}Log food</button><a class="btn ghost" href="#/diary">Full diary</a></div></div>
       </div>
       <div class="stack">
+        ${useSoon.length ? `<div class="card"><div class="section-title" style="margin-top:0"><h2>Use soon</h2><a class="btn sm" href="#/fridge">Fridge</a></div>
+          <ul class="list">${useSoon.map((i) => { const x = expInfo(i); return `<li class="fitem exp-${x.cls}"><span class="grow">${esc(i.name)}</span><span class="exp exp-${x.cls}">${x.text}</span></li>`; }).join('')}</ul></div>` : ''}
         <div class="card"><div class="section-title" style="margin-top:0"><h2>On the menu today</h2><a class="btn sm" href="#/plan">Plan</a></div>
-          ${plan.length ? `<ul class="list">${plan.map((x) => `<li><div class="grow"><a href="#/recipe/${x.recipe_id}">${esc(x.recipe_title || x.note)}</a><div class="sub">${esc(x.slot)} · ${x.servings} servings${x.kcal_per_serving ? ` · ${round(x.kcal_per_serving)} kcal each` : ''}</div></div>
+          ${plan.length ? `<ul class="list">${plan.map((x) => `<li class="pitem ${catClass(x.category)}"><div class="grow"><a href="#/recipe/${x.recipe_id}">${esc(x.recipe_title || x.note)}</a><div class="sub">${esc(x.slot)} · ${x.servings} servings${x.kcal_per_serving ? ` · ${round(x.kcal_per_serving)} kcal each` : ''}</div></div>
             <button class="btn sm" data-logplan="${x.id}">Log it</button></li>`).join('')}</ul>` : '<p class="muted">Nothing planned. Pick something below or open the planner.</p>'}
         </div>
         <div class="card"><div class="section-title" style="margin-top:0"><h2>Ideas</h2><button class="btn sm" id="moreideas">${icon('spark')}Shuffle</button></div>
@@ -560,8 +626,8 @@ async function logSheet({ date, slot, recipe }) {
 // ------------------------------------------------------------------ RECIPES
 function recipeCard(r) {
   const photo = r.cover_photo_id || r.first_photo_id;
-  return `<a class="rcard" href="#/recipe/${r.id}"><div class="ph">${photo ? `<img data-photo="${photo}" alt="" loading="lazy">` : `<span class="mono">${esc((r.title || '?').trim()[0])}</span>`}</div>
-    <div class="body"><span class="t">${r.favorite ? '★ ' : ''}${esc(r.title)}</span><span class="m">${esc(r.category || '')}${r.kcal_per_serving ? ` · ${round(r.kcal_per_serving)} kcal` : ''}${r.meal_prep ? ' · prep-friendly' : ''}</span></div></a>`;
+  return `<a class="rcard ${catClass(r.category)}" href="#/recipe/${r.id}"><div class="ph">${photo ? `<img data-photo="${photo}" alt="" loading="lazy">` : `<span class="mono">${esc((r.title || '?').trim()[0])}</span>`}${catPill(r.category)}</div>
+    <div class="body"><span class="t">${r.favorite ? '★ ' : ''}${esc(r.title)}</span><span class="m">${r.kcal_per_serving ? `${round(r.kcal_per_serving)} kcal` : ''}${r.meal_prep ? `${r.kcal_per_serving ? ' · ' : ''}prep-friendly` : ''}</span></div></a>`;
 }
 async function viewRecipes(main) {
   const cat = S.get('recipeCat', '');
@@ -571,7 +637,7 @@ async function viewRecipes(main) {
   main.innerHTML = topbar('Recipes', `<a class="btn primary" href="#/recipe/new">${icon('plus')}<span>New</span></a>`) + `
     <input type="search" id="rq" placeholder="Search recipes or ingredients" value="${esc(q)}" style="margin-bottom:10px">
     <div class="chips" id="cats"><button class="chip ${!cat ? 'on' : ''}" data-c="">All (${list.length})</button><button class="chip ${cat === '★' ? 'on' : ''}" data-c="★">★ Favorites</button>
-      ${catNames.map((c) => `<button class="chip ${cat === c ? 'on' : ''}" data-c="${esc(c)}">${esc(c)} (${(cats.find((x) => x.category === c) || {}).n || 0})</button>`).join('')}</div>
+      ${catNames.map((c) => `<button class="chip ${catClass(c)} ${cat === c ? 'on' : ''}" data-c="${esc(c)}"><i class="cdot"></i>${esc(c)} (${(cats.find((x) => x.category === c) || {}).n || 0})</button>`).join('')}</div>
     <div class="rgrid" id="grid" style="margin-top:12px"></div>`;
   const draw = async () => {
     const qq = $('#rq').value.trim(); const c = S.get('recipeCat', '');
@@ -597,6 +663,8 @@ async function viewRecipe(main, [id, sub]) {
   const slot = ['Breakfast', 'Lunch', 'Snacks'].includes(r.category) ? (r.category === 'Snacks' ? 'Snack' : r.category) : 'Dinner';
   const portion = per && r.kcal_per_serving ? Math.max(0.25, Math.floor((per[slot] / r.kcal_per_serving) * 4) / 4) : null;
   const cover = r.cover_photo_id || (r.photos[0] && r.photos[0].id);
+  const coverPh = r.photos.find((x) => x.id === cover);
+  const hasAuto = r.photos.some((x) => x.source_url);
   let section = null;
   const ingHTML = r.ingredients.map((i) => {
     let h = '';
@@ -605,13 +673,13 @@ async function viewRecipe(main, [id, sub]) {
   }).join('');
   main.innerHTML = topbar(esc(r.title), `<a class="btn sm" href="#/recipe/${r.id}/edit">${icon('edit')}Edit</a>`) + `
     <div class="row" style="margin:-6px 0 12px">
-      <span class="tag green">${esc(r.category)}</span>${r.meal_prep ? '<span class="tag warm">meal-prep friendly</span>' : ''}
+      ${catPill(r.category)}${r.meal_prep ? '<span class="tag warm">meal-prep friendly</span>' : ''}
       ${(r.tags || '').split(',').filter((x) => x.trim()).map((x) => `<span class="tag">${esc(x.trim())}</span>`).join('')}
       <span class="spacer"></span><button class="btn sm ghost" id="fav" title="Favorite" style="color:${r.favorite ? 'var(--warm)' : 'inherit'}">${icon('star')}${r.favorite ? 'Favorite' : 'Add to favorites'}</button>
     </div>
     <div class="cols">
       <div class="stack">
-        ${cover ? `<div class="hero"><img data-photo="${cover}" alt="${esc(r.title)}"></div>` : ''}
+        ${cover ? `<figure class="hero ${catClass(r.category)}"><img data-photo="${cover}" alt="${esc(r.title)}">${coverPh && coverPh.source_url ? `<figcaption><a href="${esc(coverPh.source_url)}" target="_blank" rel="noopener">${esc(coverPh.caption || 'Photo source')}</a></figcaption>` : ''}</figure>` : ''}
         <div class="card"><div class="kv">
           <div><b>${r.kcal_per_serving ? round(r.kcal_per_serving) : '–'}</b><span>kcal / serving</span></div>
           <div><b>${r.protein_g ?? '–'}</b><span>protein g</span></div><div><b>${r.carbs_g ?? '–'}</b><span>carbs g</span></div><div><b>${r.fat_g ?? '–'}</b><span>fat g</span></div>
@@ -629,7 +697,7 @@ async function viewRecipe(main, [id, sub]) {
         <div class="card"><h2>Steps</h2><ol class="steps" id="steps">${r.steps.map((s) => `<li>${esc(s.text)}</li>`).join('') || '<li class="muted">No steps yet.</li>'}</ol><small class="muted">Tap a step to cross it off while you cook.</small></div>
         ${r.notes ? `<div class="card"><h2>Notes</h2>${md(r.notes)}</div>` : ''}
         ${r.source ? `<div class="card"><h2>Source</h2>${/^https?:/.test(r.source) ? `<a href="${esc(r.source)}" target="_blank" rel="noopener">${esc(r.source)}</a>` : esc(r.source)}</div>` : ''}
-        <div class="card"><div class="section-title" style="margin-top:0"><h2>Photos</h2><label class="btn sm">${icon('upload')}Add<input type="file" accept="image/*" multiple hidden id="up"></label></div>
+        <div class="card"><div class="section-title" style="margin-top:0"><h2>Photos</h2><button class="btn sm" id="findph" title="Look one up online">${icon('image')}${hasAuto ? 'Try another' : 'Find one'}</button><label class="btn sm">${icon('upload')}Add<input type="file" accept="image/*" multiple hidden id="up"></label></div>
           <div class="pgrid">${r.photos.map((ph) => `<figure data-ph="${ph.id}"><img data-photo="${ph.id}" alt="${esc(ph.caption)}"></figure>`).join('') || '<p class="muted">No photos yet.</p>'}</div></div>
       </div>
     </div>`;
@@ -642,6 +710,10 @@ async function viewRecipe(main, [id, sub]) {
   $('#tolog').onclick = () => logSheet({ date: todayISO(), recipe: r });
   $('#toplan').onclick = () => planSheet({ date: todayISO(), recipe: r });
   $('#up').onchange = (e) => uploadPhotos(e.target.files, { recipe_id: r.id, kind: 'personal' });
+  $('#findph').onclick = async (e) => {
+    const b = e.currentTarget; b.disabled = true; b.lastChild.textContent = 'Looking...';
+    try { await api(`/api/recipes/${r.id}/find-photo`, { method: 'POST', body: { replace: hasAuto }, timeout: 90000 }); toast('Found a photo'); render(); } catch (err) { b.disabled = false; b.lastChild.textContent = hasAuto ? 'Try another' : 'Find one'; fail(err); }
+  };
   $$('[data-ph]').forEach((fig) => fig.onclick = () => photoLightbox(r.photos.find((x) => x.id === Number(fig.dataset.ph)), r));
 }
 
@@ -650,7 +722,15 @@ async function addRecipeToGrocery(r, f, { quiet = false } = {}) {
     name: i.item.replace(/\s*\(.*?\)\s*/g, ' ').replace(/,.*$/, '').trim(),
     qty: [scaleQty(i.qty, f), i.unit].filter(Boolean).join(' ').trim(), recipe_id: r.id,
   }));
-  try { const res = await POST('/api/grocery', { items }); if (!quiet) toast(`Added ${res.ids.length} items to the grocery list`); return res; } catch (e) { fail(e); }
+  try {
+    const res = await POST('/api/grocery', { items });
+    if (!quiet) toast(`Added ${res.ids.length} items to the grocery list`, 6000, { label: 'Undo', run: () => undoGrocery(res) });
+    return res;
+  } catch (e) { fail(e); }
+}
+
+async function undoGrocery(res) {
+  try { await POST('/api/grocery/undo', { added: res.added || [], merged: res.merged || [] }); toast('Removed them again'); if (location.hash.startsWith('#/grocery')) render(); } catch (e) { fail(e); }
 }
 
 async function uploadPhotos(files, { recipe_id = null, kind = 'personal', caption = '' } = {}) {
@@ -755,18 +835,22 @@ function recipeEditor(main, r) {
 }
 
 // ------------------------------------------------------------------ GROCERY
+// Ticking an item means "bought it / already have it": it leaves the list and goes to the Fridge tab
+// with a guessed use-by date (server/shelf_life.py). Undo puts it back.
 async function viewGrocery(main) {
   const items = await GET('/api/grocery');
   const open = items.filter((i) => !i.checked), done = items.filter((i) => i.checked);
   const byAisle = {};
   open.forEach((i) => (byAisle[i.aisle || 'Other'] = byAisle[i.aisle || 'Other'] || []).push(i));
   const order = [...AISLES, ...Object.keys(byAisle).filter((a) => !AISLES.includes(a))];
-  const li = (i) => `<li class="${i.checked ? 'done' : ''}"><button class="check ${i.checked ? 'on' : ''}" data-chk="${i.id}" aria-label="Check ${esc(i.name)}">${i.checked ? icon('check') : ''}</button>
-    <div class="grow" data-edit="${i.id}" style="cursor:pointer"><div>${esc(i.name)}${i.qty ? ` <span class="muted">· ${esc(i.qty)}</span>` : ''}</div>${i.recipe_title || i.note ? `<div class="sub">${esc([i.note, i.recipe_title && 'for ' + i.recipe_title].filter(Boolean).join(' · '))}</div>` : ''}</div></li>`;
+  const li = (i) => `<li data-row="${i.id}"><button class="check" data-chk="${i.id}" aria-label="Got ${esc(i.name)}: move to fridge" title="Got it: move to the fridge"></button>
+    <div class="grow" data-edit="${i.id}" style="cursor:pointer"><div>${esc(i.name)}${i.qty ? ` <span class="muted">· ${esc(i.qty)}</span>` : ''}</div>${i.recipe_title || i.note ? `<div class="sub">${esc([i.note, i.recipe_title && 'for ' + i.recipe_title].filter(Boolean).join(' · '))}</div>` : ''}</div>
+    <button class="btn sm icon ghost" data-rm="${i.id}" aria-label="Remove ${esc(i.name)}" title="Remove from list">${icon('x')}</button></li>`;
   main.innerHTML = topbar('Grocery list', `<button class="btn sm" id="copy" title="Copy as text">${icon('copy')}<span>Copy</span></button>`) + `
     <form id="add" class="row" style="margin-bottom:12px;flex-wrap:nowrap"><input type="text" id="g-name" placeholder="Add an item" autocomplete="off" style="flex:3"><input type="text" id="g-qty" placeholder="Qty" style="flex:1;min-width:64px"><button class="btn primary icon" aria-label="Add">${icon('plus')}</button></form>
+    ${open.length ? '<p class="muted hint">Tick an item once you have it and it moves to your <a href="#/fridge">fridge</a>. The × removes it if it was added by mistake.</p>' : ''}
     <div class="card">${open.length ? order.filter((a) => byAisle[a]).map((a) => `<div class="aisle">${esc(a)}</div><ul class="list">${byAisle[a].map(li).join('')}</ul>`).join('') : '<div class="empty">List is empty. Add items above or from a recipe or the meal plan.</div>'}</div>
-    ${done.length ? `<div class="section-title"><h2>In the cart (${done.length})</h2><button class="btn sm" id="clear">Clear checked</button></div><div class="card"><ul class="list">${done.map(li).join('')}</ul></div>` : ''}
+    ${done.length ? `<div class="section-title"><h2>Ticked earlier (${done.length})</h2><button class="btn sm" id="stockall">${icon('fridge')}Move to fridge</button></div><div class="card"><ul class="list">${done.map(li).join('')}</ul></div>` : ''}
     ${items.length ? `<div class="row end" style="margin-top:14px"><button class="btn sm ghost danger" id="clearall">Clear whole list</button></div>` : ''}`;
   $('#add').onsubmit = async (e) => {
     e.preventDefault();
@@ -776,15 +860,30 @@ async function viewGrocery(main) {
   main.onclick = async (e) => {
     const c = e.target.closest('[data-chk]');
     if (c) {
-      const it = items.find((i) => i.id === Number(c.dataset.chk));
-      c.classList.toggle('on'); c.closest('li').classList.toggle('done');
-      try { await PUT(`/api/grocery/${it.id}`, { checked: it.checked ? 0 : 1 }); render(); } catch (err) { fail(err); }
+      const row = c.closest('li'); c.classList.add('on'); c.innerHTML = icon('check'); row.classList.add('leaving');
+      try {
+        const res = await POST(`/api/grocery/${c.dataset.chk}/to-fridge`);
+        toast(res.fridge_id ? `${res.grocery.name} moved to the fridge` : `${res.grocery.name} ticked off`, 6000, {
+          label: 'Undo', run: async () => { try { await POST(`/api/fridge/${res.fridge_id || 0}/unstock`, { grocery: res.grocery }); render(); } catch (err) { fail(err); } },
+        });
+        render();
+      } catch (err) { row.classList.remove('leaving'); fail(err); }
+      return;
+    }
+    const rm = e.target.closest('[data-rm]');
+    if (rm) {
+      const it = items.find((i) => i.id === Number(rm.dataset.rm));
+      try {
+        await DEL(`/api/grocery/${it.id}`);
+        toast(`Removed ${it.name}`, 6000, { label: 'Undo', run: async () => { try { await POST('/api/grocery', { name: it.name, qty: it.qty, aisle: it.aisle, note: it.note, recipe_id: it.recipe_id }); render(); } catch (err) { fail(err); } } });
+        render();
+      } catch (err) { fail(err); }
       return;
     }
     const ed = e.target.closest('[data-edit]');
     if (ed) groceryEdit(items.find((i) => i.id === Number(ed.dataset.edit)));
   };
-  if ($('#clear')) $('#clear').onclick = async () => { try { await POST('/api/grocery/clear'); render(); } catch (e) { fail(e); } };
+  if ($('#stockall')) $('#stockall').onclick = async () => { try { for (const i of done) await POST(`/api/grocery/${i.id}/to-fridge`); toast(`Moved ${done.length} to the fridge`); render(); } catch (e) { fail(e); } };
   if ($('#clearall')) $('#clearall').onclick = async () => { if (await confirmSheet('Clear the whole grocery list?', 'Clear')) { try { await POST('/api/grocery/clear', { all: true }); render(); } catch (e) { fail(e); } } };
   $('#copy').onclick = async () => {
     const txt = order.filter((a) => byAisle[a]).map((a) => `${a}\n` + byAisle[a].map((i) => `- ${i.name}${i.qty ? ' (' + i.qty + ')' : ''}`).join('\n')).join('\n\n');
@@ -802,6 +901,92 @@ function groceryEdit(it) {
   $('#e-d', s.el).onclick = async () => { try { await DEL(`/api/grocery/${it.id}`); s.close(); render(); } catch (e) { fail(e); } };
 }
 
+// ------------------------------------------------------------------ FRIDGE
+// Everything bought (ticked on the grocery list) or added by hand, with a use-by date the server
+// guesses from the food (raw chicken: 2 days, frozen: months). Freezing or thawing recalculates it;
+// a date only needs typing to override the guess.
+const LOCS = [['fridge', 'Fridge', 'fridge'], ['freezer', 'Freezer', 'snow'], ['pantry', 'Pantry', 'box']];
+function expInfo(it) {
+  if (!it.expires_at) return { cls: 'ok', text: '' };
+  const d = daysUntil(it.expires_at), frozen = it.location === 'freezer';
+  const cls = d < 0 ? 'bad' : d <= (frozen ? 14 : 2) ? 'soon' : 'ok';
+  const text = d < 0 ? `Expired ${-d} day${d === -1 ? '' : 's'} ago` : d === 0 ? 'Use today' : d === 1 ? 'Use by tomorrow'
+    : d <= 6 ? `${d} days left` : d > 60 ? `Good till ${fmtDay(it.expires_at, { month: 'short', year: 'numeric' })}` : `Use by ${fmtDay(it.expires_at, { month: 'short', day: 'numeric' })}`;
+  return { cls, text, d };
+}
+const fmtWhen = (ts) => (ts ? new Date(ts).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '');
+async function viewFridge(main) {
+  const items = await GET('/api/fridge');
+  const where = S.get('fridgeLoc', '');
+  const shown = where ? items.filter((i) => i.location === where) : items;
+  const alerts = items.filter((i) => expInfo(i).cls !== 'ok').length;
+  const row = (it) => {
+    const x = expInfo(it);
+    return `<li class="fitem exp-${x.cls}"><div class="grow" data-fedit="${it.id}" style="cursor:pointer"><div>${esc(it.name)}${it.qty ? ` <span class="muted">· ${esc(it.qty)}</span>` : ''}</div>
+      <div class="sub">${it.location === 'freezer' && it.frozen_at ? 'Frozen ' + fmtWhen(it.frozen_at) : 'Got ' + fmtWhen(it.purchased_at)}${it.kind ? ' · ' + esc(it.kind) : ''}${it.expires_manual ? ' · date set by hand' : ''}</div></div>
+      ${x.text ? `<span class="exp exp-${x.cls}">${x.text}</span>` : ''}
+      ${it.location === 'freezer' ? `<button class="btn sm" data-move="${it.id}" data-to="fridge" title="Thaw in the fridge">${icon('sun')}<span class="wide-only">Thaw</span></button>`
+        : `<button class="btn sm" data-move="${it.id}" data-to="freezer" title="I froze it">${icon('snow')}<span class="wide-only">Freeze</span></button>`}
+      <button class="btn sm icon" data-used="${it.id}" title="Used it up" aria-label="Used up ${esc(it.name)}">${icon('check')}</button></li>`;
+  };
+  main.innerHTML = topbar('Fridge') + `
+    <form id="fadd" class="row" style="margin-bottom:12px;flex-wrap:nowrap"><input type="text" id="f-name" placeholder="Add something (leftovers, a gift...)" autocomplete="off" style="flex:3">
+      <select id="f-loc" style="flex:1;min-width:96px;width:auto"><option value="">Auto</option>${LOCS.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select>
+      <button class="btn primary icon" aria-label="Add">${icon('plus')}</button></form>
+    <div class="chips" id="floc" style="margin-bottom:12px"><button class="chip ${!where ? 'on' : ''}" data-l="">All (${items.length})</button>${LOCS.map(([k, l]) => `<button class="chip ${where === k ? 'on' : ''}" data-l="${k}">${l} (${items.filter((i) => i.location === k).length})</button>`).join('')}</div>
+    ${alerts ? `<div class="banner">${icon('fridge')}<span>${alerts} item${alerts === 1 ? '' : 's'} expired or close to it. They're at the top.</span></div>` : ''}
+    ${shown.length ? LOCS.filter(([k]) => shown.some((i) => i.location === k)).map(([k, l, ic]) => `<div class="section-title"><h2 class="row" style="gap:8px">${icon(ic)}${l}</h2></div>
+      <div class="card"><ul class="list">${shown.filter((i) => i.location === k).map(row).join('')}</ul></div>`).join('')
+      : `<div class="card empty">Nothing here yet. Tick items on the <a href="#/grocery">grocery list</a> once you buy them and they show up here with a use-by date.</div>`}
+    <p class="muted" style="font-size:.8rem;margin-top:14px">Use-by dates are typical home-storage times, worked out automatically. Trust your nose and the package too.</p>`;
+  $('#fadd').onsubmit = async (e) => {
+    e.preventDefault();
+    const name = $('#f-name').value.trim(); if (!name) return;
+    try { await POST('/api/fridge', { name, location: $('#f-loc').value }); await render(); $('#f-name').focus(); } catch (err) { fail(err); }
+  };
+  $('#floc').onclick = (e) => { const b = e.target.closest('[data-l]'); if (b) { S.set('fridgeLoc', b.dataset.l); render(); } };
+  main.onclick = async (e) => {
+    const mv = e.target.closest('[data-move]');
+    if (mv) {
+      const it = items.find((i) => i.id === Number(mv.dataset.move));
+      try { const r = await POST(`/api/fridge/${it.id}/move`, { location: mv.dataset.to }); toast(`${mv.dataset.to === 'freezer' ? 'Frozen' : 'Thawing'}: ${expInfo({ ...it, location: mv.dataset.to, expires_at: r.expires_at }).text.toLowerCase()}`); render(); } catch (err) { fail(err); }
+      return;
+    }
+    const used = e.target.closest('[data-used]');
+    if (used) {
+      const it = items.find((i) => i.id === Number(used.dataset.used));
+      try {
+        await DEL(`/api/fridge/${it.id}`);
+        toast(`${it.name} used up`, 6000, { label: 'Add to grocery list', run: async () => { try { await POST('/api/grocery', { name: it.name, qty: it.qty, aisle: it.aisle }); toast('Added to the grocery list'); } catch (err) { fail(err); } } });
+        render();
+      } catch (err) { fail(err); }
+      return;
+    }
+    const ed = e.target.closest('[data-fedit]');
+    if (ed) fridgeEdit(items.find((i) => i.id === Number(ed.dataset.fedit)));
+  };
+}
+function fridgeEdit(it) {
+  const s = sheet(`<h2>${esc(it.name)}</h2><div class="stack">
+    <div class="grid2"><label class="f"><span>Item</span><input type="text" id="fe-n" value="${esc(it.name)}"></label><label class="f"><span>Qty</span><input type="text" id="fe-q" value="${esc(it.qty)}"></label></div>
+    <div class="f"><span style="font-size:.85rem;color:var(--ink-2);font-weight:500">Where is it?</span><div class="seg" id="fe-l">${LOCS.map(([k, l]) => `<button type="button" data-l="${k}" class="${it.location === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+      <small class="muted">Moving it works out a new use-by date (frozen keeps for months).</small></div>
+    <label class="f"><span>Use by</span><input type="date" id="fe-x" value="${esc(it.expires_at)}"><small class="muted">Worked out for you${it.kind ? ` (${esc(it.kind)})` : ''}. Change it only if you know better.</small></label>
+    <label class="f"><span>Note</span><input type="text" id="fe-no" value="${esc(it.note)}" placeholder="opened, half left..."></label>
+    <div class="row"><button class="btn danger" id="fe-d">${icon('trash')}Tossed it</button><button class="btn" id="fe-r">${icon('cart')}Used up, buy again</button><span class="spacer"></span><button class="btn primary" id="fe-s">Save</button></div></div>`);
+  $('#fe-l', s.el).onclick = async (e) => {
+    const b = e.target.closest('[data-l]'); if (!b || b.dataset.l === it.location) return;
+    try { await POST(`/api/fridge/${it.id}/move`, { location: b.dataset.l }); s.close(); render(); } catch (err) { fail(err); }
+  };
+  $('#fe-s', s.el).onclick = async () => {
+    const body = { name: $('#fe-n', s.el).value.trim() || it.name, qty: $('#fe-q', s.el).value.trim(), note: $('#fe-no', s.el).value.trim() };
+    const x = $('#fe-x', s.el).value; if (x && x !== it.expires_at) body.expires_at = x;
+    try { await PUT(`/api/fridge/${it.id}`, body); s.close(); render(); } catch (e) { fail(e); }
+  };
+  $('#fe-d', s.el).onclick = async () => { try { await DEL(`/api/fridge/${it.id}`); s.close(); render(); } catch (e) { fail(e); } };
+  $('#fe-r', s.el).onclick = async () => { try { await POST(`/api/fridge/${it.id}/rebuy`); s.close(); toast('Back on the grocery list'); render(); } catch (e) { fail(e); } };
+}
+
 // ------------------------------------------------------------------ PLAN
 function weekStart(iso) { const d = new Date(iso + 'T12:00:00'); const dow = (d.getDay() + 6) % 7; return addDays(iso, -dow); }
 async function viewPlan(main) {
@@ -817,7 +1002,7 @@ async function viewPlan(main) {
       const xs = plan.filter((p) => p.date === d);
       const kc = xs.reduce((s, x) => s + (x.kcal_per_serving || 0), 0);
       return `<div class="day ${d === today ? 'today' : ''}"><h3><span>${fmtDay(d)}</span>${kc ? `<span>${round(kc)} kcal/pp</span>` : ''}</h3>
-        ${xs.map((x) => `<div class="pitem"><div class="grow"><a href="#/recipe/${x.recipe_id}">${esc(x.recipe_title || x.note)}</a><div class="muted" style="font-size:.75rem">${esc(x.slot)} · ${x.servings} serv.</div></div><button class="btn sm icon ghost" data-delplan="${x.id}" aria-label="Remove">${icon('x')}</button></div>`).join('')}
+        ${xs.map((x) => `<div class="pitem ${catClass(x.category)}"><div class="grow"><a href="#/recipe/${x.recipe_id}">${esc(x.recipe_title || x.note)}</a><div class="muted" style="font-size:.75rem">${esc(x.slot)} · ${x.servings} serv.</div></div><button class="btn sm icon ghost" data-delplan="${x.id}" aria-label="Remove">${icon('x')}</button></div>`).join('')}
         <button class="btn sm ghost" data-addplan="${d}">${icon('plus')}Add</button></div>`;
     }).join('')}</div>`;
   const go = (iso) => { S.set('planWeek', iso); render(); };
@@ -825,14 +1010,14 @@ async function viewPlan(main) {
   $$('[data-addplan]').forEach((b) => b.onclick = () => planSheet({ date: b.dataset.addplan }));
   $$('[data-delplan]').forEach((b) => b.onclick = async () => { try { await DEL(`/api/plan/${b.dataset.delplan}`); render(); } catch (e) { fail(e); } });
   $('#wk2g').onclick = async () => {
-    let n = 0;
+    let n = 0; const all = { added: [], merged: [] };
     for (const x of plan) {
       if (!x.recipe_id) continue;
       const r = await GET(`/api/recipes/${x.recipe_id}`);
       const res = await addRecipeToGrocery(r, (x.servings || r.servings) / (r.servings || 1), { quiet: true });
-      if (res) n += res.ids.length;
+      if (res) { n += res.ids.length; all.added.push(...(res.added || [])); all.merged.push(...(res.merged || [])); }
     }
-    toast(`Added ${n} items from ${plan.length} planned meals`);
+    toast(`Added ${n} items from ${plan.length} planned meals`, 6000, { label: 'Undo', run: () => undoGrocery(all) });
   };
   $('#fill').onclick = async () => {
     const empty = days.filter((d) => d >= today && !plan.some((p) => p.date === d && p.slot === 'Dinner'));
@@ -949,7 +1134,7 @@ async function viewHealth(main) {
     if (!fd.get('w')) return;
     try { await POST(`/api/profiles/${p.id}/weights`, { date: fd.get('date'), weight_lb: Number(fd.get('w')) }); toast('Logged'); render(); } catch (err) { fail(err); }
   };
-  $('#dp').onclick = async () => { if (await confirmSheet(`Remove ${p.name} and their diary?`)) { try { await DEL(`/api/profiles/${p.id}`); S.set('profileId', null); state.profiles = []; render(); } catch (e) { fail(e); } } };
+  $('#dp').onclick = async () => { if (await confirmSheet(`Remove ${p.name} and their diary?`)) { try { await DEL(`/api/profiles/${p.id}`); await loadProfiles(); S.set('profileId', state.profiles[0] ? state.profiles[0].id : null); toast(`Removed ${p.name}`); render(); } catch (e) { fail(e); } } };
 }
 async function newProfile() {
   const s = sheet(`<h2>Add a person</h2><label class="f"><span>Name</span><input type="text" id="pn"></label><div class="row end" style="margin-top:12px"><button class="btn primary" id="ok">Add</button></div>`);

@@ -17,11 +17,24 @@
 
 FastAPI, stdlib `sqlite3`, WAL mode. Every write bumps `meta.version`; clients poll
 `GET /api/version` every 5 s and re-render when it changes (skipped while an editor or dialog is
-open). CORS allows `ALLOWED_ORIGINS` only.
+open). The same response carries the nav badge counts (`grocery_open`, `fridge_alerts`), so the
+badges stay right even when only the date moved. CORS allows `ALLOWED_ORIGINS` only.
+New columns on existing tables go through `_add_column` (`CREATE TABLE IF NOT EXISTS` doesn't
+alter a live table). Startup also merges profiles with the same name.
 
 Tables: `profiles`, `weight_log`, `recipes`, `ingredients` (qty text, unit, item, prep, section,
 `is_alt` for "OR" substitutes), `steps`, `photos`, `grocery`, `diary`, `plan`, `foods` (calorie
-reference table), `notes`.
+reference table), `notes`, `fridge` (bought food: location fridge/freezer/pantry, purchased_at,
+expires_at, expires_manual, frozen_at, kind), `autophoto` (which recipes the photo finder tried).
+
+Fridge: `POST /api/grocery/{id}/to-fridge` moves a ticked item in one transaction. The use-by date
+comes from `server/shelf_life.py` (keyword rules, then the grocery aisle); `POST /api/fridge/{id}/move`
+recalculates it when frozen, thawed or moved to the pantry. Household items aren't stocked.
+
+Photos: `server/images.py` looks a recipe title up on TheMealDB, then Wikimedia Commons (the file
+name must contain the title's words; drinks must say juice/smoothie/drink). Found images are
+stored like uploads (`kind='professional'`, `source_url`, credit in the caption). A background
+thread fills recipes with no photo, one every ~20 s, and waits 10 min on HTTP 429.
 
 Health stats (`compute_stats`): Mifflin-St Jeor BMR × activity factor = maintenance; ± 500 kcal
 per lb/week of goal pace; floor 1200 (female) / 1500 (male). Protein 0.8 g per lb of goal weight,
@@ -47,7 +60,8 @@ shows when the PC is off. On a network failure the app re-reads the Gist (GitHub
 raw URL, which caches for minutes) and retries once. Photos are fetched with the key and shown as
 blob URLs. Ingredient quantities scale by parsing numbers/fractions in the qty text.
 
-Bottom tab bar under 900 px, sidebar above. Dark mode follows the system.
+Bottom tab bar (6 tabs) under 900 px, sidebar above. Theme follows the system unless Settings → Look sets
+`mp.theme` (light/dark → `html[data-theme]`). Category colours come from `catClass()` + `--c-*` vars.
 
 ## Tests
 
