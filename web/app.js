@@ -1081,7 +1081,7 @@ function fridgeEdit(it) {
     <div class="grid2"><label class="f"><span>Bought</span><input type="date" id="fe-b" value="${esc((it.purchased_at || '').slice(0, 10))}"></label>${it.location === 'freezer' ? `<label class="f"><span>Frozen</span><input type="date" id="fe-fz" value="${esc((it.frozen_at || '').slice(0, 10))}"></label>` : ''}</div>
     <label class="f"><span>Use by</span><input type="date" id="fe-x" value="${esc(it.expires_at)}"><small class="muted">Worked out for you${it.kind ? ` (${esc(it.kind)})` : ''}. Changing the bought date works it out again; change this only if you know better.</small></label>
     <label class="f"><span>Note</span><input type="text" id="fe-no" value="${esc(it.note)}" placeholder="opened, half left..."></label>
-    <div class="row"><button class="btn danger" id="fe-d">${icon('trash')}Tossed it</button><button class="btn" id="fe-r">${icon('cart')}Used up, buy again</button><span class="spacer"></span><button class="btn primary" id="fe-s">Save</button></div></div>`);
+    <div class="row" style="flex-wrap:wrap"><button class="btn danger" id="fe-d">${icon('trash')}Tossed it</button><button class="btn" id="fe-u">${icon('check')}Used up</button><button class="btn" id="fe-r" title="Add it to the grocery list (it stays here)">${icon('cart')}Buy again</button><span class="spacer"></span><button class="btn primary" id="fe-s">Save</button></div></div>`);
   $('#fe-l', s.el).onclick = async (e) => {
     const b = e.target.closest('[data-l]'); if (!b || b.dataset.l === it.location) return;
     try { await POST(`/api/fridge/${it.id}/move`, { location: b.dataset.l }); s.close(); render(); } catch (err) { fail(err); }
@@ -1094,7 +1094,20 @@ function fridgeEdit(it) {
     try { await PUT(`/api/fridge/${it.id}`, body); s.close(); render(); } catch (e) { fail(e); }
   };
   $('#fe-d', s.el).onclick = async () => { try { await DEL(`/api/fridge/${it.id}`); s.close(); render(); } catch (e) { fail(e); } };
-  $('#fe-r', s.el).onclick = async () => { try { await POST(`/api/fridge/${it.id}/rebuy`); s.close(); toast('Back on the grocery list'); render(); } catch (e) { fail(e); } };
+  $('#fe-u', s.el).onclick = async () => {
+    try {
+      await DEL(`/api/fridge/${it.id}`); s.close();
+      toast(`${it.name} used up`, 6000, { label: 'Add to grocery list', run: async () => { try { await POST('/api/grocery', { name: it.name, qty: it.qty, aisle: it.aisle }); toast('Added to the grocery list'); } catch (err) { fail(err); } } });
+      render();
+    } catch (e) { fail(e); }
+  };
+  // Buy again: running low, so it goes on the grocery list but stays in the fridge.
+  $('#fe-r', s.el).onclick = async () => {
+    try {
+      const r = await POST('/api/grocery', { name: it.name, qty: it.qty, aisle: it.aisle });
+      toast(`${it.name} is on the grocery list`, 6000, { label: 'Undo', run: async () => { try { await POST('/api/grocery/undo', { added: r.added || [], merged: r.merged || [] }); } catch (err) { fail(err); } } });
+    } catch (e) { fail(e); }
+  };
 }
 
 // ------------------------------------------------------------------ PHOTO SCAN

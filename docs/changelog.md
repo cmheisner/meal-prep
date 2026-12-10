@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-10: "Used up" and "Buy again" are separate buttons
+
+- The fridge item sheet's **Used up, buy again** button is now two: **Used up** removes the item
+  (with an "Add to grocery list" option in the toast, like the row's check button) and **Buy again**
+  puts it on the grocery list but leaves it in the fridge, for when you're running low. Buy again
+  has Undo. The `/rebuy` endpoint is no longer used by the app. Shell cache v13.
+
 ## 2026-12-10: icons no longer huge in lists
 
 - Icons outside buttons/tab bar (More page rows, chevrons in the Log food recipe/food pickers) had
