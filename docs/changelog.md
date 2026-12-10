@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-09: hidden task windows
+
+- `install.ps1`: the three scheduled tasks start through `conhost.exe --headless`. On Windows 11,
+  Windows Terminal ignored `-WindowStyle Hidden`, so the API and tunnel each left an empty window
+  open (closing one stopped that task).
+
 ## 2026-12-09: PC setup prompt
 
 - `docs/pc-setup-agent-prompt.md`: a copy-paste prompt for a Claude agent on the Windows PC to do

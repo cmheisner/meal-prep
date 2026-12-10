@@ -48,13 +48,15 @@ function Register($name, $action, $trigger) {
 }
 
 Write-Host "==> Registering scheduled tasks"
-$api = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$root\scripts\windows\run_api.ps1`"" -WorkingDirectory $root
+# conhost --headless: no console window. With Windows Terminal as the default terminal (Windows 11),
+# -WindowStyle Hidden is ignored and an empty window stays open; closing it stops the task.
+$api = New-ScheduledTaskAction -Execute "conhost.exe" -Argument "--headless powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$root\scripts\windows\run_api.ps1`"" -WorkingDirectory $root
 Register "MealPrepAPI" $api (New-ScheduledTaskTrigger -AtLogOn -User $user)
 
-$tun = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$root\scripts\windows\tunnel.ps1`"" -WorkingDirectory $root
+$tun = New-ScheduledTaskAction -Execute "conhost.exe" -Argument "--headless powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$root\scripts\windows\tunnel.ps1`"" -WorkingDirectory $root
 Register "MealPrepTunnel" $tun (New-ScheduledTaskTrigger -AtLogOn -User $user)
 
-$bak = New-ScheduledTaskAction -Execute $venvPy -Argument "server\backup.py" -WorkingDirectory $root
+$bak = New-ScheduledTaskAction -Execute "conhost.exe" -Argument "--headless `"$venvPy`" server\backup.py" -WorkingDirectory $root
 Register "MealPrepBackup" $bak (New-ScheduledTaskTrigger -Daily -At 3:15am)
 
 Start-ScheduledTask -TaskName MealPrepAPI
