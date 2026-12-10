@@ -1142,10 +1142,11 @@ function scanMealSheet(m, blob, opts) {
       <div class="grid2 hide" id="sm-lob"><label class="f"><span>Leftovers</span><input type="text" id="sm-lon" value="Leftovers: ${esc(m.description)}"></label><label class="f"><span>How much</span><input type="text" id="sm-loq" placeholder="2 portions"></label></div>
       <div class="row"><button class="btn sm ghost" id="sm-g">It's groceries</button><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="sm-save">${icon('check')}Log it</button></div>
     </div>`, { wide: true });
-  const per = m.recipe_id && m.servings ? { k: m.kcal / m.servings, p: m.protein_g / m.servings, c: m.carbs_g / m.servings, f: m.fat_g / m.servings } : null;
+  const per1 = (v) => (typeof v === 'number' && m.servings ? v / m.servings : null); // per serving; unknown stays unknown, never 0
+  const per = m.recipe_id ? { k: per1(m.kcal), p: per1(m.protein_g), c: per1(m.carbs_g), f: per1(m.fat_g) } : null;
   if (per && $('#sm-s', s.el)) $('#sm-s', s.el).oninput = (e) => { // servings changed: rescale the recipe's numbers
     const n = +e.target.value || 0;
-    [['sm-k', 'k'], ['sm-p', 'p'], ['sm-c', 'c'], ['sm-f', 'f']].forEach(([id, k]) => { if (isFinite(per[k])) $('#' + id, s.el).value = round(per[k] * n); });
+    [['sm-k', 'k'], ['sm-p', 'p'], ['sm-c', 'c'], ['sm-f', 'f']].forEach(([id, k]) => { if (per[k] != null) $('#' + id, s.el).value = round(per[k] * n); });
   };
   $('#sm-lo', s.el).onchange = (e) => $('#sm-lob', s.el).classList.toggle('hide', !e.target.checked);
   $('#sm-g', s.el).onclick = () => { s.close(); snapPhoto('groceries', { ...opts, blob }); };

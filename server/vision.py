@@ -89,8 +89,8 @@ Decide what the photo shows:
 - "meal": a cooked dish or a plate/bowl of food someone is about to eat. "items" is empty. In "meal":
   "description" names the dish in a few words. If it clearly looks like one of the household's recipes
   below, set "recipe_id" to its id and "servings" to how many of that recipe's servings this portion is
-  (to the nearest 0.25). Otherwise recipe_id is null and estimate the portion's kcal, protein_g,
-  carbs_g and fat_g; servings 1. Estimate conservatively from visible plate size and food volume.
+  (to the nearest 0.25), otherwise recipe_id is null and servings 1. Always estimate the kcal,
+  protein_g, carbs_g and fat_g of the whole portion shown. Estimate conservatively from visible plate size and food volume.
   "portion_note" is one short sentence on the portion (e.g. "about 1.5 cups of rice, one chicken thigh").
 - "nothing": no food. items empty, meal null.
 {hint}
