@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-10: press and hold to select fridge items
+
+- On the Fridge tab, press and hold an item (or right-click it) to start select mode with that item
+  ticked, then tap more and use the bottom bar (Bought date, Move to, etc.). The **Select** button
+  at the top still works. Long-pressing a row no longer pops up the text-selection menu. Shell cache v15.
+
 ## 2026-12-10: restarting MealPrepAPI replaces the old server
 
 - `scripts/windows/run_api.ps1` stops any running `uvicorn server.app:app` on the same port before

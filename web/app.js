@@ -353,6 +353,7 @@ async function render() {
   const seq = ++renderSeq;
   const main = $('#main');
   main.onclick = null; // a view's delegated click handler must not outlive it
+  main.onpointerdown = main.oncontextmenu = null;
   state.editing = false;
   try {
     if (!apiBase() && !S.get('gistUrl') && parts[0] !== 'settings') return viewWelcome(main);
@@ -1025,6 +1026,29 @@ const fmtWhen = (ts) => (ts ? new Date(ts).toLocaleString(undefined, { month: 's
 // Select mode (fsel = Set of ids, null when off): tick several items, then act on them all at once
 // from the bar at the bottom. Kept outside the view so the 5 s live refresh doesn't drop the ticks.
 let fsel = null;
+// Press and hold (or right-click) an item to start select mode with it ticked. fskip swallows the
+// click that ends the same press, so it doesn't open or untick the item.
+let fskip = false, fhold = null;
+function fridgeHold(main) {
+  const cancel = () => { clearTimeout(fhold); fhold = null; };
+  const start = (id) => { cancel(); fsel = new Set([id]); fskip = true; navigator.vibrate?.(30); render(); };
+  main.onpointerdown = (e) => {
+    fskip = false; cancel();
+    if (fsel || e.button > 0 || e.target.closest('button,a,input,select')) return;
+    const ed = e.target.closest('li.fitem')?.querySelector('[data-fedit]'); if (!ed) return;
+    const x0 = e.clientX, y0 = e.clientY, id = Number(ed.dataset.fedit);
+    const mv = (m) => { if (Math.hypot(m.clientX - x0, m.clientY - y0) > 10) end(); };
+    const end = () => { cancel(); main.removeEventListener('pointermove', mv); main.removeEventListener('pointerup', end); main.removeEventListener('pointercancel', end); };
+    main.addEventListener('pointermove', mv); main.addEventListener('pointerup', end); main.addEventListener('pointercancel', end);
+    fhold = setTimeout(() => { end(); start(id); }, 500);
+  };
+  main.oncontextmenu = (e) => {
+    const li = e.target.closest('li.fitem'); if (!li) return;
+    e.preventDefault(); // no copy/share menu on a long press
+    const ed = li.querySelector('[data-fedit]');
+    if (!fsel && ed) start(Number(ed.dataset.fedit));
+  };
+}
 async function viewFridge(main) {
   const items = await GET('/api/fridge');
   const where = S.get('fridgeLoc', '');
@@ -1047,7 +1071,7 @@ async function viewFridge(main) {
       <button class="btn sm icon" data-used="${it.id}" title="Used it up" aria-label="Used up ${esc(it.name)}">${icon('check')}</button></li>`;
   };
   const nSel = fsel ? fsel.size : 0;
-  const right = (items.length ? `<button class="btn ${fsel ? 'primary' : ''}" id="fselect" title="Pick several items to change at once">${fsel ? 'Done' : `${icon('check')}<span>Select</span>`}</button>` : '')
+  const right = (items.length ? `<button class="btn ${fsel ? 'primary' : ''}" id="fselect" title="Pick several items to change at once (or press and hold an item)">${fsel ? 'Done' : `${icon('check')}<span>Select</span>`}</button>` : '')
     + (canScan() && !fsel ? `<button class="btn primary" id="snap" title="Take a photo of groceries to add them">${icon('camera')}<span>Snap</span></button>` : '');
   const secHead = (k, l, ic) => {
     const ids = shown.filter((i) => i.location === k).map((i) => i.id), all = fsel && ids.every((id) => fsel.has(id));
@@ -1063,7 +1087,7 @@ async function viewFridge(main) {
     ${shown.length ? LOCS.filter(([k]) => shown.some((i) => i.location === k)).map(([k, l, ic]) => `${secHead(k, l, ic)}
       <div class="card"><ul class="list">${shown.filter((i) => i.location === k).map(row).join('')}</ul></div>`).join('')
       : `<div class="card empty">Nothing here yet. Tick items on the <a href="#/grocery">grocery list</a> once you buy them and they show up here with a use-by date.</div>`}
-    <p class="muted" style="font-size:.8rem;margin-top:14px">Use-by dates are typical home-storage times, worked out automatically. Trust your nose and the package too.</p>
+    <p class="muted" style="font-size:.8rem;margin-top:14px">Use-by dates are typical home-storage times, worked out automatically. Trust your nose and the package too.${fsel ? '' : ' Press and hold an item to select several.'}</p>
     ${fsel ? `<div class="selbar" role="toolbar" aria-label="Selected items"><div class="selbar-in">
       <span class="selcount">${nSel} selected</span>
       <button class="btn sm" data-bulk="date" ${nSel ? '' : 'disabled'}>${icon('cal')}Bought date</button>
@@ -1072,6 +1096,7 @@ async function viewFridge(main) {
       <button class="btn sm" data-bulk="used" ${nSel ? '' : 'disabled'}>${icon('check')}Used up</button>
       <button class="btn sm danger" data-bulk="toss" ${nSel ? '' : 'disabled'}>${icon('trash')}Tossed</button></div></div>` : ''}`;
   main.classList.toggle('has-selbar', !!fsel);
+  fridgeHold(main);
   $('#fselect')?.addEventListener('click', () => { fsel = fsel ? null : new Set(); render(); });
   if (fsel) { main.onclick = (e) => fridgeSelectClick(e, items, shown); return; }
   $('#fadd').onsubmit = async (e) => {
@@ -1082,6 +1107,7 @@ async function viewFridge(main) {
   if ($('#snap')) $('#snap').onclick = () => snapPhoto('auto');
   $('#floc').onclick = (e) => { const b = e.target.closest('[data-l]'); if (b) { S.set('fridgeLoc', b.dataset.l); render(); } };
   main.onclick = async (e) => {
+    if (fskip) { fskip = false; return; } // released a press-and-hold before select mode drew
     const mv = e.target.closest('[data-move]');
     if (mv) {
       const it = items.find((i) => i.id === Number(mv.dataset.move));
@@ -1104,6 +1130,7 @@ async function viewFridge(main) {
 }
 // Select-mode taps: pick/unpick rows, select a whole section, or run a bulk action.
 async function fridgeSelectClick(e, items, shown) {
+  if (fskip) { fskip = false; return; } // the release of the press-and-hold that started select mode
   const pa = e.target.closest('[data-pickall]');
   if (pa) {
     const ids = shown.filter((i) => i.location === pa.dataset.pickall).map((i) => i.id);

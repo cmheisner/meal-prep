@@ -324,7 +324,7 @@ details.card > summary { cursor: pointer; font-weight: 600; }
 .hint { font-size: .85rem; margin: -4px 0 10px; }
 .list li.leaving { opacity: .4; transition: opacity .2s; }
 .check:hover { border-color: var(--accent); }
-.fitem { border-left: 4px solid transparent; padding-left: 10px !important; }
+.fitem { border-left: 4px solid transparent; padding-left: 10px !important; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 .fitem.exp-bad { border-left-color: var(--danger); }
 .fitem.exp-soon { border-left-color: var(--warm); }
 .fitem.exp-ok { border-left-color: var(--ok); }
