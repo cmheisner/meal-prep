@@ -230,21 +230,44 @@ function toast(msg, ms = 2400, action = null) {
 }
 function fail(e) { console.error(e); toast(e.message || String(e), 3500); }
 
-function sheet(html, { wide = false, cls = '', onClose = null } = {}) {
+// sticky: only its own buttons close it (no tap outside, Escape or phone Back), for sheets holding
+// work that would be lost, like a photo scan review.
+function sheet(html, { wide = false, cls = '', onClose = null, sticky = false } = {}) {
   const scrim = document.createElement('div');
-  scrim.className = 'scrim';
+  scrim.className = 'scrim' + (sticky ? ' sticky' : '');
   scrim.innerHTML = `<div class="sheet ${wide ? 'wide' : ''} ${cls}" role="dialog" aria-modal="true">${html}</div>`;
   document.body.appendChild(scrim);
   state.modal = true;
-  const close = (quiet) => { scrim.remove(); state.modal = !!$('.scrim'); if (onClose && quiet !== true) onClose(); };
-  scrim.addEventListener('click', (e) => { if (e.target === scrim || e.target.closest('[data-close]')) close(); });
-  const onKey = (e) => { if (e.key === 'Escape') { close(); document.removeEventListener('keydown', onKey); } };
+  if (sticky) guardBack();
+  const onKey = (e) => { if (e.key === 'Escape' && !sticky) close(); };
+  const close = (quiet) => {
+    scrim.remove(); state.modal = !!$('.scrim'); document.removeEventListener('keydown', onKey);
+    if (sticky && backGuarded && !stickyOpen()) { unguarding = true; history.back(); } // drop the extra history entry
+    if (onClose && quiet !== true) onClose();
+  };
+  scrim.addEventListener('click', (e) => { if ((e.target === scrim && !sticky) || e.target.closest('[data-close]')) close(); });
   document.addEventListener('keydown', onKey);
   const el = scrim.firstElementChild;
   const first = el.querySelector('input, select, textarea');
   if (first && matchMedia('(min-width: 700px)').matches) first.focus();
   return { el, close };
 }
+// While a sticky sheet is open, the phone's Back gesture stays on the page (an extra history entry
+// soaks it up) and closing or reloading the tab asks first.
+let backGuarded = false, unguarding = false;
+function stickyOpen() { return $$('.scrim.sticky').length > 0; }
+function guardBack() {
+  if (backGuarded) return;
+  backGuarded = true;
+  history.pushState({ sheet: 1 }, '', location.href);
+}
+window.addEventListener('popstate', () => {
+  if (!backGuarded) return;
+  if (unguarding) { unguarding = false; backGuarded = false; if (stickyOpen()) guardBack(); return; } // our own back(); a new sheet may have opened meanwhile
+  if (stickyOpen()) { history.pushState({ sheet: 1 }, '', location.href); toast('Tap Cancel to close this first'); }
+  else backGuarded = false;
+});
+window.addEventListener('beforeunload', (e) => { if (stickyOpen()) { e.preventDefault(); e.returnValue = ''; } });
 function confirmSheet(msg, okLabel = 'Delete') {
   return new Promise((resolve) => {
     const s = sheet(`<h2>${esc(msg)}</h2><div class="row end" style="margin-top:14px"><button class="btn" data-close>Cancel</button><button class="btn primary" id="ok">${esc(okLabel)}</button></div>`);
@@ -1131,7 +1154,7 @@ async function snapPhoto(mode = 'auto', opts = {}) {
   const file = opts.blob || await pickPhoto();
   if (!file) return;
   const blob = opts.blob || await scanImage(file);
-  const busy = sheet(`<div class="row" style="gap:12px"><span class="spinner"></span><h2 style="margin:0">Looking at your photo...</h2></div>`);
+  const busy = sheet(`<div class="row" style="gap:12px"><span class="spinner"></span><h2 style="margin:0">Looking at your photo...</h2></div>`, { sticky: true });
   const fd = new FormData();
   fd.append('file', blob, 'photo.jpg'); fd.append('mode', mode); fd.append('day', opts.date || todayISO());
   let res;
@@ -1170,7 +1193,7 @@ function scanGrocerySheet(items, blob, opts) {
   const s = sheet(`<h2>${icon('camera')} Found ${items.length} item${items.length === 1 ? '' : 's'}</h2>
     <p class="muted" style="margin-top:0">Untick anything wrong, fix names or amounts, then add.</p>
     <ul class="list">${items.map(row).join('')}</ul>
-    <div class="row" style="margin-top:12px">${opts.prev ? backBtn('sc-meal') : `<button class="btn sm ghost" id="sc-meal">It's a meal</button>`}<span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="sc-add">Add to fridge</button></div>`, { wide: true, onClose: () => opts.prev && opts.prev.close() });
+    <div class="row" style="margin-top:12px">${opts.prev ? backBtn('sc-meal') : `<button class="btn sm ghost" id="sc-meal">It's a meal</button>`}<span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="sc-add">Add to fridge</button></div>`, { wide: true, sticky: true, onClose: () => opts.prev && opts.prev.close() });
   const upd = () => {
     $$('.scanrow', s.el).forEach((li) => {
       const it = items[li.dataset.i], loc = $('.sc-l', li).value;
@@ -1216,7 +1239,7 @@ function scanMealSheet(m, blob, opts) {
       <label class="row" style="gap:8px"><input type="checkbox" id="sm-lo"> Save leftovers to the fridge</label>
       <div class="grid2 hide" id="sm-lob"><label class="f"><span>Leftovers</span><input type="text" id="sm-lon" value="Leftovers: ${esc(m.description)}"></label><label class="f"><span>How much</span><input type="text" id="sm-loq" placeholder="2 portions"></label></div>
       <div class="row">${opts.prev ? backBtn('sm-g') : `<button class="btn sm ghost" id="sm-g">It's groceries</button>`}<span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="sm-save">${icon('check')}Log it</button></div>
-    </div>`, { wide: true, onClose: () => opts.prev && opts.prev.close() });
+    </div>`, { wide: true, sticky: true, onClose: () => opts.prev && opts.prev.close() });
   const per1 = (v) => (typeof v === 'number' && m.servings ? v / m.servings : null); // per serving; unknown stays unknown, never 0
   const per = m.recipe_id ? { k: per1(m.kcal), p: per1(m.protein_g), c: per1(m.carbs_g), f: per1(m.fat_g) } : null;
   if (per && $('#sm-s', s.el)) $('#sm-s', s.el).oninput = (e) => { // servings changed: rescale the recipe's numbers

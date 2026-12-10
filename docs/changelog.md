@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-10: scan reviews can't be closed by accident
+
+- The photo scan sheets (and the "Looking..." spinner) only close with their own buttons: Cancel,
+  Log it, Add to fridge, Back. Tapping outside, Escape, and the phone's Back gesture no longer close
+  them (Back shows "Tap Cancel to close this first"); closing or reloading the tab asks first.
+  `sheet()` takes `sticky: true`. Other sheets behave as before. Shell cache v11.
+
 ## 2026-12-10: switching meal/groceries keeps your edits
 
 - In a scan review, **It's groceries** / **It's a meal** now hides the first sheet instead of closing
