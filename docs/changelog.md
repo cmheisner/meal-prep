@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-10: paste a grocery list
+
+- **Grocery → Paste** adds many items at once: one per line, amount after the last comma
+  ("Chicken breasts, 2 lb"). Bullets are stripped; one Undo removes the whole batch.
+- Aisle guesses now know asparagus (Produce), cheddar and hummus (Dairy), sweet/canned corn and
+  pretzels (Pantry). Server change: restart `MealPrepAPI` after pulling.
+
 ## 2026-12-09: unit suggestions
 
 - **Unit field has a drop-down.** In the recipe editor, tapping Unit lists common measurements

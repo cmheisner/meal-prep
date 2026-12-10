@@ -876,7 +876,7 @@ async function viewGrocery(main) {
   const li = (i) => `<li data-row="${i.id}"><button class="check" data-chk="${i.id}" aria-label="Got ${esc(i.name)}: move to fridge" title="Got it: move to the fridge"></button>
     <div class="grow" data-edit="${i.id}" style="cursor:pointer"><div>${esc(i.name)}${i.qty ? ` <span class="muted">· ${esc(i.qty)}</span>` : ''}</div>${i.recipe_title || i.note ? `<div class="sub">${esc([i.note, i.recipe_title && 'for ' + i.recipe_title].filter(Boolean).join(' · '))}</div>` : ''}</div>
     <button class="btn sm icon ghost" data-rm="${i.id}" aria-label="Remove ${esc(i.name)}" title="Remove from list">${icon('x')}</button></li>`;
-  main.innerHTML = topbar('Grocery list', `<button class="btn sm" id="copy" title="Copy as text">${icon('copy')}<span>Copy</span></button>`) + `
+  main.innerHTML = topbar('Grocery list', `<button class="btn sm" id="pasteg" title="Add many items at once">${icon('plus')}<span>Paste</span></button><button class="btn sm" id="copy" title="Copy as text">${icon('copy')}<span>Copy</span></button>`) + `
     <form id="add" class="row" style="margin-bottom:12px;flex-wrap:nowrap"><input type="text" id="g-name" placeholder="Add an item" autocomplete="off" style="flex:3"><input type="text" id="g-qty" placeholder="Qty" style="flex:1;min-width:64px"><button class="btn primary icon" aria-label="Add">${icon('plus')}</button></form>
     ${open.length ? '<p class="muted hint">Tick an item once you have it and it moves to your <a href="#/fridge">fridge</a>. The × removes it if it was added by mistake.</p>' : ''}
     <div class="card">${open.length ? order.filter((a) => byAisle[a]).map((a) => `<div class="aisle">${esc(a)}</div><ul class="list">${byAisle[a].map(li).join('')}</ul>`).join('') : '<div class="empty">List is empty. Add items above or from a recipe or the meal plan.</div>'}</div>
@@ -915,6 +915,22 @@ async function viewGrocery(main) {
   };
   if ($('#stockall')) $('#stockall').onclick = async () => { try { for (const i of done) await POST(`/api/grocery/${i.id}/to-fridge`); toast(`Moved ${done.length} to the fridge`); render(); } catch (e) { fail(e); } };
   if ($('#clearall')) $('#clearall').onclick = async () => { if (await confirmSheet('Clear the whole grocery list?', 'Clear')) { try { await POST('/api/grocery/clear', { all: true }); render(); } catch (e) { fail(e); } } };
+  $('#pasteg').onclick = () => {
+    const s = sheet(`<h2>Paste a list</h2><p class="muted">One item per line. Put the amount after a comma, like "Chicken breasts, 2 lb". Headings or blank lines are fine to leave out.</p><textarea id="pg" style="min-height:220px"></textarea><div class="row end" style="margin-top:10px"><button class="btn primary" id="ok">Add</button></div>`);
+    $('#ok', s.el).onclick = async () => {
+      const list = $('#pg', s.el).value.split('\n').map((l) => l.replace(/^[-•*\s\u200b]+/, '').trim()).filter(Boolean).map((l) => {
+        const k = l.lastIndexOf(',');
+        return k > 0 ? { name: l.slice(0, k).trim(), qty: l.slice(k + 1).trim() } : { name: l, qty: '' };
+      });
+      if (!list.length) return;
+      try {
+        const res = await POST('/api/grocery', { items: list });
+        s.close();
+        toast(`Added ${list.length} items`, 6000, { label: 'Undo', run: async () => { try { await POST('/api/grocery/undo', { added: res.added || [], merged: res.merged || [] }); render(); } catch (e) { fail(e); } } });
+        render();
+      } catch (e) { fail(e); }
+    };
+  };
   $('#copy').onclick = async () => {
     const txt = order.filter((a) => byAisle[a]).map((a) => `${a}\n` + byAisle[a].map((i) => `- ${i.name}${i.qty ? ' (' + i.qty + ')' : ''}`).join('\n')).join('\n\n');
     try { await navigator.clipboard.writeText(txt); toast('Copied'); } catch { toast('Copy not allowed here'); }

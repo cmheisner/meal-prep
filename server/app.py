@@ -502,13 +502,13 @@ AISLES = [
                   "detergent dish_soap soap sponge bleach cleaner shampoo conditioner toothpaste deodorant batteries "
                   "light_bulb dryer_sheet"),
     ("Pantry & Spices", "black_pepper ground_pepper peppercorn cayenne paprika chili_powder garlic_powder onion_powder "
-                        "ground_ginger dried_ginger ground_cinnamon maple_syrup"),
+                        "ground_ginger dried_ginger ground_cinnamon maple_syrup sweet_corn canned_corn pretzel"),
     ("Produce", "apple banana berry berries lemon lime orange pear grape kiwi mango pineapple melon cantaloupe "
                 "spinach kale lettuce romaine cabbage celery carrot cucumber tomato pepper jalapeno onion garlic "
                 "ginger parsley cilantro chives basil herb potato avocado broccoli zucchini squash beet mushroom "
-                "clementine grapefruit pomegranate turmeric scallion strawberr blueberr raspberr"),
+                "clementine grapefruit pomegranate turmeric scallion strawberr blueberr raspberr asparagus"),
     ("Meat & Seafood", "chicken beef pork veal turkey salmon fish shrimp bacon sausage ground steak tuna"),
-    ("Dairy & Eggs", "milk cheese butter yogurt cream egg mozzarella parmesan romano sour cream"),
+    ("Dairy & Eggs", "milk cheese butter yogurt cream egg mozzarella parmesan romano cheddar sour cream hummus"),
     ("Bakery & Bread", "bread bagel bun tortilla pita roll crumbs panko"),
     ("Baking", "flour sugar yeast baking powder baking soda vanilla cinnamon cocoa chocolate chip corn syrup "
                "brown_sugar condensed evaporated pecan walnut almond corn_syrup"),
