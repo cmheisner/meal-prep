@@ -127,3 +127,61 @@ def find_photo(title: str, category: str = "", exclude: set[str] = frozenset()) 
                 ctype = "image/png" if blob[:4] == b"\x89PNG" else "image/jpeg"
                 return {"bytes": blob, "content_type": ctype, "page": h["page"], "credit": "Photo: " + h["credit"]}
     return None
+
+
+# ---------------------------------------------------------------- single foods ("rice", "milk")
+# TheMealDB has a picture of each of its ~1000 ingredients on a plain background, at a fixed URL.
+# The list is fetched once per run; an item is matched by its words (see _item_match).
+MEALDB_INGREDIENTS = "https://www.themealdb.com/api/json/v1/1/list.php?i=list"
+_ingredients: list[str] | None = None
+
+
+def _ingredient_names() -> list[str]:
+    global _ingredients
+    if _ingredients is None:
+        data = json.loads(_get(MEALDB_INGREDIENTS))
+        _ingredients = [m["strIngredient"].strip() for m in data.get("meals") or [] if m.get("strIngredient")]
+    return _ingredients
+
+
+def _item_match(words: tuple, names: list[str], words_of, loose: bool = False) -> list[str]:
+    """Ingredient names that fit `words` (the item's words, singular, no descriptors), best first.
+    Exact match; else a name whose words are all in the item and end with the same word
+    ('white rice' -> 'Rice', never 'Rice Vinegar'); else the item ends with the name run together
+    ('canned sweet corn' -> 'Sweetcorn'). `loose` (Find another) then adds any name ending with
+    the same word ('white rice' -> 'Jasmine Rice')."""
+    if not words:
+        return []
+    joined = "".join(words)
+    exact, sub, glued, near = [], [], [], []
+    for n in names:
+        w = words_of(n)
+        if not w:
+            continue
+        if w == words:
+            exact.append((len(n.split()), n))  # 'Tomatoes' before 'Chopped Tomatoes'
+        elif w[-1] == words[-1] and set(w) <= set(words):
+            sub.append((len(w), n))
+        elif len("".join(w)) >= 4 and joined.endswith("".join(w)):
+            glued.append((len("".join(w)), n))
+        elif loose and w[-1] == words[-1]:
+            near.append((len(w), n))
+    return [n for _, n in sorted(exact)] + [n for _, n in sorted(sub, reverse=True)] + [n for _, n in sorted(glued, reverse=True)] + [n for _, n in sorted(near)]
+
+
+def find_item(words: tuple, words_of, exclude: set[str] = frozenset(), loose: bool = False) -> dict | None:
+    """A picture of a single food: {'bytes','content_type','page','credit'} or None."""
+    for n in _item_match(words, _ingredient_names(), words_of, loose):
+        url = "https://www.themealdb.com/images/ingredients/" + urllib.parse.quote(n) + "-Small.png"
+        if url in exclude:
+            continue
+        try:
+            blob = _get(url)
+        except RateLimited:
+            raise
+        except Exception:
+            continue
+        if blob[:4] != b"\x89PNG":
+            continue
+        return {"bytes": blob, "content_type": "image/png", "page": url, "credit": f"{n} (TheMealDB)"}
+    return None

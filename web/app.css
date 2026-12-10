@@ -373,3 +373,12 @@ h2 svg, .section-title svg { width: 20px; height: 20px; flex: none; }
 .selcount { font-weight: 600; white-space: nowrap; margin-right: 4px; }
 main.has-selbar { padding-bottom: calc(var(--tabbar-h) + 90px); }
 @media (min-width: 900px) { .selbar { left: 220px; bottom: 0; } main.has-selbar { padding-bottom: 90px; } }
+
+/* small pictures of single foods (rice, apples) on grocery, fridge and ingredient rows */
+.ithumb { width: 40px; height: 40px; flex: none; border-radius: 10px; background: var(--surface-2); border: 0; padding: 3px;
+  display: grid; place-items: center; overflow: hidden; cursor: pointer; color: var(--ink-2); font: 600 1rem var(--serif); }
+.ithumb img { width: 100%; height: 100%; object-fit: contain; }
+.ithumb.none span { opacity: .5; text-transform: uppercase; }
+.ithumb.sm { width: 28px; height: 28px; border-radius: 7px; padding: 2px; font-size: .8rem; align-self: center; }
+.ithumb.blank { background: transparent; cursor: default; }
+.ibig { border-radius: 12px; background: var(--surface-2); max-height: 36vh; width: 100%; object-fit: contain; padding: 12px; }

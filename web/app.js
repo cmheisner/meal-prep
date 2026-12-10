@@ -724,10 +724,11 @@ async function viewRecipe(main, [id, sub]) {
   const cover = (r.photos.find((x) => x.id === r.cover_photo_id) || r.photos[0] || {}).id;
   const coverPh = r.photos.find((x) => x.id === cover);
   let section = null;
+  const ingPics = r.ingredients.some((i) => i.photo_id);
   const ingHTML = r.ingredients.map((i) => {
     let h = '';
     if ((i.section || '') !== (section || '')) { section = i.section; if (section) h += `<li class="sec">${esc(section)}</li>`; }
-    return h + `<li class="${i.is_alt ? 'alt' : ''}"><span class="q">${i.is_alt ? 'or ' : ''}${esc(scaleQty(i.qty, f))} ${esc(i.unit)}</span><span>${esc(i.item)}${i.prep ? `<span class="muted">, ${esc(i.prep)}</span>` : ''}</span></li>`;
+    return h + `<li class="${i.is_alt ? 'alt' : ''}">${i.photo_id ? ithumb(i.item, i.photo_id, true, 'sm') : ingPics ? '<span class="ithumb sm blank"></span>' : ''}<span class="q">${i.is_alt ? 'or ' : ''}${esc(scaleQty(i.qty, f))} ${esc(i.unit)}</span><span>${esc(i.item)}${i.prep ? `<span class="muted">, ${esc(i.prep)}</span>` : ''}</span></li>`;
   }).join('');
   main.innerHTML = topbar(esc(r.title), `<a class="btn sm" href="#/recipe/${r.id}/edit">${icon('edit')}Edit</a>`) + `
     <div class="row" style="margin:-6px 0 12px">
@@ -762,6 +763,7 @@ async function viewRecipe(main, [id, sub]) {
   const setScale = (v) => { state.recipeScale[r.id] = Math.max(0.5, v); render(); };
   $('#sm').onclick = () => setScale(want - (want > 2 ? 1 : 0.5));
   $('#sp').onclick = () => setScale(want + (want >= 2 ? 1 : 0.5));
+  $('.ing').onclick = (e) => ipicClick(e);
   $('#steps').onclick = (e) => { const li = e.target.closest('li'); if (li) li.classList.toggle('done'); };
   $('#fav').onclick = async () => { try { await PUT(`/api/recipes/${r.id}`, { favorite: r.favorite ? 0 : 1 }); render(); } catch (e) { fail(e); } };
   $('#togroc').onclick = () => addRecipeToGrocery(r, want);
@@ -769,6 +771,40 @@ async function viewRecipe(main, [id, sub]) {
   $('#tolog').onclick = () => logSheet({ date: todayISO(), recipe: r });
   $('#toplan').onclick = () => planSheet({ date: todayISO(), recipe: r });
   if ($('#hero')) $('#hero').onclick = (e) => { if (!e.target.closest('a')) coverSheet(r, coverPh); };
+}
+
+// A small picture of one food ('White rice' -> rice) on grocery, fridge and ingredient rows.
+// The server matches the name and finds most of them online; tapping one changes it.
+function ithumb(name, pid, tap = true, size = '') {
+  const inner = pid ? `<img data-photo="${pid}" alt="">` : `<span>${esc((name || '?').trim()[0] || '?')}</span>`;
+  return tap ? `<button type="button" class="ithumb ${size} ${pid ? '' : 'none'}" data-ipic="${esc(name)}" data-pid="${pid || ''}" aria-label="Picture of ${esc(name)}" title="Change picture">${inner}</button>`
+    : `<span class="ithumb ${size} ${pid ? '' : 'none'}" aria-hidden="true">${inner}</span>`;
+}
+function ipicClick(e) {
+  const b = e.target.closest('[data-ipic]'); if (!b) return false;
+  itemPhotoSheet(b.dataset.ipic, Number(b.dataset.pid) || null);
+  return true;
+}
+function itemPhotoSheet(name, pid) {
+  const s = sheet(`<h2>${esc(name)}</h2><div class="stack">
+    ${pid ? `<img data-photo="${pid}" alt="" class="ibig">` : '<p class="muted" style="margin:0">No picture yet.</p>'}
+    <p class="muted" style="margin:0;font-size:.85rem">Every "${esc(name)}" in the grocery list, fridge and recipes uses this picture.</p>
+    <div class="row"><button class="btn" id="if">${icon('image')}${pid ? 'Find another online' : 'Find one online'}</button>
+      <label class="btn">${icon('upload')}Upload my own<input type="file" accept="image/*" hidden id="iu"></label></div>
+    <div class="row">${pid ? `<button class="btn danger" id="id">${icon('trash')}Remove</button>` : ''}<span class="spacer"></span><button class="btn" data-close>Close</button></div></div>`);
+  hydratePhotos(s.el);
+  const done = (msg) => { toast(msg); s.close(); render(); };
+  $('#if', s.el).onclick = async (e) => {
+    const b = e.currentTarget, label = b.lastChild.textContent; b.disabled = true; b.lastChild.textContent = 'Looking...';
+    try { await api('/api/items/photo', { method: 'POST', body: { name }, timeout: 60000 }); done('Found a picture'); } catch (err) { b.disabled = false; b.lastChild.textContent = label; fail(err); }
+  };
+  $('#iu', s.el).onchange = async (e) => {
+    const file = e.target.files[0]; if (!file) return;
+    const fd = new FormData();
+    fd.append('file', await shrinkImage(file)); fd.append('kind', 'personal'); fd.append('item', name);
+    try { await api('/api/photos', { method: 'POST', body: fd, timeout: 60000 }); done('Picture saved'); } catch (err) { fail(err); }
+  };
+  if (pid) $('#id', s.el).onclick = async () => { try { await DEL(`/api/photos/${pid}`); photoCache.delete(pid); done('Picture removed'); } catch (e) { fail(e); } };
 }
 
 // Tap the big photo on a recipe (or "Add a photo"): rename it, pick another of its photos,
@@ -961,7 +997,7 @@ async function viewGrocery(main) {
   open.forEach((i) => (byAisle[i.aisle || 'Other'] = byAisle[i.aisle || 'Other'] || []).push(i));
   const order = [...AISLES, ...Object.keys(byAisle).filter((a) => !AISLES.includes(a))];
   const li = (i) => `<li data-row="${i.id}"><button class="check" data-chk="${i.id}" aria-label="Got ${esc(i.name)}: move to fridge" title="Got it: move to the fridge"></button>
-    <div class="grow" data-edit="${i.id}" style="cursor:pointer"><div>${esc(i.name)}${i.qty ? ` <span class="muted">· ${esc(i.qty)}</span>` : ''}</div>${i.recipe_title || i.note ? `<div class="sub">${esc([i.note, i.recipe_title && 'for ' + i.recipe_title].filter(Boolean).join(' · '))}</div>` : ''}</div>
+    ${ithumb(i.name, i.photo_id)}<div class="grow" data-edit="${i.id}" style="cursor:pointer"><div>${esc(i.name)}${i.qty ? ` <span class="muted">· ${esc(i.qty)}</span>` : ''}</div>${i.recipe_title || i.note ? `<div class="sub">${esc([i.note, i.recipe_title && 'for ' + i.recipe_title].filter(Boolean).join(' · '))}</div>` : ''}</div>
     <button class="btn sm icon ghost" data-rm="${i.id}" aria-label="Remove ${esc(i.name)}" title="Remove from list">${icon('x')}</button></li>`;
   main.innerHTML = topbar('Grocery list', `<button class="btn sm" id="pasteg" title="Add many items at once">${icon('plus')}<span>Paste</span></button><button class="btn sm" id="copy" title="Copy as text">${icon('copy')}<span>Copy</span></button>`) + `
     <form id="add" class="row" style="margin-bottom:12px;flex-wrap:nowrap"><input type="text" id="g-name" placeholder="Add an item" autocomplete="off" style="flex:3"><input type="text" id="g-qty" placeholder="Qty" style="flex:1;min-width:64px"><button class="btn primary icon" aria-label="Add">${icon('plus')}</button></form>
@@ -975,6 +1011,7 @@ async function viewGrocery(main) {
     try { await POST('/api/grocery', { name, qty: $('#g-qty').value.trim() }); await render(); $('#g-name').focus(); } catch (err) { fail(err); }
   };
   main.onclick = async (e) => {
+    if (ipicClick(e)) return;
     const c = e.target.closest('[data-chk]');
     if (c) {
       const row = c.closest('li'); c.classList.add('on'); c.innerHTML = icon('check'); row.classList.add('leaving');
@@ -1093,10 +1130,10 @@ async function viewFridge(main) {
     if (fsel) {
       const on = fsel.has(it.id);
       return `<li class="fitem sel exp-${x.cls} ${on ? 'picked' : ''}" data-pick="${it.id}"><span class="check ${on ? 'on' : ''}" aria-hidden="true">${on ? icon('check') : ''}</span>
-        <div class="grow"><div>${esc(it.name)}${it.qty ? ` <span class="muted">· ${esc(it.qty)}</span>` : ''}</div><div class="sub">${it.location === 'freezer' && it.frozen_at ? 'Frozen ' + fmtWhen(it.frozen_at) : 'Got ' + fmtWhen(it.purchased_at)}</div></div>
+        ${ithumb(it.name, it.photo_id, false)}<div class="grow"><div>${esc(it.name)}${it.qty ? ` <span class="muted">· ${esc(it.qty)}</span>` : ''}</div><div class="sub">${it.location === 'freezer' && it.frozen_at ? 'Frozen ' + fmtWhen(it.frozen_at) : 'Got ' + fmtWhen(it.purchased_at)}</div></div>
         ${x.text ? `<span class="exp exp-${x.cls}">${x.text}</span>` : ''}</li>`;
     }
-    return `<li class="fitem exp-${x.cls}"><div class="grow" data-fedit="${it.id}" style="cursor:pointer"><div>${esc(it.name)}${it.qty ? ` <span class="muted">· ${esc(it.qty)}</span>` : ''}</div>
+    return `<li class="fitem exp-${x.cls}">${ithumb(it.name, it.photo_id)}<div class="grow" data-fedit="${it.id}" style="cursor:pointer"><div>${esc(it.name)}${it.qty ? ` <span class="muted">· ${esc(it.qty)}</span>` : ''}</div>
       <div class="sub">${it.location === 'freezer' && it.frozen_at ? 'Frozen ' + fmtWhen(it.frozen_at) : 'Got ' + fmtWhen(it.purchased_at)}${it.kind ? ' · ' + esc(it.kind) : ''}${it.expires_manual ? ' · date set by hand' : ''}${(it.planned || []).length ? ` · <span class="held">for ${it.planned.map((u) => `${esc(u.title || 'a meal')} (${fmtDay(u.date, { weekday: 'short' })}${u.qty ? ', ' + esc(u.qty) : ''})`).join(', ')}</span>` : ''}</div></div>
       ${x.text ? `<span class="exp exp-${x.cls}">${x.text}</span>` : ''}
       ${it.location === 'freezer' ? `<button class="btn sm" data-move="${it.id}" data-to="fridge" title="Thaw in the fridge">${icon('sun')}<span class="wide-only">Thaw</span></button>`
@@ -1141,6 +1178,7 @@ async function viewFridge(main) {
   $('#floc').onclick = (e) => { const b = e.target.closest('[data-l]'); if (b) { S.set('fridgeLoc', b.dataset.l); render(); } };
   main.onclick = async (e) => {
     if (fskip) { fskip = false; return; } // released a press-and-hold before select mode drew
+    if (ipicClick(e)) return;
     const mv = e.target.closest('[data-move]');
     if (mv) {
       const it = items.find((i) => i.id === Number(mv.dataset.move));

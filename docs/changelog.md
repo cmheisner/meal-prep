@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-10: pictures of single foods (rice, apples, milk)
+
+- Grocery and Fridge rows show a small picture of the food, and so do recipe ingredients that have
+  one. The server matches the name ("White rice" -> Rice, "Canned sweet corn" -> Sweetcorn) to
+  TheMealDB's ingredient pictures and fetches them in the background for grocery and fridge items
+  (not Household) and for a recipe's ingredients when it's opened.
+- Tap a picture (or the letter where there is none) to find another online (it steps through
+  related ones, e.g. Jasmine, Basmati, Brown rice), upload your own, or remove it. One picture per
+  food, shared by every row with that name.
+- New `photos.item_key` column and `item_tried` table. Item pictures stay out of the Photos
+  gallery. `POST /api/items/photo`; `POST /api/photos` takes `item`. Shell cache v20.
+  Server change: restart MealPrepAPI.
+
 ## 2026-12-10: serving size on recipes
 
 - New `recipes.serving_size` column (text, added on startup). The recipe editor has a

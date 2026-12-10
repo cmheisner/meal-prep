@@ -25,7 +25,8 @@ alter a live table). Startup also merges profiles with the same name.
 Tables: `profiles`, `weight_log`, `recipes`, `ingredients` (qty text, unit, item, prep, section,
 `is_alt` for "OR" substitutes), `steps`, `photos`, `grocery`, `diary`, `plan`, `foods` (calorie
 reference table), `notes`, `fridge` (bought food: location fridge/freezer/pantry, purchased_at,
-expires_at, expires_manual, frozen_at, kind), `autophoto` (which recipes the photo finder tried).
+expires_at, expires_manual, frozen_at, kind), `autophoto` (which recipes the photo finder tried),
+`item_tried` (which single foods the item-picture finder tried, and which pictures it has shown).
 
 Fridge: `POST /api/grocery/{id}/to-fridge` moves a ticked item in one transaction. The use-by date
 comes from `server/shelf_life.py` (keyword rules, then the grocery aisle); `POST /api/fridge/{id}/move`
@@ -61,6 +62,15 @@ Photos: `server/images.py` looks a recipe title up on TheMealDB, then Wikimedia 
 name must contain the title's words; drinks must say juice/smoothie/drink). Found images are
 stored like uploads (`kind='professional'`, `source_url`, credit in the caption). A background
 thread fills recipes with no photo, one every ~20 s, and waits 10 min on HTTP 429.
+
+Item pictures (a single food: rice, milk): a photo with `item_key` set, the item's words singular
+with `DESCRIPTORS` removed (`item_key()`), so "White rice" rows share one picture and "fresh basil"
+= "basil". GET grocery, fridge and recipe add `photo_id` to each row; `/api/photos` leaves item
+pictures out. `images.find_item` matches the words to TheMealDB's ingredient list (exact, then a
+shorter name ending in the same word, then the name run together; "Find another" also tries any
+name ending in the same word) and stores the `-Small.png`. A background thread (`_autofill_items`,
+started by those GETs) fills grocery/fridge names (not Household) and the ingredients of opened
+recipes, 2 s apart. Removing a picture marks the key tried so it isn't refilled.
 
 Health stats (`compute_stats`): Mifflin-St Jeor BMR × activity factor = maintenance; ± 500 kcal
 per lb/week of goal pace; floor 1200 (female) / 1500 (male). Protein 0.8 g per lb of goal weight,

@@ -136,6 +136,7 @@ CREATE TABLE IF NOT EXISTS scan_devices (
 CREATE TABLE IF NOT EXISTS autophoto (
   recipe_id INTEGER PRIMARY KEY REFERENCES recipes(id) ON DELETE CASCADE, tried_at TEXT, found INTEGER
 );
+CREATE TABLE IF NOT EXISTS item_tried (item_key TEXT PRIMARY KEY, tried_at TEXT, found INTEGER, seen TEXT DEFAULT '');
 CREATE INDEX IF NOT EXISTS ix_diary_profile_date ON diary(profile_id, date);
 CREATE INDEX IF NOT EXISTS ix_plan_date ON plan(date);
 """
@@ -199,6 +200,8 @@ def init_db() -> None:
     con = connect()
     con.executescript(SCHEMA)
     _add_column(con, "photos", "source_url", "TEXT DEFAULT ''")
+    _add_column(con, "photos", "item_key", "TEXT DEFAULT ''")  # a picture of one food ('rice'), not a recipe
+    _add_column(con, "item_tried", "seen", "TEXT DEFAULT ''")
     _add_column(con, "plan", "made_at", "TEXT")
     _add_column(con, "plan", "shopped", "INTEGER DEFAULT 0")
     _add_column(con, "diary", "photo_id", "INTEGER")
@@ -440,7 +443,8 @@ def _full_recipe(con, rid: int) -> dict:
     r = one(con.execute("SELECT * FROM recipes WHERE id=?", (rid,)))
     if not r:
         raise HTTPException(404, "recipe not found")
-    r["ingredients"] = rows(con.execute("SELECT * FROM ingredients WHERE recipe_id=? ORDER BY pos", (rid,)))
+    r["ingredients"] = _with_item_photos(con, rows(con.execute(
+        "SELECT * FROM ingredients WHERE recipe_id=? ORDER BY pos", (rid,))), "item")
     r["steps"] = rows(con.execute("SELECT * FROM steps WHERE recipe_id=? ORDER BY pos", (rid,)))
     r["photos"] = rows(con.execute("SELECT * FROM photos WHERE recipe_id=? ORDER BY id", (rid,)))
     return r
@@ -467,7 +471,9 @@ def list_recipes(q: str = "", category: str = ""):
 @app.get("/api/recipes/{rid}", dependencies=auth)
 def get_recipe(rid: int):
     with db() as con:
-        return _full_recipe(con, rid)
+        r = _full_recipe(con, rid)
+    _kick_item_photos([i["item"] for i in r["ingredients"] if not i["photo_id"]])  # opened: fill its ingredients
+    return r
 
 
 @app.post("/api/recipes", dependencies=auth)
@@ -597,9 +603,11 @@ def merge_qty(old: str, new: str) -> str:
 @app.get("/api/grocery", dependencies=auth)
 def grocery_list():
     with db() as con:
-        return rows(con.execute(
+        out = _with_item_photos(con, rows(con.execute(
             "SELECT g.*, r.title AS recipe_title FROM grocery g LEFT JOIN recipes r ON r.id=g.recipe_id "
-            "ORDER BY g.checked, g.aisle, g.name COLLATE NOCASE"))
+            "ORDER BY g.checked, g.aisle, g.name COLLATE NOCASE")))
+    _kick_item_photos()
+    return out
 
 
 def _grocery_add(con, items: list[dict]) -> dict:
@@ -701,7 +709,8 @@ def _stock(con, name: str, qty: str = "", aisle: str = "", recipe_id=None, note:
 @app.get("/api/fridge", dependencies=auth)
 def fridge_list():
     with db() as con:
-        items = rows(con.execute("SELECT * FROM fridge ORDER BY expires_at IS NULL, expires_at, name COLLATE NOCASE"))
+        items = _with_item_photos(con, rows(con.execute(
+            "SELECT * FROM fridge ORDER BY expires_at IS NULL, expires_at, name COLLATE NOCASE")))
         uses = rows(con.execute(
             "SELECT u.fridge_id, u.qty, p.date, p.slot, r.title FROM plan_use u JOIN plan p ON p.id=u.plan_id "
             "LEFT JOIN recipes r ON r.id=p.recipe_id ORDER BY p.date"))
@@ -710,6 +719,7 @@ def fridge_list():
         by.setdefault(u.pop("fridge_id"), []).append(u)
     for it in items:
         it["planned"] = by.get(it["id"], [])  # meals this is set aside for
+    _kick_item_photos()
     return items
 
 
@@ -1297,7 +1307,8 @@ MAX_PHOTO = 15 * 1024 * 1024
 
 @app.get("/api/photos", dependencies=auth)
 def list_photos(kind: str = "", recipe_id: Optional[int] = None):
-    sql = "SELECT p.*, r.title AS recipe_title FROM photos p LEFT JOIN recipes r ON r.id=p.recipe_id WHERE 1=1"
+    sql = ("SELECT p.*, r.title AS recipe_title FROM photos p LEFT JOIN recipes r ON r.id=p.recipe_id "
+           "WHERE COALESCE(p.item_key,'')=''")  # item pictures ('rice') live on the items, not in the gallery
     args: list = []
     if kind:
         sql += " AND p.kind=?"
@@ -1311,7 +1322,7 @@ def list_photos(kind: str = "", recipe_id: Optional[int] = None):
 
 @app.post("/api/photos", dependencies=auth)
 async def upload_photo(file: UploadFile = File(...), kind: str = Form("personal"), caption: str = Form(""),
-                       recipe_id: Optional[int] = Form(None)):
+                       recipe_id: Optional[int] = Form(None), item: str = Form("")):
     ext = ALLOWED_IMG.get(file.content_type or "")
     if not ext:
         raise HTTPException(400, "unsupported image type")
@@ -1320,10 +1331,13 @@ async def upload_photo(file: UploadFile = File(...), kind: str = Form("personal"
         raise HTTPException(413, "photo too large (15 MB max)")
     name = f"{int(time.time())}_{secrets.token_hex(4)}{ext}"
     (PHOTO_DIR / name).write_bytes(blob)
+    key = item_key(item) if item.strip() else ""
     with db(True) as con:
         pid = _insert(con, "photos", {"recipe_id": recipe_id, "kind": kind if kind in ("personal", "professional")
                                       else "personal", "caption": caption, "filename": name,
-                                      "content_type": file.content_type, "created_at": now()})
+                                      "content_type": file.content_type, "created_at": now(), "item_key": key})
+    if key:
+        _drop_item_photos(key, keep=pid)
     return {"id": pid}
 
 
@@ -1349,8 +1363,11 @@ def photo_file(pid: int):
 @app.delete("/api/photos/{pid}", dependencies=auth)
 def delete_photo(pid: int):
     with db(True) as con:
-        p = one(con.execute("SELECT filename FROM photos WHERE id=?", (pid,)))
+        p = one(con.execute("SELECT filename, item_key FROM photos WHERE id=?", (pid,)))
         con.execute("DELETE FROM photos WHERE id=?", (pid,))
+        if p and p["item_key"]:  # removed on purpose: don't let the background finder put one back
+            con.execute("INSERT OR REPLACE INTO item_tried(item_key, tried_at, found) VALUES(?,?,0)",
+                        (p["item_key"], now()))
     if p:
         (PHOTO_DIR / Path(p["filename"]).name).unlink(missing_ok=True)
     return {"ok": True}
@@ -1577,6 +1594,137 @@ if os.environ.get("AUTO_PHOTOS", "1") != "0":
     threading.Thread(target=_autofill_photos, daemon=True).start()
 
 
+# ---------------------------------------------------------------- pictures of single foods
+# Grocery, fridge and ingredient rows show a small picture of the food ('White rice' -> rice).
+# A picture belongs to an item key (its words, singular, without words like 'fresh'), so every
+# 'white rice' row shares one. Found on TheMealDB (images.find_item) in the background for grocery
+# and fridge names; anyone can find another, upload their own or remove it.
+
+def item_key(name: str) -> str:
+    w = _words(name)
+    return " ".join(x for x in w if x not in DESCRIPTORS) or " ".join(w)
+
+
+def _item_words(name: str) -> tuple:
+    return tuple(item_key(name).split())
+
+
+def _with_item_photos(con, items: list[dict], field: str = "name") -> list[dict]:
+    """Adds photo_id (the newest picture for the row's food, or None) to each row."""
+    have = {r["item_key"]: r["id"] for r in con.execute(
+        "SELECT item_key, MAX(id) AS id FROM photos WHERE COALESCE(item_key,'')<>'' GROUP BY item_key")}
+    for it in items:
+        it["photo_id"] = have.get(item_key(it.get(field) or ""))
+    return items
+
+
+def _drop_item_photos(key: str, keep: int) -> None:
+    """One picture per food: remove the older ones."""
+    with db(True) as con:
+        old = rows(con.execute("SELECT id, filename FROM photos WHERE item_key=? AND id<>?", (key, keep)))
+        con.execute("DELETE FROM photos WHERE item_key=? AND id<>?", (key, keep))
+    for o in old:
+        (PHOTO_DIR / Path(o["filename"]).name).unlink(missing_ok=True)
+
+
+def _save_item_photo(key: str, found: dict, seen: set[str] = frozenset()) -> int:
+    name = f"{int(time.time())}_{secrets.token_hex(4)}.png"
+    (PHOTO_DIR / name).write_bytes(found["bytes"])
+    with db(True) as con:
+        pid = _insert(con, "photos", {"kind": "professional", "caption": found["credit"], "filename": name,
+                                      "content_type": found["content_type"], "created_at": now(),
+                                      "source_url": found["page"], "item_key": key})
+        con.execute("INSERT OR REPLACE INTO item_tried(item_key, tried_at, found, seen) VALUES(?,?,1,?)",
+                    (key, now(), "\n".join(sorted(seen | {found["page"]}))))
+    return pid
+
+
+@app.post("/api/items/photo", dependencies=auth,
+          summary="Find a picture of one food online (name: 'White rice'); replaces the one it has")
+def find_item_photo(body: dict):
+    name = (body.get("name") or "").strip()
+    key = item_key(name)
+    if not key:
+        raise HTTPException(400, "name required")
+    with db() as con:
+        used = {r["source_url"] for r in con.execute(
+            "SELECT source_url FROM photos WHERE item_key=? AND source_url<>''", (key,))}
+        t = one(con.execute("SELECT seen FROM item_tried WHERE item_key=?", (key,)))
+    seen = {x for x in ((t or {}).get("seen") or "").split("\n") if x} | used  # shown before: go round them all
+    try:
+        found = images.find_item(tuple(key.split()), _item_words, seen, loose=bool(used))
+        if not found and len(seen - used):  # been through every one: start over
+            seen = set(used)
+            found = images.find_item(tuple(key.split()), _item_words, seen, loose=True)
+    except images.RateLimited:
+        raise HTTPException(503, "The photo site is busy. Try again in a few minutes.")
+    if not found:
+        with db(True) as con:
+            con.execute("INSERT OR REPLACE INTO item_tried(item_key, tried_at, found) VALUES(?,?,0)", (key, now()))
+        raise HTTPException(404, "No other picture found online. You can upload your own.")
+    pid = _save_item_photo(key, found, seen)
+    _drop_item_photos(key, keep=pid)
+    return {"id": pid, "caption": found["credit"]}
+
+
+_item_fill = {"running": False}
+_item_fill_lock = threading.Lock()
+_item_extra: set[str] = set()  # ingredient names of recipes that were opened
+
+
+def _autofill_items() -> None:
+    """Background: a picture for each grocery and fridge food (and ingredients of opened recipes)
+    that has none and was never tried.
+    Started by _kick_item_photos, which sets 'running' first so only one runs."""
+    try:
+        while True:
+            with db() as con:
+                names = [r["name"] for r in con.execute(
+                    "SELECT name FROM grocery WHERE COALESCE(aisle,'')<>'Household' "
+                    "UNION SELECT name FROM fridge WHERE COALESCE(aisle,'')<>'Household'")]
+                done = {r["item_key"] for r in con.execute("SELECT item_key FROM photos WHERE COALESCE(item_key,'')<>''")}
+                done |= {r["item_key"] for r in con.execute("SELECT item_key FROM item_tried")}
+            with _item_fill_lock:
+                extra = set(_item_extra)
+            names += list(extra)
+            todo = [k for k in dict.fromkeys(item_key(n) for n in names) if k and k not in done]
+            if not todo:
+                with _item_fill_lock:
+                    if _item_extra - extra:  # a recipe was opened meanwhile
+                        continue
+                    _item_extra.clear()
+                    _item_fill["running"] = False
+                return
+            key = todo[0]
+            try:
+                found = images.find_item(tuple(key.split()), _item_words)
+            except images.RateLimited:
+                time.sleep(600)
+                continue
+            if found:
+                _save_item_photo(key, found)
+            else:
+                with db(True) as con:
+                    con.execute("INSERT OR REPLACE INTO item_tried(item_key, tried_at, found) VALUES(?,?,0)",
+                                (key, now()))
+            time.sleep(2)
+    except Exception as e:  # never take the API down over photos
+        print("item photo autofill stopped:", e, flush=True)
+    finally:
+        _item_fill["running"] = False
+
+
+def _kick_item_photos(extra: list[str] = ()) -> None:
+    if os.environ.get("AUTO_PHOTOS", "1") == "0":
+        return
+    with _item_fill_lock:
+        _item_extra.update(n for n in extra if n)
+        if _item_fill["running"]:
+            return
+        _item_fill["running"] = True
+    threading.Thread(target=_autofill_items, daemon=True).start()
+
+
 # ---------------------------------------------------------------- export (for manual backup)
 
 @app.get("/api/export", dependencies=auth)
@@ -1584,7 +1732,7 @@ def export_all():
     out = {}
     with db() as con:
         for t in ("profiles", "weight_log", "recipes", "ingredients", "steps", "photos", "grocery", "diary",
-                  "plan", "foods", "notes", "fridge", "plan_use"):
+                  "plan", "foods", "notes", "fridge", "plan_use", "item_tried"):
             out[t] = rows(con.execute(f"SELECT * FROM {t}"))
     return out
 
