@@ -1,6 +1,6 @@
 // Keeps the app shell available offline. Network first so new deploys show up
-// right away; API calls (other origin) are never touched.
-const CACHE = 'mealprep-shell-v15';
+// right away (no-cache skips the browser's 10-minute copy); API calls (other origin) are never touched.
+const CACHE = 'mealprep-shell-v16';
 const SHELL = ['./', 'index.html', 'app.css', 'app.js', 'manifest.json', 'icons/icon.svg'];
 
 self.addEventListener('install', (e) => {
@@ -13,7 +13,7 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin || url.pathname.includes('/api/')) return;
   e.respondWith(
-    fetch(e.request).then((res) => {
+    fetch(e.request.url, { cache: 'no-cache' }).then((res) => {
       const copy = res.clone();
       caches.open(CACHE).then((c) => c.put(e.request, copy));
       return res;

@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-10: no Select button on the Fridge; app updates show up sooner
+
+- The Fridge's **Select** button is gone: press and hold an item to start selecting. **Done** still
+  appears at the top while selecting.
+- The service worker now fetches app files with `cache: 'no-cache'`, so a new deploy isn't hidden
+  behind the browser's 10-minute GitHub Pages copy. Shell cache v16.
+
 ## 2026-12-10: press and hold to select fridge items
 
 - On the Fridge tab, press and hold an item (or right-click it) to start select mode with that item

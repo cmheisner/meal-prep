@@ -1071,7 +1071,7 @@ async function viewFridge(main) {
       <button class="btn sm icon" data-used="${it.id}" title="Used it up" aria-label="Used up ${esc(it.name)}">${icon('check')}</button></li>`;
   };
   const nSel = fsel ? fsel.size : 0;
-  const right = (items.length ? `<button class="btn ${fsel ? 'primary' : ''}" id="fselect" title="Pick several items to change at once (or press and hold an item)">${fsel ? 'Done' : `${icon('check')}<span>Select</span>`}</button>` : '')
+  const right = (fsel ? `<button class="btn primary" id="fselect" title="Leave select mode">Done</button>` : '')
     + (canScan() && !fsel ? `<button class="btn primary" id="snap" title="Take a photo of groceries to add them">${icon('camera')}<span>Snap</span></button>` : '');
   const secHead = (k, l, ic) => {
     const ids = shown.filter((i) => i.location === k).map((i) => i.id), all = fsel && ids.every((id) => fsel.has(id));
