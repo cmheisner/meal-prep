@@ -780,15 +780,21 @@ async function shrinkImage(file) {
   } catch { return file; }
 }
 
+const UNITS = ['cup', 'cups', 'tbsp', 'tsp', 'oz', 'fl oz', 'lb', 'g', 'kg', 'ml', 'l', 'can', 'cans', 'jar', 'bottle',
+  'package', 'bag', 'box', 'bunch', 'head', 'clove', 'cloves', 'slice', 'slices', 'piece', 'pieces', 'stick', 'sprig',
+  'pinch', 'dash', 'handful', 'quart', 'pint', 'gallon', 'small', 'medium', 'large', 'whole', 'to taste'];
+
 function recipeEditor(main, r) {
   state.editing = true;
   r = r || { title: '', category: 'Dinner', servings: 4, ingredients: [{}, {}, {}], steps: [{}], notes: '', tags: '', source: '' };
   const ingRow = (i = {}) => `<div class="erow" data-alt="${i.is_alt ? 1 : 0}">
-    <input class="q" placeholder="Qty" value="${esc(i.qty)}" style="grid-area:q"><input class="u" placeholder="Unit" value="${esc(i.unit)}" style="grid-area:u">
+    <input class="q" placeholder="Qty" value="${esc(i.qty)}" style="grid-area:q"><input class="u" placeholder="Unit" list="units" value="${esc(i.unit)}" style="grid-area:u">
     <input class="i" placeholder="Ingredient" value="${esc(i.item)}" style="grid-area:i"><input class="p" placeholder="Prep (chopped...)" value="${esc(i.prep)}" style="grid-area:p">
     <input class="s" placeholder="Section" value="${esc(i.section)}" style="grid-area:s"><button type="button" class="btn sm icon ghost" data-rm style="grid-area:x" title="Remove">${icon('x')}</button></div>`;
   const stepRow = (s = {}) => `<div class="srow"><textarea placeholder="Step">${esc(s.text)}</textarea><div class="stack" style="gap:2px"><button type="button" class="btn sm icon ghost" data-up title="Move up">${icon('up')}</button><button type="button" class="btn sm icon ghost" data-rm title="Remove">${icon('x')}</button></div></div>`;
   const cats = [...new Set([...CATEGORIES, r.category].filter(Boolean))];
+  // Unit field suggests these (filtered as you type) but any text is allowed.
+  const units = [...new Set([...UNITS, ...r.ingredients.map((i) => (i.unit || '').trim())].filter(Boolean))];
   main.innerHTML = topbar(r.id ? 'Edit recipe' : 'New recipe') + `
     <style>.erow{grid-template-columns:58px 70px 1fr 34px;grid-template-areas:"q u i x" "s s p p"}@media(min-width:700px){.erow{grid-template-columns:70px 80px 1.4fr 1fr 110px 34px;grid-template-areas:"q u i p s x"}}.erow{padding-bottom:6px;border-bottom:1px dashed var(--line)}</style>
     <form id="ed" class="stack" autocomplete="off">
@@ -807,6 +813,7 @@ function recipeEditor(main, r) {
         </div>
         <label class="row" style="gap:8px"><input type="checkbox" name="meal_prep" ${r.meal_prep ? 'checked' : ''}> Good for meal prep (keeps well, batch-friendly)</label>
       </div>
+      <datalist id="units">${units.map((u) => `<option value="${esc(u)}">`).join('')}</datalist>
       <div class="card"><h2>Ingredients</h2><div id="ings">${r.ingredients.map(ingRow).join('')}</div>
         <div class="row"><button type="button" class="btn sm" id="addi">${icon('plus')}Ingredient</button><button type="button" class="btn sm ghost" id="pastei">Paste a list</button></div></div>
       <div class="card"><h2>Steps</h2><div id="steps">${r.steps.map(stepRow).join('')}</div><button type="button" class="btn sm" id="adds">${icon('plus')}Step</button></div>

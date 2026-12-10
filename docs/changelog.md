@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-09: unit suggestions
+
+- **Unit field has a drop-down.** In the recipe editor, tapping Unit lists common measurements
+  (cup, tbsp, tsp, oz, lb, g, can, clove, pinch...) plus any units the recipe already uses; typing
+  filters the list. Anything can still be typed in. It's a native `<datalist>` (`UNITS` in `app.js`).
+
 ## 2026-12-09: meals use the fridge
 
 - **Planning a meal checks the fridge.** What's there is set aside for that meal (new `plan_use`
