@@ -1,5 +1,11 @@
 ﻿# Changelog
 
+## 2026-12-11: Non-alcoholic drink recipes added
+
+- About 50 non-alcoholic drinks (iced teas including Arizona-style and the bottled Arizona Green Tea with Honey from
+  its label, lemonades, agua frescas, mocktails, sodas and floats, infused waters, hot drinks) added to `Drinks`
+  through `POST /api/recipes`. Data only, nothing added to the repo.
+
 ## 2026-12-11: Cocktail and beer drink recipes added
 
 - About 105 classic mixed drinks and beer drinks (whiskey, vodka, gin, rum, tequila, brandy, wine and sparkling,
