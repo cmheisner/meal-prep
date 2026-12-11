@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-11: Plan day opens the diary
+
+- Clicking a day card on the Plan page (anywhere but its buttons) opens the Food diary for that day
+  (`#/diary/<date>`; today goes to `#/diary`). Web only; cache v76.
+
 ## 2026-12-11: Meal changes (skip, swap, extras)
 
 - Food diary: a pencil on a recipe entry opens Edit meal (servings, Skip / Swap per ingredient, Add an extra,
