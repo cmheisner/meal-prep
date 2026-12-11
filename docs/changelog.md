@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-10: no sex picker when joining
+
+- New user on the join screen asks only for a name and password. Sex is set with the other details on Health
+  (new profiles start as Female, as before). The welcome toast points there. Web only; cache v56.
+
 ## 2026-12-10: one sign-in card
 
 - The join screen is one card with a **Sign in / New user** toggle instead of two separate cards. New user adds

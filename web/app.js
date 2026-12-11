@@ -493,7 +493,7 @@ async function viewJoin(main) {
   }
   // Everyone signs in with their name and their own password: nobody can pick someone else from a list.
   const done = (r, msg) => { signIn(r.id, r.token); toast(msg, 3500); location.hash = '#/today'; };
-  // One card with a Sign in / New user toggle (new user adds the sex picker).
+  // One card with a Sign in / New user toggle. Sex and the rest are set on the Health page.
   let mode = state.profiles.length ? 'in' : 'new';
   main.innerHTML = `<div class="join stack"><h1>Welcome to Meal Prep</h1>
     <p class="muted">You're connected. Sign in with your name and password, so your food diary and calorie targets are your own.</p>
@@ -501,15 +501,12 @@ async function viewJoin(main) {
       <div class="seg" id="j-mode"><button type="button" data-mode="in">Sign in</button><button type="button" data-mode="new">New user</button></div>
       <label class="f"><span>Your name</span><input type="text" name="name" autocomplete="username" required></label>
       <label class="f"><span>Password</span><input type="password" name="password" required><small class="muted" id="j-hint"></small></label>
-      <div class="f" id="j-new"><span style="font-size:.85rem;color:var(--ink-2);font-weight:500">Sex (used for the calorie formula)</span>
-        <div class="seg" id="j-sex"><button type="button" data-sex="female" class="on">Female</button><button type="button" data-sex="male">Male</button></div></div>
       <button class="btn primary" id="j-go"></button></form>
   </div>`;
   const form = $('#j-form', main);
   const upd = () => {
     const isNew = mode === 'new';
     $$('#j-mode button', main).forEach((x) => x.classList.toggle('on', x.dataset.mode === mode));
-    $('#j-new', main).hidden = !isNew;
     $('#j-go', main).textContent = isNew ? 'Create my profile' : 'Sign in';
     form.password.autocomplete = isNew ? 'new-password' : 'current-password';
     $('#j-hint', main).textContent = isNew ? "At least 4 characters. You'll need it on any new device."
@@ -517,8 +514,6 @@ async function viewJoin(main) {
   };
   $('#j-mode', main).onclick = (e) => { const b = e.target.closest('[data-mode]'); if (!b) return; mode = b.dataset.mode; upd(); form.name.focus(); };
   upd();
-  let sex = 'female';
-  $('#j-sex', main).onclick = (e) => { const b = e.target.closest('[data-sex]'); if (!b) return; sex = b.dataset.sex; $$('#j-sex button', main).forEach((x) => x.classList.toggle('on', x === b)); };
   form.onsubmit = async (e) => {
     e.preventDefault();
     const name = form.name.value.trim(), password = form.password.value;
@@ -528,8 +523,8 @@ async function viewJoin(main) {
         const r = await POST('/api/login', { name, password });
         await loadProfiles(); done(r, r.password_set ? `Welcome, ${r.name}! Your password is set; use it on other devices too.` : `Welcome back, ${r.name}!`);
       } else {
-        const r = await POST('/api/profiles', { name, sex, password }); // 409 if taken: switch to Sign in
-        await loadProfiles(); done(r, `Welcome, ${name}!`);
+        const r = await POST('/api/profiles', { name, password }); // 409 if taken: switch to Sign in
+        await loadProfiles(); done(r, `Welcome, ${name}! Fill in your details on Health for your calorie targets.`);
       }
     } catch (err) { fail(err); }
   };
