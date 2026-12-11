@@ -1,9 +1,9 @@
 # Changelog
 
-## 2026-12-10: "Meal or item/recipe?" heading in Edit (My kitchen)
+## 2026-12-10: shorter labels in the My kitchen Edit sheet
 
-- The My kitchen Edit sheet's "What is it?" heading now reads "Meal or item/recipe?". The two choices
-  (Item (bought), Meal (homemade)) are unchanged. Web only, no server change. Service worker cache v43.
+- The heading "What is it?" reads "Meal or item/recipe?" and its choices are just Item and Meal.
+- "Where is it?" reads "Where is it stored?". Web only, no server change. Service worker cache v44.
 
 ## 2026-12-10: kinds of an item (apples, pasta sauce...) instead of a row per variety
 
