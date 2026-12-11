@@ -1,10 +1,10 @@
 # Changelog
 
-## 2026-12-11: Hide a planned meal in the diary
+## 2026-12-11: Remove a planned meal from the diary
 
-- The Food diary's Planned list has a ✕ per meal ("Not eating this") that hides it for that person on that
-  device (kept in localStorage, with Undo). The household meal plan is not changed. Planned meals never counted
-  toward the day's calories; only logged entries do. Web only; cache v72.
+- The Food diary's Planned list has a ✕ per meal that, after a confirm, removes it from that day's plan
+  (DELETE /api/plan, same as the Plan page; set-aside kitchen stock is freed). Planned meals never counted
+  toward the day's calories; only logged entries do. Web only; cache v73.
 
 ## 2026-12-10: Move a diary entry to another meal
 
