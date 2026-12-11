@@ -159,8 +159,10 @@ select, textarea {
 }
 textarea { min-height: 90px; resize: vertical; }
 input:focus, select:focus, textarea:focus, .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-label.f { display: flex; flex-direction: column; gap: 4px; font-size: .85rem; color: var(--ink-2); }
-label.f > span { font-weight: 500; }
+.f { display: flex; flex-direction: column; gap: 4px; font-size: .85rem; color: var(--ink-2); }
+.f > span { font-weight: 500; }
+.f > .stepper { display: flex; justify-content: space-between; color: var(--ink); font-size: 1rem; }
+.f > .stepper button { height: 40px; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
 @media (max-width: 520px) { .grid3 { grid-template-columns: 1fr 1fr; } }
