@@ -976,6 +976,7 @@ async function viewRecipe(main, [id, sub]) {
         </div>
       </div>
       <div class="stack">
+        ${equipmentCard(r)}
         <div class="card"><h2>Steps</h2><ol class="steps" id="steps">${r.steps.map((s) => `<li>${esc(s.text)}</li>`).join('') || '<li class="muted">No steps yet.</li>'}</ol><small class="muted">Tap a step to cross it off while you cook.</small></div>
         ${r.notes ? `<div class="card"><h2>Notes</h2>${md(r.notes)}</div>` : ''}
         ${r.source ? `<div class="card"><h2>Source</h2>${/^https?:/.test(r.source) ? `<a href="${esc(r.source)}" target="_blank" rel="noopener">${esc(r.source)}</a>` : esc(r.source)}</div>` : ''}
@@ -993,6 +994,59 @@ async function viewRecipe(main, [id, sub]) {
   $('#toplan').onclick = () => planSheet({ date: todayISO(), recipe: r });
   $('#tokit').onclick = () => mealSheet({ name: r.title, recipe_id: r.id, n: want, loc: 'freezer' });
   if ($('#hero')) $('#hero').onclick = (e) => { if (!e.target.closest('a')) coverSheet(r, coverPh); };
+}
+
+// Kitchen equipment a recipe needs, read from its title, steps and ingredients. Everyday things
+// (knife, cutting board, bowls, spoons, plates) are left out. Specialty gear lists other ways to cook.
+const EQUIPMENT = [
+  { name: 'Slow cooker / crock pot', re: /\b(crock ?pot|slow[- ]cooker|slow cook)/i,
+    alt: ['Dutch oven in the oven at 300°F (150°C): about half the slow-cooker "low" time, lid on', 'Heavy pot on the stove on the lowest simmer, lid on, stirring now and then', 'Pressure cooker / Instant Pot: about 1/4 of the time'] },
+  { name: 'Pressure cooker / Instant Pot', re: /\b(instant ?pot|pressure[- ]cook|multi-?cooker)/i,
+    alt: ['Slow cooker: about 4x the time on low', 'Dutch oven or heavy pot simmered on the stove, 2-3x the time'] },
+  { name: 'Rice cooker', re: /\brice cooker/i,
+    alt: ['Pot on the stove: boil, then lowest heat, lid on, 15-18 min, rest 10 min', 'Microwave: covered bowl, about 10 min on high + 5 min at half power', 'Oven: covered dish with boiling water, 375°F (190°C) for about 25 min'] },
+  { name: 'Air fryer', re: /\bair[- ]?fr(y|ie)/i,
+    alt: ['Oven at 25°F (15°C) hotter on a rack over a sheet pan, a few minutes longer', 'Skillet with a little oil, turning to crisp all sides'] },
+  { name: 'Blender', re: /\b(blend|blender|smoothie|pur[eé]e)/i,
+    alt: ['Immersion (stick) blender', 'Food processor', 'For soups: mash with a potato masher or fork'] },
+  { name: 'Food processor', re: /\bfood processor|\bpulse\b/i,
+    alt: ['Blender, in small batches', 'Chop finely by hand or grate on a box grater'] },
+  { name: 'Stand or hand mixer', re: /\b(stand mixer|hand mixer|electric mixer|beat .*(until|till) (fluffy|stiff|peaks)|whip(ped)? cream)/i,
+    alt: ['Whisk or wooden spoon by hand (takes longer; soften butter first)'] },
+  { name: 'Waffle iron', re: /\bwaffle/i, alt: ['Cook the batter as pancakes in a skillet'] },
+  { name: 'Grill', re: /\bgrill(ed|ing)?\b(?! pan)/i,
+    alt: ['Grill pan or cast-iron skillet on high heat', 'Oven broiler, 4-6 in. from the heat, turning once'] },
+  { name: 'Smoker', re: /\bsmoker\b/i, alt: ['Oven low and slow at 250°F (120°C) with smoked paprika or liquid smoke'] },
+  { name: 'Sous vide', re: /\bsous[- ]vide/i, alt: ['Low oven (225-275°F) with a meat thermometer, then sear'] },
+  { name: 'Dutch oven', re: /\bdutch oven/i, alt: ['Any heavy oven-safe pot with a lid', 'Covered casserole dish, wrapped tight with foil'] },
+  { name: 'Wok', re: /\bwok\b|stir[- ]?fr(y|ie)/i, alt: ['Large skillet on high heat, cooking in small batches'] },
+  { name: 'Cast-iron skillet', re: /\bcast[- ]iron/i, alt: ['Heavy stainless skillet (preheat well)'] },
+  { name: 'Skillet / frying pan', re: /\b(skillet|frying pan|saut[eé]|pan[- ]fr|fry\b|fried|brown(ed|ing)?\b|sear)/i },
+  { name: 'Pot / saucepan', re: /\b(saucepan|stock ?pot|\bpot\b|boil|simmer)/i },
+  { name: 'Oven', re: /\b(oven|bake[ds]?|baking|roast(ed|ing)?|broil|°F|degrees)/i },
+  { name: 'Baking sheet', re: /\b(baking sheet|sheet pan|cookie sheet)/i },
+  { name: 'Baking dish / casserole', re: /\b(baking dish|casserole|9 ?x ?13|8 ?x ?8|loaf pan|muffin (tin|pan)|pie (dish|pan))/i },
+  { name: 'Microwave', re: /\bmicrowave/i },
+  { name: 'Colander / strainer', re: /\b(drain(ed)?|strain(er|ed)?|colander|rinse)/i },
+  { name: 'Meat thermometer', re: /\b(thermometer|internal temp)/i },
+  { name: 'Grater', re: /\b(grate[ds]?|grater|zest)/i },
+  { name: 'Whisk', re: /\bwhisk/i },
+  { name: 'Rolling pin', re: /\brolling pin|roll (the dough )?out/i },
+  { name: 'Toaster', re: /\btoast(ed|er)?\b/i, alt: ['Skillet or under the oven broiler'] },
+];
+function recipeEquipment(r) {
+  const text = [r.title, ...(r.steps || []).map((s) => s.text), ...(r.ingredients || []).map((i) => i.prep || '')].join('\n');
+  const found = EQUIPMENT.filter((e) => e.re.test(text));
+  // a specialty cooker already covers the plain pot it replaces
+  if (found.some((e) => /Slow|Pressure|Rice cooker/.test(e.name)) && !/\b(saucepan|stove)/i.test(text)) return found.filter((e) => e.name !== 'Pot / saucepan');
+  return found;
+}
+function equipmentCard(r) {
+  const eq = recipeEquipment(r);
+  if (!eq.length) return '';
+  return `<div class="card"><h2>Equipment</h2><ul class="equip">${eq.map((e) => e.alt
+    ? `<li><details><summary><b>${esc(e.name)}</b> <span class="muted">· no ${esc(e.name.split(' /')[0].toLowerCase())}?</span></summary><ul>${e.alt.map((a) => `<li>${esc(a)}</li>`).join('')}</ul></details></li>`
+    : `<li>${esc(e.name)}</li>`).join('')}</ul></div>`;
 }
 
 // A small picture of one food ('White rice' -> rice) on grocery, fridge and ingredient rows.

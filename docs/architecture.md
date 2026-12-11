@@ -109,6 +109,9 @@ directly, cups/tbsp/tsp and counts (large, cloves, stalks) through the food's `p
 unit ("24oz Can") or the food's typical `package` for a bare can. Nothing is guessed when no measure fits;
 items with no amount and water are skipped. The app prefers typed-in values and scales by the stepper.
 
+Recipe equipment (`recipeEquipment` in `web/app.js`): browser-only keyword rules (`EQUIPMENT`) over the
+title, steps and ingredient prep notes; specialty entries carry `alt` cooking methods. Nothing is stored.
+
 Health stats (`compute_stats`): Mifflin-St Jeor BMR × activity factor = maintenance; ± 500 kcal
 per lb/week of goal pace; floor 1200 (female) / 1500 (male). Protein 0.8 g per lb of goal weight,
 fat 30 %, carbs the rest. Per-meal split 25/30/35/10 %. Suggested portion = meal budget ÷ recipe

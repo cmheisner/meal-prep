@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-10: equipment list on recipes
+
+- A recipe now shows an Equipment card (above Steps) listing the gear it needs (crock pot, skillet,
+  colander, oven...), found from the title, steps and prep notes. Everyday items aren't listed.
+- Specialty gear (slow cooker, rice cooker, air fryer, blender, grill...) expands to other ways to
+  cook it without that appliance.
+
 ## 2026-12-10: recipe nutrition from the ingredients
 
 - A recipe with no calories/macros typed in now shows an estimate worked out from its ingredients
