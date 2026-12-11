@@ -856,7 +856,7 @@ function foodQtySheet(f, { title, verb = 'Add', withLoc = false, loc = '' }, onA
     <label class="f"><span>Name</span><input type="text" id="fq-n" value="${esc(shortFood(f))}"></label>
     ${f.name !== shortFood(f) ? `<div class="sub muted" style="margin-top:-6px">${esc(f.name)}</div>` : ''}
     <div class="grid2"><label class="f"><span>Size</span><select id="fq-s">${sizes.map((z) => `<option>${esc(z)}</option>`).join('')}<option value="each">Each (count)</option><option value="">Other…</option></select><input type="text" id="fq-o" placeholder="e.g. 2 lb, half a bag" hidden></label>
-      <div class="f"><span>How many</span><div class="stepper"><button type="button" id="fq-m">−</button><span id="fq-c">1</span><button type="button" id="fq-p">+</button></div></div></div>
+      <div class="f"><span>How many</span><div class="stepper wide"><button type="button" id="fq-m" aria-label="Fewer">−</button><input type="number" id="fq-c" inputmode="decimal" min="0" step="1" value="1" aria-label="How many"><button type="button" id="fq-p" aria-label="More">+</button></div></div></div>
     <label class="f"><span>Description</span><input type="text" id="fq-d" placeholder="e.g. Prego three cheese"></label>
     ${withLoc ? `<div class="grid2"><label class="f"><span>Where</span><select id="fq-l"><option value="">Auto</option>${LOCS.map(([k, l]) => `<option value="${k}" ${k === loc ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="f"><span>Packaging</span><select id="fq-k"><option value="">Auto</option>${PKGS.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></label></div>` : ''}
@@ -871,8 +871,9 @@ function foodQtySheet(f, { title, verb = 'Add', withLoc = false, loc = '' }, onA
   };
   // "Other…" turns the Size box into a text box; clearing it goes back to the list.
   const other = $('#fq-o', el);
-  const upd = () => {
-    $('#fq-c', el).textContent = fmtNum(n);
+  const cnt = $('#fq-c', el);
+  const upd = (typing) => {
+    if (typing !== true) cnt.value = String(n);
     const q = qty();
     $('#fq-x', el).textContent = q ? 'Quantity: ' + q : '';
   };
@@ -884,6 +885,10 @@ function foodQtySheet(f, { title, verb = 'Add', withLoc = false, loc = '' }, onA
   other.onblur = () => { if (!other.value.trim()) { other.hidden = true; size.hidden = false; size.selectedIndex = 0; upd(); } };
   $('#fq-m', el).onclick = () => { n = Math.max(1, n - 1); upd(); };
   $('#fq-p', el).onclick = () => { n += 1; upd(); };
+  // The count can also be typed; a blank or zero box snaps back on blur.
+  cnt.onfocus = () => cnt.select();
+  cnt.oninput = () => { const v = Number(cnt.value); if (v > 0) { n = v; upd(true); } };
+  cnt.onblur = () => upd();
   $('#fq-go', el).onclick = async () => {
     const name = $('#fq-n', el).value.trim(); if (!name) return toast('Give it a name');
     $('#fq-go', el).disabled = true;

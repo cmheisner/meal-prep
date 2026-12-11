@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-10: type the grocery count
+
+- The "How many" box in the add-to-grocery/kitchen sheet is now a number field: tap it and type a count, or
+  use − / + as before. A blank or zero entry goes back to the last count when you leave the box. Web only; cache v60.
+
 ## 2026-12-10: how a kitchen item was packaged
 
 - Kitchen items have a **packaging** (Fresh, Bag, Frozen pack, Can, Jar, Box): chips in the edit sheet and a
