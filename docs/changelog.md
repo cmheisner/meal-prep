@@ -1,5 +1,13 @@
 ﻿# Changelog
 
+## 2026-12-11: Same clean look for Change ingredients, food portions and pick lists
+
+- Change ingredients (recipe page, cook mode) keeps its calorie line in the footer next to Done.
+- Log food → Food list: "How many" in the servings card, nutrition as a rounded table with calories highlighted,
+  and the calories in the footer next to Log it.
+- The recipe and food search lists in Log food and Plan a meal are rounded cards (`.picklist`); Plan a meal shows
+  the chosen recipe in a card.
+
 ## 2026-12-11: Change an ingredient's amount; Log food gets the new look
 
 - Every ingredient's amount is a pill you can tap to change ("2 tbsp" → "1 tbsp"), extras too. It's stored as a swap

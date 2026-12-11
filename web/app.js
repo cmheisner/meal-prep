@@ -770,18 +770,20 @@ function foodPortion(body, f, save, back, foot) {
     return out;
   };
   const label = () => portions.length ? portions[pi].label : (f.serving || '1 serving');
-  body.innerHTML = `<div class="stack"><b>${esc(f.name)}</b>
-    ${f.package ? `<div class="sub muted">Typical package: ${esc(f.package)}</div>` : ''}
+  body.innerHTML = `<div class="stack"><div><h3 style="margin:0">${esc(f.name)}</h3>
+    ${f.package ? `<div class="sub muted">Typical package: ${esc(f.package)}</div>` : ''}</div>
     ${portions.length > 1 ? `<label class="f"><span>Measure</span><select id="fp-p">${portions.map((p, i) => `<option value="${i}">${esc(p.label)}${p.label === '100 g' ? '' : ` (${Math.round(p.g)} g)`}</option>`).join('')}</select></label>` : ''}
-    <div class="row"><span class="grow">How many<div class="sub muted" id="fp-l"></div></span><div class="stepper"><button id="m">−</button><span id="sv">1</span><button id="p">+</button></div></div>
-    <table id="fp-n" style="width:100%;font-size:14px"></table>
+    <div class="modserv"><div class="grow"><b>How many</b><div class="sub muted" id="fp-l"></div></div><div class="stepper"><button id="m" aria-label="Less">−</button><span id="sv">1</span><button id="p" aria-label="More">+</button></div></div>
+    <div><div class="modsec">Nutrition</div><table id="fp-n" class="nutri"></table></div>
     ${f.source === 'usda' ? '<div class="sub muted">Nutrition: USDA FoodData Central (SR Legacy).</div>' : ''}</div>`;
   const upd = () => {
     $('#sv', body).textContent = fmtNum(amt);
     $('#fp-l', body).textContent = `× ${label()}`;
     const n = nutr();
     $('#fp-n', body).innerHTML = NUTR_ROWS.filter(([k]) => n[k] != null).map(([k, name, u]) =>
-      `<tr><td>${name}</td><td style="text-align:right"><b>${k === 'kcal' ? round(n[k]) : Math.round(n[k] * 10) / 10}</b> ${u}</td></tr>`).join('');
+      `<tr class="${k === 'kcal' ? 'kc' : ''}"><td>${name}</td><td><b>${k === 'kcal' ? round(n[k]) : Math.round(n[k] * 10) / 10}</b> ${u || 'kcal'}</td></tr>`).join('');
+    const kc = body.closest('.sheet')?.querySelector('#l-kc'); // Log food's footer
+    if (kc) kc.innerHTML = n.kcal != null ? `<b>${round(n.kcal)} kcal</b>` : '';
   };
   upd();
   if ($('#fp-p', body)) $('#fp-p', body).onchange = (e) => { pi = Number(e.target.value); upd(); };
@@ -1034,7 +1036,7 @@ async function logSheet({ date, slot, recipe, mods }) {
         }, () => { chosen = null; mods = undefined; draw(); });
         return;
       }
-      body.innerHTML = `<div class="row"><input type="search" id="q" placeholder="Search recipes" style="flex:1;min-width:0"><button class="btn" id="l-new">${icon('plus')}<span>New recipe</span></button></div><ul class="list" id="res" style="max-height:46vh;overflow:auto"></ul>`;
+      body.innerHTML = `<div class="row"><input type="search" id="q" placeholder="Search recipes" style="flex:1;min-width:0"><button class="btn" id="l-new">${icon('plus')}<span>New recipe</span></button></div><ul class="list picklist" id="res"></ul>`;
       const all = await GET('/api/recipes');
       const show = (q) => { $('#res', body).innerHTML = all.filter((r) => r.title.toLowerCase().includes(q.toLowerCase())).slice(0, 40).map((r) => `<li data-r="${r.id}" style="cursor:pointer"><div class="grow">${esc(r.title)}<div class="sub">${esc(r.category)}${r.kcal_per_serving ? ' · ' + round(r.kcal_per_serving) + ' kcal/serving' : ''}</div></div>${icon('right')}</li>`).join('') || `<li class="muted">No match${q.trim() ? `. <a href="#" id="l-new2">Make "${esc(q.trim())}" a new recipe</a>` : ''}</li>`; };
       // Leave the sheet for the recipe editor; a typed search becomes the new recipe's name.
@@ -1045,7 +1047,7 @@ async function logSheet({ date, slot, recipe, mods }) {
       $('#res', body).onclick = (e) => { if (e.target.closest('#l-new2')) { e.preventDefault(); return newRecipe(); } const li = e.target.closest('[data-r]'); if (li) { chosen = all.find((r) => r.id === Number(li.dataset.r)); if (!slotFixed && slotOf(chosen)) $('#l-slot', s.el).value = slotOf(chosen); draw(); } };
     } else if (mode === 'food') {
       if (food) return foodPortion(body, food, save, () => { food = null; draw(); }, foot);
-      body.innerHTML = `<input type="search" id="q" placeholder="Search foods: black beans, 2% milk, banana" value="${esc(foodQ)}"><ul class="list" id="res" style="max-height:46vh;overflow:auto"></ul>`;
+      body.innerHTML = `<input type="search" id="q" placeholder="Search foods: black beans, 2% milk, banana" value="${esc(foodQ)}"><ul class="list picklist" id="res"></ul>`;
       const show = async (q) => {
         foodQ = q;
         const fs = await api('/api/foods?q=' + encodeURIComponent(q) + '&limit=60', { nocache: true }); // not kept offline: one copy per search would fill localStorage
@@ -1402,10 +1404,10 @@ function modsEditor(box, r, mods, { getServings = () => 1, onChange = () => {}, 
 }
 // Change a recipe for this cooking (recipe page and cook mode). onDone(mods) after Done.
 function changeSheet(r, servings, onDone) {
-  const s = sheet(`<h2>Change ingredients</h2><p class="muted" style="margin-top:0">Skip or swap what you won't use this time. Made it then leaves skipped items in your kitchen and uses the swapped ones, and Log it counts the change.</p>
+  const s = sheet(`<h2 style="margin-bottom:2px">Change ingredients</h2><p class="muted" style="margin-top:0">Skip or swap what you won't use this time. Made it then leaves skipped items in your kitchen and uses the swapped ones, and Log it counts the change.</p>
     <div id="cs-box"></div>${usualBox(r)}
-    <div class="row end"><button class="btn" id="cs-clear">Clear changes</button><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="cs-done">Done</button></div>`, { wide: true });
-  const ed = modsEditor($('#cs-box', s.el), r, state.cookMods[r.id], { getServings: () => servings });
+    <div class="row end"><button class="btn" id="cs-clear">Clear changes</button><span class="m-kc" id="cs-kc"></span><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="cs-done">Done</button></div>`, { wide: true });
+  const ed = modsEditor($('#cs-box', s.el), r, state.cookMods[r.id], { getServings: () => servings, kcalEl: $('#cs-kc', s.el) });
   $('#cs-clear', s.el).onclick = () => { state.cookMods[r.id] = {}; s.close(true); onDone({}); };
   $('#cs-done', s.el).onclick = async () => {
     const m = ed.mods;
@@ -3300,8 +3302,8 @@ async function planSheet({ date, recipe }) {
       <label class="f"><span>Meal</span><select id="p-s">${SLOTS.map((x) => `<option ${x === 'Dinner' ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
       <label class="f"><span>Servings</span><input type="number" id="p-n" step="0.5" min="0.5" value="${recipe ? recipe.servings || 2 : 2}"></label></div>
     <label class="row" style="gap:8px"><input type="checkbox" id="p-rep"> Every day from this date <small class="muted">(like a morning coffee: shows how long the kitchen's stock lasts)</small></label>
-    ${recipe ? `<p>Recipe: <b>${esc(recipe.title)}</b></p><div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary" id="p-go">Add to plan</button></div>`
-    : `<input type="search" id="p-q" placeholder="Search recipes"><div class="muted" style="font-size:.8rem">Not made recently, listed first:</div><ul class="list" id="p-res" style="max-height:44vh;overflow:auto"></ul><div class="row end"><button class="btn" data-close>Cancel</button></div>`}</div>`);
+    ${recipe ? `<div class="modserv"><div class="grow"><span class="sub muted">Recipe</span><b style="display:block">${esc(recipe.title)}</b></div></div><div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary" id="p-go">Add to plan</button></div>`
+    : `<input type="search" id="p-q" placeholder="Search recipes"><div class="muted" style="font-size:.8rem">Not made recently, listed first:</div><ul class="list picklist" id="p-res"></ul><div class="row end"><button class="btn" data-close>Cancel</button></div>`}</div>`);
   const add = async (rid) => {
     try {
       const rep = $('#p-rep', s.el).checked;

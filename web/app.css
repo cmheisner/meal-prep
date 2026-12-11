@@ -931,6 +931,20 @@ button.mamtbtn s { opacity: .6; font-weight: 400; }
 .m-kc:empty { display: none; }
 .m-kc b { color: var(--accent); }
 .sheet-foot .m-kc { margin: 0; }
+.nutri { width: 100%; border-collapse: separate; border-spacing: 0; font-size: .9rem; border: 1px solid var(--line); border-radius: 14px; overflow: hidden;
+  background: color-mix(in srgb, var(--surface-2) 35%, var(--surface)); }
+.nutri td { padding: 7px 14px; border-top: 1px solid var(--line); }
+.nutri tr:first-child td { border-top: 0; }
+.nutri td:last-child { text-align: right; color: var(--ink-2); }
+.nutri td:last-child b { color: var(--ink); }
+.nutri tr.kc td { font-size: 1rem; padding-block: 10px; background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.nutri tr.kc td:last-child b { color: var(--accent); }
+.picklist { max-height: 46vh; overflow: auto; margin-top: 8px; border: 1px solid var(--line); border-radius: 14px;
+  background: color-mix(in srgb, var(--surface-2) 35%, var(--surface)); }
+.picklist li { padding: 10px 12px 10px 14px; transition: background .15s; }
+.picklist li[data-r], .picklist li[data-f] { cursor: pointer; }
+.picklist li[data-r]:hover, .picklist li[data-f]:hover { background: color-mix(in srgb, var(--surface-2) 70%, transparent); }
+.picklist li > svg { width: 16px; height: 16px; color: var(--ink-2); flex: none; }
 .usualchk { display: flex; gap: 8px; align-items: center; margin: 14px 4px 4px; font-size: .9rem; color: var(--ink-2); cursor: pointer; }
 .usualchk input { width: auto; accent-color: var(--accent); }
 details.mods { border: 1px solid var(--line); border-radius: 14px; padding: 0 12px; }
