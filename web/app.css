@@ -881,14 +881,48 @@ details.card[open] > summary::after { transform: rotate(-135deg); }
 .sortlist, body:has(.sorting) { overflow-anchor: none; }
 
 /* Meal changes: skip / swap / extras (modsEditor, recipe ingredients, diary) */
-.modlist li { flex-wrap: wrap; align-items: center; gap: 6px; }
+.modserv { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 14px; margin: 4px 0 2px;
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface)); border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--line)); }
+.modserv .grow { flex: 1; min-width: 0; }
+.modserv .sub { font-size: .82rem; margin-top: 2px; }
+.modsec { display: flex; justify-content: space-between; align-items: baseline; margin: 16px 4px 6px;
+  font-size: .72rem; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--ink-2); }
+.modcount { color: var(--accent); }
+.modlist { border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: color-mix(in srgb, var(--surface-2) 35%, var(--surface)); }
+.modlist li { flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 9px 10px 9px 14px; transition: background .15s; }
+.modlist li:hover { background: color-mix(in srgb, var(--surface-2) 55%, transparent); }
+.modlist li > .grow { flex: 1 1 220px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.modlist .mname { font-weight: 600; }
+.modlist .mnote { font-weight: 400; font-size: .8rem; color: var(--ink-2); }
+.mamt { font-size: .74rem; font-weight: 600; padding: 2px 9px; border-radius: 999px; white-space: nowrap;
+  background: var(--surface-2); color: var(--ink-2); }
+.mamt.mout { background: transparent; border: 1px dashed var(--line); }
+.mamt.mx { background: color-mix(in srgb, var(--accent-2) 20%, var(--surface)); color: var(--accent); }
+.modlist li.swapped, .modlist li.extra { box-shadow: inset 3px 0 0 var(--accent); }
+.modlist li.extra { box-shadow: inset 3px 0 0 var(--accent-2); }
+.modlist li.skipped { background: color-mix(in srgb, var(--surface-2) 30%, transparent); }
 .modlist li.skipped .mname, .ing li.skipped .grow, .ing li.skipped .q { text-decoration: line-through; opacity: .55; }
-.modlist li.extra, .ing li.extra { color: var(--accent); }
-.modlist .mname s { opacity: .6; }
-.swappick { flex-basis: 100%; display: flex; flex-direction: column; gap: 6px; padding: 8px 0 4px; }
+.ing li.extra { color: var(--accent); }
+.modlist .mname s { opacity: .6; font-weight: 400; }
+.modlist .mname b { color: var(--accent); }
+/* Swap / Skip: a small pill pair, quieter than full buttons */
+.mact { display: inline-flex; flex: none; gap: 2px; padding: 3px; margin-left: auto; border-radius: 999px; background: var(--surface-2); }
+.mact .btn { min-height: 30px; padding: 3px 14px; font-size: .82rem; border-radius: 999px; box-shadow: none; }
+.mact .btn:not(.primary) { background: transparent; border-color: transparent; color: var(--ink-2); }
+.mact .btn:not(.primary):hover, .mact .btn.on { background: var(--surface); color: var(--ink); transform: none; }
+.swappick { flex-basis: 100%; display: flex; flex-direction: column; gap: 6px; padding: 4px 0 6px; }
+.swappick .modsec { margin: 4px 0 0; }
 .swappick .chips { flex-wrap: wrap; }
-.usualchk { display: flex; gap: 8px; align-items: center; margin: 10px 0 4px; font-size: .9rem; }
-.usualchk input { width: auto; }
+.modadd { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.modadd > input { flex: 2 1 220px; min-width: 0; }
+.modadd > .amt { flex: 1 1 190px; }
+.modadd > .amt > .amt-u { min-width: 96px; }
+.m-kc { margin-top: 10px; font-size: .9rem; color: var(--ink-2); }
+.m-kc:empty { display: none; }
+.m-kc b { color: var(--accent); }
+.sheet-foot .m-kc { margin: 0; }
+.usualchk { display: flex; gap: 8px; align-items: center; margin: 14px 4px 4px; font-size: .9rem; color: var(--ink-2); cursor: pointer; }
+.usualchk input { width: auto; accent-color: var(--accent); }
 details.mods { border-top: 1px dashed var(--line); padding-top: 8px; }
 details.mods summary { cursor: pointer; font-weight: 600; }
 .sub.mods { color: var(--accent); }

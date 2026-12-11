@@ -1295,7 +1295,9 @@ const usualBox = (r, on = false) => `<label class="usualchk"><input type="checkb
 
 // The editor: each ingredient can be skipped or swapped, extras added at the bottom; a live calorie line.
 // getServings() says how many servings the numbers are for; onChange(mods, total) after each change.
-function modsEditor(box, r, mods, { getServings = () => 1, onChange = () => {} } = {}) {
+// kcalEl: where the calorie line goes (a sheet's footer keeps it in view); else it sits under the list.
+const modName = (item) => { const p = String(item || '').match(/^(.*?)\s*(\(.*\))\s*$/); return p && p[1] ? `${esc(p[1])} <span class="mnote">${esc(p[2])}</span>` : esc(item); };
+function modsEditor(box, r, mods, { getServings = () => 1, onChange = () => {}, kcalEl = null } = {}) {
   const m = modsOf(mods);
   const ings = r.ingredients.filter((i) => !i.is_alt && ingKey(i.item));
   let open = null, swaps = null, t, seq = 0;
@@ -1304,7 +1306,7 @@ function modsEditor(box, r, mods, { getServings = () => 1, onChange = () => {} }
   const preview = () => {
     clearTimeout(t);
     t = setTimeout(async () => {
-      const my = ++seq, line = $('.m-kc', box);
+      const my = ++seq, line = kcalEl || $('.m-kc', box);
       try {
         const p = await POST(`/api/recipes/${r.id}/mods/preview`, { mods: m, servings: getServings() });
         if (my !== seq || !line) return;
@@ -1316,16 +1318,18 @@ function modsEditor(box, r, mods, { getServings = () => 1, onChange = () => {} }
     }, 250);
   };
   const draw = () => {
-    box.innerHTML = `<ul class="list modlist">${ings.map((i) => {
-      const k = ingKey(i.item), sk = m.skip.includes(k), sw = m.swap[k];
-      return `<li data-mk="${esc(k)}" class="${sk ? 'skipped' : ''}"><div class="grow"><span class="mname">${sw ? `<s>${esc(k)}</s> → <b>${esc(sw.item)}</b>` : esc(i.item)}</span>
-        <div class="sub">${esc(sw ? amtText(sw) || amtText(i) : amtText(i))}${sk ? ' · left out' : ''}</div></div>
-        ${sk ? '' : `<button type="button" class="btn sm" data-mswap>${sw ? 'Undo swap' : 'Swap'}</button>`}<button type="button" class="btn sm ${sk ? 'primary' : ''}" data-mskip>${sk ? 'Put back' : 'Skip'}</button>
-        ${open === k ? `<div class="swappick">${kitchen(k).length ? `<div class="muted">From my kitchen</div><div class="chips">${kitchen(k).map((f) => `<button type="button" class="chip" data-mfr="${f.id}">${esc(f.name)}${f.qty ? ` <span class="muted">${esc(f.qty)}</span>` : ''}</button>`).join('')}</div>` : ''}
-          <div class="row"><input type="text" class="m-sw-n" placeholder="Use instead: light mayo, turkey bacon" style="flex:2;min-width:0">${amtField(amtText(i), { cls: 'm-sw-a' })}<button type="button" class="btn sm primary" data-muse>Use</button></div></div>` : ''}</li>`;
-    }).join('')}${m.add.map((a, j) => `<li class="extra"><div class="grow">+ ${esc([amtText(a), a.item].filter(Boolean).join(' '))}<div class="sub">extra on my plate</div></div><button type="button" class="btn sm icon ghost" title="Take it off" data-mxdel="${j}">${icon('x')}</button></li>`).join('')}</ul>
-      <div class="row" style="margin-top:8px"><input type="text" class="m-x-n" placeholder="Add an extra: Swiss cheese, avocado" style="flex:2;min-width:0">${amtField('1', { cls: 'm-x-a' })}<button type="button" class="btn sm" data-mxadd>${icon('plus')}Add</button></div>
-      <div class="m-kc muted" style="margin-top:8px"></div>`;
+    const changed = m.skip.length + Object.keys(m.swap).length + m.add.length;
+    box.innerHTML = `<div class="modsec"><span>Ingredients</span>${changed ? `<span class="modcount">${changed} change${changed === 1 ? '' : 's'}</span>` : ''}</div>
+      <ul class="list modlist">${ings.map((i) => {
+      const k = ingKey(i.item), sk = m.skip.includes(k), sw = m.swap[k], amt = sw ? amtText(sw) || amtText(i) : amtText(i);
+      return `<li data-mk="${esc(k)}" class="${sk ? 'skipped' : sw ? 'swapped' : ''}"><div class="grow"><span class="mname">${sw ? `<s>${esc(k)}</s> → <b>${esc(sw.item)}</b>` : modName(i.item)}</span>${amt ? `<span class="mamt">${esc(amt)}</span>` : ''}${sk ? '<span class="mamt mout">left out</span>' : ''}</div>
+        <div class="mact">${sk ? '' : `<button type="button" class="btn sm ${open === k ? 'on' : ''}" data-mswap>${sw ? 'Undo swap' : 'Swap'}</button>`}<button type="button" class="btn sm ${sk ? 'primary' : ''}" data-mskip>${sk ? 'Put back' : 'Skip'}</button></div>
+        ${open === k ? `<div class="swappick">${kitchen(k).length ? `<div class="modsec">From my kitchen</div><div class="chips">${kitchen(k).map((f) => `<button type="button" class="chip" data-mfr="${f.id}">${esc(f.name)}${f.qty ? ` <span class="muted">${esc(f.qty)}</span>` : ''}</button>`).join('')}</div>` : ''}
+          <div class="modadd"><input type="text" class="m-sw-n" placeholder="Use instead: light mayo, turkey bacon">${amtField(amtText(i), { cls: 'm-sw-a' })}<button type="button" class="btn sm primary" data-muse>Use</button></div></div>` : ''}</li>`;
+    }).join('')}${m.add.map((a, j) => `<li class="extra"><div class="grow"><span class="mname">+ ${esc(a.item)}</span>${amtText(a) ? `<span class="mamt">${esc(amtText(a))}</span>` : ''}<span class="mamt mx">extra</span></div><div class="mact"><button type="button" class="btn sm" title="Take it off" data-mxdel="${j}">Remove</button></div></li>`).join('')}</ul>
+      <div class="modsec">Add an extra</div>
+      <div class="modadd"><input type="text" class="m-x-n" placeholder="Swiss cheese, avocado…">${amtField('1', { cls: 'm-x-a' })}<button type="button" class="btn sm" data-mxadd>${icon('plus')}Add</button></div>
+      ${kcalEl ? '' : '<div class="m-kc"></div>'}`;
     let swFood = null, xFood = null;
     const sn = $('.m-sw-n', box), xn = $('.m-x-n', box);
     if (sn) { foodSuggest(sn, (f) => { sn.value = shortFood(f); swFood = f; }); sn.addEventListener('input', () => { swFood = null; }); sn.focus(); }
@@ -1391,11 +1395,11 @@ async function editMealSheet(e) {
   let r;
   try { r = await GET(`/api/recipes/${e.recipe_id}`); } catch (err) { return fail(err); }
   let sv = Number(e.servings) || 1;
-  const s = sheet(`<h2>${esc(r.title)}</h2><p class="muted" style="margin-top:0">What was different this time? Skip, swap or add, and the calories follow.</p>
-    <div class="row"><span class="grow">Servings eaten<div class="sub muted" id="em-what"></div></span><div class="stepper"><button id="em-m">−</button><span id="em-sv">${fmtNum(sv)}</span><button id="em-p">+</button></div></div>
-    <div id="em-box" style="margin-top:8px"></div>${usualBox(r)}
-    <div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary" id="em-save">Save</button></div>`, { wide: true });
-  const ed = modsEditor($('#em-box', s.el), r, e.mods, { getServings: () => sv });
+  const s = sheet(`<h2 style="margin-bottom:2px">${esc(r.title)}</h2><p class="muted" style="margin-top:0">What was different this time? Skip, swap or add, and the calories follow.</p>
+    <div class="modserv"><div class="grow"><b>Servings eaten</b><div class="sub muted" id="em-what"></div></div><div class="stepper"><button id="em-m" aria-label="Less">−</button><span id="em-sv">${fmtNum(sv)}</span><button id="em-p" aria-label="More">+</button></div></div>
+    <div id="em-box"></div>${usualBox(r)}
+    <div class="row end"><span class="m-kc" id="em-kc"></span><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="em-save">Save</button></div>`, { wide: true });
+  const ed = modsEditor($('#em-box', s.el), r, e.mods, { getServings: () => sv, kcalEl: $('#em-kc', s.el) });
   const what = () => { $('#em-what', s.el).textContent = servingNote(sv, r.serving_size, r.servings); };
   what();
   const step = (d) => { sv = Math.max(0.25, sv + d); $('#em-sv', s.el).textContent = fmtNum(sv); what(); ed.refresh(); };

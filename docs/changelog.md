@@ -1,5 +1,14 @@
 ﻿# Changelog
 
+## 2026-12-11: Cleaner Edit meal / Change ingredients sheet
+
+- Servings eaten sits in a tinted card; ingredients are one rounded list under an "Ingredients" label (with a
+  change count). Amounts are small pills, a name's "(…)" note is set smaller, and Swap / Skip are a quiet pill pair.
+- Swapped rows and extras get an accent edge; extras show as rows with a Remove button. "Add an extra" has its own
+  label, and the unit dropdown no longer gets cut off.
+- Edit meal keeps the calorie line in the footer next to Save, so it stays in view while scrolling
+  (`modsEditor(..., { kcalEl })`).
+
 ## 2026-12-11: How much is left, spoonfuls from a jar, every-day meals and run-out dates
 
 - Kitchen items remember their full container (`fridge.full`, set when stocked from a measured amount). A small bar
