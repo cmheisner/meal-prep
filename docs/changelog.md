@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-10: plan shows calories; tap a meal to open that day's diary
+
+- Plan cards show kcal per serving ("Dinner · 520 kcal") instead of the serving count, or
+  "no kcal set" when the recipe has no calories. Tapping a meal opens the food diary for that day.
+- The diary day is now in the route (`#/diary/2026-12-10`); plain `#/diary` always opens today.
+  Fixes a bug: the last day viewed was kept in localStorage forever, so the diary could open on an
+  old day and "Log food" saved to that day.
+- The diary lists that day's planned meals the person hasn't logged yet, each with a "Log it" button.
+- "Nothing logged on this day" for past days, and the 30-day chart's end labels no longer clip.
+  Service worker cache v30.
+
 ## 2026-12-10: photo grid shows recipe names
 
 - Photos grid labels each photo with its linked recipe title, falling back to the caption.

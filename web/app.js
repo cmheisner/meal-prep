@@ -598,8 +598,8 @@ function calorieCard(p, entries) {
         ${mbar('Protein', t.protein, st.protein_g)}${mbar('Carbs', t.carbs, st.carbs_g)}${mbar('Fat', t.fat, st.fat_g)}
       </div></div></div>`;
 }
-function diaryDay(entries, p) {
-  if (!entries.length) return `<h2>Food diary</h2><p class="muted">Nothing logged yet today.</p>`;
+function diaryDay(entries, p, isToday = true) {
+  if (!entries.length) return `<h2>Food diary</h2><p class="muted">Nothing logged ${isToday ? 'yet today' : 'on this day'}.</p>`;
   const per = p && p.stats && p.stats.per_meal;
   return `<h2>Food diary</h2>` + SLOTS.map((slot) => {
     const xs = entries.filter((e) => (e.slot || 'Snack') === slot);
@@ -1690,27 +1690,34 @@ async function planSheet({ date, recipe }) {
 }
 
 // ------------------------------------------------------------------ DIARY
-async function viewDiary(main) {
-  const day = S.get('diaryDay') || todayISO();
+// The day is in the route (#/diary/2026-12-10) so a link can open any day; plain #/diary is always today.
+async function viewDiary(main, [routeDay] = []) {
+  const day = /^\d{4}-\d\d-\d\d$/.test(routeDay || '') ? routeDay : todayISO();
   const pid = profileId();
   const p = currentProfile();
   const from = addDays(day, -29);
   const [entries, hist] = pid ? await Promise.all([GET(`/api/diary?profile_id=${pid}&start=${day}`), GET(`/api/diary?profile_id=${pid}&start=${from}&end=${day}`)]) : [[], []];
+  // Planned meals for the day that this person hasn't logged yet, each with a Log button.
+  const planned = (await GET(`/api/plan?start=${day}&end=${day}`).catch(() => [])).filter((x) => x.recipe_id && !entries.some((e) => e.recipe_id === x.recipe_id && e.slot === x.slot));
   const target = p && p.stats && p.stats.target_kcal;
   const byDay = {}; hist.forEach((e) => (byDay[e.date] = (byDay[e.date] || 0) + (+e.kcal || 0)));
   main.innerHTML = topbar('Food diary') + `${profileChips()}
     <div class="row" style="margin:12px 0"><button class="btn icon" id="dp" aria-label="Previous day">${icon('left')}</button><input type="date" id="dd" value="${day}" style="width:auto;flex:1;max-width:200px"><button class="btn icon" id="dn" aria-label="Next day">${icon('right')}</button>${day !== todayISO() ? '<button class="btn sm" id="dt">Today</button>' : ''}<span class="spacer"></span>${canScan() ? `<button class="btn" id="snapmeal" aria-label="Snap a meal">${icon('camera')}<span class="wide-only">Snap a meal</span></button>` : ''}<button class="btn primary" id="log">${icon('plus')}Log food</button></div>
-    <div class="cols"><div class="stack">${calorieCard(p, entries)}<div class="card">${diaryDay(entries, p)}</div></div>
+    <div class="cols"><div class="stack">${calorieCard(p, entries)}${planned.length ? `<div class="card"><h2>Planned</h2><ul class="list">${planned.map((x) => `<li class="pitem ${catClass(x.category)}"><div class="grow"><a href="#/recipe/${x.recipe_id}">${esc(x.recipe_title)}</a><div class="sub">${esc(x.slot)} · ${x.kcal_per_serving ? round(x.kcal_per_serving) + ' kcal a serving' : 'no kcal set'}</div></div><button class="btn sm" data-logplan="${x.id}">${icon('plus')}Log it</button></li>`).join('')}</ul></div>` : ''}<div class="card">${diaryDay(entries, p, day === todayISO())}</div></div>
     <div class="card"><h2>Last 30 days</h2>${historyChart(byDay, from, day, target)}
       <ul class="list" style="margin-top:8px">${Object.keys(byDay).sort().reverse().slice(0, 14).map((d) => `<li data-day="${d}" style="cursor:pointer"><span class="grow">${fmtDay(d)}</span><b>${round(byDay[d])}</b><span class="muted">kcal</span></li>`).join('') || '<li class="muted">No history yet.</li>'}</ul></div></div>`;
   bindProfileChips(main); bindDiaryDelete(main);
-  const go = (d) => { S.set('diaryDay', d); render(); };
+  const go = (d) => { location.hash = d === todayISO() ? '#/diary' : '#/diary/' + d; };
   $('#dp').onclick = () => go(addDays(day, -1)); $('#dn').onclick = () => go(addDays(day, 1));
   $('#dd').onchange = (e) => e.target.value && go(e.target.value);
   if ($('#dt')) $('#dt').onclick = () => go(todayISO());
   $('#log').onclick = () => logSheet({ date: day });
   if ($('#snapmeal')) $('#snapmeal').onclick = () => snapPhoto('meal', { date: day });
   $$('[data-day]').forEach((li) => li.onclick = () => go(li.dataset.day));
+  $$('[data-logplan]').forEach((b) => b.onclick = async () => {
+    const x = planned.find((y) => String(y.id) === b.dataset.logplan);
+    try { logSheet({ date: day, slot: x.slot, recipe: await GET(`/api/recipes/${x.recipe_id}`) }); } catch (e) { fail(e); }
+  });
 }
 function historyChart(byDay, from, to, target) {
   const days = []; for (let d = from; d <= to; d = addDays(d, 1)) days.push(d);
@@ -1719,7 +1726,7 @@ function historyChart(byDay, from, to, target) {
   const y = (v) => H - 18 - (v / max) * (H - 30);
   const bars = days.map((d, i) => { const v = byDay[d] || 0; return v ? `<rect x="${i * bw + 2}" y="${y(v)}" width="${bw - 4}" height="${H - 18 - y(v)}" rx="3" fill="${target && v > target * 1.05 ? 'var(--warm)' : 'var(--accent)'}"><title>${fmtDay(d)}: ${round(v)} kcal</title></rect>` : ''; }).join('');
   const tl = target ? `<line x1="0" x2="${W}" y1="${y(target)}" y2="${y(target)}" stroke="var(--ink-2)" stroke-dasharray="4 4"/><text x="${W - 4}" y="${y(target) - 4}" text-anchor="end">target ${target}</text>` : '';
-  const labels = [0, Math.floor(days.length / 2), days.length - 1].map((i) => `<text x="${i * bw + bw / 2}" y="${H - 4}" text-anchor="middle">${fmtDay(days[i], { month: 'short', day: 'numeric' })}</text>`).join('');
+  const labels = [[0, 'start', 0], [Math.floor(days.length / 2), 'middle', bw / 2], [days.length - 1, 'end', bw]].map(([i, a, dx]) => `<text x="${i * bw + dx}" y="${H - 4}" text-anchor="${a}">${fmtDay(days[i], { month: 'short', day: 'numeric' })}</text>`).join('');
   return `<svg class="svgchart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Calories per day, last 30 days">${bars}${tl}${labels}</svg>`;
 }
 
