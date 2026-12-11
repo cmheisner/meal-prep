@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-10: Size "Other…" is typed in place, no separate Amount field
+
+- In the add/quantity sheet, picking **Other…** under Size turns that box into a text box; what you
+  type is the size (How many still multiplies it). The separate Amount field is gone. Clearing the
+  box goes back to the list. Web only, no server change. Service worker cache v45.
+
 ## 2026-12-10: shorter labels in the My kitchen Edit sheet
 
 - The heading "What is it?" reads "Meal or item/recipe?" and its choices are just Item and Meal.

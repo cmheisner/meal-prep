@@ -746,28 +746,32 @@ function foodQtySheet(f, { title, verb = 'Add', withLoc = false, loc = '' }, onA
   const s = sheet(`<h2>${esc(title)}</h2><div class="stack">
     <label class="f"><span>Name</span><input type="text" id="fq-n" value="${esc(shortFood(f))}"></label>
     ${f.name !== shortFood(f) ? `<div class="sub muted" style="margin-top:-6px">${esc(f.name)}</div>` : ''}
-    <div class="grid2"><label class="f"><span>Size</span><select id="fq-s">${sizes.map((z) => `<option>${esc(z)}</option>`).join('')}<option value="each">Each (count)</option><option value="">Other…</option></select></label>
+    <div class="grid2"><label class="f"><span>Size</span><select id="fq-s">${sizes.map((z) => `<option>${esc(z)}</option>`).join('')}<option value="each">Each (count)</option><option value="">Other…</option></select><input type="text" id="fq-o" placeholder="e.g. 2 lb, half a bag" hidden></label>
       <div class="f"><span>How many</span><div class="stepper"><button type="button" id="fq-m">−</button><span id="fq-c">1</span><button type="button" id="fq-p">+</button></div></div></div>
-    <label class="f" id="fq-ol" hidden><span>Amount</span><input type="text" id="fq-o" placeholder="e.g. 2 lb, half a bag"></label>
     <label class="f"><span>Description</span><input type="text" id="fq-d" placeholder="e.g. Prego three cheese"></label>
     ${withLoc ? `<label class="f"><span>Where</span><select id="fq-l"><option value="">Auto</option>${LOCS.map(([k, l]) => `<option value="${k}" ${k === loc ? 'selected' : ''}>${l}</option>`).join('')}</select></label>` : ''}
     <div class="muted" id="fq-x"></div>
     <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" id="fq-go">${esc(verb)}</button></div></div>`);
   const el = s.el, size = $('#fq-s', el);
   const qty = () => {
-    const z = size.value;
-    if (!z) return $('#fq-o', el).value.trim();
+    const z = size.value === '' ? other.value.trim() : size.value;
     if (z === 'each') return String(n);
+    if (!z) return n === 1 ? '' : String(n);
     return n === 1 ? z : `${fmtNum(n)} × ${z}`;
   };
+  // "Other…" turns the Size box into a text box; clearing it goes back to the list.
+  const other = $('#fq-o', el);
   const upd = () => {
-    const other = !size.value;
-    $('#fq-ol', el).hidden = !other;
     $('#fq-c', el).textContent = fmtNum(n);
-    $('#fq-m', el).disabled = other; $('#fq-p', el).disabled = other;
-    $('#fq-x', el).textContent = other ? '' : 'Quantity: ' + qty();
+    const q = qty();
+    $('#fq-x', el).textContent = q ? 'Quantity: ' + q : '';
   };
-  size.onchange = () => { upd(); if (!size.value) $('#fq-o', el).focus(); };
+  size.onchange = () => {
+    if (!size.value) { size.hidden = true; other.hidden = false; other.focus(); }
+    upd();
+  };
+  other.oninput = upd;
+  other.onblur = () => { if (!other.value.trim()) { other.hidden = true; size.hidden = false; size.selectedIndex = 0; upd(); } };
   $('#fq-m', el).onclick = () => { n = Math.max(1, n - 1); upd(); };
   $('#fq-p', el).onclick = () => { n += 1; upd(); };
   $('#fq-go', el).onclick = async () => {
