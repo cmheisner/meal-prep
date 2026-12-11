@@ -63,6 +63,7 @@ const ICONS = {
   dice: '<rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8.5" cy="8.5" r="1.2" fill="currentColor"/><circle cx="15.5" cy="15.5" r="1.2" fill="currentColor"/><circle cx="15.5" cy="8.5" r="1.2" fill="currentColor"/><circle cx="8.5" cy="15.5" r="1.2" fill="currentColor"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
   sort: '<path d="M3 6h18M6 12h12M10 18h4"/>',
+  play: '<path d="M7 4.5v15l12-7.5z"/>',
   chef: '<path d="M6 13.9A4 4 0 0 1 7.5 6a5 5 0 0 1 9 0A4 4 0 0 1 18 13.9V20H6z"/><path d="M6 17h12"/>',
 };
 const icon = (n) => `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] || ''}</svg>`;
@@ -194,6 +195,49 @@ function hydratePhotos(root = document) {
   $$('img[data-photo]', root).forEach(async (img) => {
     const u = await photoURL(Number(img.dataset.photo));
     if (u) img.src = u; else img.remove();
+  });
+}
+
+// Step media: a step's own picture or uploaded clip (photo_id + media_type), or a video link
+// (video_url: YouTube, Vimeo or a video file; "#t=20,35" plays seconds 20-35 of a file, looped).
+const isHttp = (u) => /^https?:\/\//i.test(u || '');
+const isClip = (s) => /^video\//.test((s && s.media_type) || '');
+function ytSecs(x) {
+  if (!x) return 0;
+  if (/^\d+$/.test(x)) return Number(x);
+  const g = (re) => Number((re.exec(x) || [0, 0])[1]);
+  return g(/(\d+)h/) * 3600 + g(/(\d+)m/) * 60 + g(/(\d+)s/);
+}
+function videoEmbed(u) {
+  let m = u.match(/(?:youtube(?:-nocookie)?\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([\w-]{11})/i);
+  if (m) {
+    let q; try { q = new URL(u).searchParams; } catch { q = new URLSearchParams(); }
+    const start = ytSecs(q.get('start') || q.get('t')), end = ytSecs(q.get('end'));
+    return `https://www.youtube-nocookie.com/embed/${m[1]}?rel=0&playsinline=1${start ? '&start=' + start : ''}${end ? '&end=' + end : ''}`;
+  }
+  m = u.match(/vimeo\.com\/(?:video\/)?(\d+)/i);
+  if (m) { const t = u.match(/#t=(\d+)/); return `https://player.vimeo.com/video/${m[1]}${t ? '#t=' + t[1] + 's' : ''}`; }
+  return null;
+}
+// loop: a step clip plays muted on repeat like a GIF; the recipe's own video plays once with sound.
+function mediaHTML(st, { loop = true } = {}) {
+  const auto = loop ? 'muted autoplay loop' : 'autoplay';
+  if (isHttp(st.video_url)) {
+    const e = videoEmbed(st.video_url);
+    return e ? `<iframe src="${esc(e)}" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen title="Video"></iframe>`
+      : `<video src="${esc(st.video_url)}" data-clip controls playsinline ${auto} preload="metadata"></video>`;
+  }
+  if (!st.photo_id) return '';
+  return isClip(st) ? `<video data-vid="${st.photo_id}" controls playsinline ${auto}></video>` : `<img data-photo="${st.photo_id}" alt="" draggable="false">`;
+}
+function hydrateMedia(root) {
+  hydratePhotos(root);
+  $$('video[data-vid]', root).forEach(async (v) => { const u = await photoURL(Number(v.dataset.vid)); if (u) v.src = u; else v.remove(); });
+  $$('video[data-clip]', root).forEach((v) => {
+    const m = (v.getAttribute('src') || '').match(/#t=([\d.]+)(?:,([\d.]+))?/);
+    if (!m) return;
+    v.loop = false; // the browser stops at the end time; send it back to the start
+    if (m[2]) v.addEventListener('timeupdate', () => { if (v.currentTime >= Number(m[2]) - 0.05) { v.currentTime = Number(m[1]); v.play().catch(() => {}); } });
   });
 }
 
@@ -1146,10 +1190,15 @@ function cookMode(r, f, want) {
     const st = steps[i], uses = stepIngredients(st.text, r.ingredients);
     const tm = st.text.match(/(\d+)(?:\s*(?:-|–|to)\s*(\d+))?\s*(minutes?|mins?|hours?|hrs?)\b/i);
     const mins = tm ? Number(tm[2] || tm[1]) * (/^h/i.test(tm[3]) ? 60 : 1) : 0;
-    body.innerHTML = `<div class="ck-step"><span class="ck-n">Step ${i + 1} of ${n}</span><span class="tag ph-${ph[i]}">${PHASES.find(([k]) => k === ph[i])[1]}</span></div>
+    const media = mediaHTML(st);
+    body.innerHTML = `${media ? `<div class="ck-media">${media}</div>` : r.video_url && isHttp(r.video_url) ? `<button class="btn sm ghost ck-vbtn" id="ck-vid">${icon('play')}Watch the recipe video</button>` : ''}
+      <div class="ck-step"><span class="ck-n">Step ${i + 1} of ${n}</span><span class="tag ph-${ph[i]}">${PHASES.find(([k]) => k === ph[i])[1]}</span></div>
       <p class="ck-text">${esc(st.text)}</p>
       ${mins && mins <= 600 ? `<button class="btn warm" id="ck-timer">${icon('clock')}Start ${minsLabel(mins)} timer</button>` : ''}
       ${uses.length ? `<div class="ck-uses"><div class="muted">You'll need</div><ul>${uses.map((x) => `<li><b>${esc(scaleQty(x.qty, f))} ${esc(x.unit)}</b> ${esc(x.item)}${x.prep ? `<span class="muted">, ${esc(x.prep)}</span>` : ''}</li>`).join('')}</ul></div>` : ''}`;
+    hydrateMedia(body);
+    if ($('#ck-vid', s.el)) $('#ck-vid', s.el).onclick = (e) => { e.currentTarget.outerHTML = `<div class="ck-media">${mediaHTML({ video_url: r.video_url }, { loop: false })}</div>`; hydrateMedia(body); };
+    const nx = steps[i + 1]; if (nx && nx.photo_id && !isClip(nx)) photoURL(nx.photo_id); // next picture ready before Next
     if ($('#ck-timer', s.el)) $('#ck-timer', s.el).onclick = () => { startTimer(mins, `step ${i + 1}`); toast(`Timer set: ${minsLabel(mins)}`); };
   };
   const go = (d) => { i = Math.max(0, Math.min(n, i + d)); draw(); body.animate?.([{ opacity: 0, transform: `translateX(${d * 24}px)` }, { opacity: 1, transform: 'none' }], { duration: 200, easing: 'ease-out' }); };
@@ -1159,7 +1208,7 @@ function cookMode(r, f, want) {
   const onKey = (e) => { if (!s.el.isConnected) return; if (e.key === 'ArrowRight') go(1); if (e.key === 'ArrowLeft') go(-1); };
   document.addEventListener('keydown', onKey);
   let x0 = null;
-  body.addEventListener('pointerdown', (e) => { x0 = e.clientX; });
+  body.addEventListener('pointerdown', (e) => { x0 = e.target.closest('video, iframe') ? null : e.clientX; }); // scrubbing isn't a swipe
   body.addEventListener('pointerup', (e) => { if (x0 != null && Math.abs(e.clientX - x0) > 60) go(e.clientX < x0 ? 1 : -1); x0 = null; });
   if (cookTimer.end > Date.now()) startTimer((cookTimer.end - Date.now()) / 60000, cookTimer.label);
   draw();
@@ -1183,13 +1232,14 @@ function guessPhase(text, prev) {
   if (PH_FINISH.test(t)) return 'finish';
   return prev || 'prep';
 }
+const stepLi = (s) => `<li><span>${esc(s.text)}${s.video_url || isClip(s) ? `<span class="sclip" title="Has a video">${icon('play')}</span>` : s.photo_id ? `<img class="sthumb" data-photo="${s.photo_id}" alt="">` : ''}</span></li>`;
 const stepPhases = (steps) => { let prev = ''; return steps.map((s) => (prev = s.phase || guessPhase(s.text, prev))); };
 function stepsHTML(steps) {
   steps = steps || [];
   if (!steps.length) return '<ol class="steps" id="steps"><li class="muted">No steps yet.</li></ol>';
   const ph = stepPhases(steps), used = PHASES.filter(([k]) => ph.includes(k));
-  if (used.length < 2) return `<ol class="steps" id="steps">${steps.map((s) => `<li>${esc(s.text)}</li>`).join('')}</ol>`;
-  return `<div class="steps" id="steps">${used.map(([k, label]) => `<h3 class="phase ph-${k}">${label}</h3><ol class="steps">${steps.filter((_, i) => ph[i] === k).map((s) => `<li>${esc(s.text)}</li>`).join('')}</ol>`).join('')}</div>`;
+  if (used.length < 2) return `<ol class="steps" id="steps">${steps.map(stepLi).join('')}</ol>`;
+  return `<div class="steps" id="steps">${used.map(([k, label]) => `<h3 class="phase ph-${k}">${label}</h3><ol class="steps">${steps.filter((_, i) => ph[i] === k).map(stepLi).join('')}</ol>`).join('')}</div>`;
 }
 
 // Kitchen equipment a recipe needs, read from its title, steps and ingredients. Everyday things
@@ -1489,12 +1539,61 @@ function sortable(list, rowSel, onMove) {
 }
 const HANDLE = '<button type="button" class="handle" aria-label="Drag to move (or use the arrow keys)" title="Drag to move"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg></button>';
 
+// The editor's per-step media button and sheet. A picture or clip is uploaded when picked (kind 'step',
+// so it never becomes a cover or a gallery photo) and joins the step on Save; unused ones are swept.
+function stepMediaLabel(s) {
+  if (s.video_url) return `${icon('play')}<span>Video</span>`;
+  if (s.photo_id) return isClip(s) ? `${icon('play')}<span>Clip</span>` : `<img class="sthumb" data-photo="${s.photo_id}" alt=""><span>Picture</span>`;
+  if (s._img) return `<img class="sthumb" src="${esc(s._img)}" referrerpolicy="no-referrer" alt=""><span>Picture</span>`;
+  return `${icon('image')}<span>Picture</span>`;
+}
+function stepMediaSheet(row) {
+  const d = row.dataset;
+  let cur = { photo_id: Number(d.pid) || null, media_type: d.mt, _img: d.img, video_url: d.vurl };
+  const uploaded = []; let kept = Number(d.pid) || null;
+  const prev = () => (cur.photo_id ? mediaHTML({ ...cur, video_url: '' }) : cur._img ? `<img src="${esc(cur._img)}" referrerpolicy="no-referrer" alt="">` : '<span class="muted">No picture yet</span>');
+  const s = sheet(`<h2>Step picture or video</h2>
+    <p class="muted" style="margin-top:0">${esc($('textarea', row).value.trim().slice(0, 140)) || 'This step'}</p>
+    <div class="smprev" id="smp">${prev()}</div>
+    <div class="row"><label class="btn" id="smpick">${icon('camera')}Photo or short clip<input type="file" accept="image/*,video/*" hidden></label><button type="button" class="btn ghost" id="smrm" ${cur.photo_id || cur._img ? '' : 'hidden'}>${icon('trash')}Remove picture</button></div>
+    <label class="f" style="margin-top:12px"><span>Or a video link</span><input type="url" id="smurl" placeholder="YouTube link or a video file link" value="${esc(cur.video_url)}"></label>
+    <small class="muted">A link shows instead of the picture. To play only part of it: YouTube links can have <b>&t=1m20s&end=95</b>, other links can end in <b>#t=20,35</b> (seconds).</small>
+    <div class="row end" style="margin-top:10px"><button class="btn" data-close>Cancel</button><button class="btn primary" id="smok">Done</button></div>`,
+  { onClose: () => uploaded.filter((id) => id !== kept).forEach((id) => DEL(`/api/photos/${id}`).catch(() => {})) });
+  const show = () => { $('#smp', s.el).innerHTML = prev(); $('#smrm', s.el).hidden = !(cur.photo_id || cur._img); hydrateMedia($('#smp', s.el)); };
+  hydrateMedia($('#smp', s.el));
+  $('#smpick input', s.el).onchange = async (e) => {
+    let file = e.target.files[0]; if (!file) return;
+    const vid = /^video\//.test(file.type);
+    if (vid && file.size > 60 * 1024 * 1024) { toast('That clip is too big (60 MB max). Keep it under a minute.', 5000); return; }
+    $('#smp', s.el).innerHTML = '<span class="spinner"></span>';
+    try {
+      if (!vid) file = await shrinkImage(file);
+      const fd = new FormData(); fd.append('file', file); fd.append('kind', 'step');
+      const up = await api('/api/photos', { method: 'POST', body: fd, timeout: vid ? 300000 : 60000 });
+      uploaded.push(up.id);
+      cur = { ...cur, photo_id: up.id, media_type: file.type, _img: '' };
+    } catch (err) { fail(err); }
+    show();
+  };
+  $('#smrm', s.el).onclick = () => { cur = { ...cur, photo_id: null, media_type: '', _img: '' }; show(); };
+  $('#smok', s.el).onclick = () => {
+    const url = $('#smurl', s.el).value.trim();
+    if (url && !isHttp(url)) { toast('A video link starts with https://'); return; }
+    cur.video_url = url; kept = cur.photo_id;
+    Object.assign(d, { pid: cur.photo_id || '', mt: cur.media_type || '', img: cur._img || '', vurl: url });
+    $('[data-media]', row).innerHTML = stepMediaLabel(cur); hydratePhotos(row);
+    s.close();
+  };
+}
+
 // Server import (strings) or pasted text -> the editor's recipe shape. Steps' sections from the
 // page (HowToSection) aren't stored; ingredient groups become section headings.
 function draftRecipe(d) {
   const ings = (d.ingredients || []).map((x) => (typeof x === 'string' ? RecipeParse.parseIngLine(x) : x)).filter((i) => i.item);
-  return { ...d, category: d.category || 'Dinner', servings: d.servings || 4, ingredients: ings,
-    steps: (d.steps || []).map((s) => ({ text: typeof s === 'string' ? s : s.text, phase: '' })).filter((s) => s.text) };
+  return { ...d, category: d.category || 'Dinner', servings: d.servings || 4, ingredients: ings, video_url: d.video || '',
+    // _img: the page's step picture, downloaded onto the step after Save
+    steps: (d.steps || []).map((s) => (typeof s === 'string' ? { text: s, phase: '' } : { text: s.text, phase: '', _img: s.image || '', video_url: s.video || '' })).filter((s) => s.text) };
 }
 
 // The editor. Everything is on one page in cards; ingredients are one readable line each (tap to
@@ -1526,7 +1625,7 @@ function recipeEditor(main, r, opts = {}) {
     ingHTML += ingRow(i);
   }
   const phaseSel = (ph) => `<select class="ph" aria-label="Part of the recipe"><option value="">Auto</option>${PHASES.map(([k, l]) => `<option value="${k}" ${ph === k ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
-  const stepRow = (s = {}) => `<div class="srow">${HANDLE}<span class="snum"></span><textarea rows="1" placeholder="What to do">${esc(s.text)}</textarea><div class="sctl">${phaseSel(s.phase)}<button type="button" class="btn sm icon ghost" data-rm title="Remove step" aria-label="Remove step">${icon('x')}</button></div></div>`;
+  const stepRow = (s = {}) => `<div class="srow" data-pid="${s.photo_id || ''}" data-mt="${esc(s.media_type || '')}" data-img="${esc(s._img || '')}" data-vurl="${esc(s.video_url || '')}">${HANDLE}<span class="snum"></span><textarea rows="1" placeholder="What to do">${esc(s.text)}</textarea><div class="sctl">${phaseSel(s.phase)}<button type="button" class="btn sm ghost smedia" data-media>${stepMediaLabel(s)}</button><button type="button" class="btn sm icon ghost" data-rm title="Remove step" aria-label="Remove step">${icon('x')}</button></div></div>`;
   const cats = [...new Set([...CATEGORIES, ...(state.catNames || []), r.category].filter(Boolean))];
   const timeOpts = TIME_OPTS.map((n) => [n, minsLabel(n)]);
   const tags = (r.tags || '').split(',').map((t) => t.trim()).filter(Boolean);
@@ -1566,7 +1665,8 @@ function recipeEditor(main, r, opts = {}) {
         <div id="steps" class="sortlist">${r.steps.map(stepRow).join('')}</div>
         <div class="quick"><textarea id="sadd" rows="1" placeholder="Add a step" aria-label="Add a step"></textarea><button type="button" class="btn primary icon" id="sadd-go" aria-label="Add step">${icon('plus')}</button></div></div>
       <div class="card stack"><label class="f"><span>Notes</span><textarea name="notes" placeholder="Tips, swaps, how it freezes...">${esc(r.notes)}</textarea></label>
-        <label class="f"><span>Source (link or where it came from)</span><input type="text" name="source" value="${esc(r.source)}"></label></div>
+        <label class="f"><span>Source (link or where it came from)</span><input type="text" name="source" value="${esc(r.source)}"></label>
+        <label class="f"><span>Recipe video (link, optional)</span><input type="url" name="video_url" placeholder="YouTube or video link: cook mode offers it on steps without their own" value="${esc(r.video_url)}"></label></div>
       <div class="row savebar">${r.id ? `<button type="button" class="btn danger" id="del">${icon('trash')}Delete</button>` : ''}<span class="spacer"></span>
         <a class="btn" href="${r.id ? '#/recipe/' + r.id : '#/recipes'}">Cancel</a><button class="btn primary" type="submit">Save recipe</button></div>
     </form>`;
@@ -1667,10 +1767,11 @@ function recipeEditor(main, r, opts = {}) {
   $('#sadd-go').onclick = stepAdd;
 
   form.addEventListener('click', (e) => {
+    const md = e.target.closest('[data-media]'); if (md) { stepMediaSheet(md.closest('.srow')); return; }
     const rm = e.target.closest('[data-rm]'); if (!rm) return;
     rm.closest('.irow, .secrow, .srow').remove(); counts(); autoLabels();
   });
-  hydratePhotos(ings); counts(); autoLabels();
+  hydratePhotos(ings); hydratePhotos(steps); counts(); autoLabels();
   requestAnimationFrame(() => $$('textarea', steps).forEach(grow));
 
   // ---- read the form
@@ -1690,7 +1791,8 @@ function recipeEditor(main, r, opts = {}) {
       kcal_per_serving: num(f.kcal_per_serving.value), protein_g: num(f.protein_g.value), carbs_g: num(f.carbs_g.value), fat_g: num(f.fat_g.value),
       prep_min: num(potValue($('.pot:has([name=prep_min])', form))), cook_min: num(potValue($('.pot:has([name=cook_min])', form))),
       tags: curTags().join(', '), notes: f.notes.value, source: f.source.value, meal_prep: f.meal_prep.checked ? 1 : 0,
-      ingredients, steps: $$('.srow', steps).map((row) => ({ text: $('textarea', row).value.trim(), phase: $('.ph', row).value })),
+      video_url: f.video_url.value.trim(),
+      ingredients, steps: $$('.srow', steps).map((row) => ({ text: $('textarea', row).value.trim(), phase: $('.ph', row).value, photo_id: Number(row.dataset.pid) || null, video_url: row.dataset.vurl })),
     };
   };
 
@@ -1737,6 +1839,9 @@ function recipeEditor(main, r, opts = {}) {
       if (r._image && !(r.photos || []).some((p) => p.kind === 'personal')) {
         try { await api(`/api/recipes/${id}/photo-url`, { method: 'POST', body: { url: r._image, page: body.source }, timeout: 60000 }); } catch (err) { toast('Saved, but the photo didn’t come: ' + err.message, 4000); }
       }
+      // the page's step pictures download on the PC in the background; the live refresh shows them as they land
+      const items = $$('.srow', steps).map((row, pos) => ({ pos, url: row.dataset.img })).filter((x, k) => x.url && !body.steps[k].photo_id);
+      if (items.length) api(`/api/recipes/${id}/step-photos`, { method: 'POST', body: { page: body.source, items }, timeout: 180000 }).catch(() => {});
       state.editing = false; location.hash = `#/recipe/${id}`;
       toast('Saved');
     } catch (err) { btn.disabled = false; fail(err); }

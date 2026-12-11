@@ -170,6 +170,18 @@ heart (`[data-fav]`) is handled by one document-level capture listener so it nev
 ingredients) live in memory per recipe. `stepIngredients` matches a step's words to ingredient names; the
 timer (`cookTimer`) is module-level and uses the Wake Lock API while the sheet is open.
 
+Step media: `steps.photo_id` (a picture or an uploaded clip, `photos.kind='step'` with no `recipe_id`, so it is
+never a cover, a list thumbnail or a gallery photo) and `steps.video_url` (YouTube/Vimeo become an embed with the
+link's start/end; any other link is a `<video>`, and `#t=20,35` plays and loops that part). `recipes.video_url` is
+the whole recipe's video, offered in cook mode on steps with none of their own. GET one recipe joins the step's
+`media_type`. Steps are deleted and reinserted on every save, so the editor's step rows carry `data-pid`/`data-vurl`
+and send them back. Uploads: images as usual, clips (mp4/webm/mov) only with `kind=step`, 60 MB cap (the quick tunnel
+refuses over 100 MB); a picked file uploads at once and joins the step on Save, Cancel deletes it. `_sweep_step_media`
+(on recipe save/delete) removes step media no step points at, after a day's grace. The importer reads HowToStep
+`image`/`video` and the recipe's `video`; after Save the app calls `POST /api/recipes/{id}/step-photos` (by step
+position, never touches the cover or `autophoto`) without waiting, and the live refresh shows them. Clips sit in the
+photos folder, so the nightly rclone copies them too.
+
 Recipe equipment (`recipeEquipment` in `web/app.js`): browser-only keyword rules (`EQUIPMENT`) over the
 title, steps and ingredient prep notes; specialty entries carry `alt` cooking methods. Nothing is stored.
 

@@ -231,6 +231,11 @@ def init_db() -> None:
     _add_column(con, "diary", "photo_id", "INTEGER")
     _add_column(con, "recipes", "serving_size", "TEXT DEFAULT ''")  # what one serving is, e.g. "1 cup"
     _add_column(con, "steps", "phase", "TEXT DEFAULT ''")  # prep / cook / finish; '' = the app guesses
+    # A step's picture or uploaded clip (photos row, kind 'step', no recipe_id so it never becomes a
+    # cover or shows in the gallery) and/or a video link (mp4 with #t=start,end, YouTube, Vimeo).
+    _add_column(con, "steps", "photo_id", "INTEGER")
+    _add_column(con, "steps", "video_url", "TEXT DEFAULT ''")
+    _add_column(con, "recipes", "video_url", "TEXT DEFAULT ''")  # the whole recipe's how-to video
     # Kind of an item (apples: 'Honeycrisp'); groups and kinds are in web/varieties.js. '' = no pick
     # (the grocery row then shows the household's usual kind from item_pref, or none).
     _add_column(con, "grocery", "variety", "TEXT DEFAULT ''")
@@ -463,10 +468,32 @@ def add_weight(pid: int, body: dict):
 
 RECIPE_COLS = {"title", "category", "servings", "serving_size", "kcal_per_serving", "protein_g", "carbs_g", "fat_g",
                "prep_min", "cook_min", "notes", "source", "tags", "favorite", "meal_prep",
-               "cover_photo_id"}
+               "cover_photo_id", "video_url"}
 
 
 STEP_PHASES = {"", "prep", "cook", "finish"}
+
+
+def _video_link(v) -> str:
+    v = str(v or "").strip()
+    return v if re.match(r"^https?://", v, re.I) and len(v) < 2000 else ""
+
+
+def _sweep_step_media(con) -> list[str]:
+    """Step pictures/clips no step uses any more (step removed or picture replaced). A day's grace,
+    since a new recipe's pictures are uploaded before it is saved. Returns files to delete."""
+    old = rows(con.execute(
+        "SELECT id, filename FROM photos WHERE kind='step' AND created_at < ? "
+        "AND id NOT IN (SELECT photo_id FROM steps WHERE photo_id IS NOT NULL)",
+        ((datetime.now() - timedelta(days=1)).isoformat(timespec="seconds"),)))
+    for o in old:
+        con.execute("DELETE FROM photos WHERE id=?", (o["id"],))
+    return [o["filename"] for o in old]
+
+
+def _unlink_photos(names: list[str]) -> None:
+    for n in names:
+        (PHOTO_DIR / Path(n).name).unlink(missing_ok=True)
 
 
 def _recipe_children(con, rid: int, body: dict) -> None:
@@ -484,12 +511,17 @@ def _recipe_children(con, rid: int, body: dict) -> None:
     if "steps" in body:
         con.execute("DELETE FROM steps WHERE recipe_id=?", (rid,))
         for i, s in enumerate(body["steps"] or []):
-            text = s.get("text") if isinstance(s, dict) else s
-            phase = (s.get("phase") or "") if isinstance(s, dict) else ""
+            d = s if isinstance(s, dict) else {"text": s}
+            text, phase = d.get("text"), d.get("phase") or ""
             if phase not in STEP_PHASES:
                 phase = ""
+            try:
+                pid = int(d.get("photo_id") or 0) or None
+            except (TypeError, ValueError):
+                pid = None
             if text and text.strip():
-                con.execute("INSERT INTO steps(recipe_id,pos,text,phase) VALUES(?,?,?,?)", (rid, i, text.strip(), phase))
+                con.execute("INSERT INTO steps(recipe_id,pos,text,phase,photo_id,video_url) VALUES(?,?,?,?,?,?)",
+                            (rid, i, text.strip(), phase, pid, _video_link(d.get("video_url"))))
 
 
 def _full_recipe(con, rid: int) -> dict:
@@ -498,7 +530,9 @@ def _full_recipe(con, rid: int) -> dict:
         raise HTTPException(404, "recipe not found")
     r["ingredients"] = _with_item_photos(con, rows(con.execute(
         "SELECT * FROM ingredients WHERE recipe_id=? ORDER BY pos", (rid,))), "item")
-    r["steps"] = rows(con.execute("SELECT * FROM steps WHERE recipe_id=? ORDER BY pos", (rid,)))
+    r["steps"] = rows(con.execute(  # media_type: image/... or video/... for the step's own picture or clip
+        "SELECT s.*, p.content_type AS media_type FROM steps s LEFT JOIN photos p ON p.id=s.photo_id "
+        "WHERE s.recipe_id=? ORDER BY s.pos", (rid,)))
     r["photos"] = rows(con.execute("SELECT * FROM photos WHERE recipe_id=? ORDER BY id", (rid,)))
     return r
 
@@ -550,6 +584,8 @@ def update_recipe(rid: int, body: dict):
     with db(True) as con:
         _update(con, "recipes", rid, data)
         _recipe_children(con, rid, body)
+        gone = _sweep_step_media(con) if "steps" in body else []
+    _unlink_photos(gone)
     if "ingredients" in body or "servings" in data:
         save_estimate(rid)
     return {"ok": True}
@@ -559,6 +595,8 @@ def update_recipe(rid: int, body: dict):
 def delete_recipe(rid: int):
     with db(True) as con:
         con.execute("DELETE FROM recipes WHERE id=?", (rid,))
+        gone = _sweep_step_media(con)
+    _unlink_photos(gone)
     return {"ok": True}
 
 
@@ -1643,12 +1681,15 @@ def delete_note(nid: int):
 ALLOWED_IMG = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/gif": ".gif",
                "image/heic": ".heic"}
 MAX_PHOTO = 15 * 1024 * 1024
+# Short step clips (cook mode). The quick tunnel refuses bodies over 100 MB.
+ALLOWED_VID = {"video/mp4": ".mp4", "video/webm": ".webm", "video/quicktime": ".mov"}
+MAX_CLIP = 60 * 1024 * 1024
 
 
 @app.get("/api/photos", dependencies=auth)
 def list_photos(kind: str = "", recipe_id: Optional[int] = None):
     sql = ("SELECT p.*, r.title AS recipe_title FROM photos p LEFT JOIN recipes r ON r.id=p.recipe_id "
-           "WHERE COALESCE(p.item_key,'')=''")  # item pictures ('rice') live on the items, not in the gallery
+           "WHERE COALESCE(p.item_key,'')='' AND p.kind!='step'")  # item and step pictures aren't gallery photos
     args: list = []
     if kind:
         sql += " AND p.kind=?"
@@ -1664,17 +1705,21 @@ def list_photos(kind: str = "", recipe_id: Optional[int] = None):
 async def upload_photo(file: UploadFile = File(...), kind: str = Form("personal"), caption: str = Form(""),
                        recipe_id: Optional[int] = Form(None), item: str = Form("")):
     ext = ALLOWED_IMG.get(file.content_type or "")
+    clip = kind == "step" and (file.content_type or "") in ALLOWED_VID
+    if clip:
+        ext = ALLOWED_VID[file.content_type]
     if not ext:
-        raise HTTPException(400, "unsupported image type")
+        raise HTTPException(400, "unsupported video type (MP4, WebM or MOV)" if kind == "step"
+                            and (file.content_type or "").startswith("video/") else "unsupported image type")
     blob = await file.read()
-    if len(blob) > MAX_PHOTO:
-        raise HTTPException(413, "photo too large (15 MB max)")
+    if len(blob) > (MAX_CLIP if clip else MAX_PHOTO):
+        raise HTTPException(413, "clip too large (60 MB max: keep it under a minute)" if clip else "photo too large (15 MB max)")
     name = f"{int(time.time())}_{secrets.token_hex(4)}{ext}"
     (PHOTO_DIR / name).write_bytes(blob)
     key = item_key(item) if item.strip() else ""
     with db(True) as con:
-        pid = _insert(con, "photos", {"recipe_id": recipe_id, "kind": kind if kind in ("personal", "professional")
-                                      else "personal", "caption": caption, "filename": name,
+        pid = _insert(con, "photos", {"recipe_id": None if kind == "step" else recipe_id,
+                                      "kind": kind if kind in ("personal", "professional", "step") else "personal", "caption": caption, "filename": name,
                                       "content_type": file.content_type, "created_at": now(), "item_key": key})
     if key:
         _drop_item_photos(key, keep=pid)
@@ -1903,6 +1948,35 @@ def recipe_photo_from_url(rid: int, body: dict):
         con.execute("UPDATE recipes SET cover_photo_id=? WHERE id=?", (pid, rid))
         con.execute("INSERT OR REPLACE INTO autophoto(recipe_id, tried_at, found) VALUES(?,?,1)", (rid, now()))
     return {"id": pid}
+
+
+@app.post("/api/recipes/{rid}/step-photos", dependencies=auth,
+          summary="Download the imported page's step pictures onto the recipe's steps (by position)")
+def recipe_step_photos(rid: int, body: dict):
+    page = str(body.get("page") or "")
+    host = re.sub(r"^www\.", "", urllib.parse.urlsplit(page).hostname or "")
+    done = 0
+    for it in (body.get("items") or [])[:60]:
+        try:
+            pos, url = int(it.get("pos")), str(it.get("url") or "")
+        except (TypeError, ValueError, AttributeError):
+            continue
+        with db() as con:
+            st = one(con.execute("SELECT id, photo_id FROM steps WHERE recipe_id=? AND pos=?", (rid, pos)))
+        if not st or st["photo_id"] or not url:
+            continue
+        try:
+            blob, ctype = recipe_import.fetch_image(url)
+        except recipe_import.ImportError_:
+            continue
+        name = f"{int(time.time())}_{secrets.token_hex(4)}{recipe_import.IMAGE_TYPES[ctype]}"
+        (PHOTO_DIR / name).write_bytes(blob)
+        with db(True) as con:
+            pid = _insert(con, "photos", {"kind": "step", "caption": f"Photo: {host}" if host else "", "filename": name,
+                                          "content_type": ctype, "created_at": now(), "source_url": page})
+            con.execute("UPDATE steps SET photo_id=? WHERE id=? AND photo_id IS NULL", (pid, st["id"]))
+        done += 1
+    return {"added": done}
 
 
 @app.post("/api/recipes/{rid}/find-photo", dependencies=auth,

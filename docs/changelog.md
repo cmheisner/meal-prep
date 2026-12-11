@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-10: pictures and video clips in cook mode
+
+- **Start cooking** shows each step's picture or video above the step (capped so the text and "You'll need"
+  stay on a phone screen). Step clips play muted on repeat like a GIF; the next step's picture loads ahead.
+  When a step has nothing and the recipe has a video, a "Watch the recipe video" button plays it in place.
+- **Importing** a link now brings the page's step pictures (AllRecipes, Serious Eats, Simply Recipes and other
+  Dotdash sites have them) and the recipe's video link. The pictures download on the PC after Save.
+- **Editor:** each step has a Picture button: take or pick a photo or a short clip (60 MB max), or paste a
+  video link. YouTube links can carry `&t=1m20s&end=95`, other links `#t=20,35`, to play just that part. A new
+  "Recipe video" field sits under Source. The recipe page shows small step thumbnails.
+- Server: `steps.photo_id`, `steps.video_url`, `recipes.video_url`, step clips in `/api/photos` (`kind=step`),
+  `POST /api/recipes/{id}/step-photos`, unused step media cleaned up. Restart MealPrepAPI; cache v51.
+
 ## 2026-12-10: step phase picker shows just the guess
 
 - The recipe editor's step phase dropdown no longer prefixes the guess with "Auto:" (it shows e.g. "Prep").

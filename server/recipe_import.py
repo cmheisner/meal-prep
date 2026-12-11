@@ -169,8 +169,9 @@ def _steps(v) -> list[dict]:
                 walk(x.get("itemListElement") or [], _text(x.get("name")))
             else:
                 txt = _text(x.get("text") or x.get("description") or x.get("name"))
-                if txt:
-                    out.append({"text": txt, "section": section})
+                if txt:  # HowToStep can carry its own picture and video
+                    out.append({"text": txt, "section": section, "image": _image(x.get("image")),
+                                "video": _video(x.get("video"))})
     walk(v)
     return out
 
@@ -184,6 +185,23 @@ def _image(v) -> str:
         return ""
     if isinstance(v, dict):
         return _image(v.get("url") or v.get("contentUrl") or "")
+    return v.strip() if isinstance(v, str) and v.strip().startswith("http") else ""
+
+
+def _video(v) -> str:
+    """VideoObject (or a list): a playable file (contentUrl) beats a player page (embedUrl)."""
+    if isinstance(v, list):
+        for x in v:
+            u = _video(x)
+            if u:
+                return u
+        return ""
+    if isinstance(v, dict):
+        for k in ("contentUrl", "embedUrl", "url"):
+            u = v.get(k)
+            if isinstance(u, str) and u.strip().startswith("http"):
+                return u.strip()
+        return ""
     return v.strip() if isinstance(v, str) and v.strip().startswith("http") else ""
 
 
@@ -266,6 +284,7 @@ def parse(page: str, url: str) -> dict:
         "source": url,
         "site": re.sub(r"^www\.", "", host),
         "image": _image(r.get("image")) or _meta(page, "og:image"),
+        "video": _video(r.get("video")),
         "ingredients": ings,
         "steps": steps,
     }
