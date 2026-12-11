@@ -1,5 +1,27 @@
 # Changelog
 
+## 2026-12-10: recipe editor overhaul + import from a link
+
+- **Import a recipe from a link.** New recipe opens with "Start from a link": paste a recipe page and the
+  PC reads it (the schema.org recipe data almost every recipe site and food blog has; old microdata as a
+  fallback) and fills in the title, category, servings, times, nutrition, tags, ingredients, steps, notes
+  and source. The page's photo becomes the cover when you save. Nothing is saved until Save. Editing a
+  recipe has the same thing under "Fill in from a link or text" (asks before replacing ingredients/steps).
+- **Paste the recipe text** for sites that block the download, a message or a cookbook: finds the title,
+  servings, prep/cook time, Ingredients (with "For the sauce:" groups) and Instructions/Directions.
+- **Phone share:** sharing a link to the installed app (Share → Meal Prep) opens the importer with it.
+- **Ingredients** are one readable line each with the item's picture; tap to change it (Amount, a Unit
+  dropdown with Other…, Ingredient, Kind, Prep, "or" substitute). One quick-add box reads
+  "2 cups flour, sifted" (½, 1 (15 oz) can, 1-2, to taste, Tbsp/T...); pasting several lines adds them all.
+  Section headings are rows of their own.
+- **Drag ⠿ to reorder** ingredients, headings and steps (works with a finger; arrow keys on the handle too).
+- **Steps** grow as you type, are numbered, and pasting several lines adds a step per line.
+- Category, prep and cook time are dropdowns (with Other…), servings is a −/+ stepper with total time
+  shown, tags are chips with suggestions, meal-prep is a switch, and the nutrition boxes are folded away
+  (empty ones are estimated; the estimate shows as the placeholder).
+- Server: new `server/recipe_import.py`, `POST /api/recipes/import` and `POST /api/recipes/{id}/photo-url`
+  (restart MealPrepAPI). Web: new `web/recipeparse.js`; manifest `share_target`; service worker cache v48.
+
 ## 2026-12-10: "Find another online" previews instead of replacing
 
 - In the Recipe photo sheet, "Find another online" now shows the found photo (and its caption) in

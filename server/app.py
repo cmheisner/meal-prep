@@ -19,6 +19,7 @@ import secrets
 import sqlite3
 import threading
 import time
+import urllib.parse
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -31,7 +32,7 @@ from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.security.api_key import APIKeyHeader
 from fastapi.staticfiles import StaticFiles
 
-from server import images, shelf_life, vision
+from server import images, recipe_import, shelf_life, vision
 
 try:
     from dotenv import load_dotenv
@@ -1868,6 +1869,40 @@ def _used_sources(rid: int) -> set[str]:
     with db() as con:
         return {r["source_url"] for r in con.execute("SELECT source_url FROM photos WHERE recipe_id=? AND source_url<>''",
                                                      (rid,))}
+
+
+@app.post("/api/recipes/import", dependencies=auth, summary="Read a recipe from a web page link (saves nothing)")
+def import_recipe(body: dict):
+    url = str((body or {}).get("url") or "").strip()
+    if not url:
+        raise HTTPException(400, "Paste a link to a recipe page.")
+    try:
+        return recipe_import.import_url(url)
+    except recipe_import.ImportError_ as e:
+        raise HTTPException(422, str(e))
+
+
+@app.post("/api/recipes/{rid}/photo-url", dependencies=auth,
+          summary="Download a picture from a link and make it the recipe's cover (the importer's photo)")
+def recipe_photo_from_url(rid: int, body: dict):
+    url, page = str(body.get("url") or ""), str(body.get("page") or body.get("url") or "")
+    with db() as con:
+        if not one(con.execute("SELECT id FROM recipes WHERE id=?", (rid,))):
+            raise HTTPException(404, "recipe not found")
+    try:
+        blob, ctype = recipe_import.fetch_image(url)
+    except recipe_import.ImportError_ as e:
+        raise HTTPException(422, str(e))
+    name = f"{int(time.time())}_{secrets.token_hex(4)}{recipe_import.IMAGE_TYPES[ctype]}"
+    (PHOTO_DIR / name).write_bytes(blob)
+    host = re.sub(r"^www\.", "", urllib.parse.urlsplit(page).hostname or "")
+    with db(True) as con:
+        pid = _insert(con, "photos", {"recipe_id": rid, "kind": "professional", "caption": f"Photo: {host}" if host else "",
+                                      "filename": name, "content_type": ctype, "created_at": now(), "source_url": page})
+        # set the cover explicitly, and mark the recipe tried so the background finder leaves it alone
+        con.execute("UPDATE recipes SET cover_photo_id=? WHERE id=?", (pid, rid))
+        con.execute("INSERT OR REPLACE INTO autophoto(recipe_id, tried_at, found) VALUES(?,?,1)", (rid, now()))
+    return {"id": pid}
 
 
 @app.post("/api/recipes/{rid}/find-photo", dependencies=auth,

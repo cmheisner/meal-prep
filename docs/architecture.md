@@ -119,6 +119,21 @@ foods). `POST /api/items/lookup` returns each name's `photo_id`, kitchen rows an
 (`_like_food`: `same_food` = exact, or one name's item-key words inside the other's = similar) and
 queues the names for `_autofill_items`. The sheet asks `/api/items/photo` at once for names never tried.
 
+Recipe import (`server/recipe_import.py`): `POST /api/recipes/import {url}` fetches the page on the PC (the
+browser can't, CORS) and reads the schema.org Recipe JSON-LD (`@graph`, `@type` lists, HowToSection steps,
+ISO durations, yields, nutrition strings), else microdata + og: tags. It saves nothing and returns raw
+ingredient lines; the app parses them with `web/recipeparse.js` (`parseIngLine`: unicode fractions, ranges,
+"(15 oz) can" → unit "15 oz can", unit words → tbsp/tsp/oz/lb..., ", prep"; `parseRecipeText` for pasted
+pages; Node-testable). After Save, `POST /api/recipes/{id}/photo-url` downloads the page's picture, sets
+`cover_photo_id` and marks `autophoto` so the finder leaves it. Fetches go only to public http(s) hosts
+(every redirect hop is checked, so a link can't reach the home network), no gzip, 4 MB page cap. Sites
+that block bots (403) get a message pointing to "Paste the recipe text". The manifest's `share_target`
+opens `./?url=` (or a link inside `text`), which boot turns into `#/recipe/new` with the import running.
+Recipe editor: ingredient rows collapse to one line; section headings are rows, and on save each
+ingredient takes the heading above it (an empty heading = no section, so any order round-trips).
+`sortable()` reorders rows with pointer events on a handle (touch-action:none), `pickOrType()` is a
+dropdown whose Other… becomes a text box and always offers the current value.
+
 Recipe nutrition estimate (`estimate_nutrition`): `GET /api/recipes/{id}` adds `calc` (per-serving
 kcal/macros, `used` matches with grams, `missed` items). Each ingredient is matched with `_match_foods`
 (cut/shape words like filet/crown dropped, a few aliases such as flour → all-purpose, then fewer words;
@@ -169,7 +184,7 @@ desktop is not used. Log in `data\backup.log`; non-zero exit when an upload fail
 
 ## Web (`web/`)
 
-Single `app.js`, hash routes (`#/today`, `#/recipes`, `#/recipe/12`, `#/recipe/12/edit`,
+Single `app.js` (plus `receipt.js`, `varieties.js`, `recipeparse.js`), hash routes (`#/today`, `#/recipes`, `#/recipe/12`, `#/recipe/12/edit`,
 `#/grocery`, `#/plan`, `#/diary`, `#/health`, `#/photos`, `#/notes`, `#/settings`).
 Settings in `localStorage` (`mp.*`). Invite links (`#setup=<base64url {gist,key,base}>`, made in
 Settings → Invite someone) store the connection and open `#/join`, where the person creates or

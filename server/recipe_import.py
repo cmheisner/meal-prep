@@ -1,0 +1,296 @@
+"""Import a recipe from a web page link.
+
+Most recipe sites (and the WordPress recipe plugins food blogs use) put the recipe in the page as
+schema.org JSON-LD for search engines. We read that; pages without it fall back to microdata
+(itemprop="recipeIngredient") and the og: tags. Nothing is saved here: the app shows the result in
+the editor and saves it like a typed-in recipe. Ingredient lines go back as text; the app splits them
+(web/recipeparse.js), so pasted and imported lines are read the same way.
+
+`fetch()` only goes to public http(s) addresses, checked again on every redirect, so a link can't make
+the PC read its own router or local services.
+"""
+from __future__ import annotations
+
+import html
+import ipaddress
+import json
+import re
+import socket
+import urllib.error
+import urllib.parse
+import urllib.request
+
+UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+      "Chrome/131.0 Safari/537.36")
+MAX_PAGE = 4_000_000
+MAX_IMAGE = 15_000_000
+
+
+class ImportError_(Exception):
+    """A reason to show the person (bad link, blocked, no recipe found)."""
+
+
+def _check_host(url: str) -> None:
+    p = urllib.parse.urlsplit(url)
+    if p.scheme not in ("http", "https") or not p.hostname:
+        raise ImportError_("That doesn't look like a web link (it should start with https://).")
+    try:
+        infos = socket.getaddrinfo(p.hostname, p.port or (443 if p.scheme == "https" else 80))
+    except socket.gaierror:
+        raise ImportError_(f"Couldn't find the site {p.hostname}.")
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0].split("%")[0])
+        if not ip.is_global or ip.is_multicast:
+            raise ImportError_("That link points inside your home network, so it isn't fetched.")
+
+
+class _SafeRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        _check_host(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_opener = urllib.request.build_opener(_SafeRedirect)
+
+
+def fetch(url: str, limit: int = MAX_PAGE, accept: str = "text/html,application/xhtml+xml,*/*;q=0.8",
+          timeout: int = 20) -> tuple[bytes, str, str]:
+    """(body, content type, charset). No Accept-Encoding header, so the body is never gzipped."""
+    _check_host(url)
+    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": accept, "Accept-Language": "en-US,en;q=0.9"})
+    try:
+        with _opener.open(req, timeout=timeout) as r:
+            body = r.read(limit + 1)
+            if len(body) > limit:
+                raise ImportError_("That page is too big to read.")
+            return body, r.headers.get_content_type(), r.headers.get_content_charset() or ""
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403, 429, 503):
+            raise ImportError_("The site blocked the download. Copy the recipe text from the page and "
+                               "use “Paste the recipe text” instead.")
+        if e.code == 404:
+            raise ImportError_("That page wasn't found (404).")
+        raise ImportError_(f"The site answered with an error ({e.code}).")
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        raise ImportError_(f"Couldn't open the page ({getattr(e, 'reason', e)}).")
+
+
+def _text(v) -> str:
+    """Strip tags and entities; collapse spaces."""
+    if v is None:
+        return ""
+    if isinstance(v, (int, float)):
+        return str(v)
+    if isinstance(v, list):
+        return _text(v[0]) if v else ""
+    if isinstance(v, dict):
+        return _text(v.get("text") or v.get("name") or v.get("@value") or "")
+    s = re.sub(r"<br\s*/?>|</p>|</li>", "\n", str(v), flags=re.I)
+    s = html.unescape(re.sub(r"<[^>]+>", " ", s))
+    s = html.unescape(s)  # some sites escape twice (&amp;#39;)
+    return "\n".join(re.sub(r"[ \t ]+", " ", ln).strip() for ln in s.splitlines()).strip()
+
+
+def _minutes(v) -> int | None:
+    """ISO 8601 duration 'PT1H30M' (or 'P0DT0H20M') -> 90."""
+    s = _text(v).upper()
+    m = re.match(r"P(?:(\d+)D)?T?(?:(\d+(?:\.\d+)?)H)?(?:(\d+(?:\.\d+)?)M)?", s)
+    if not s or not m or not any(m.groups()):
+        n = re.search(r"\d+", s)
+        return int(n.group()) if n and "MIN" in s else None
+    d, h, mi = (float(x) if x else 0 for x in m.groups())
+    total = round(d * 1440 + h * 60 + mi)
+    return total or None
+
+
+def _number(v) -> float | None:
+    m = re.search(r"\d+(?:\.\d+)?", _text(v).replace(",", ""))
+    return float(m.group()) if m else None
+
+
+def _types(node: dict) -> set[str]:
+    t = node.get("@type") or ""
+    return {str(x).split("/")[-1].lower() for x in (t if isinstance(t, list) else [t])}
+
+
+def _find_recipe(node):
+    if isinstance(node, list):
+        for x in node:
+            r = _find_recipe(x)
+            if r:
+                return r
+    elif isinstance(node, dict):
+        if "recipe" in _types(node):
+            return node
+        for k in ("@graph", "mainEntity", "mainEntityOfPage", "itemListElement", "item"):
+            if k in node:
+                r = _find_recipe(node[k])
+                if r:
+                    return r
+    return None
+
+
+def _json_ld(page: str):
+    for m in re.finditer(r"<script[^>]+type=[\"']application/ld\+json[\"'][^>]*>(.*?)</script>", page, re.S | re.I):
+        raw = m.group(1).strip()
+        raw = re.sub(r"^<!--|-->$", "", raw).strip().rstrip(";")
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            try:  # stray control characters inside strings
+                data = json.loads(re.sub(r"[\x00-\x1f]+", " ", raw))
+            except ValueError:
+                continue
+        r = _find_recipe(data)
+        if r:
+            return r
+    return None
+
+
+def _steps(v) -> list[dict]:
+    """recipeInstructions: text, a list of text, HowToStep, or HowToSection groups."""
+    out: list[dict] = []
+
+    def walk(x, section=""):
+        if isinstance(x, str):
+            for ln in _text(x).split("\n"):
+                ln = re.sub(r"^\s*(step\s*)?\d{1,2}\s*[.):]\s*", "", ln, flags=re.I).strip()
+                if ln:
+                    out.append({"text": ln, "section": section})
+        elif isinstance(x, list):
+            for y in x:
+                walk(y, section)
+        elif isinstance(x, dict):
+            t = _types(x)
+            if "howtosection" in t or ("itemlistelement" in {k.lower() for k in x} and not x.get("text")):
+                walk(x.get("itemListElement") or [], _text(x.get("name")))
+            else:
+                txt = _text(x.get("text") or x.get("description") or x.get("name"))
+                if txt:
+                    out.append({"text": txt, "section": section})
+    walk(v)
+    return out
+
+
+def _image(v) -> str:
+    if isinstance(v, list):
+        for x in v:  # several sizes: the first one that's a URL
+            u = _image(x)
+            if u:
+                return u
+        return ""
+    if isinstance(v, dict):
+        return _image(v.get("url") or v.get("contentUrl") or "")
+    return v.strip() if isinstance(v, str) and v.strip().startswith("http") else ""
+
+
+CATEGORY_WORDS = [("cocktail", "Cocktails"), ("smoothie", "Juices & Smoothies"), ("juice", "Juices & Smoothies"),
+                  ("drink", "Drinks"), ("beverage", "Drinks"), ("breakfast", "Breakfast"), ("brunch", "Breakfast"),
+                  ("dessert", "Desserts"), ("cookie", "Desserts"), ("cake", "Desserts"), ("bread", "Baking"),
+                  ("baking", "Baking"), ("side", "Sides"), ("snack", "Snacks"), ("appetizer", "Snacks"),
+                  ("lunch", "Lunch"), ("salad", "Lunch"), ("sandwich", "Lunch"), ("soup", "Dinner"),
+                  ("dinner", "Dinner"), ("main", "Dinner"), ("entree", "Dinner"), ("entrée", "Dinner")]
+
+
+def _category(*texts) -> str:
+    t = " ".join(texts).lower()
+    for w, c in CATEGORY_WORDS:
+        if w in t:
+            return c
+    return ""
+
+
+def _list(v) -> list[str]:
+    if isinstance(v, str):
+        return [x.strip() for x in v.split(",") if x.strip()]
+    if isinstance(v, list):
+        return [_text(x) for x in v if _text(x)]
+    return []
+
+
+def _meta(page: str, prop: str) -> str:
+    m = (re.search(rf"<meta[^>]+(?:property|name)=[\"']{prop}[\"'][^>]*content=[\"']([^\"']*)", page, re.I)
+         or re.search(rf"<meta[^>]+content=[\"']([^\"']*)[\"'][^>]*(?:property|name)=[\"']{prop}[\"']", page, re.I))
+    return html.unescape(m.group(1)).strip() if m else ""
+
+
+def _microdata(page: str, prop: str) -> list[str]:
+    found = (_text(m.group("x")) for m in re.finditer(
+        rf"<(?P<t>\w+)[^>]*itemprop=[\"']{prop}[\"'][^>]*>(?P<x>.*?)</(?P=t)>", page, re.S | re.I))
+    return [t for t in found if t]
+
+
+def parse(page: str, url: str) -> dict:
+    """The recipe found in a page, in the app's field names. Raises ImportError_ when there is none."""
+    r = _json_ld(page) or {}
+    ings = [_text(x) for x in (r.get("recipeIngredient") or r.get("ingredients") or [])]
+    ings = [x for x in ings if x]
+    steps = _steps(r.get("recipeInstructions"))
+    if not ings:  # older microdata markup
+        ings = _microdata(page, "recipeIngredient") or _microdata(page, "ingredients")
+        if not steps:
+            steps = [{"text": t, "section": ""} for t in _microdata(page, "recipeInstructions")]
+    title = _text(r.get("name")) or _meta(page, "og:title")
+    if not ings:
+        raise ImportError_("Couldn't find a recipe on that page. Copy the recipe text and use "
+                           "“Paste the recipe text” instead.")
+    nut = r.get("nutrition") if isinstance(r.get("nutrition"), dict) else {}
+    yields = r.get("recipeYield")
+    servings = None
+    for y in (yields if isinstance(yields, list) else [yields]):
+        servings = _number(y)
+        if servings:
+            break
+    prep, cook, total = _minutes(r.get("prepTime")), _minutes(r.get("cookTime")), _minutes(r.get("totalTime"))
+    if total and not prep and not cook:
+        cook = total
+    keywords = _list(r.get("keywords"))[:4] + _list(r.get("recipeCuisine"))[:1]
+    cats = " ".join(_list(r.get("recipeCategory")))
+    host = urllib.parse.urlsplit(url).hostname or ""
+    return {
+        "title": title,
+        "category": _category(cats, title) if cats else _category(title),
+        "servings": servings,
+        "serving_size": _text(nut.get("servingSize")) if nut else "",
+        "prep_min": prep, "cook_min": cook,
+        "kcal_per_serving": _number(nut.get("calories")) if nut else None,
+        "protein_g": _number(nut.get("proteinContent")) if nut else None,
+        "carbs_g": _number(nut.get("carbohydrateContent")) if nut else None,
+        "fat_g": _number(nut.get("fatContent")) if nut else None,
+        "tags": ", ".join(dict.fromkeys(k.lower() for k in keywords if len(k) < 30)),
+        "notes": _text(r.get("description")),
+        "source": url,
+        "site": re.sub(r"^www\.", "", host),
+        "image": _image(r.get("image")) or _meta(page, "og:image"),
+        "ingredients": ings,
+        "steps": steps,
+    }
+
+
+def import_url(url: str) -> dict:
+    url = url.strip()
+    if "://" in url and not re.match(r"https?://", url, re.I):
+        raise ImportError_("That doesn't look like a web link (it should start with https://).")
+    if not re.match(r"https?://", url, re.I):
+        url = "https://" + url
+    body, ctype, charset = fetch(url)
+    if "html" not in ctype and "xml" not in ctype:
+        raise ImportError_("That link isn't a web page.")
+    if not charset:
+        m = re.search(rb"<meta[^>]+charset=[\"']?([\w-]+)", body[:4000], re.I)
+        charset = m.group(1).decode() if m else "utf-8"
+    try:
+        page = body.decode(charset, errors="replace")
+    except LookupError:
+        page = body.decode("utf-8", errors="replace")
+    return parse(page, url)
+
+
+IMAGE_TYPES = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}
+
+
+def fetch_image(url: str) -> tuple[bytes, str]:
+    body, ctype, _ = fetch(url, limit=MAX_IMAGE, accept="image/avif,image/webp,image/png,image/jpeg,*/*;q=0.5")
+    if ctype not in IMAGE_TYPES:
+        raise ImportError_("The recipe's picture isn't a JPEG, PNG or WebP image.")
+    return body, ctype

@@ -926,7 +926,7 @@ async function viewRecipes(main) {
 }
 
 async function viewRecipe(main, [id, sub]) {
-  if (id === 'new') return recipeEditor(main, null);
+  if (id === 'new') { const url = state.importUrl; state.importUrl = null; return recipeEditor(main, null, { url }); }
   const r = await GET(`/api/recipes/${id}`);
   if (sub === 'edit') return recipeEditor(main, r);
   const base = Number(r.servings) || 1;
@@ -1251,100 +1251,325 @@ async function shrinkImage(file) {
 const UNITS = ['cup', 'cups', 'tbsp', 'tsp', 'oz', 'fl oz', 'lb', 'g', 'kg', 'ml', 'l', 'can', 'cans', 'jar', 'bottle',
   'package', 'bag', 'box', 'bunch', 'head', 'clove', 'cloves', 'slice', 'slices', 'piece', 'pieces', 'stick', 'sprig',
   'pinch', 'dash', 'handful', 'quart', 'pint', 'gallon', 'small', 'medium', 'large', 'whole', 'to taste'];
+const TIME_OPTS = [5, 10, 15, 20, 25, 30, 40, 45, 60, 75, 90, 120, 180, 240, 360, 480];
+const TAG_IDEAS = ['quick', 'high protein', 'healthy', 'vegetarian', 'vegan', 'gluten free', 'dairy free', 'low carb', 'kid friendly',
+  'spicy', 'one pot', 'sheet pan', 'slow cooker', 'freezer friendly', 'comfort food', 'budget', 'date night', 'crowd pleaser'];
+const minsLabel = (n) => (n < 60 ? `${n} min` : `${Math.floor(n / 60)} h${n % 60 ? ` ${n % 60} min` : ''}`);
 
-function recipeEditor(main, r) {
+// A dropdown with an "Other…" choice that turns into a text box in place (like the quantity sheet);
+// clearing the box brings the list back. opts: values or [value, label]. The current value is always
+// offered, so an unusual unit ("24oz Can") or time survives a save untouched.
+function pickOrType(opts, cur, { cls = '', name = '', blank = null, type = 'text', placeholder = '', label = '' } = {}) {
+  cur = cur == null ? '' : String(cur);
+  const list = opts.map((o) => (Array.isArray(o) ? o.map(String) : [String(o), String(o)]));
+  if (cur && !list.some(([v]) => v === cur)) list.push([cur, cur]);
+  return `<span class="pot ${cls}"><select ${name ? `name="${name}"` : ''} ${label ? `aria-label="${esc(label)}"` : ''}>${blank != null ? `<option value="">${esc(blank)}</option>` : ''}${list.map(([v, l]) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(l)}</option>`).join('')}<option value="__other">Other…</option></select><input type="${type}" ${type === 'number' ? 'inputmode="decimal"' : ''} placeholder="${esc(placeholder)}" hidden></span>`;
+}
+const potValue = (w) => { const s = $('select', w), i = $('input', w); return s.hidden ? i.value.trim() : (s.value === '__other' ? '' : s.value); };
+function bindPickOrType(root) {
+  root.addEventListener('change', (e) => {
+    const s = e.target.closest('.pot > select'); if (!s || s.value !== '__other') return;
+    const i = s.nextElementSibling; s.hidden = true; i.hidden = false; i.value = ''; i.focus();
+  });
+  root.addEventListener('focusout', (e) => {
+    const i = e.target.closest('.pot > input'); if (!i || i.value.trim()) return;
+    const s = i.previousElementSibling; i.hidden = true; s.hidden = false; s.value = s.options[0].value === '__other' ? '' : s.options[0].value;
+    s.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+}
+
+// Drag a row by its handle to move it. Pointer events, so it works with a finger on a phone as well as
+// a mouse; the page scrolls when the row is dragged near the top or bottom. Arrow keys on a focused
+// handle move it one place.
+function sortable(list, rowSel, onMove) {
+  const rows = () => [...list.children].filter((c) => c.matches(rowSel));
+  list.addEventListener('pointerdown', (e) => {
+    const h = e.target.closest('.handle'); if (!h || !list.contains(h) || e.button > 0) return;
+    const row = h.closest(rowSel); if (!row) return;
+    e.preventDefault();
+    h.setPointerCapture(e.pointerId);
+    row.classList.add('dragging'); list.classList.add('sorting');
+    let y = e.clientY, raf = 0;
+    const place = () => {
+      const before = rows().find((c) => c !== row && y < c.getBoundingClientRect().top + c.getBoundingClientRect().height / 2);
+      if (before) { if (row.nextElementSibling !== before) list.insertBefore(row, before); }
+      else if (rows().pop() !== row) rows().pop().after(row);
+    };
+    const tick = () => {
+      const edge = 90, bottom = innerHeight - (matchMedia('(min-width: 900px)').matches ? 70 : 150);
+      if (y < edge) scrollBy(0, -Math.ceil((edge - y) / 6)); else if (y > bottom) scrollBy(0, Math.ceil((y - bottom) / 6));
+      place(); raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    const move = (ev) => { y = ev.clientY; };
+    const up = () => {
+      cancelAnimationFrame(raf); row.classList.remove('dragging'); list.classList.remove('sorting');
+      h.removeEventListener('pointermove', move); h.removeEventListener('pointerup', up); h.removeEventListener('pointercancel', up);
+      if (onMove) onMove();
+    };
+    h.addEventListener('pointermove', move); h.addEventListener('pointerup', up); h.addEventListener('pointercancel', up);
+  });
+  list.addEventListener('keydown', (e) => {
+    const h = e.target.closest('.handle'); if (!h || !['ArrowUp', 'ArrowDown'].includes(e.key)) return;
+    const row = h.closest(rowSel); e.preventDefault();
+    if (e.key === 'ArrowUp' && row.previousElementSibling) row.previousElementSibling.before(row);
+    if (e.key === 'ArrowDown' && row.nextElementSibling) row.nextElementSibling.after(row);
+    h.focus(); if (onMove) onMove();
+  });
+}
+const HANDLE = '<button type="button" class="handle" aria-label="Drag to move (or use the arrow keys)" title="Drag to move"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg></button>';
+
+// Server import (strings) or pasted text -> the editor's recipe shape. Steps' sections from the
+// page (HowToSection) aren't stored; ingredient groups become section headings.
+function draftRecipe(d) {
+  const ings = (d.ingredients || []).map((x) => (typeof x === 'string' ? RecipeParse.parseIngLine(x) : x)).filter((i) => i.item);
+  return { ...d, category: d.category || 'Dinner', servings: d.servings || 4, ingredients: ings,
+    steps: (d.steps || []).map((s) => ({ text: typeof s === 'string' ? s : s.text, phase: '' })).filter((s) => s.text) };
+}
+
+// The editor. Everything is on one page in cards; ingredients are one readable line each (tap to
+// change), with section headings as rows of their own, and rows and steps move by dragging.
+function recipeEditor(main, r, opts = {}) {
   state.editing = true;
-  r = r || { title: '', category: 'Dinner', servings: 4, ingredients: [{}, {}, {}], steps: [{}], notes: '', tags: '', source: '' };
-  const kindAttrs = (item, variety) => { const v = Varieties.find(item || ''); return v || variety ? `list="vk-${v ? v.group.key.replace(/ /g, '-') : ''}"` : 'hidden'; };
-  const ingRow = (i = {}) => `<div class="erow${Varieties.find(i.item || '') || i.variety ? ' hasv' : ''}" data-alt="${i.is_alt ? 1 : 0}">
-    <input class="q" placeholder="Qty" value="${esc(i.qty)}" style="grid-area:q"><input class="u" placeholder="Unit" list="units" value="${esc(i.unit)}" style="grid-area:u">
-    <input class="i" placeholder="Ingredient" value="${esc(i.item)}" style="grid-area:i"><input class="v" placeholder="Kind (any)" title="The kind this recipe recommends, e.g. Granny Smith" value="${esc(i.variety)}" ${kindAttrs(i.item, i.variety)} style="grid-area:v"><input class="p" placeholder="Prep (chopped...)" value="${esc(i.prep)}" style="grid-area:p">
-    <input class="s" placeholder="Section" value="${esc(i.section)}" style="grid-area:s"><button type="button" class="btn sm icon ghost" data-rm style="grid-area:x" title="Remove">${icon('x')}</button></div>`;
-  const stepRow = (s = {}) => `<div class="srow"><div class="stack" style="gap:4px"><textarea placeholder="Step">${esc(s.text)}</textarea><select class="ph" title="Which part of the recipe this step is in"><option value="">Auto</option>${PHASES.map(([k, l]) => `<option value="${k}" ${s.phase === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div><div class="stack" style="gap:2px"><button type="button" class="btn sm icon ghost" data-up title="Move up">${icon('up')}</button><button type="button" class="btn sm icon ghost" data-rm title="Remove">${icon('x')}</button></div></div>`;
-  const cats = [...new Set([...CATEGORIES, r.category].filter(Boolean))];
-  // Unit field suggests these (filtered as you type) but any text is allowed.
-  const units = [...new Set([...UNITS, ...r.ingredients.map((i) => (i.unit || '').trim())].filter(Boolean))];
-  main.innerHTML = topbar(r.id ? 'Edit recipe' : 'New recipe') + `
-    <style>.erow{grid-template-columns:58px 70px 1fr 1fr 34px;grid-template-areas:"q u i i x" "s s p p p"}.erow.hasv{grid-template-areas:"q u i i x" "v v p s s"}@media(min-width:700px){.erow{grid-template-columns:70px 80px 1.4fr 120px 1fr 110px 34px;grid-template-areas:"q u i i p s x"}.erow.hasv{grid-template-areas:"q u i v p s x"}}.erow{padding-bottom:6px;border-bottom:1px dashed var(--line)}</style>
-    <form id="ed" class="stack" autocomplete="off">
+  const isNew = !r || !r.id;
+  r = r || { title: '', category: 'Dinner', servings: 4, ingredients: [], steps: [], notes: '', tags: '', source: '' };
+  const calc = r.calc || {};
+  const unitOpts = [...new Set([...UNITS, ...r.ingredients.map((i) => (i.unit || '').trim())].filter(Boolean))];
+  const ingSum = (i) => `${ithumb(i.item, i.photo_id, false, 'sm')}<span class="isum-t">${i.is_alt ? '<i class="or">or</i> ' : ''}${i.qty || i.unit ? `<b>${esc([i.qty, i.unit].filter(Boolean).join(' '))}</b> ` : ''}${esc(i.item || 'New ingredient')}${i.prep ? `<span class="muted">, ${esc(i.prep)}</span>` : ''}${i.variety ? ` <span class="tag kind">${esc(i.variety)}</span>` : ''}</span>`;
+  const kindList = (item) => { const v = Varieties.find(item || ''); return v ? 'vk-' + v.group.key.replace(/ /g, '-') : ''; };
+  const ingRow = (i = {}, open = false) => `<div class="irow${open ? ' open' : ''}" data-pid="${i.photo_id || ''}">${HANDLE}
+    <div class="isum" role="button" tabindex="0" aria-expanded="${open}" title="Tap to change">${ingSum(i)}</div>
+    <button type="button" class="btn sm icon ghost" data-rm title="Remove" aria-label="Remove">${icon('x')}</button>
+    <div class="iedit">
+      <label class="f a"><span>Amount</span><input type="text" class="q" placeholder="1 1/2" value="${esc(i.qty)}"></label>
+      <label class="f b"><span>Unit</span>${pickOrType(unitOpts, i.unit, { cls: 'u', blank: 'no unit', placeholder: 'e.g. 24 oz jar', label: 'Unit' })}</label>
+      <label class="f c"><span>Ingredient</span><input type="text" class="i" placeholder="e.g. Chicken breast" value="${esc(i.item)}"></label>
+      <label class="f d" ${kindList(i.item) || i.variety ? '' : 'hidden'}><span>Kind (recommended)</span><input type="text" class="v" placeholder="any" value="${esc(i.variety)}" ${kindList(i.item) ? `list="${kindList(i.item)}"` : ''}></label>
+      <label class="f e"><span>Prep</span><input type="text" class="p" placeholder="chopped, drained..." value="${esc(i.prep)}"></label>
+      <label class="row g" style="gap:8px"><input type="checkbox" class="alt" ${i.is_alt ? 'checked' : ''}> Substitute for the one above (“or”)</label>
+      <div class="row end h"><button type="button" class="btn sm" data-done>${icon('check')}Done</button></div>
+    </div></div>`;
+  const secRow = (name = '') => `<div class="secrow">${HANDLE}<input type="text" class="sname" placeholder="Section heading (e.g. Sauce)" value="${esc(name)}" aria-label="Section heading"><button type="button" class="btn sm icon ghost" data-rm title="Remove heading" aria-label="Remove heading">${icon('x')}</button></div>`;
+  let ingHTML = '', sec = '';
+  for (const i of r.ingredients) {
+    if ((i.section || '') !== sec) { sec = i.section || ''; ingHTML += secRow(sec); }
+    ingHTML += ingRow(i);
+  }
+  const phaseSel = (ph) => `<select class="ph" aria-label="Part of the recipe"><option value="">Auto</option>${PHASES.map(([k, l]) => `<option value="${k}" ${ph === k ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+  const stepRow = (s = {}) => `<div class="srow">${HANDLE}<span class="snum"></span><textarea rows="1" placeholder="What to do">${esc(s.text)}</textarea><div class="sctl">${phaseSel(s.phase)}<button type="button" class="btn sm icon ghost" data-rm title="Remove step" aria-label="Remove step">${icon('x')}</button></div></div>`;
+  const cats = [...new Set([...CATEGORIES, ...(state.catNames || []), r.category].filter(Boolean))];
+  const timeOpts = TIME_OPTS.map((n) => [n, minsLabel(n)]);
+  const tags = (r.tags || '').split(',').map((t) => t.trim()).filter(Boolean);
+  const typedNut = ['kcal_per_serving', 'protein_g', 'carbs_g', 'fat_g'].some((k) => r[k] != null && r[k] !== '');
+  const nutField = (name, label, ck) => `<label class="f"><span>${label}</span><input type="number" inputmode="decimal" name="${name}" value="${esc(r[name])}" placeholder="${calc[ck] != null ? '~' + round(calc[ck]) + ' est.' : ''}"></label>`;
+  const importCard = `<details class="card import" ${isNew && !opts.imported ? 'open' : ''}><summary><span class="imp-ic">${icon('spark')}</span><span><b>${isNew ? 'Start from a link' : 'Fill in from a link or text'}</b><small class="muted">Paste a recipe page and it fills everything in</small></span></summary>
+      <div class="stack" style="margin-top:12px"><div class="row imp-row"><input type="url" id="imp-url" placeholder="https://… a recipe page" inputmode="url" enterkeyhint="go"><button type="button" class="btn primary" id="imp-go">Import</button></div>
+      <div class="row"><button type="button" class="btn sm" id="imp-text">${icon('copy')}Paste the recipe text</button><small class="muted">for sites that block it, a message or a cookbook</small></div></div></details>`;
+  main.innerHTML = topbar(isNew ? 'New recipe' : 'Edit recipe') + `
+    <form id="ed" class="stack editor" autocomplete="off">
+      ${opts.imported ? `<div class="banner imp-done">${r._image ? `<img src="${esc(r._image)}" alt="" referrerpolicy="no-referrer">` : icon('spark')}<div class="grow"><b>Imported${r._site ? ' from ' + esc(r._site) : ''}.</b> Check it over, then Save.${r._image ? ' The photo comes too.' : ''}</div></div>` : ''}
+      ${importCard}
       <div class="card stack">
-        <label class="f"><span>Title</span><input type="text" name="title" required value="${esc(r.title)}"></label>
+        <input type="text" name="title" class="title-in" required placeholder="Recipe name" value="${esc(r.title)}" aria-label="Title">
         <div class="grid3">
-          <label class="f"><span>Category</span><select name="category">${cats.map((c) => `<option ${c === r.category ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
-          <label class="f"><span>Servings</span><input type="number" step="0.5" min="0.5" name="servings" value="${esc(r.servings)}"></label>
-          <label class="f"><span>Serving size</span><input type="text" name="serving_size" placeholder="1 cup, 1 bowl, 8 oz..." value="${esc(r.serving_size)}"></label>
-          <label class="f"><span>Calories / serving</span><input type="number" inputmode="decimal" name="kcal_per_serving" value="${esc(r.kcal_per_serving)}"></label>
-          <label class="f"><span>Protein g</span><input type="number" inputmode="decimal" name="protein_g" value="${esc(r.protein_g)}"></label>
-          <label class="f"><span>Carbs g</span><input type="number" inputmode="decimal" name="carbs_g" value="${esc(r.carbs_g)}"></label>
-          <label class="f"><span>Fat g</span><input type="number" inputmode="decimal" name="fat_g" value="${esc(r.fat_g)}"></label>
-          <label class="f"><span>Prep min</span><input type="number" name="prep_min" value="${esc(r.prep_min)}"></label>
-          <label class="f"><span>Cook min</span><input type="number" name="cook_min" value="${esc(r.cook_min)}"></label>
-          <label class="f"><span>Tags</span><input type="text" name="tags" placeholder="quick, high protein" value="${esc(r.tags)}"></label>
+          <label class="f"><span>Category</span>${pickOrType(cats, r.category, { name: 'category', placeholder: 'New category' })}</label>
+          <div class="f"><span>Servings</span><div class="stepper wide"><button type="button" data-sv="-1" aria-label="Fewer">−</button><input type="number" name="servings" step="0.5" min="0.5" value="${esc(r.servings)}" aria-label="Servings"><button type="button" data-sv="1" aria-label="More">+</button></div></div>
+          <label class="f"><span>Serving size</span><input type="text" name="serving_size" placeholder="1 cup, 1 bowl..." value="${esc(r.serving_size)}"></label>
+          <label class="f"><span>Prep time</span>${pickOrType(timeOpts, r.prep_min, { cls: 'tm', name: 'prep_min', blank: '–', type: 'number', placeholder: 'minutes' })}</label>
+          <label class="f"><span>Cook time</span>${pickOrType(timeOpts, r.cook_min, { cls: 'tm', name: 'cook_min', blank: '–', type: 'number', placeholder: 'minutes' })}</label>
+          <div class="f"><span>Total</span><div class="total" id="tot"></div></div>
         </div>
-        <label class="row" style="gap:8px"><input type="checkbox" name="meal_prep" ${r.meal_prep ? 'checked' : ''}> Good for meal prep (keeps well, batch-friendly)</label>
+        <div class="f"><span>Tags</span><div class="tagbox" id="tagbox">${tags.map((t) => `<span class="tchip" data-t="${esc(t)}">${esc(t)}<button type="button" aria-label="Remove ${esc(t)}">${icon('x')}</button></span>`).join('')}<input type="text" id="tagin" list="tag-ideas" placeholder="Add a tag" enterkeyhint="done"></div>
+          <div class="chips wrap" id="tagideas"></div></div>
+        <datalist id="tag-ideas">${[...new Set([...(state.allTags || []), ...TAG_IDEAS])].map((t) => `<option value="${esc(t)}">`).join('')}</datalist>
+        <label class="switch"><input type="checkbox" name="meal_prep" ${r.meal_prep ? 'checked' : ''}><i></i><span>Good for meal prep <small class="muted">keeps well, batch-friendly</small></span></label>
       </div>
-      <datalist id="units">${units.map((u) => `<option value="${esc(u)}">`).join('')}</datalist>
+      <details class="card nut" ${typedNut ? 'open' : ''}><summary><b>Nutrition per serving</b> <small class="muted" id="nutsum"></small></summary>
+        <p class="muted" style="margin:10px 0">Optional. Leave a box empty and it's worked out from the ingredients${calc.kcal != null ? ` (about ${round(calc.kcal)} kcal now)` : ''}.</p>
+        <div class="grid2 g4">${nutField('kcal_per_serving', 'Calories', 'kcal')}${nutField('protein_g', 'Protein g', 'protein_g')}${nutField('carbs_g', 'Carbs g', 'carbs_g')}${nutField('fat_g', 'Fat g', 'fat_g')}</div></details>
       ${Varieties.GROUPS.map((g) => `<datalist id="vk-${g.key.replace(/ /g, '-')}">${g.kinds.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>`).join('')}
-      <div class="card"><h2>Ingredients</h2><div id="ings">${r.ingredients.map(ingRow).join('')}</div>
-        <div class="row"><button type="button" class="btn sm" id="addi">${icon('plus')}Ingredient</button><button type="button" class="btn sm ghost" id="pastei">Paste a list</button></div></div>
-      <div class="card"><h2>Steps</h2><div id="steps">${r.steps.map(stepRow).join('')}</div><button type="button" class="btn sm" id="adds">${icon('plus')}Step</button></div>
-      <div class="card stack"><label class="f"><span>Notes</span><textarea name="notes">${esc(r.notes)}</textarea></label>
+      <div class="card"><div class="section-title" style="margin-top:0"><h2>Ingredients</h2><small class="muted" id="ingn"></small></div>
+        <div id="ings" class="sortlist">${ingHTML}</div>
+        <div class="quick"><input type="text" id="qadd" placeholder="Add: 2 cups flour, sifted" enterkeyhint="enter" aria-label="Add an ingredient"><button type="button" class="btn primary icon" id="qadd-go" aria-label="Add ingredient">${icon('plus')}</button></div>
+        <div class="row" style="margin-top:8px"><button type="button" class="btn sm ghost" id="addsec">${icon('plus')}Section heading</button><button type="button" class="btn sm ghost" id="pastei">${icon('copy')}Paste a list</button><small class="muted grow hint-drag">Drag ⠿ to reorder · tap a row to change it</small></div></div>
+      <div class="card"><div class="section-title" style="margin-top:0"><h2>Steps</h2><small class="muted" id="stepn"></small></div>
+        <div id="steps" class="sortlist">${r.steps.map(stepRow).join('')}</div>
+        <div class="quick"><textarea id="sadd" rows="1" placeholder="Add a step" aria-label="Add a step"></textarea><button type="button" class="btn primary icon" id="sadd-go" aria-label="Add step">${icon('plus')}</button></div></div>
+      <div class="card stack"><label class="f"><span>Notes</span><textarea name="notes" placeholder="Tips, swaps, how it freezes...">${esc(r.notes)}</textarea></label>
         <label class="f"><span>Source (link or where it came from)</span><input type="text" name="source" value="${esc(r.source)}"></label></div>
       <div class="row savebar">${r.id ? `<button type="button" class="btn danger" id="del">${icon('trash')}Delete</button>` : ''}<span class="spacer"></span>
         <a class="btn" href="${r.id ? '#/recipe/' + r.id : '#/recipes'}">Cancel</a><button class="btn primary" type="submit">Save recipe</button></div>
     </form>`;
-  const ings = $('#ings'), steps = $('#steps');
+  const form = $('#ed'), ings = $('#ings'), steps = $('#steps');
+  bindPickOrType(form);
+
+  // ---- basics: servings stepper, total time, tags
+  form.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-sv]'); if (!b) return;
+    const inp = form.elements.servings, v = Number(inp.value) || 0, d = Number(b.dataset.sv);
+    inp.value = Math.max(0.5, d > 0 ? (v >= 2 ? v + 1 : v + 0.5) : (v > 2 ? v - 1 : v - 0.5));
+  });
+  const total = () => { const t = (Number(potValue($('.pot:has([name=prep_min])', form))) || 0) + (Number(potValue($('.pot:has([name=cook_min])', form))) || 0); $('#tot').textContent = t ? minsLabel(t) : '–'; };
+  form.addEventListener('change', total); form.addEventListener('input', (e) => { if (e.target.closest('.tm')) total(); }); total();
+  const tagbox = $('#tagbox'), tagin = $('#tagin');
+  const curTags = () => $$('.tchip', tagbox).map((c) => c.dataset.t);
+  const drawIdeas = () => { const have = new Set(curTags().map((t) => t.toLowerCase())); $('#tagideas').innerHTML = TAG_IDEAS.filter((t) => !have.has(t)).slice(0, 6).map((t) => `<button type="button" class="chip sm" data-addtag="${esc(t)}">+ ${esc(t)}</button>`).join(''); };
+  const addTag = (t) => {
+    t = t.replace(/,/g, ' ').trim().toLowerCase(); if (!t || curTags().some((x) => x.toLowerCase() === t)) return;
+    tagin.insertAdjacentHTML('beforebegin', `<span class="tchip" data-t="${esc(t)}">${esc(t)}<button type="button" aria-label="Remove ${esc(t)}">${icon('x')}</button></span>`); drawIdeas();
+  };
+  tagin.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); addTag(tagin.value); tagin.value = ''; }
+    else if (e.key === 'Backspace' && !tagin.value) { const last = $$('.tchip', tagbox).pop(); if (last) { last.remove(); drawIdeas(); } }
+  });
+  tagin.addEventListener('change', () => { if (tagin.value.trim()) { addTag(tagin.value); tagin.value = ''; } }); // picked from the list
+  tagbox.addEventListener('click', (e) => { const x = e.target.closest('.tchip button'); if (x) { x.parentElement.remove(); drawIdeas(); } else if (e.target === tagbox) tagin.focus(); });
+  $('#tagideas').addEventListener('click', (e) => { const b = e.target.closest('[data-addtag]'); if (b) addTag(b.dataset.addtag); });
+  drawIdeas();
+  const nutSum = () => { const f = form.elements, v = [['kcal_per_serving', ' kcal'], ['protein_g', ' g protein'], ['carbs_g', ' g carbs'], ['fat_g', ' g fat']].filter(([k]) => f[k].value).map(([k, u]) => f[k].value + u); $('#nutsum').textContent = v.length ? v.join(' · ') : (calc.kcal != null ? `estimated ~${round(calc.kcal)} kcal` : 'estimated from the ingredients'); };
+  $('.nut').addEventListener('input', nutSum); nutSum();
+
+  // ---- ingredients
+  const counts = () => {
+    const n = $$('.irow', ings).length, m = $$('.srow', steps).length;
+    $('#ingn').textContent = n ? `${n} item${n === 1 ? '' : 's'}` : ''; $('#stepn').textContent = m ? `${m} step${m === 1 ? '' : 's'}` : '';
+    $$('.srow', steps).forEach((row, k) => { $('.snum', row).textContent = k + 1; });
+    const firstIng = $('.irow', ings); $$('.irow .alt', ings).forEach((c) => { c.disabled = c.closest('.irow') === firstIng; });
+  };
+  const rowData = (row) => ({ qty: $('.q', row).value.trim(), unit: potValue($('.pot', row)), item: $('.i', row).value.trim(), prep: $('.p', row).value.trim(), variety: $('.v', row).value.trim(), is_alt: $('.alt', row).checked, photo_id: Number(row.dataset.pid) || null });
+  const refresh = (row) => { $('.isum', row).innerHTML = ingSum(rowData(row)); hydratePhotos($('.isum', row)); };
+  const openRow = (row, on = !row.classList.contains('open')) => {
+    $$('.irow.open', ings).forEach((x) => { if (x !== row) { x.classList.remove('open'); $('.isum', x).setAttribute('aria-expanded', 'false'); } });
+    row.classList.toggle('open', on); $('.isum', row).setAttribute('aria-expanded', String(on));
+    if (on) { const i = $('.i', row); if (!i.value) i.focus(); }
+  };
+  ings.addEventListener('click', (e) => {
+    const sum = e.target.closest('.isum'); if (sum) return openRow(sum.closest('.irow'));
+    const done = e.target.closest('[data-done]'); if (done) { const row = done.closest('.irow'); refresh(row); openRow(row, false); }
+  });
+  ings.addEventListener('keydown', (e) => { const sum = e.target.closest('.isum'); if (sum && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openRow(sum.closest('.irow')); } });
+  ings.addEventListener('input', (e) => {
+    const row = e.target.closest('.irow'); if (!row) return;
+    if (e.target.matches('input.i')) { // the Kind box shows for items that have kinds (apples, pasta sauce...)
+      const k = kindList(e.target.value), v = $('.v', row);
+      v.closest('label').hidden = !k && !v.value.trim(); if (k) v.setAttribute('list', k);
+    }
+    refresh(row);
+  });
+  ings.addEventListener('change', (e) => { const row = e.target.closest('.irow'); if (row) refresh(row); });
   // Ingredient names suggest catalog foods; picking one just fills the name (qty/unit have their own fields).
   ings.addEventListener('focusin', (e) => { if (e.target.matches('input.i')) foodSuggest(e.target, (f) => { e.target.value = shortFood(f); e.target.dispatchEvent(new Event('input', { bubbles: true })); }); });
-  // Typing an ingredient shows the Kind field when it has kinds (apples, pasta sauce...).
-  ings.addEventListener('input', (e) => {
-    if (!e.target.matches('input.i')) return;
-    const row = e.target.closest('.erow'), v = $('.v', row), g = Varieties.find(e.target.value);
-    const on = !!g || !!v.value.trim();
-    v.hidden = !on; row.classList.toggle('hasv', on);
-    if (g) v.setAttribute('list', 'vk-' + g.group.key.replace(/ /g, '-'));
-  });
-  $('#addi').onclick = () => { ings.insertAdjacentHTML('beforeend', ingRow()); $('.erow:last-child .q', ings).focus(); };
-  // "Auto" shows what the guess is right now, updated as steps are typed or moved.
-  const autoLabels = () => { let prev = ''; $$('.srow', steps).forEach((row) => { const sel = $('.ph', row), g = guessPhase($('textarea', row).value, prev); prev = sel.value || g; sel.options[0].textContent = `Auto (${PHASES.find(([k]) => k === g)[1]})`; }); };
-  steps.addEventListener('input', autoLabels); steps.addEventListener('change', autoLabels); autoLabels();
-  $('#adds').onclick = () => { steps.insertAdjacentHTML('beforeend', stepRow()); autoLabels(); $('.srow:last-child textarea', steps).focus(); };
+  sortable(ings, '.irow, .secrow', counts);
+  const addLines = (text) => {
+    const lines = String(text).split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    let section = null;
+    for (const l of lines) {
+      if (/:$/.test(l) && !/\d/.test(l)) { ings.insertAdjacentHTML('beforeend', secRow(l.replace(/:$/, '').replace(/^for the\s+/i, '').replace(/^./, (c) => c.toUpperCase()))); section = true; continue; }
+      const p = RecipeParse.parseIngLine(l); if (p.item) ings.insertAdjacentHTML('beforeend', ingRow(p));
+    }
+    hydratePhotos(ings); counts();
+    return section;
+  };
+  const qadd = $('#qadd');
+  const quickAdd = () => { if (!qadd.value.trim()) return; addLines(qadd.value); qadd.value = ''; qadd.focus(); };
+  qadd.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); quickAdd(); } });
+  qadd.addEventListener('paste', (e) => { const t = e.clipboardData.getData('text'); if (/\n/.test(t.trim())) { e.preventDefault(); addLines(t); toast('Added the pasted list'); } });
+  $('#qadd-go').onclick = quickAdd;
+  $('#addsec').onclick = () => { ings.insertAdjacentHTML('beforeend', secRow()); $('.secrow:last-child .sname', ings).focus(); counts(); };
   $('#pastei').onclick = () => {
-    const s = sheet(`<h2>Paste ingredients</h2><p class="muted">One per line, like "2 cups flour, sifted".</p><textarea id="pt" style="min-height:180px"></textarea><div class="row end" style="margin-top:10px"><button class="btn" data-close>Cancel</button><button class="btn primary" id="ok">Add</button></div>`);
-    $('#ok', s.el).onclick = () => {
-      $('#pt', s.el).value.split('\n').map((l) => l.replace(/^[-•*\s]+/, '').trim()).filter(Boolean).forEach((l) => {
-        const m = l.match(/^((?:\d+\s+)?\d+(?:[./]\d+)?)\s*(\S+)?\s*(.*)$/);
-        const UNIT = /^(cups?|tbsp\.?|tablespoons?|tsp\.?|teaspoons?|oz|ounces?|lbs?|pounds?|g|grams?|kg|ml|l|cloves?|cans?|large|medium|small|pinch|slices?)$/i;
-        let q = '', u = '', rest = l;
-        if (m) { q = m[1]; if (m[2] && UNIT.test(m[2])) { u = m[2]; rest = m[3]; } else rest = [m[2], m[3]].filter(Boolean).join(' '); }
-        const [item, ...prep] = rest.split(',');
-        ings.insertAdjacentHTML('beforeend', ingRow({ qty: q, unit: u, item: item.trim(), prep: prep.join(',').trim() }));
-      });
-      s.close();
+    const s = sheet(`<h2>Paste ingredients</h2><p class="muted">One per line, like "2 cups flour, sifted". A line ending in ":" starts a section.</p><textarea id="pt" style="min-height:200px"></textarea><div class="row end" style="margin-top:10px"><button class="btn" data-close>Cancel</button><button class="btn primary" id="ok">Add</button></div>`);
+    $('#ok', s.el).onclick = () => { addLines($('#pt', s.el).value); s.close(); };
+  };
+
+  // ---- steps
+  const grow = (ta) => { ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 2 + 'px'; };
+  // "Auto" shows what the guess is right now, updated as steps are typed or moved.
+  const autoLabels = () => { let prev = ''; $$('.srow', steps).forEach((row) => { const sel = $('.ph', row), g = guessPhase($('textarea', row).value, prev); prev = sel.value || g; sel.options[0].textContent = `Auto: ${PHASES.find(([k]) => k === g)[1]}`; }); };
+  steps.addEventListener('input', (e) => { if (e.target.matches('textarea')) grow(e.target); autoLabels(); });
+  steps.addEventListener('change', autoLabels);
+  sortable(steps, '.srow', () => { counts(); autoLabels(); });
+  const addSteps = (text) => { RecipeParse.splitSteps(text).forEach((t) => steps.insertAdjacentHTML('beforeend', stepRow({ text: t }))); $$('textarea', steps).forEach(grow); autoLabels(); counts(); };
+  const sadd = $('#sadd');
+  const stepAdd = () => { if (!sadd.value.trim()) return; addSteps(sadd.value); sadd.value = ''; grow(sadd); sadd.focus(); };
+  sadd.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); stepAdd(); } });
+  sadd.addEventListener('input', () => grow(sadd));
+  sadd.addEventListener('paste', (e) => { const t = e.clipboardData.getData('text'); if (/\n/.test(t.trim())) { e.preventDefault(); addSteps(t); toast('Added the pasted steps'); } });
+  $('#sadd-go').onclick = stepAdd;
+
+  form.addEventListener('click', (e) => {
+    const rm = e.target.closest('[data-rm]'); if (!rm) return;
+    rm.closest('.irow, .secrow, .srow').remove(); counts(); autoLabels();
+  });
+  hydratePhotos(ings); counts(); autoLabels();
+  requestAnimationFrame(() => $$('textarea', steps).forEach(grow));
+
+  // ---- read the form
+  const collect = () => {
+    const f = form.elements;
+    const num = (v) => (v === '' || v == null ? null : Number(v));
+    let section = '';
+    const ingredients = [];
+    for (const row of ings.children) {
+      if (row.matches('.secrow')) { section = $('.sname', row).value.trim(); continue; }
+      const d = rowData(row);
+      ingredients.push({ qty: d.qty, unit: d.unit, item: d.item, prep: d.prep, section, is_alt: d.is_alt, variety: d.variety });
+    }
+    return {
+      title: f.title.value.trim(), category: potValue($('.pot:has([name=category])', form)) || 'Dinner', servings: num(f.servings.value) || 1,
+      serving_size: f.serving_size.value.trim(),
+      kcal_per_serving: num(f.kcal_per_serving.value), protein_g: num(f.protein_g.value), carbs_g: num(f.carbs_g.value), fat_g: num(f.fat_g.value),
+      prep_min: num(potValue($('.pot:has([name=prep_min])', form))), cook_min: num(potValue($('.pot:has([name=cook_min])', form))),
+      tags: curTags().join(', '), notes: f.notes.value, source: f.source.value, meal_prep: f.meal_prep.checked ? 1 : 0,
+      ingredients, steps: $$('.srow', steps).map((row) => ({ text: $('textarea', row).value.trim(), phase: $('.ph', row).value })),
     };
   };
-  $('#ed').addEventListener('click', (e) => {
-    const rm = e.target.closest('[data-rm]'); if (rm) { rm.closest('.erow, .srow').remove(); autoLabels(); return; }
-    const up = e.target.closest('[data-up]'); if (up) { const row = up.closest('.srow'); if (row.previousElementSibling) row.parentNode.insertBefore(row, row.previousElementSibling); autoLabels(); }
-  });
-  if (r.id) $('#del').onclick = async () => { if (await confirmSheet(`Delete "${r.title}"?`)) { try { await DEL(`/api/recipes/${r.id}`); toast('Deleted'); location.hash = '#/recipes'; } catch (e) { fail(e); } } };
-  $('#ed').onsubmit = async (e) => {
-    e.preventDefault();
-    const fd = new FormData(e.target);
-    const num = (k) => (fd.get(k) === '' || fd.get(k) == null ? null : Number(fd.get(k)));
-    const body = {
-      title: fd.get('title').trim(), category: fd.get('category'), servings: num('servings') || 1, serving_size: (fd.get('serving_size') || '').trim(),
-      kcal_per_serving: num('kcal_per_serving'), protein_g: num('protein_g'), carbs_g: num('carbs_g'), fat_g: num('fat_g'),
-      prep_min: num('prep_min'), cook_min: num('cook_min'), tags: fd.get('tags'), notes: fd.get('notes'), source: fd.get('source'),
-      meal_prep: fd.get('meal_prep') ? 1 : 0,
-      ingredients: $$('.erow', ings).map((row) => ({ qty: $('.q', row).value.trim(), unit: $('.u', row).value.trim(), item: $('.i', row).value.trim(), prep: $('.p', row).value.trim(), section: $('.s', row).value.trim(), is_alt: row.dataset.alt === '1', variety: $('.v', row).value.trim() })),
-      steps: $$('.srow', steps).map((row) => ({ text: $('textarea', row).value.trim(), phase: $('.ph', row).value })),
+
+  // ---- import: from a link (the PC reads the page) or pasted text (read here)
+  const applyDraft = async (d) => {
+    const cur = collect();
+    const hasList = cur.ingredients.some((i) => i.item) || cur.steps.some((s) => s.text);
+    if (!isNew && hasList && !(await confirmSheet('Replace the ingredients and steps with the imported ones?', 'Replace'))) return;
+    const merged = { ...r, ...cur };
+    for (const [k, v] of Object.entries(d)) if (v != null && v !== '' && !(Array.isArray(v) && !v.length) && (isNew || k === 'ingredients' || k === 'steps' || merged[k] == null || merged[k] === '')) merged[k] = v;
+    if (d.tags) merged.tags = [...new Set([...(cur.tags ? cur.tags.split(', ') : []), ...d.tags.split(', ')])].join(', ');
+    merged.calc = r.calc; merged.photos = r.photos;
+    recipeEditor(main, merged, { imported: true });
+    scrollTo({ top: 0, behavior: 'smooth' });
+  };
+  const go = $('#imp-go'), url = $('#imp-url');
+  const runImport = async () => {
+    const u = url.value.trim(); if (!u) { url.focus(); return; }
+    go.disabled = true; go.innerHTML = '<span class="spinner sm"></span>Reading…';
+    try { const d = await api('/api/recipes/import', { method: 'POST', body: { url: u }, timeout: 45000 }); await applyDraft({ ...draftRecipe(d), _image: d.image, _site: d.site }); }
+    catch (e) { fail(e); go.disabled = false; go.textContent = 'Import'; }
+  };
+  go.onclick = runImport;
+  url.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); runImport(); } });
+  if (opts.url) { url.value = opts.url; runImport(); }
+  $('#imp-text').onclick = () => {
+    const s = sheet(`<h2>Paste the recipe text</h2><p class="muted" style="margin-top:0">Select the whole recipe on the page (title, ingredients and steps) and paste it here. Headings like "Ingredients" and "Instructions" help.</p><textarea id="rt" style="min-height:260px" placeholder="Chicken Parmesan&#10;Serves 4&#10;&#10;Ingredients&#10;2 chicken breasts&#10;1 cup marinara...&#10;&#10;Instructions&#10;1. Heat the oven..."></textarea><div class="row end" style="margin-top:10px"><button class="btn" data-close>Cancel</button><button class="btn primary" id="ok">Fill in</button></div>`, { wide: true });
+    $('#ok', s.el).onclick = () => {
+      const d = RecipeParse.parseRecipeText($('#rt', s.el).value);
+      if (!d.ingredients.length && !d.steps.length) { toast('Couldn’t find ingredients or steps in that text'); return; }
+      s.close(); applyDraft({ ...draftRecipe(d), _site: '' });
     };
+  };
+
+  if (r.id) $('#del').onclick = async () => { if (await confirmSheet(`Delete "${r.title}"?`)) { try { await DEL(`/api/recipes/${r.id}`); toast('Deleted'); location.hash = '#/recipes'; } catch (e) { fail(e); } } };
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const body = collect();
+    const btn = $('[type=submit]', form); btn.disabled = true;
     try {
-      if (r.id) { await PUT(`/api/recipes/${r.id}`, body); state.editing = false; location.hash = `#/recipe/${r.id}`; }
-      else { const { id } = await POST('/api/recipes', body); state.editing = false; location.hash = `#/recipe/${id}`; }
+      const id = r.id || (await POST('/api/recipes', body)).id;
+      if (r.id) await PUT(`/api/recipes/${r.id}`, body);
+      // the imported page's photo becomes the cover, unless the recipe already has one of your own
+      if (r._image && !(r.photos || []).some((p) => p.kind === 'personal')) {
+        try { await api(`/api/recipes/${id}/photo-url`, { method: 'POST', body: { url: r._image, page: body.source }, timeout: 60000 }); } catch (err) { toast('Saved, but the photo didn’t come: ' + err.message, 4000); }
+      }
+      state.editing = false; location.hash = `#/recipe/${id}`;
       toast('Saved');
-    } catch (err) { fail(err); }
+    } catch (err) { btn.disabled = false; fail(err); }
   };
 }
 
@@ -2346,6 +2571,13 @@ function applyInvite(text) {
 if (/^#(setup|invite)=/.test(location.hash)) {
   const ok = applyInvite(location.hash);
   history.replaceState(null, '', location.pathname + (ok ? '#/join' : '#/today')); // keep the key out of history
+}
+// Shared from another app (phone Share -> Meal Prep, manifest share_target): a recipe link opens the importer.
+{
+  const q = new URLSearchParams(location.search);
+  const shared = q.get('url') || ((q.get('text') || '').match(/https?:\/\/\S+/) || [])[0];
+  if (q.has('url') || q.has('text') || q.has('title')) history.replaceState(null, '', location.pathname + (shared ? '#/recipe/new' : location.hash));
+  if (shared) state.importUrl = shared;
 }
 render();
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
