@@ -1,7 +1,7 @@
 // Keeps the app shell available offline. Network first so new deploys show up
 // right away (no-cache skips the browser's 10-minute copy); API calls (other origin) are never touched.
-const CACHE = 'mealprep-shell-v39';
-const SHELL = ['./', 'index.html', 'app.css', 'app.js', 'manifest.json', 'icons/icon.svg'];
+const CACHE = 'mealprep-shell-v40';
+const SHELL = ['./', 'index.html', 'app.css', 'app.js', 'receipt.js', 'manifest.json', 'icons/icon.svg'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

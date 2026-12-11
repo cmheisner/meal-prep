@@ -1453,6 +1453,7 @@ async function viewFridge(main) {
   };
   const nSel = fsel ? fsel.size : 0;
   const right = (fsel ? `<button class="btn primary" id="fselect" title="Leave select mode">Done</button>` : '')
+    + (fsel ? '' : `<button class="btn" id="receipt" title="Add what you bought from a photo or screenshot of the receipt">${icon('cart')}<span>Receipt</span></button>`)
     + (canScan() && !fsel ? `<button class="btn primary" id="snap" title="Take a photo of groceries to add them">${icon('camera')}<span>Snap</span></button>` : '');
   const secHead = (k, l, ic) => {
     const ids = shown.filter((i) => i.location === k).map((i) => i.id), all = fsel && ids.every((id) => fsel.has(id));
@@ -1490,6 +1491,7 @@ async function viewFridge(main) {
     await POST('/api/fridge', x); toast(`Added ${x.name}`); render();
   }), { onMeal: (m) => { $('#f-name').value = ''; mealSheet({ ...m, loc: $('#f-loc').value }); } });
   if ($('#snap')) $('#snap').onclick = () => snapPhoto('auto');
+  if ($('#receipt')) $('#receipt').onclick = () => receiptImport();
   $('#floc').onclick = (e) => { const b = e.target.closest('[data-l]'); if (b) { S.set('fridgeLoc', b.dataset.l); render(); } };
   main.onclick = async (e) => {
     if (fskip) { fskip = false; return; } // released a press-and-hold before select mode drew
@@ -1664,10 +1666,11 @@ async function manageScanDevices() {
     try { await POST(`/api/scan/devices/${b.dataset.rev}/revoke`, { pin: a.pin }); b.closest('li').remove(); toast('Turned off. That device can no longer scan.'); } catch (err) { fail(err); }
   };
 }
-function pickPhoto() {
+// camera=false lets the phone offer the gallery too (a receipt screenshot), not only the camera.
+function pickPhoto(camera = true) {
   return new Promise((resolve) => {
     const inp = document.createElement('input');
-    inp.type = 'file'; inp.accept = 'image/*'; inp.setAttribute('capture', 'environment');
+    inp.type = 'file'; inp.accept = 'image/*'; if (camera) inp.setAttribute('capture', 'environment');
     inp.onchange = () => resolve(inp.files[0] || null);
     inp.click();
   });
@@ -1719,14 +1722,38 @@ function bindSwitch(s, id, mode, opts, blob) {
     if (opts.prev) { s.close(true); opts.prev.show(); } else switchScan(s, mode, opts, blob);
   };
 }
+// Receipt: read on this device by Tesseract.js (web/receipt.js), no AI and nothing uploaded but the
+// item names, which the PC sorts into fridge/freezer/pantry with use-by dates (non-food dropped).
+async function receiptImport() {
+  const file = await pickPhoto(false);
+  if (!file) return;
+  const busy = sheet(`<div class="row" style="gap:12px"><span class="spinner"></span><h2 style="margin:0" id="rc-msg">Reading the receipt...</h2></div>
+    <p class="muted" style="margin-bottom:0">The first time takes a little longer while the text reader downloads.</p>`, { sticky: true });
+  let r;
+  try {
+    r = await Receipt.readReceipt(file, (p) => { const m = $('#rc-msg', busy.el); if (m) m.textContent = `Reading the receipt... ${Math.round(p * 100)}%`; });
+  } catch (e) { busy.close(); return fail(e); }
+  let items = [];
+  try { if (r.items.length) items = (await POST('/api/fridge/preview', { items: r.items, date: r.date })).items; } catch (e) { busy.close(); return fail(e); }
+  busy.close();
+  if (!items.length) {
+    const s = sheet(`<h2>No groceries found</h2><p class="muted">Couldn't read any food items on that receipt. A straight, well-lit photo of just the receipt works best, or a screenshot of a digital receipt.</p>
+      <div class="row end" style="margin-top:12px"><button class="btn" data-close>Close</button><button class="btn primary" id="rc-again">Try another</button></div>`);
+    $('#rc-again', s.el).onclick = () => { s.close(); receiptImport(); };
+    return;
+  }
+  scanGrocerySheet(items, null, { receipt: true, date: r.date && r.date <= todayISO() ? r.date : todayISO() });
+}
 function scanGrocerySheet(items, blob, opts) {
   const row = (it, i) => `<li class="scanrow" data-i="${i}"><input type="checkbox" class="sc-on" checked aria-label="Add ${esc(it.name)}">
     <div class="grow stack" style="gap:6px"><div class="grid2"><input type="text" class="sc-n" value="${esc(it.name)}" aria-label="Item"><input type="text" class="sc-q" value="${esc(it.qty)}" placeholder="Qty" aria-label="Qty"></div>
-    <div class="row" style="gap:8px"><select class="sc-l" style="width:auto">${LOCS.map(([k, l]) => `<option value="${k}" ${it.location === k ? 'selected' : ''}>${l}</option>`).join('')}</select><span class="muted sc-x" style="font-size:.8rem"></span></div></div></li>`;
-  const s = sheet(`<h2>${icon('camera')} Found ${items.length} item${items.length === 1 ? '' : 's'}</h2>
+    <div class="row" style="gap:8px"><select class="sc-l" style="width:auto">${LOCS.map(([k, l]) => `<option value="${k}" ${it.location === k ? 'selected' : ''}>${l}</option>`).join('')}</select><span class="muted sc-x" style="font-size:.8rem"></span></div>
+    ${it.raw ? `<small class="muted">On the receipt: ${esc(it.raw)}</small>` : ''}</div></li>`;
+  const s = sheet(`<h2>${icon(opts.receipt ? 'cart' : 'camera')} Found ${items.length} item${items.length === 1 ? '' : 's'}${opts.receipt ? ' on the receipt' : ''}</h2>
     <p class="muted" style="margin-top:0">Untick anything wrong, fix names or amounts, then add.</p>
+    ${opts.receipt ? `<label class="f" style="margin-bottom:8px"><span>Bought on</span><input type="date" id="sc-date" value="${opts.date}" max="${todayISO()}" style="width:auto"></label>` : ''}
     <ul class="list">${items.map(row).join('')}</ul>
-    <div class="row" style="margin-top:12px">${opts.prev ? backBtn('sc-meal') : `<button class="btn sm ghost" id="sc-meal">It's a meal</button>`}<span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="sc-add">Add to fridge</button></div>`, { wide: true, sticky: true, onClose: () => opts.prev && opts.prev.close() });
+    <div class="row" style="margin-top:12px">${opts.receipt ? '' : opts.prev ? backBtn('sc-meal') : `<button class="btn sm ghost" id="sc-meal">It's a meal</button>`}<span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="sc-add">Add to fridge</button></div>`, { wide: true, sticky: true, onClose: () => opts.prev && opts.prev.close() });
   const upd = () => {
     $$('.scanrow', s.el).forEach((li) => {
       const it = items[li.dataset.i], loc = $('.sc-l', li).value;
@@ -1738,12 +1765,12 @@ function scanGrocerySheet(items, blob, opts) {
     $('#sc-add', s.el).disabled = !n;
   };
   s.el.addEventListener('change', upd); upd();
-  bindSwitch(s, 'sc-meal', 'meal', opts, blob);
+  if (!opts.receipt) bindSwitch(s, 'sc-meal', 'meal', opts, blob);
   $('#sc-add', s.el).onclick = async () => {
     const chosen = $$('.scanrow', s.el).filter((li) => $('.sc-on', li).checked)
       .map((li) => ({ name: $('.sc-n', li).value.trim(), qty: $('.sc-q', li).value.trim(), location: $('.sc-l', li).value })).filter((x) => x.name);
     try {
-      const r = await POST('/api/fridge/bulk', { items: chosen });
+      const r = await POST('/api/fridge/bulk', { items: chosen, date: opts.receipt ? $('#sc-date', s.el).value : '' });
       s.close();
       toast(`Added ${r.ids.length} to the fridge`, 6000, { label: 'Undo', run: async () => { try { for (const id of r.ids) await DEL(`/api/fridge/${id}`); toast('Removed'); render(); } catch (e) { fail(e); } } });
       render();

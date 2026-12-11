@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-10: add groceries from a receipt
+
+- My kitchen has a Receipt button: pick a photo or screenshot of a grocery receipt and the items are
+  read on the phone (Tesseract.js text reading plus receipt rules, no AI, the picture never leaves the
+  device). Receipt shorthand is spelled out ("BNLS SKNLS CHKN BRST" → boneless skinless chicken
+  breast) and names the receipt cut short are finished ("HONEY MAPLE TUR" → honey maple turkey).
+- Review sheet as for Snap, plus "Bought on" (read from the receipt) and the receipt line under each
+  item. Use-by dates count from the day bought. Non-food lines are left out.
+- New `POST /api/fridge/preview`; `POST /api/fridge/bulk` takes an optional `date`. Service worker
+  cache v40.
+
 ## 2026-12-10: saved calorie estimates for recipes
 
 - The ingredient estimate is now saved on the recipe (`est_kcal`, `est_protein_g`, `est_carbs_g`,

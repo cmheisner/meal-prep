@@ -756,12 +756,13 @@ def _info(name: str, aisle: str = "", meal=0) -> dict:
 
 
 def _stock(con, name: str, qty: str = "", aisle: str = "", recipe_id=None, note: str = "",
-           location: str = "", meal: bool = False) -> int:
+           location: str = "", meal: bool = False, bought: date | None = None) -> int:
     info = _info(name, aisle or guess_aisle(name), meal)
     loc = location if location in LOCATIONS else info["location"]
+    when = f"{bought.isoformat()}T12:00:00" if bought and bought != date.today() else now()
     return _insert(con, "fridge", {
-        "name": name, "qty": qty or "", "kind": info["kind"], "location": loc, "purchased_at": now(),
-        "expires_at": shelf_life.expiry(info, loc), "frozen_at": now() if loc == "freezer" else None,
+        "name": name, "qty": qty or "", "kind": info["kind"], "location": loc, "purchased_at": when,
+        "expires_at": shelf_life.expiry(info, loc, bought), "frozen_at": when if loc == "freezer" else None,
         "aisle": "" if meal else aisle or guess_aisle(name), "recipe_id": recipe_id, "note": note,
         "meal": 1 if meal else 0,
     })
@@ -800,13 +801,14 @@ def fridge_add(body: dict):
     return {"id": fid}
 
 
-@app.post("/api/fridge/bulk", dependencies=auth, summary="Add several items at once (from a photo scan)")
+@app.post("/api/fridge/bulk", dependencies=auth, summary="Add several items at once (photo scan or receipt; optional date = bought on)")
 def fridge_bulk(body: dict):
     items = [i for i in (body.get("items") or []) if (i.get("name") or "").strip()]
     if not items:
         raise HTTPException(400, "items required")
     with db(True) as con:
-        ids = [_stock(con, i["name"].strip(), (i.get("qty") or "").strip(), "", None, "", i.get("location") or "")
+        ids = [_stock(con, i["name"].strip(), (i.get("qty") or "").strip(), "", None, "", i.get("location") or "",
+                      bought=_day(body.get("date")))
                for i in items]
     return {"ids": ids}
 
@@ -1738,6 +1740,38 @@ def scan_device_revoke(did: int, body: dict):
     return {"ok": True}
 
 
+def _preview_items(found: list[dict], start: date | None = None) -> list[dict]:
+    """Scanned names -> review rows: non-food dropped, storage place and use-by dates filled in."""
+    items = []
+    for it in found:
+        name = (it.get("name") or "").strip()
+        if not name:
+            continue
+        aisle = guess_aisle(name)
+        if aisle in shelf_life.NON_FOOD_AISLES:
+            continue
+        info = shelf_life.classify(name, aisle)
+        loc = it.get("where") if it.get("where") in LOCATIONS else info["location"]
+        items.append({**{k: v for k, v in it.items() if k in ("raw",)},
+                      "name": name, "qty": (it.get("qty") or "").strip(), "location": loc, "kind": info["kind"],
+                      "expires": {k: shelf_life.expiry(info, k, start) for k in LOCATIONS}})
+    return items
+
+
+def _day(s) -> date | None:
+    try:
+        d = date.fromisoformat(str(s or "")[:10])
+    except ValueError:
+        return None
+    return d if d <= date.today() else None
+
+
+@app.post("/api/fridge/preview", dependencies=auth,
+          summary="Names read from a receipt -> where each goes and its use-by date (non-food dropped). Saves nothing")
+def fridge_preview(body: dict):
+    return {"items": _preview_items([i for i in (body.get("items") or []) if isinstance(i, dict)], _day(body.get("date")))}
+
+
 @app.post("/api/scan", dependencies=auth,
           summary="What's in this photo: groceries to stock, or a meal to log. Saves nothing; the app reviews first")
 async def scan_photo(request: Request, file: UploadFile = File(...), mode: str = Form("auto"), day: str = Form("")):
@@ -1763,18 +1797,7 @@ async def scan_photo(request: Request, file: UploadFile = File(...), mode: str =
         raise HTTPException(e.status, e.message)
     with db(True) as con:
         con.execute("UPDATE scan_devices SET last_used=?, uses=uses+1 WHERE id=?", (now(), dev["id"]))
-    items = []
-    for it in out.get("items") or []:
-        name = (it.get("name") or "").strip()
-        if not name:
-            continue
-        aisle = guess_aisle(name)
-        if aisle in shelf_life.NON_FOOD_AISLES:
-            continue
-        info = shelf_life.classify(name, aisle)
-        loc = it.get("where") if it.get("where") in LOCATIONS else info["location"]
-        items.append({"name": name, "qty": (it.get("qty") or "").strip(), "location": loc, "kind": info["kind"],
-                      "expires": {k: shelf_life.expiry(info, k) for k in LOCATIONS}})
+    items = _preview_items(out.get("items") or [])
     meal = out.get("meal")
     if meal:
         ids = {r["id"]: r for r in recipes}

@@ -8,7 +8,7 @@
 - The server runs on the user's Windows PC (scheduled tasks `MealPrepAPI`, `MealPrepTunnel`,
   `MealPrepBackup`). After a server change, tell the user to `git pull` and restart `MealPrepAPI`.
 - Local test: `MEALPREP_DATA_DIR=<scratch> API_KEY=x python3 -m uvicorn server.app:app --port 8770`,
-  then open http://localhost:8770/app/#setup=<base64 of {"key":"x"}>.
+  then open http://localhost:8770/app/#setup=<base64 of {"key":"x","base":"http://localhost:8770"}>.
 
 ## UI style rules
 

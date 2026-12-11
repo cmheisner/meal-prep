@@ -81,6 +81,18 @@ Scanning is opt-in per device: `scan_devices` holds a label and the SHA-256 of a
 which the app reads as a wrong API key), and the app then forgets the token and hides the buttons.
 An invite link can carry a `scan` token. PIN guesses: 1 s delay, lockout after 5 wrong in 10 min. `SCAN_MODEL` in `.env` overrides the model.
 
+Receipt import (`web/receipt.js`, My kitchen → Receipt): no AI. Tesseract.js (loaded from jsDelivr on
+first use, pinned 7.0.0) reads a photo or screenshot on the device after `binarize` (adaptive threshold,
+so shadows and the table behind the paper turn white), page mode 4. `parseReceipt` takes the lines
+between the date/time line and the totals, skips payment/savings/tax lines, cuts the item code and
+price off each name, expands shorthand (`ABBR`: GNT, BNLS, CHKN...) and repairs words against `VOCAB`
+(one or two letters off, lost first letters, or cut short at the receipt's name width: "TUR" → turkey).
+Weight lines (`2.31 lb @`) and multiples (`2 @ 3.99`) become the qty. Only the names go to the PC:
+`POST /api/fridge/preview` drops non-food and fills location/use-by previews (from the receipt date),
+then the same review sheet as Snap calls `POST /api/fridge/bulk` with `date` (bought on; `_stock`
+dates purchase, freezing and use-by from it). Works on every device, not only scan-enabled ones.
+To test the parser in Node: `require('./web/receipt.js').parseReceipt(text)`.
+
 Photos: `server/images.py` looks a recipe title up on TheMealDB, then Wikimedia Commons (the file
 name must contain the title's words; drinks must say juice/smoothie/drink). Found images are
 stored like uploads (`kind='professional'`, `source_url`, credit in the caption). A background
