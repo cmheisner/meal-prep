@@ -2826,9 +2826,27 @@ function pickPhoto(camera = true) {
     const inp = document.createElement('input');
     inp.type = 'file'; inp.accept = 'image/*'; if (camera) inp.setAttribute('capture', 'environment');
     inp.onchange = () => resolve(inp.files[0] || null);
-    inp.click();
+    if (camera) inp.click(); else chooseImage(inp);
   });
 }
+// Android's picker for a plain image input shows only the gallery, so on a phone ask first: camera or photos.
+// Same input either way, so its own change handler runs. Desktops open the file picker as before.
+const TOUCH = matchMedia('(pointer: coarse)').matches;
+function chooseImage(inp) {
+  const open = (cam) => { if (cam) inp.setAttribute('capture', 'environment'); else inp.removeAttribute('capture'); inp._pk = true; inp.click(); inp._pk = false; };
+  if (!TOUCH) return open(false);
+  const s = sheet(`<h2>Add a picture</h2><div class="row" style="flex-direction:column;align-items:stretch;gap:8px">
+      <button class="btn primary" id="pk-cam">${icon('camera')}Take a photo</button><button class="btn" id="pk-gal">${icon('image')}Choose from photos</button></div>
+    <div class="row end" style="margin-top:12px"><button class="btn" data-close>Cancel</button></div>`);
+  $('#pk-cam', s.el).onclick = () => { s.close(true); open(true); };
+  $('#pk-gal', s.el).onclick = () => { s.close(true); open(false); };
+}
+// "Upload my own", recipe cover, step picture: the same choice for every one-picture input on the page.
+document.addEventListener('click', (e) => {
+  const inp = e.target;
+  if (!TOUCH || !(inp instanceof HTMLInputElement) || inp.type !== 'file' || inp._pk || inp.multiple || inp.accept !== 'image/*') return;
+  e.preventDefault(); chooseImage(inp);
+}, true);
 // Phone photos are 3-12 MB; 1568 px on the long side is all the model uses, and uploads fast.
 async function scanImage(file, max = 1568) {
   try {
