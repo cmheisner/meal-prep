@@ -1652,7 +1652,7 @@ function ingSheet(r, k) {
       <label class="btn">${icon('upload')}Upload my own<input type="file" accept="image/*" hidden id="iu"></label>
       <button class="btn danger" id="id">${icon('trash')}Remove</button></div>
     ${PASTE_HINT}
-    ${r.mine ? `<div class="grid2"><label class="f"><span>Amount</span><input type="text" class="amt-n" id="iq" inputmode="decimal" value="${esc(i.qty || '')}" placeholder="e.g. 1/2"></label>
+    ${r.mine ? `<div class="grid2"><label class="f"><span>Amount</span><input type="text" class="amt-n" id="iq" value="${esc(i.qty || '')}" placeholder="e.g. 1/2"></label>
       <label class="f"><span>Unit</span>${unitSelect(i.unit, { id: 'iun' })}</label></div>
       <label class="f"><span>Item</span><input type="text" id="ii" value="${esc(name)}"></label>
       <label class="f"><span>Prep / note</span><input type="text" id="ipr" value="${esc(i.prep || '')}" placeholder="e.g. chopped, optional"></label>`
@@ -1929,7 +1929,7 @@ function unitSelect(cur, { cls = '', id = '', label = 'Unit', blank = 'no unit' 
 const amtField = (text, { id = '', cls = '' } = {}) => {
   const a = amtParse(text);
   const hint = a.compound ? `Now ${a.compound}. Fill in to replace it.` : a.extra ? `Also: ${a.extra} (kept as a note)` : '';
-  return `<span class="amt ${cls}" ${id ? `id="${id}"` : ''} data-o="${esc(text || '')}" data-p="${esc(a.qty + '|' + unitKey(a.unit))}"><input type="text" class="amt-n" inputmode="decimal" placeholder="Qty" aria-label="Amount" value="${esc(a.qty)}">${unitSelect(a.unit, { cls: 'amt-u' })}${hint ? `<small class="muted amt-x">${esc(hint)}</small>` : ''}</span>`;
+  return `<span class="amt ${cls}" ${id ? `id="${id}"` : ''} data-o="${esc(text || '')}" data-p="${esc(a.qty + '|' + unitKey(a.unit))}"><input type="text" class="amt-n" placeholder="Qty" aria-label="Amount" value="${esc(a.qty)}">${unitSelect(a.unit, { cls: 'amt-u' })}${hint ? `<small class="muted amt-x">${esc(hint)}</small>` : ''}</span>`;
 };
 const amtParts = (w) => { const qty = $('.amt-n', w).value.trim(); return { qty, unit: unitFor($('.amt-u', w).value, qty) }; };
 const amtValue = (w) => {
@@ -2083,7 +2083,7 @@ function recipeEditor(main, r, opts = {}) {
     <div class="isum" role="button" tabindex="0" aria-expanded="${open}" title="Tap to change">${ingSum(i)}</div>
     <button type="button" class="btn sm icon ghost" data-rm title="Remove" aria-label="Remove">${icon('x')}</button>
     <div class="iedit">
-      <label class="f a"><span>Amount</span><input type="text" class="q amt-n" inputmode="decimal" placeholder="1 1/2" value="${esc(i.qty)}"></label>
+      <label class="f a"><span>Amount</span><input type="text" class="q amt-n" placeholder="1 1/2" value="${esc(i.qty)}"></label>
       <label class="f b"><span>Unit</span>${unitSelect(i.unit, { cls: 'u-sel' })}</label>
       <label class="f c"><span>Ingredient</span><input type="text" class="i" placeholder="e.g. Chicken breast" value="${esc(i.item)}"></label>
       <label class="f d" ${kindList(i.item) || i.variety ? '' : 'hidden'}><span>Kind (recommended)</span><input type="text" class="v" placeholder="any" value="${esc(i.variety)}" ${kindList(i.item) ? `list="${kindList(i.item)}"` : ''}></label>
@@ -3058,7 +3058,7 @@ async function labelFood(pre, onAdd) {
       <b>Per serving</b>
       <div class="grid2 g4">${LABEL_FIELDS.map(nf).join('')}</div>
       <b>In this recipe</b>
-      <div class="grid2"><label class="f"><span>Amount</span><input type="text" class="amt-n" inputmode="decimal" id="lb-q" placeholder="1" value="${esc(amt.qty)}"></label>
+      <div class="grid2"><label class="f"><span>Amount</span><input type="text" class="amt-n" id="lb-q" placeholder="1" value="${esc(amt.qty)}"></label>
         <label class="f"><span>Unit</span>${unitSelect(amt.unit, { id: 'lb-u' })}</label></div>
       <small class="muted">Saved to the food list, so this recipe's calories (and any other recipe using it) come from the label. The serving weight in grams is what makes that work.</small>
       ${r.text ? `<details><summary class="muted">What the reader saw</summary><pre style="white-space:pre-wrap;font-size:12px">${esc(r.text)}</pre></details>` : ''}

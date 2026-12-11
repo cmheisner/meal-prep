@@ -12,6 +12,7 @@
   (grocery_plan, plan_use) are cleaned the same way, so taking a meal off the plan still finds its amounts.
 - The unit dropdowns only offer the list (plus a size like "15 oz can"); a recipe's odd units are no longer added
   to it. A merged grocery amount ("2 cloves + 1/2 large") stays as it is unless you fill the boxes in.
+- Amount boxes use the normal keyboard again: the phone number pad has no / or space, so 1 1/2 could not be typed.
 - The estimate reads a weight in the prep note ("1 1/2 cups", "6 ounces") and converts fl oz, ml, l, pint, quart,
   gallon and kg.
 
