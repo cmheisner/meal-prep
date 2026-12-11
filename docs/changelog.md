@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-10: description when adding a food
+
+- The "Add to my kitchen" / "Add to the grocery list" sheet has a Description field
+  (e.g. "Prego three cheese"), saved as the item's note. Kitchen rows now show the note under the name.
+  Service worker cache v31.
+
 ## 2026-12-10: plan shows calories; tap a meal to open that day's diary
 
 - Plan cards show kcal per serving ("Dinner · 520 kcal") instead of the serving count, or

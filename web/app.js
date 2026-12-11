@@ -733,6 +733,7 @@ function foodQtySheet(f, { title, verb = 'Add', withLoc = false, loc = '' }, onA
     <div class="grid2"><label class="f"><span>Size</span><select id="fq-s">${sizes.map((z) => `<option>${esc(z)}</option>`).join('')}<option value="each">Each (count)</option><option value="">Other…</option></select></label>
       <div class="f"><span>How many</span><div class="stepper"><button type="button" id="fq-m">−</button><span id="fq-c">1</span><button type="button" id="fq-p">+</button></div></div></div>
     <label class="f" id="fq-ol" hidden><span>Amount</span><input type="text" id="fq-o" placeholder="e.g. 2 lb, half a bag"></label>
+    <label class="f"><span>Description</span><input type="text" id="fq-d" placeholder="e.g. Prego three cheese"></label>
     ${withLoc ? `<label class="f"><span>Where</span><select id="fq-l"><option value="">Auto</option>${LOCS.map(([k, l]) => `<option value="${k}" ${k === loc ? 'selected' : ''}>${l}</option>`).join('')}</select></label>` : ''}
     <div class="muted" id="fq-x"></div>
     <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" id="fq-go">${esc(verb)}</button></div></div>`);
@@ -756,7 +757,7 @@ function foodQtySheet(f, { title, verb = 'Add', withLoc = false, loc = '' }, onA
   $('#fq-go', el).onclick = async () => {
     const name = $('#fq-n', el).value.trim(); if (!name) return toast('Give it a name');
     $('#fq-go', el).disabled = true;
-    try { await onAdd({ name, qty: qty(), location: withLoc ? $('#fq-l', el).value : undefined }); s.close(true); }
+    try { await onAdd({ name, qty: qty(), note: $('#fq-d', el).value.trim(), location: withLoc ? $('#fq-l', el).value : undefined }); s.close(true); }
     catch (err) { $('#fq-go', el).disabled = false; fail(err); }
   };
   el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); $('#fq-go', el).click(); } });
@@ -1287,9 +1288,9 @@ async function viewFridge(main) {
     if (fsel) {
       const on = fsel.has(it.id);
       return `<li class="fitem sel exp-${x.cls} ${on ? 'picked' : ''}" data-pick="${it.id}"><span class="check ${on ? 'on' : ''}" aria-hidden="true">${on ? icon('check') : ''}</span>
-        ${ithumb(it.name, it.photo_id, false)}<div class="grow"><div>${esc(it.name)}${it.qty ? ` <span class="muted">· ${esc(it.qty)}</span>` : ''}</div>${x.text ? `<span class="exp exp-${x.cls} inrow">${x.text}</span>` : ''}<div class="sub">${it.location === 'freezer' && it.frozen_at ? 'Frozen ' + fmtWhen(it.frozen_at) : 'Got ' + fmtWhen(it.purchased_at)}</div></div></li>`;
+        ${ithumb(it.name, it.photo_id, false)}<div class="grow"><div>${esc(it.name)}${it.qty ? ` <span class="muted">· ${esc(it.qty)}</span>` : ''}</div>${it.note ? `<div class="sub">${esc(it.note)}</div>` : ''}${x.text ? `<span class="exp exp-${x.cls} inrow">${x.text}</span>` : ''}<div class="sub">${it.location === 'freezer' && it.frozen_at ? 'Frozen ' + fmtWhen(it.frozen_at) : 'Got ' + fmtWhen(it.purchased_at)}</div></div></li>`;
     }
-    return `<li class="fitem exp-${x.cls}">${ithumb(it.name, it.photo_id)}<div class="grow" data-fedit="${it.id}" style="cursor:pointer"><div>${esc(it.name)}${it.qty ? ` <span class="muted">· ${esc(it.qty)}</span>` : ''}</div>
+    return `<li class="fitem exp-${x.cls}">${ithumb(it.name, it.photo_id)}<div class="grow" data-fedit="${it.id}" style="cursor:pointer"><div>${esc(it.name)}${it.qty ? ` <span class="muted">· ${esc(it.qty)}</span>` : ''}</div>${it.note ? `<div class="sub">${esc(it.note)}</div>` : ''}
       ${x.text ? `<span class="exp exp-${x.cls} inrow">${x.text}</span>` : ''}<div class="sub">${it.location === 'freezer' && it.frozen_at ? 'Frozen ' + fmtWhen(it.frozen_at) : 'Got ' + fmtWhen(it.purchased_at)}${it.kind ? ' · ' + esc(it.kind) : ''}${it.expires_manual ? ' · date set by hand' : ''}${(it.planned || []).length ? ` · <span class="held">for ${it.planned.map((u) => `${esc(u.title || 'a meal')} (${fmtDay(u.date, { weekday: 'short' })}${u.qty ? ', ' + esc(u.qty) : ''})`).join(', ')}</span>` : ''}</div></div>
       ${it.location === 'freezer' ? `<button class="btn sm" data-move="${it.id}" data-to="fridge" title="Thaw in the fridge">${icon('sun')}<span class="wide-only">Thaw</span></button>`
         : `<button class="btn sm" data-move="${it.id}" data-to="freezer" title="I froze it">${icon('snow')}<span class="wide-only">Freeze</span></button>`}
