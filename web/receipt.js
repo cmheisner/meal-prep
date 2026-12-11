@@ -219,7 +219,9 @@
   // turns white instead of into black blobs that the reader takes for letters.
   function binarize(px, w, h, k = 0.15) {
     const gray = new Float64Array(w * h);
-    for (let i = 0; i < w * h; i++) gray[i] = 0.299 * px[i * 4] + 0.587 * px[i * 4 + 1] + 0.114 * px[i * 4 + 2];
+    let total = 0;
+    for (let i = 0; i < w * h; i++) total += gray[i] = 0.299 * px[i * 4] + 0.587 * px[i * 4 + 1] + 0.114 * px[i * 4 + 2];
+    if (total / (w * h) < 110) for (let i = 0; i < w * h; i++) gray[i] = 255 - gray[i]; // dark mode: light text on dark
     const sum = new Float64Array((w + 1) * (h + 1)); // integral image
     for (let y = 0; y < h; y++) {
       let row = 0;
@@ -249,7 +251,44 @@
     g.putImageData(d, 0, 0);
     return c;
   }
-  async function readReceipt(file, onProgress) {
+  // A written list (Google Keep, a spreadsheet, notes app) -> one item per line, in the grocery
+  // Paste format ("Chicken breasts, 2 lb"). Checkboxes, bullets, numbering, spreadsheet row numbers
+  // and app buttons are dropped; Keep's ticked-off section ("3 checked items") ends the list.
+  // A misread grocery word one letter off ("Mik" -> milk, "oll" -> oil); anything else is left as written.
+  function near(w) {
+    if (VSET.has(w) || w.length < 3) return null;
+    const hits = VOCAB.filter((v) => Math.abs(v.length - w.length) <= 1 && v[0] === w[0] && dist(w, v) === 1);
+    return hits.length === 1 ? hits[0] : null;
+  }
+  function parseList(text) {
+    const UI = /^(\+?\s*(list )?item|add item|checked items?|\d+ checked items?|edited\b.*|reminder|labels?|share|untitled|title|note|search|done|undo|redo|more|keep|google keep|items?|qty|quantity|amount|name|groceries|grocery list|shopping list|to buy|item\s+(qty|quantity|amount)|[A-Z](\s+[A-Z])+)$/i;
+    let lines = text.split(/\r?\n/).map((l) => l.replace(/[|_~`“”"«»©®{}\[\]☐☑☒□■●•◦▪▫✓✔✗✘⬜◯○◻]/g, '  ').replace(/\t/g, '  ').trimEnd()).filter((l) => l.trim());
+    const end = lines.findIndex((l) => /\bchecked items?\b|^completed\b/i.test(l.trim()));
+    if (end >= 0) lines = lines.slice(0, end);
+    // Spreadsheet row numbers: most lines start with a run of increasing numbers.
+    const nums = lines.map((l) => (l.trim().match(/^(\d{1,3})\s+[A-Za-z]/) || [])[1]).filter(Boolean).map(Number);
+    const rowNums = nums.length >= 3 && nums.length >= lines.length * 0.6 && nums.every((n, i) => i === 0 || n > nums[i - 1]);
+    const out = [];
+    for (let l of lines) {
+      l = l.trim();
+      if (/^\d{1,2}[:.]\d{2}\b/.test(l) || (/\d+%$/.test(l) && !/[A-Za-z]{3}/.test(l.replace(/\b(LTE|VoLTE|Wi-?Fi)\b/gi, '')))) continue; // phone status bar
+      if (rowNums) l = l.replace(/^\d{1,3}\s+/, '');
+      l = l.replace(/^([-*+>~=]+|\d{1,3}[.)]|[oO0@®©JIlLUD]\]?\s+(?=\S{2}))\s*/, ''); // bullet, "1.", a checkbox read as "O" / "[J]"
+      l = l.replace(/\b(\d+(?:[.,]\d+)?)\s*[Il1|]b(s?)\b/g, '$1 lb$2').replace(/\b[Il]b(s?)\b/g, 'lb$1')  // "2 Ib", "21b"
+        .replace(/[A-Za-z]{3,}/g, (w) => { const f = near(w.toLowerCase()); return f ? (w[0] === w[0].toUpperCase() ? f[0].toUpperCase() + f.slice(1) : f) : w; });
+      if (!/[A-Za-z]{2}/.test(l) || UI.test(l.trim())) continue;
+      // Spreadsheet columns or tabs: "Eggs      12" -> "Eggs, 12" (2nd cell kept only if it's an amount).
+      const cells = l.split(/\s{2,}/).map((c) => c.trim()).filter(Boolean);
+      let line = cells[0].replace(/\s+/g, ' ');
+      const q = cells.slice(1).find((c) => /^(\d|a |an |one |two |few |half |dozen)/i.test(c) && c.length <= 20);
+      if (q && !line.includes(',')) line += ', ' + q;
+      line = line.replace(/[.;:]+$/, '').trim();
+      if (line.length >= 2 && !out.some((o) => o.toLowerCase() === line.toLowerCase())) out.push(line);
+    }
+    return out;
+  }
+
+  async function readText(file, onProgress) {
     const T = await loadOcr();
     const img = await prepImage(file).catch(() => file);
     const worker = await T.createWorker('eng', 1, {
@@ -257,12 +296,16 @@
     });
     try {
       await worker.setParameters({ preserve_interword_spaces: '1', tessedit_pageseg_mode: '4' });
-      const { data } = await worker.recognize(img);
-      return { text: data.text, ...parseReceipt(data.text) };
+      return (await worker.recognize(img)).data.text;
     } finally { worker.terminate(); }
   }
+  async function readList(file, onProgress) { return parseList(await readText(file, onProgress)); }
 
-  const api = { parseReceipt, cleanName, parseDate, readReceipt, binarize };
+  async function readReceipt(file, onProgress) {
+    const text = await readText(file, onProgress);
+    return { text, ...parseReceipt(text) };
+  }
+  const api = { parseReceipt, parseList, cleanName, parseDate, readReceipt, readText, readList, binarize };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Receipt = api;
 })(typeof window !== 'undefined' ? window : globalThis);

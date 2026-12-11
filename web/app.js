@@ -949,7 +949,7 @@ async function viewRecipe(main, [id, sub]) {
   const ingHTML = r.ingredients.map((i) => {
     let h = '';
     if ((i.section || '') !== (section || '')) { section = i.section; if (section) h += `<li class="sec">${esc(section)}</li>`; }
-    return h + `<li class="${i.is_alt ? 'alt' : ''}">${i.photo_id ? ithumb(i.item, i.photo_id, true, 'sm') : ingPics ? '<span class="ithumb sm blank"></span>' : ''}<span class="q">${i.is_alt ? 'or ' : ''}${esc(scaleQty(i.qty, f))} ${esc(i.unit)}</span><span>${esc(i.item)}${i.prep ? `<span class="muted">, ${esc(i.prep)}</span>` : ''}</span></li>`;
+    return h + `<li class="${i.is_alt ? 'alt' : ''}">${i.photo_id ? ithumb(i.item, i.photo_id, true, 'sm') : ingPics ? '<span class="ithumb sm blank"></span>' : ''}<span class="q">${i.is_alt ? 'or ' : ''}${esc(scaleQty(i.qty, f))} ${esc(i.unit)}</span><span>${esc(i.item)}${i.prep ? `<span class="muted">, ${esc(i.prep)}</span>` : ''}${i.variety ? ` <span class="tag kind" title="Recommended kind">${esc(i.variety)}</span>` : ''}</span></li>`;
   }).join('');
   main.innerHTML = topbar(esc(r.title), `<a class="btn sm" href="#/recipe/${r.id}/edit">${icon('edit')}Edit</a>`) + `
     <div class="row" style="margin:-6px 0 12px">
@@ -1213,16 +1213,17 @@ const UNITS = ['cup', 'cups', 'tbsp', 'tsp', 'oz', 'fl oz', 'lb', 'g', 'kg', 'ml
 function recipeEditor(main, r) {
   state.editing = true;
   r = r || { title: '', category: 'Dinner', servings: 4, ingredients: [{}, {}, {}], steps: [{}], notes: '', tags: '', source: '' };
-  const ingRow = (i = {}) => `<div class="erow" data-alt="${i.is_alt ? 1 : 0}">
+  const kindAttrs = (item, variety) => { const v = Varieties.find(item || ''); return v || variety ? `list="vk-${v ? v.group.key.replace(/ /g, '-') : ''}"` : 'hidden'; };
+  const ingRow = (i = {}) => `<div class="erow${Varieties.find(i.item || '') || i.variety ? ' hasv' : ''}" data-alt="${i.is_alt ? 1 : 0}">
     <input class="q" placeholder="Qty" value="${esc(i.qty)}" style="grid-area:q"><input class="u" placeholder="Unit" list="units" value="${esc(i.unit)}" style="grid-area:u">
-    <input class="i" placeholder="Ingredient" value="${esc(i.item)}" style="grid-area:i"><input class="p" placeholder="Prep (chopped...)" value="${esc(i.prep)}" style="grid-area:p">
+    <input class="i" placeholder="Ingredient" value="${esc(i.item)}" style="grid-area:i"><input class="v" placeholder="Kind (any)" title="The kind this recipe recommends, e.g. Granny Smith" value="${esc(i.variety)}" ${kindAttrs(i.item, i.variety)} style="grid-area:v"><input class="p" placeholder="Prep (chopped...)" value="${esc(i.prep)}" style="grid-area:p">
     <input class="s" placeholder="Section" value="${esc(i.section)}" style="grid-area:s"><button type="button" class="btn sm icon ghost" data-rm style="grid-area:x" title="Remove">${icon('x')}</button></div>`;
   const stepRow = (s = {}) => `<div class="srow"><div class="stack" style="gap:4px"><textarea placeholder="Step">${esc(s.text)}</textarea><select class="ph" title="Which part of the recipe this step is in"><option value="">Auto</option>${PHASES.map(([k, l]) => `<option value="${k}" ${s.phase === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div><div class="stack" style="gap:2px"><button type="button" class="btn sm icon ghost" data-up title="Move up">${icon('up')}</button><button type="button" class="btn sm icon ghost" data-rm title="Remove">${icon('x')}</button></div></div>`;
   const cats = [...new Set([...CATEGORIES, r.category].filter(Boolean))];
   // Unit field suggests these (filtered as you type) but any text is allowed.
   const units = [...new Set([...UNITS, ...r.ingredients.map((i) => (i.unit || '').trim())].filter(Boolean))];
   main.innerHTML = topbar(r.id ? 'Edit recipe' : 'New recipe') + `
-    <style>.erow{grid-template-columns:58px 70px 1fr 34px;grid-template-areas:"q u i x" "s s p p"}@media(min-width:700px){.erow{grid-template-columns:70px 80px 1.4fr 1fr 110px 34px;grid-template-areas:"q u i p s x"}}.erow{padding-bottom:6px;border-bottom:1px dashed var(--line)}</style>
+    <style>.erow{grid-template-columns:58px 70px 1fr 1fr 34px;grid-template-areas:"q u i i x" "s s p p p"}.erow.hasv{grid-template-areas:"q u i i x" "v v p s s"}@media(min-width:700px){.erow{grid-template-columns:70px 80px 1.4fr 120px 1fr 110px 34px;grid-template-areas:"q u i i p s x"}.erow.hasv{grid-template-areas:"q u i v p s x"}}.erow{padding-bottom:6px;border-bottom:1px dashed var(--line)}</style>
     <form id="ed" class="stack" autocomplete="off">
       <div class="card stack">
         <label class="f"><span>Title</span><input type="text" name="title" required value="${esc(r.title)}"></label>
@@ -1241,6 +1242,7 @@ function recipeEditor(main, r) {
         <label class="row" style="gap:8px"><input type="checkbox" name="meal_prep" ${r.meal_prep ? 'checked' : ''}> Good for meal prep (keeps well, batch-friendly)</label>
       </div>
       <datalist id="units">${units.map((u) => `<option value="${esc(u)}">`).join('')}</datalist>
+      ${Varieties.GROUPS.map((g) => `<datalist id="vk-${g.key.replace(/ /g, '-')}">${g.kinds.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>`).join('')}
       <div class="card"><h2>Ingredients</h2><div id="ings">${r.ingredients.map(ingRow).join('')}</div>
         <div class="row"><button type="button" class="btn sm" id="addi">${icon('plus')}Ingredient</button><button type="button" class="btn sm ghost" id="pastei">Paste a list</button></div></div>
       <div class="card"><h2>Steps</h2><div id="steps">${r.steps.map(stepRow).join('')}</div><button type="button" class="btn sm" id="adds">${icon('plus')}Step</button></div>
@@ -1252,6 +1254,14 @@ function recipeEditor(main, r) {
   const ings = $('#ings'), steps = $('#steps');
   // Ingredient names suggest catalog foods; picking one just fills the name (qty/unit have their own fields).
   ings.addEventListener('focusin', (e) => { if (e.target.matches('input.i')) foodSuggest(e.target, (f) => { e.target.value = shortFood(f); e.target.dispatchEvent(new Event('input', { bubbles: true })); }); });
+  // Typing an ingredient shows the Kind field when it has kinds (apples, pasta sauce...).
+  ings.addEventListener('input', (e) => {
+    if (!e.target.matches('input.i')) return;
+    const row = e.target.closest('.erow'), v = $('.v', row), g = Varieties.find(e.target.value);
+    const on = !!g || !!v.value.trim();
+    v.hidden = !on; row.classList.toggle('hasv', on);
+    if (g) v.setAttribute('list', 'vk-' + g.group.key.replace(/ /g, '-'));
+  });
   $('#addi').onclick = () => { ings.insertAdjacentHTML('beforeend', ingRow()); $('.erow:last-child .q', ings).focus(); };
   // "Auto" shows what the guess is right now, updated as steps are typed or moved.
   const autoLabels = () => { let prev = ''; $$('.srow', steps).forEach((row) => { const sel = $('.ph', row), g = guessPhase($('textarea', row).value, prev); prev = sel.value || g; sel.options[0].textContent = `Auto (${PHASES.find(([k]) => k === g)[1]})`; }); };
@@ -1285,7 +1295,7 @@ function recipeEditor(main, r) {
       kcal_per_serving: num('kcal_per_serving'), protein_g: num('protein_g'), carbs_g: num('carbs_g'), fat_g: num('fat_g'),
       prep_min: num('prep_min'), cook_min: num('cook_min'), tags: fd.get('tags'), notes: fd.get('notes'), source: fd.get('source'),
       meal_prep: fd.get('meal_prep') ? 1 : 0,
-      ingredients: $$('.erow', ings).map((row) => ({ qty: $('.q', row).value.trim(), unit: $('.u', row).value.trim(), item: $('.i', row).value.trim(), prep: $('.p', row).value.trim(), section: $('.s', row).value.trim(), is_alt: row.dataset.alt === '1' })),
+      ingredients: $$('.erow', ings).map((row) => ({ qty: $('.q', row).value.trim(), unit: $('.u', row).value.trim(), item: $('.i', row).value.trim(), prep: $('.p', row).value.trim(), section: $('.s', row).value.trim(), is_alt: row.dataset.alt === '1', variety: $('.v', row).value.trim() })),
       steps: $$('.srow', steps).map((row) => ({ text: $('textarea', row).value.trim(), phase: $('.ph', row).value })),
     };
     try {
@@ -1299,16 +1309,25 @@ function recipeEditor(main, r) {
 // ------------------------------------------------------------------ GROCERY
 // Ticking an item means "bought it / already have it": it leaves the list and goes to the Fridge tab
 // with a guessed use-by date (server/shelf_life.py). Undo puts it back.
+// Kinds (web/varieties.js): one "Apples" row with a Kind instead of a row per variety. A row shows the
+// kind picked on it, else the one its name says ("Red onion"), else the household's usual kind.
+function kindInfo(name, variety, prefs = {}) {
+  const v = window.Varieties ? Varieties.find(name) : null;
+  const usual = (v && prefs[v.group.key]) || '', implied = (v && v.implied) || '';
+  const kind = variety || implied || usual;
+  return { v, usual, implied, kind, show: kind && kind !== implied ? kind : '', isUsual: !!kind && kind === usual };
+}
 async function viewGrocery(main) {
-  const items = await GET('/api/grocery');
+  const [items, prefs] = await Promise.all([GET('/api/grocery'), GET('/api/varieties/prefs').catch(() => ({}))]);
+  const kinds = Object.fromEntries(items.map((i) => [i.id, kindInfo(i.name, i.variety, prefs)]));
   const open = items.filter((i) => !i.checked), done = items.filter((i) => i.checked);
   const byAisle = {};
   open.forEach((i) => (byAisle[i.aisle || 'Other'] = byAisle[i.aisle || 'Other'] || []).push(i));
   const order = [...AISLES, ...Object.keys(byAisle).filter((a) => !AISLES.includes(a))];
   const li = (i) => `<li data-row="${i.id}"><button class="check" data-chk="${i.id}" aria-label="Got ${esc(i.name)}: move to fridge" title="Got it: move to the fridge"></button>
-    ${ithumb(i.name, i.photo_id)}<div class="grow" data-edit="${i.id}" style="cursor:pointer"><div>${esc(i.name)}${i.qty ? ` <span class="muted">· ${esc(i.qty)}</span>` : ''}</div>${i.recipe_title || i.note ? `<div class="sub">${esc([i.note, i.recipe_title && 'for ' + i.recipe_title].filter(Boolean).join(' · '))}</div>` : ''}</div>
+    ${ithumb(i.name, i.photo_id)}<div class="grow" data-edit="${i.id}" style="cursor:pointer"><div>${esc(i.name)}${kinds[i.id].show ? ` <span class="tag kind" title="${kinds[i.id].isUsual ? 'Your usual kind' : 'Kind'}">${esc(kinds[i.id].show)}${kinds[i.id].isUsual ? ' ★' : ''}</span>` : ''}${i.qty ? ` <span class="muted">· ${esc(i.qty)}</span>` : ''}</div>${i.recipe_title || i.note ? `<div class="sub">${esc([i.note, i.recipe_title && 'for ' + i.recipe_title].filter(Boolean).join(' · '))}</div>` : ''}</div>
     <button class="btn sm icon ghost" data-rm="${i.id}" aria-label="Remove ${esc(i.name)}" title="Remove from list">${icon('x')}</button></li>`;
-  main.innerHTML = topbar('Grocery list', `<button class="btn sm" id="pasteg" title="Add many items at once">${icon('plus')}<span>Paste</span></button><button class="btn sm" id="copy" title="Copy as text">${icon('copy')}<span>Copy</span></button>`) + `
+  main.innerHTML = topbar('Grocery list', `<button class="btn sm" id="pasteg" title="Add many items at once: type, paste, or read a screenshot of a list">${icon('plus')}<span>Add</span></button><button class="btn sm" id="copy" title="Copy as text">${icon('copy')}<span>Copy</span></button>`) + `
     <form id="add" class="row" style="margin-bottom:12px;flex-wrap:nowrap"><input type="text" id="g-name" placeholder="Add an item" autocomplete="off" style="flex:3"><input type="text" id="g-qty" placeholder="Qty" style="flex:1;min-width:64px"><button class="btn primary icon" aria-label="Add">${icon('plus')}</button></form>
     ${open.length ? '<p class="muted hint">Tick an item once you have it and it moves to your <a href="#/fridge">fridge</a>. The × removes it if it was added by mistake.</p>' : ''}
     <div class="card">${open.length ? order.filter((a) => byAisle[a]).map((a) => `<div class="aisle">${esc(a)}</div><ul class="list">${byAisle[a].map(li).join('')}</ul>`).join('') : '<div class="empty">List is empty. Add items above or from a recipe or the meal plan.</div>'}</div>
@@ -1328,7 +1347,7 @@ async function viewGrocery(main) {
     if (c) {
       const row = c.closest('li'); c.classList.add('on'); c.innerHTML = icon('check'); row.classList.add('leaving');
       try {
-        const res = await POST(`/api/grocery/${c.dataset.chk}/to-fridge`);
+        const res = await POST(`/api/grocery/${c.dataset.chk}/to-fridge`, { variety: kinds[c.dataset.chk].kind });
         toast(res.fridge_id ? `${res.grocery.name} moved to the fridge` : `${res.grocery.name} ticked off`, 6000, {
           label: 'Undo', run: async () => { try { await POST(`/api/fridge/${res.fridge_id || 0}/unstock`, { grocery: res.grocery }); render(); } catch (err) { fail(err); } },
         });
@@ -1341,15 +1360,15 @@ async function viewGrocery(main) {
       const it = items.find((i) => i.id === Number(rm.dataset.rm));
       try {
         await DEL(`/api/grocery/${it.id}`);
-        toast(`Removed ${it.name}`, 6000, { label: 'Undo', run: async () => { try { await POST('/api/grocery', { name: it.name, qty: it.qty, aisle: it.aisle, note: it.note, recipe_id: it.recipe_id }); render(); } catch (err) { fail(err); } } });
+        toast(`Removed ${it.name}`, 6000, { label: 'Undo', run: async () => { try { await POST('/api/grocery', { name: it.name, qty: it.qty, aisle: it.aisle, note: it.note, recipe_id: it.recipe_id, variety: it.variety }); render(); } catch (err) { fail(err); } } });
         render();
       } catch (err) { fail(err); }
       return;
     }
     const ed = e.target.closest('[data-edit]');
-    if (ed) groceryEdit(items.find((i) => i.id === Number(ed.dataset.edit)));
+    if (ed) groceryEdit(items.find((i) => i.id === Number(ed.dataset.edit)), prefs);
   };
-  if ($('#stockall')) $('#stockall').onclick = async () => { try { for (const i of done) await POST(`/api/grocery/${i.id}/to-fridge`); toast(`Moved ${done.length} to the fridge`); render(); } catch (e) { fail(e); } };
+  if ($('#stockall')) $('#stockall').onclick = async () => { try { for (const i of done) await POST(`/api/grocery/${i.id}/to-fridge`, { variety: kinds[i.id].kind }); toast(`Moved ${done.length} to the fridge`); render(); } catch (e) { fail(e); } };
   if ($('#clearall')) $('#clearall').onclick = async () => { if (await confirmSheet('Clear the whole grocery list?', 'Clear')) { try { await POST('/api/grocery/clear', { all: true }); render(); } catch (e) { fail(e); } } };
   // Pasting several lines into the one-line Add box adds them as separate items (the box would join them).
   $('#g-name').addEventListener('paste', (e) => {
@@ -1372,22 +1391,68 @@ async function viewGrocery(main) {
     } catch (e) { fail(e); }
   }
   $('#pasteg').onclick = () => {
-    const s = sheet(`<h2>Paste a list</h2><p class="muted">One item per line. Put the amount after a comma, like "Chicken breasts, 2 lb". Headings or blank lines are fine to leave out.</p><textarea id="pg" style="min-height:220px"></textarea><div class="row end" style="margin-top:10px"><button class="btn" data-close>Cancel</button><button class="btn primary" id="ok">Add</button></div>`);
+    const s = sheet(`<h2>Add a list</h2><p class="muted">One item per line. Put the amount after a comma, like "Chicken breasts, 2 lb". Headings or blank lines are fine to leave out. Or read a screenshot of a list (Google Keep, a spreadsheet, notes), then check it before adding.</p><textarea id="pg" style="min-height:220px"></textarea><div class="row" style="margin-top:10px"><button class="btn" id="pg-shot" title="Screenshot or photo of a list. Read on this device.">${icon('camera')}From a screenshot</button><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="ok">Add</button></div>`);
     $('#ok', s.el).onclick = () => addPasted($('#pg', s.el).value, s);
+    // Screenshot of a list: read on the device (web/receipt.js, no AI) into the box, for editing before Add.
+    $('#pg-shot', s.el).onclick = async () => {
+      const file = await pickPhoto(false); if (!file) return;
+      const b = $('#pg-shot', s.el), ta = $('#pg', s.el), label = b.innerHTML;
+      b.disabled = true; b.innerHTML = '<span class="spinner"></span>Reading...';
+      try {
+        const lines = await Receipt.readList(file, (p) => { b.innerHTML = `<span class="spinner"></span>Reading... ${Math.round(p * 100)}%`; });
+        if (!lines.length) toast("Couldn't read a list in that picture", 4000);
+        else { ta.value = (ta.value.trim() ? ta.value.trimEnd() + '\n' : '') + lines.join('\n'); ta.focus(); toast(`Read ${lines.length} item${lines.length === 1 ? '' : 's'}. Check them, then Add.`, 4000); }
+      } catch (e) { fail(e); }
+      b.disabled = false; b.innerHTML = label;
+    };
   };
   $('#copy').onclick = async () => {
-    const txt = order.filter((a) => byAisle[a]).map((a) => `${a}\n` + byAisle[a].map((i) => `- ${i.name}${i.qty ? ' (' + i.qty + ')' : ''}`).join('\n')).join('\n\n');
+    const txt = order.filter((a) => byAisle[a]).map((a) => `${a}\n` + byAisle[a].map((i) => `- ${i.name}${kinds[i.id].show ? ', ' + kinds[i.id].show : ''}${i.qty ? ' (' + i.qty + ')' : ''}`).join('\n')).join('\n\n');
     try { await navigator.clipboard.writeText(txt); toast('Copied'); } catch { toast('Copy not allowed here'); }
   };
 }
-function groceryEdit(it) {
+function groceryEdit(it, prefs = {}) {
   const s = sheet(`<h2>Edit item</h2><div class="stack">
     <label class="f"><span>Item</span><input type="text" id="e-n" value="${esc(it.name)}"></label>
+    <div id="e-kind" hidden><div class="grid2"><label class="f"><span>Kind</span><select id="e-k"></select></label>
+      <label class="f" id="e-ol" hidden><span>Which kind</span><input type="text" id="e-ko" placeholder="e.g. SweeTango"></label></div>
+      <label class="row" id="e-ul" style="gap:8px;margin-top:8px"><input type="checkbox" id="e-u"><span id="e-ut"></span></label></div>
     <div class="grid2"><label class="f"><span>Qty</span><input type="text" id="e-q" value="${esc(it.qty)}"></label>
     <label class="f"><span>Aisle</span><select id="e-a">${[...new Set([...AISLES, it.aisle])].map((a) => `<option ${a === it.aisle ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></label></div>
     <label class="f"><span>Description</span><input type="text" id="e-no" value="${esc(it.note)}" placeholder="e.g. Prego three cheese"></label>
     <div class="row"><button class="btn danger" id="e-d">${icon('trash')}Remove</button><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="e-s">Save</button></div></div>`);
-  $('#e-s', s.el).onclick = async () => { try { await PUT(`/api/grocery/${it.id}`, { name: $('#e-n', s.el).value.trim(), qty: $('#e-q', s.el).value.trim(), aisle: $('#e-a', s.el).value, note: $('#e-no', s.el).value.trim() }); s.close(); render(); } catch (e) { fail(e); } };
+  // Kind: "My usual (…)" / "Any kind" saves no kind on the row, so changing the usual one later follows.
+  const sel = $('#e-k', s.el), other = $('#e-ko', s.el), box = $('#e-u', s.el);
+  let k = null;
+  const chosen = () => (sel.value === '\u0000other' ? other.value.trim() : sel.value);
+  const syncUsual = () => {
+    const c = chosen();
+    $('#e-ol', s.el).hidden = sel.value !== '\u0000other';
+    $('#e-ul', s.el).hidden = !k?.v || !c;
+    if (k?.v) $('#e-ut', s.el).textContent = `My usual ${k.v.group.label.toLowerCase()}`;
+    box.checked = !!c && c === k?.usual;
+  };
+  const fillKinds = (keep) => {
+    k = kindInfo($('#e-n', s.el).value, it.variety, prefs);
+    $('#e-kind', s.el).hidden = !k.v && !it.variety;
+    const opts = [...new Set([...(k.v ? k.v.group.kinds : []), k.usual, it.variety].filter(Boolean))];
+    const cur = keep ?? (it.variety || k.implied);
+    sel.innerHTML = `<option value="">${k.usual ? `My usual (${esc(k.usual)})` : 'Any kind'}</option>`
+      + opts.map((o) => `<option ${o === cur ? 'selected' : ''}>${esc(o)}</option>`).join('') + '<option value="\u0000other">Other…</option>';
+    syncUsual();
+  };
+  sel.onchange = () => { syncUsual(); if (sel.value === '\u0000other') other.focus(); };
+  other.oninput = syncUsual;
+  let nt; $('#e-n', s.el).addEventListener('input', () => { clearTimeout(nt); nt = setTimeout(() => fillKinds(chosen()), 250); });
+  fillKinds();
+  $('#e-s', s.el).onclick = async () => {
+    const variety = $('#e-kind', s.el).hidden ? '' : chosen();
+    try {
+      await PUT(`/api/grocery/${it.id}`, { name: $('#e-n', s.el).value.trim(), qty: $('#e-q', s.el).value.trim(), aisle: $('#e-a', s.el).value, note: $('#e-no', s.el).value.trim(), variety });
+      if (k?.v && variety && box.checked !== (variety === k.usual)) await PUT('/api/varieties/prefs', { key: k.v.group.key, variety: box.checked ? variety : '' });
+      s.close(); render();
+    } catch (e) { fail(e); }
+  };
   $('#e-d', s.el).onclick = async () => { try { await DEL(`/api/grocery/${it.id}`); s.close(); render(); } catch (e) { fail(e); } };
 }
 

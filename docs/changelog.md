@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-10: grocery list from a screenshot
+
+- Grocery: the Paste button is now Add, and its "Add a list" sheet has a "From a screenshot" button.
+  Pick a screenshot or photo of a list (Google Keep, a spreadsheet, a notes app); it's read on the
+  device (no AI) and the items fill the box, one per line, to edit before Add. Checkboxes, ticked-off
+  items, app buttons, spreadsheet headers and row numbers are left out; a spreadsheet amount column
+  becomes the qty. Dark-mode screenshots work. Service worker cache v41.
+
 ## 2026-12-10: add groceries from a receipt
 
 - My kitchen has a Receipt button: pick a photo or screenshot of a grocery receipt and the items are

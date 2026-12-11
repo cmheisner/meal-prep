@@ -92,6 +92,11 @@ Weight lines (`2.31 lb @`) and multiples (`2 @ 3.99`) become the qty. Only the n
 then the same review sheet as Snap calls `POST /api/fridge/bulk` with `date` (bought on; `_stock`
 dates purchase, freezing and use-by from it). Works on every device, not only scan-enabled ones.
 To test the parser in Node: `require('./web/receipt.js').parseReceipt(text)`.
+List screenshots (Grocery → Add → From a screenshot) use the same reader (`readText`; `binarize` inverts
+dark-mode pictures first) and `parseList`: drops checkboxes/bullets/numbering, phone status bar, Keep's
+buttons, spreadsheet column letters, row numbers and header row; stops at Keep's "N checked items"; a
+second cell that's an amount becomes ", qty"; "Ib" → lb; a word one letter off a `VOCAB` word is fixed
+("Mik" → milk). The lines go into the Add a list box for editing; nothing is sent until Add.
 
 Photos: `server/images.py` looks a recipe title up on TheMealDB, then Wikimedia Commons (the file
 name must contain the title's words; drinks must say juice/smoothie/drink). Found images are
