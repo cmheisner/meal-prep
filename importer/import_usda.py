@@ -72,6 +72,7 @@ NEW_COLUMNS = {
     "fiber_g": "REAL", "sugar_g": "REAL", "sat_fat_g": "REAL", "sodium_mg": "REAL",
     "cholesterol_mg": "REAL", "potassium_mg": "REAL",
     "per100": "TEXT DEFAULT ''", "portions": "TEXT DEFAULT ''", "package": "TEXT DEFAULT ''",
+    "edited": "INTEGER DEFAULT 0",
 }
 
 FRACTIONS = {0.25: "¼", 0.5: "½", 0.75: "¾", 0.33: "⅓", 0.333: "⅓", 0.67: "⅔", 0.667: "⅔"}
@@ -189,7 +190,8 @@ def load(rows: list[dict]) -> tuple[int, int]:
     upd = [c for c in cols if c not in ("source", "source_id")]
     sql = (f"INSERT INTO foods({','.join(cols)}) VALUES({','.join('?' * len(cols))}) "
            f"ON CONFLICT(source, source_id) WHERE source <> '' DO UPDATE SET "
-           + ",".join(f"{c}=excluded.{c}" for c in upd))
+           + ",".join(f"{c}=excluded.{c}" for c in upd)
+           + " WHERE COALESCE(foods.edited, 0) = 0")  # a food changed by hand (Edit food) keeps its changes
     with con:
         con.executemany(sql, [[r[c] for c in cols] for r in rows])
         con.execute("INSERT INTO meta(key,value) VALUES('version','1') "

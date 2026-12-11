@@ -1,5 +1,16 @@
 ﻿# Changelog
 
+## 2026-12-11: Edit food (package size, serving, nutrition for the item itself)
+
+- Recipe page → tap an ingredient's picture → **Edit food details** opens the catalog food that ingredient is
+  weighed against (a "Which food" picker when several match). Name, package size (the 12 oz in the can; other sizes
+  already on the food are kept), serving size and weight, and every nutrient per serving. Saving changes the food
+  for every recipe; a name with no match starts a new food. Anyone can edit (the catalog is shared).
+- `GET /api/foods/match?item=&prep=&unit=` (the foods `_match_foods` picks), `PUT /api/foods/{id}`. per100/portions
+  follow the edit (changed nutrients, or all when the serving weight changed). `foods.edited`=1 makes
+  `importer/import_usda.py` skip that food, so a re-import doesn't undo it. Needs a MealPrepAPI restart (new column).
+- Not browser-tested (the test browser was busy); the endpoints were tested with curl on a scratch server.
+
 ## 2026-12-11: Non-alcoholic drink recipes added
 
 - About 50 non-alcoholic drinks (iced teas including Arizona-style and the bottled Arizona Green Tea with Honey from

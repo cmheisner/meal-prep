@@ -1684,6 +1684,7 @@ function ingSheet(r, k) {
       <label class="btn">${icon('upload')}Upload my own<input type="file" accept="image/*" hidden id="iu"></label>
       <button class="btn danger" id="id">${icon('trash')}Remove</button></div>
     ${PASTE_HINT}
+    <button class="btn" id="ifood" title="Package size, serving and nutrition of this food, for every recipe">${icon('edit')}Edit food details</button>
     ${r.mine ? `<div class="grid2"><label class="f"><span>Amount</span><input type="text" class="amt-n" id="iq" value="${esc(i.qty || '')}" placeholder="e.g. 1/2"></label>
       <label class="f"><span>Unit</span>${unitSelect(i.unit, { id: 'iun' })}</label></div>
       <label class="f"><span>Item</span><input type="text" id="ii" value="${esc(name)}"></label>
@@ -1711,6 +1712,7 @@ function ingSheet(r, k) {
   };
   $('#iu', s.el).onchange = (e) => { const file = e.target.files[0]; if (file) upload(file); e.target.value = ''; };
   onPasteImage(s.el, upload);
+  $('#ifood', s.el).onclick = () => { s.close(); foodSheet(i); };
   $('#id', s.el).onclick = async () => {
     try { await DEL(`/api/photos/${pid}`); photoCache.delete(pid); pid = null; changed = true; paint(); toast('Picture removed'); } catch (e) { fail(e); }
   };
@@ -1722,6 +1724,61 @@ function ingSheet(r, k) {
     const b = e.currentTarget; b.disabled = true;
     try { await PUT(`/api/recipes/${r.id}`, { ingredients: ings }); changed = true; toast('Ingredient saved'); s.close(); }
     catch (err) { b.disabled = false; fail(err); }
+  };
+}
+
+// Edit food: the catalog food an ingredient is weighed against (what the calorie estimate uses), shared by every
+// recipe: name, package size (the 12 oz in the can), serving and nutrition per serving. A name with no catalog
+// match starts a new food (the label endpoint). `edited` keeps the USDA re-import from undoing a change.
+async function foodSheet(ing) {
+  let found;
+  try { found = (await api(`/api/foods/match?item=${encodeURIComponent(ing.item)}&prep=${encodeURIComponent(ing.prep || '')}&unit=${encodeURIComponent(ing.unit || '')}`)).foods; } catch (e) { return fail(e); }
+  const nf = ([k, l, u]) => `<label class="f"><span>${l}${u ? ' ' + u : ''}</span><input type="number" inputmode="decimal" step="any" min="0" data-k="${k}"></label>`;
+  const s = sheet(`<h2>Edit food</h2><div class="stack">
+    <p class="muted" style="margin:0;font-size:.85rem" id="fd-note"></p>
+    <label class="f" id="fd-pw" hidden><span>Which food</span><select id="fd-sel"></select></label>
+    <label class="f"><span>Name</span><input type="text" id="fd-n"></label>
+    <label class="f"><span>Package size</span><span id="fd-pk"></span></label>
+    <small class="muted" id="fd-more" hidden></small>
+    <div class="grid2"><label class="f"><span>Serving size</span><span id="fd-sv"></span></label>
+      <label class="f"><span>Serving weight g</span><input type="number" inputmode="decimal" step="any" min="0" id="fd-g"></label></div>
+    <b>Per serving</b>
+    <div class="grid2 g4">${LABEL_FIELDS.map(nf).join('')}</div>
+    <small class="muted">Changes the food for every recipe that uses it. The serving weight in grams is what lets the calorie estimate use these numbers.</small>
+    <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" id="fd-s">Save</button></div></div>`);
+  const el = s.el;
+  let cur = null, rest = [];
+  const fill = (f) => {
+    cur = f;
+    $('#fd-note', el).textContent = f ? (f.source === 'usda' ? 'From the USDA food list.' : f.source === 'label' ? 'Saved from a label.' : 'Your own food.')
+      + ` Used by every recipe and list that matches "${ing.item}".` : `No food in the list matches "${ing.item}" yet. Fill this in to add it.`;
+    $('#fd-n', el).value = f ? f.name : ing.item;
+    const sizes = f && f.package ? f.package.split(/\s*·\s*/).filter(Boolean) : [];
+    rest = sizes.slice(1);
+    $('#fd-pk', el).innerHTML = pkgField(sizes[0] || '', { id: 'fd-p' });
+    $('#fd-more', el).hidden = !rest.length;
+    $('#fd-more', el).textContent = rest.length ? `Other sizes kept: ${rest.join(', ')}` : '';
+    $('#fd-sv', el).innerHTML = amtField(f ? (f.serving || '').replace(/\s*\([\d.]+ g\)\s*$/, '') : '', { id: 'fd-sa' });
+    $('#fd-g', el).value = f && f.serving_g != null ? f.serving_g : '';
+    $$('[data-k]', el).forEach((i) => { i.value = f && f[i.dataset.k] != null ? f[i.dataset.k] : ''; });
+  };
+  if (found.length > 1) {
+    $('#fd-pw', el).hidden = false;
+    $('#fd-sel', el).innerHTML = found.map((f, n) => `<option value="${n}">${esc(f.name)}</option>`).join('');
+    $('#fd-sel', el).onchange = (e) => fill(found[Number(e.target.value)]);
+  }
+  fill(found[0] || null);
+  $('#fd-s', el).onclick = async (e) => {
+    const name = $('#fd-n', el).value.trim();
+    if (!name) { toast('Give the food a name'); $('#fd-n', el).focus(); return; }
+    const body = { name, serving: amtValue($('#fd-sa', el)), serving_g: $('#fd-g', el).value.trim() || null,
+      package: [pkgValue($('#fd-p', el)), ...rest].filter(Boolean).join(' · ') };
+    $$('[data-k]', el).forEach((i) => { body[i.dataset.k] = i.value === '' ? null : Number(i.value); });
+    const b = e.currentTarget; b.disabled = true;
+    try {
+      if (cur) await PUT(`/api/foods/${cur.id}`, body); else await POST('/api/foods/label', { ...body, brand: '' });
+      s.close(); toast(`Saved ${name}`); render();
+    } catch (err) { b.disabled = false; fail(err); }
   };
 }
 

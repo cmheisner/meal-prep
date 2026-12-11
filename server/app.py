@@ -231,6 +231,7 @@ FOOD_COLUMNS = {
     "fiber_g": "REAL", "sugar_g": "REAL", "sat_fat_g": "REAL", "sodium_mg": "REAL",
     "cholesterol_mg": "REAL", "potassium_mg": "REAL",
     "per100": "TEXT DEFAULT ''", "portions": "TEXT DEFAULT ''", "package": "TEXT DEFAULT ''",
+    "edited": "INTEGER DEFAULT 0",  # changed by hand (Edit food): the USDA importer leaves it alone
 }
 
 
@@ -3268,6 +3269,59 @@ def add_label_food(body: dict):
 
 def fmt_g(g: float) -> str:
     return f"{g:g}"
+
+
+@app.get("/api/foods/match", dependencies=auth, summary="The catalog foods an ingredient is weighed against, best first")
+def food_match(item: str = "", prep: str = "", unit: str = ""):
+    """What `estimate_nutrition` would use for this ingredient row (up to 5), for the Edit food sheet."""
+    return {"foods": [_food_public(f) for f in _match_foods(item, prep, unit)]}
+
+
+def _food_public(f: dict) -> dict:
+    return {k: f.get(k) for k in ("id", "name", "food_group", "source", "serving", "serving_g", "package", "edited", *LABEL_KEYS)}
+
+
+def _same_num(a, b) -> bool:
+    return (a is None and b is None) or (a is not None and b is not None and abs(a - b) < 0.0005)
+
+
+@app.put("/api/foods/{fid}", dependencies=auth, summary="Edit a catalog food: name, package size, serving, nutrition")
+def edit_food(fid: int, body: dict):
+    """Per serving, like the label sheet. per100/portions follow: a nutrient that changed (or all of them when the
+    serving weight changed) is turned into per-100 g with the serving weight, the rest keep USDA's own numbers.
+    `edited`=1 so re-running the USDA import leaves the food alone."""
+    with db(True) as con:
+        f = one(con.execute("SELECT * FROM foods WHERE id=?", (fid,)))
+        if not f:
+            raise HTTPException(404, "No such food")
+        name = str(body.get("name") or f["name"]).strip()[:120]
+        if not name:
+            raise HTTPException(400, "The food needs a name.")
+        serving = units.norm_text(str(body.get("serving") or "").strip())[0][:60]
+        g = _num_or_none(body.get("serving_g")) or None
+        nut = {k: _num_or_none(body.get(k)) for k in LABEL_KEYS}
+        per100 = parseJSON(f.get("per100"))
+        per100 = per100 if isinstance(per100, dict) else {}
+        regrade = bool(g) and not _same_num(g, f.get("serving_g"))
+        if g:
+            for k, v in nut.items():
+                if v is None:
+                    per100.pop(k, None)
+                elif regrade or not _same_num(v, f.get(k)):
+                    per100[k] = round(v * 100 / g, 3)
+        portions = parseJSON(f.get("portions"))
+        portions = [p for p in portions if isinstance(p, dict)] if isinstance(portions, list) else []
+        if serving and g:
+            portions = [{"label": serving, "g": g}] + [p for p in portions if p.get("label") != serving]
+        if g and not any(p.get("label") == "100 g" for p in portions):
+            portions.append({"label": "100 g", "g": 100})
+        label = f"{serving} ({fmt_g(g)} g)" if serving and g else serving or (f"{fmt_g(g)} g" if g else "")
+        sizes = [s.strip() for s in str(body.get("package") or "").split("·") if s.strip()]
+        pkg = " · ".join(dict.fromkeys(_label_package(s) or s[:60] for s in sizes))
+        row = {"name": name, "serving": label, "serving_g": g, "package": pkg, "per100": json.dumps(per100) if per100 else "",
+               "portions": json.dumps(portions) if portions else "", "edited": 1, **nut}
+        con.execute(f"UPDATE foods SET {', '.join(f'{k}=?' for k in row)} WHERE id=?", (*row.values(), fid))
+        return _food_public({**f, **row})
 
 
 # ---------------------------------------------------------------- automatic food photos

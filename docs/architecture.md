@@ -119,6 +119,11 @@ plain by `shortFood`, size from the package/measures, how many, and where for th
 in the recipe editor's rows it only fills the name. The editor's quick-add box searches only the food part
 (`query` option: "2 cups bla" searches "bla") and a pick adds a row keeping the typed amount and prep.
 Enter with nothing highlighted adds the text as typed.
+Edit food (`foodSheet`, opened from `ingSheet` on a recipe page): `GET /api/foods/match` lists the catalog foods an
+ingredient row is weighed against; `PUT /api/foods/{id}` saves name, package, serving, serving_g and per-serving
+nutrients (`per100` updated for changed nutrients, all of them if the serving weight changed; `portions` gets the
+serving first). It sets `foods.edited`, which the USDA importer's upsert respects (`WHERE edited = 0`). No match =
+`POST /api/foods/label`. The catalog is global, so any household's edit applies to all.
 Nutrition labels (`web/label.js`, recipe editor → Scan a label): no AI. The receipt reader (`Receipt.readText`)
 reads the photo on the device, `parseLabel` takes serving size/grams, servings, net weight and each nutrient
 (OCR fixes: "Og" → 0g, a g read as 9 resolved against the %DV, sugar/fiber > carbs dropped). The person checks it
