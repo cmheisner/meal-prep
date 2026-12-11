@@ -3084,7 +3084,7 @@ async function viewHealth(main) {
   const summary = [ht, p.weight_lb && `${p.weight_lb} lb`, p.goal_weight_lb && `goal ${p.goal_weight_lb} lb`, p.goal_rate_lb_week && p.goal_weight_lb && `${p.goal_rate_lb_week} lb / week`, act].filter(Boolean).join(' · ');
   const todayW = weights.filter((w) => w.date === todayISO()).at(-1);
   main.innerHTML = topbar('Health') + `${profileChips()}
-    <div class="card row" style="margin-top:12px;align-items:center"><div class="grow" style="min-width:0"><h2 style="margin:0">${esc(p.name)}</h2><div class="muted" style="font-size:.9rem">${esc(summary) || 'No details yet'}</div></div>
+    <div class="card row" style="margin-top:12px;align-items:center"><div style="flex:1;min-width:0"><h2 style="margin:0">${esc(p.name)}</h2><div class="muted" style="font-size:.9rem">${esc(summary) || 'No details yet'}</div></div>
       <button class="btn" id="edit-me">${icon('edit')}${other ? 'See details' : 'Edit my details'}</button></div>
     <div class="cols" style="margin-top:16px">
         <div class="card">${st.complete ? `<h2>Daily targets</h2>
@@ -3102,7 +3102,7 @@ async function viewHealth(main) {
           ${weightChart(weights, p.goal_weight_lb)}
           ${other ? '' : `<form class="stack" id="wf" style="margin-top:10px;gap:6px">
             <label for="w-in" id="w-lbl" style="font-weight:600">Today's weight</label>
-            <div class="row" style="flex-wrap:nowrap"><input type="number" id="w-in" step="0.1" inputmode="decimal" name="w" placeholder="Step on the scale, then type it (lb)" style="flex:1;min-width:0"><button class="btn primary" id="w-btn">Log today's weight</button></div>
+            <div class="row" style="flex-wrap:nowrap"><input type="number" id="w-in" step="0.1" inputmode="decimal" name="w" placeholder="lb, e.g. 160.4" style="flex:1;min-width:0"><button class="btn primary" id="w-btn">Log today's weight</button></div>
             <small class="muted">${todayW ? `Already logged ${todayW.weight_lb} lb today. ` : ''}Weighed on another day? <input type="date" name="date" value="${todayISO()}" max="${todayISO()}" aria-label="Day you weighed yourself" style="width:auto;padding:2px 6px;font-size:.85rem"></small></form>`}</div>
     </div>
     <div class="card" id="timeline" style="margin-top:16px"><p class="muted">Loading your timeline...</p></div>`;
@@ -3219,7 +3219,8 @@ async function timeline(box, p, weights) {
   const logged = days.filter((d) => by[d].meals.length);
 
   // Geometry: one x for every panel, left gutter for the y labels.
-  const W = 720, L = 44, R = 12, bw = (W - L - R) / n;
+  // Drawn at the card's own width (360-720) so the text stays readable on a phone.
+  const W = Math.round(Math.max(340, Math.min(720, (box.clientWidth || 720) - 36))), L = 44, R = 12, bw = (W - L - R) / n;
   const cx = (i) => L + i * bw + bw / 2;
   const P1 = { top: 22, h: 90 }, P2 = { top: 150, h: 130 }, P3 = { top: 318, h: 90 }, H = P3.top + P3.h + 22;
   const grid = (P, y, label) => `<line x1="${L}" x2="${W - R}" y1="${y}" y2="${y}" stroke="var(--line)"/><text x="${L - 6}" y="${y + 4}" text-anchor="end">${label}</text>`;
@@ -3273,7 +3274,7 @@ async function timeline(box, p, weights) {
   });
 
   // Day labels along the bottom, and the hover crosshair.
-  const every = n <= 14 ? 2 : n <= 30 ? 7 : 14;
+  const every = [1, 2, 7, 14, 30].find((e) => e * bw >= 56) || 30;
   days.forEach((d, i) => { if ((n - 1 - i) % every === 0) svg += `<text x="${cx(i)}" y="${H - 4}" text-anchor="middle">${fmtDay(d, { month: 'short', day: 'numeric' })}</text>`; });
   svg += `<line class="tl-x" x1="0" x2="0" y1="${P1.top - 4}" y2="${P3.top + P3.h}" stroke="var(--ink)" stroke-opacity=".35" visibility="hidden"/>`;
 

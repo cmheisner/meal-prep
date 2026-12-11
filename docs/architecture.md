@@ -223,6 +223,9 @@ fat 30 %, carbs the rest. Per-meal split 25/30/35/10 %. Suggested portion = meal
 kcal per serving, rounded down to ¼ so it stays within the budget.
 The Health form's recommended pace (`recommendPace` in `web/app.js`) repeats this math in the
 browser to pick the fastest of 0.5/1/1.5/2 lb/wk that stays within the safety limits.
+The details form is a sheet (`detailsSheet`). The Health timeline (`timeline` in `web/app.js`) is browser-only:
+one `GET /api/diary` for the range plus the weights, drawn as three SVG panels on one day axis (no dual
+axes), sized to the card's width. Targets come from the current `stats`, not from what they were on each day.
 
 ## Backup (`server/backup.py`)
 

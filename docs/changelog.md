@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-11: Health timeline, clearer weigh-in, details in a sheet
+
+- Health: a Timeline card (2 weeks / 30 days / 90 days) with weight, calories stacked by meal against the
+  target (a shaded 90-110 % "on target" band, ▲ on days over it) and protein/carbs/fat as % of target, on one
+  shared day axis. Pointing at a day lists its weight, calories and every meal; tapping opens that day's diary.
+  Arrow keys move between days; "Show as a table" has the same numbers. Chart colours are their own validated
+  set (`--tl-1..7`), since the meal colours are too close together for a chart.
+- Weight: the form says "Today's weight" with a "Log today's weight" button, says if today is already logged,
+  and the date moved to a small "Weighed on another day?" field (label and button follow it).
+- The details form (name, height, weights, pace, activity) moved into an "Edit my details" sheet; the page
+  shows a one-line summary. Cache v81.
+
 ## 2026-12-11: Today and Food diary are one page; a friendlier look
 
 - **One home page.** Today and Food diary merged into **Food diary**, first in the sidebar and the phone tab
