@@ -843,15 +843,16 @@ async function logSheet({ date, slot, recipe }) {
     if (mode === 'recipe') {
       if (chosen) {
         const r = chosen; let sv = 1;
+        const kcal = r.kcal_per_serving ?? r.est_kcal; // estimated from the ingredients when none is typed in
         const per = currentProfile().stats.per_meal;
         const budget = per ? per[$('#l-slot', s.el).value] : null;
-        const sugg = budget && r.kcal_per_serving ? Math.max(0.25, Math.floor((budget / r.kcal_per_serving) * 4) / 4) : null;
+        const sugg = budget && kcal ? Math.max(0.25, Math.floor((budget / kcal) * 4) / 4) : null;
         body.innerHTML = `<div class="stack"><b>${esc(r.title)}</b>
-          ${sugg ? `<div class="banner" style="margin:0">Suggested portion: <b>${fmtNum(sugg)} serving${sugg === 1 ? '' : 's'}</b> (~${round(sugg * r.kcal_per_serving)} kcal of a ${budget} kcal ${esc($('#l-slot', s.el).value.toLowerCase())} budget)</div>` : ''}
+          ${sugg ? `<div class="banner" style="margin:0">Suggested portion: <b>${fmtNum(sugg)} serving${sugg === 1 ? '' : 's'}</b> (~${round(sugg * kcal)} kcal of a ${budget} kcal ${esc($('#l-slot', s.el).value.toLowerCase())} budget)</div>` : ''}
           <div class="row"><span class="grow">Servings eaten${r.serving_size ? `<div class="sub muted">1 serving = ${esc(r.serving_size)}</div>` : ''}</span><div class="stepper"><button id="m">−</button><span id="sv">1</span><button id="p">+</button></div></div>
           <div class="muted" id="kc"></div>
           <div class="row end"><button class="btn" id="back">Pick another</button><button class="btn primary" id="go">Log it</button></div></div>`;
-        const upd = () => { $('#sv', body).textContent = fmtNum(sv); $('#kc', body).textContent = r.kcal_per_serving ? `${round(sv * r.kcal_per_serving)} kcal` : 'This recipe has no calories set yet; you can add them in the recipe editor.'; };
+        const upd = () => { $('#sv', body).textContent = fmtNum(sv); $('#kc', body).textContent = kcal ? `${r.kcal_per_serving == null ? '~' : ''}${round(sv * kcal)} kcal` : 'This recipe has no calories set yet; you can add them in the recipe editor.'; };
         if (sugg) sv = sugg;
         upd();
         $('#m', body).onclick = () => { sv = Math.max(0.25, sv - 0.25); upd(); };
@@ -896,7 +897,7 @@ async function logSheet({ date, slot, recipe }) {
 function recipeCard(r) {
   const photo = r.cover_photo_id || r.first_photo_id;
   return `<a class="rcard ${catClass(r.category)}" href="#/recipe/${r.id}"><div class="ph">${photo ? `<img data-photo="${photo}" alt="" loading="lazy">` : `<span class="mono">${esc((r.title || '?').trim()[0])}</span>`}${catPill(r.category)}</div>
-    <div class="body"><span class="t">${r.favorite ? '★ ' : ''}${esc(r.title)}</span><span class="m">${r.kcal_per_serving ? `${round(r.kcal_per_serving)} kcal` : ''}${r.meal_prep ? `${r.kcal_per_serving ? ' · ' : ''}prep-friendly` : ''}</span></div></a>`;
+    <div class="body"><span class="t">${r.favorite ? '★ ' : ''}${esc(r.title)}</span><span class="m">${r.kcal_per_serving ? `${r.kcal_est ? '~' : ''}${round(r.kcal_per_serving)} kcal` : ''}${r.meal_prep ? `${r.kcal_per_serving ? ' · ' : ''}prep-friendly` : ''}</span></div></a>`;
 }
 async function viewRecipes(main) {
   const cat = S.get('recipeCat', '');

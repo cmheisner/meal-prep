@@ -108,6 +108,11 @@ USDA group prefixes like "Fish," skipped; plain/raw beats prepared) and weighed 
 directly, cups/tbsp/tsp and counts (large, cloves, stalks) through the food's `portions`, a size in the
 unit ("24oz Can") or the food's typical `package` for a bare can. Nothing is guessed when no measure fits;
 items with no amount and water are skipped. The app prefers typed-in values and scales by the stepper.
+The estimate is saved in `recipes.est_*` (`save_estimate`: on create, on update of ingredients/servings,
+when opened if it changed, and a start-up backfill thread). `with_estimate()` fills missing typed
+values from it for the recipe list (`kcal_est`=1 marks it) and diary logging/scans; plan, ideas and
+the scan's recipe list use `COALESCE(kcal_per_serving, est_kcal)`. GET one recipe returns the raw
+columns so the editor never mistakes an estimate for a typed-in value.
 
 Step phases: `steps.phase` is `prep`/`cook`/`finish` or '' (guess). `guessPhase` in `web/app.js` reads the
 first verb, then any cooking/prep/serving word; a step with no clue keeps the previous step's phase, and

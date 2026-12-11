@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-10: saved calorie estimates for recipes
+
+- The ingredient estimate is now saved on the recipe (`est_kcal`, `est_protein_g`, `est_carbs_g`,
+  `est_fat_g`), so the recipe list shows calories ("~" = estimated), and the plan, ideas, logging a
+  recipe and photo scans use it when no calories are typed in. Typed-in values still win.
+- Refreshed when a recipe's ingredients or servings are saved and when it's opened; recipes with no
+  estimate yet are filled in when the server starts. Service worker cache v39.
+
 ## 2026-12-10: recipe steps split into Prep, Cook, Serve & store
 
 - A recipe's steps are now grouped under Prep, Cook and Serve & store headings. Each step's group
