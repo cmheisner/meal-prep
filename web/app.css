@@ -538,3 +538,8 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent-2); 
 .sugg li { padding: 8px 10px; border-radius: 10px; cursor: pointer; }
 .sugg li .sub { font-size: .78rem; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sugg li:hover, .sugg li.hi { background: var(--accent-soft); }
+
+/* ---------- My kitchen: bought item or homemade meal */
+.ftype { font-size: .72rem; font-weight: 600; padding: 3px 9px; border-radius: 999px; white-space: nowrap; flex: none;
+  background: var(--surface-2); color: var(--ink-2); }
+.ftype.meal { background: var(--accent-soft); color: var(--accent); }

@@ -683,7 +683,9 @@ function foodSizes(f) {
 
 // Food suggestions under a text field: type to search the catalog, pick one with a tap or the
 // arrow keys + Enter. Enter with nothing highlighted leaves the field as typed (the form submits).
-function foodSuggest(input, onPick) {
+// With onMeal (My kitchen), recipes whose title matches come first, and the last row adds the
+// typed text as a homemade meal: onMeal({ name, recipe_id }).
+function foodSuggest(input, onPick, { onMeal } = {}) {
   if (input.dataset.sugg) return;
   input.dataset.sugg = '1';
   input.setAttribute('autocomplete', 'off');
@@ -703,14 +705,28 @@ function foodSuggest(input, onPick) {
   const search = async () => {
     const q = input.value.trim(), my = ++seq;
     if (q.length < 2) return hide();
-    let fs; try { fs = await api('/api/foods?q=' + encodeURIComponent(q) + '&limit=8', { nocache: true }); } catch { return; }
+    const words = q.toLowerCase().split(/\s+/);
+    let fs, rs = [];
+    try {
+      [fs, rs] = await Promise.all([api('/api/foods?q=' + encodeURIComponent(q) + '&limit=8', { nocache: true }),
+        onMeal ? api('/api/recipes?q=' + encodeURIComponent(words[0]), { nocache: true }).catch(() => []) : []]);
+    } catch { return; }
     if (my !== seq || document.activeElement !== input) return;
-    foods = fs; hi = -1;
-    if (!fs.length) return hide();
-    ul.innerHTML = fs.map((f, i) => `<li role="option" data-i="${i}"><div>${esc(shortFood(f))}</div><div class="sub">${esc(f.name !== shortFood(f) ? f.name : (f.food_group || ''))}${f.package ? ' · ' + esc(f.package) : ''}</div></li>`).join('');
+    rs = rs.filter((r) => words.every((w) => r.title.toLowerCase().includes(w))).slice(0, 3);
+    foods = [...rs.map((r) => ({ recipe: r })), ...fs, ...(onMeal ? [{ meal: q }] : [])]; hi = -1;
+    if (!foods.length) return hide();
+    ul.innerHTML = foods.map((f, i) => f.recipe ? `<li role="option" data-i="${i}"><div class="row" style="gap:8px"><span class="grow">${esc(f.recipe.title)}</span><span class="ftype meal">Recipe</span></div><div class="sub">Homemade meal${f.recipe.category ? ' · ' + esc(f.recipe.category) : ''}</div></li>`
+      : f.meal ? `<li role="option" data-i="${i}"><div>Add “${esc(f.meal)}” as a homemade meal</div><div class="sub">Something you cooked: chili, soup, a casserole...</div></li>`
+      : `<li role="option" data-i="${i}"><div>${esc(shortFood(f))}</div><div class="sub">${esc(f.name !== shortFood(f) ? f.name : (f.food_group || ''))}${f.package ? ' · ' + esc(f.package) : ''}</div></li>`).join('');
     ul.hidden = false;
   };
-  const pick = (i) => { const f = foods[i]; hide(); seq++; if (f) onPick(f); };
+  const pick = (i) => {
+    const f = foods[i]; hide(); seq++;
+    if (!f) return;
+    if (f.recipe) onMeal({ name: f.recipe.title, recipe_id: f.recipe.id });
+    else if (f.meal) onMeal({ name: f.meal.charAt(0).toUpperCase() + f.meal.slice(1) });
+    else onPick(f);
+  };
   input.addEventListener('input', () => { clearTimeout(t); t = setTimeout(search, 180); });
   input.addEventListener('keydown', (e) => {
     if (ul.hidden) return;
@@ -763,6 +779,47 @@ function foodQtySheet(f, { title, verb = 'Add', withLoc = false, loc = '' }, onA
   el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); $('#fq-go', el).click(); } });
   upd();
   return s;
+}
+
+// A homemade meal for My kitchen (a pot of chili frozen in containers). Each container is one
+// count, so "Ate one" on the row can take them out one at a time.
+function mealSheet({ name = '', recipe_id = null, n = 4, loc = '' }, onDone) {
+  loc = loc === 'freezer' ? 'freezer' : 'fridge';
+  const s = sheet(`<h2>Add a meal to my kitchen</h2><div class="stack">
+    <label class="f"><span>Meal</span><input type="text" id="ml-n" value="${esc(name)}" placeholder="e.g. Chili"></label>
+    <div class="grid2"><div class="f"><span>Containers</span><div class="stepper"><button type="button" id="ml-m">−</button><span id="ml-c"></span><button type="button" id="ml-p">+</button></div></div>
+      <div class="f"><span>Where</span><div class="seg" id="ml-l">${LOCS.filter(([k]) => k !== 'pantry').map(([k, l]) => `<button type="button" data-l="${k}" class="${k === loc ? 'on' : ''}">${l}</button>`).join('')}</div></div></div>
+    <label class="f"><span>Description</span><input type="text" id="ml-d" placeholder="e.g. 2 cups each, extra spicy"></label>
+    <small class="muted">Use-by dates for cooked food: about 4 days in the fridge, 3 months frozen.</small>
+    <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" id="ml-go">Add</button></div></div>`);
+  const el = s.el;
+  n = Math.max(1, Math.round(n) || 1);
+  const upd = () => { $('#ml-c', el).textContent = n; };
+  $('#ml-m', el).onclick = () => { n = Math.max(1, n - 1); upd(); };
+  $('#ml-p', el).onclick = () => { n += 1; upd(); };
+  $('#ml-l', el).onclick = (e) => { const b = e.target.closest('[data-l]'); if (!b) return; loc = b.dataset.l; $$('[data-l]', el).forEach((x) => x.classList.toggle('on', x === b)); };
+  $('#ml-go', el).onclick = async () => {
+    const nm = $('#ml-n', el).value.trim(); if (!nm) return toast('Give it a name');
+    $('#ml-go', el).disabled = true;
+    try {
+      await POST('/api/fridge', { name: nm, qty: `${n} container${n === 1 ? '' : 's'}`, note: $('#ml-d', el).value.trim(), location: loc, meal: true, recipe_id });
+      s.close(true); toast(`Added ${nm} (${n} in the ${loc})`); render();
+    } catch (err) { $('#ml-go', el).disabled = false; fail(err); }
+  };
+  el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); $('#ml-go', el).click(); } });
+  upd();
+  return s;
+}
+// "3 containers" -> 3 (and the words after it), so a meal can be eaten one container at a time.
+function countOf(qty) {
+  const m = /^\s*(\d+)\s*(.*)$/.exec(qty || '');
+  return m ? { n: Number(m[1]), rest: m[2] } : null;
+}
+function withCount(c, n) {
+  let w = c.rest;
+  if (n === 1) w = w.replace(/^(\w+?)(e?s)\b/, (all, stem, suf) => (/(ch|sh|x|ss)$/.test(stem) && suf === 'es' ? stem : stem + (suf === 'es' ? 'e' : '')));
+  else if (c.n === 1 && w && !/s\b/.test(w.split(' ')[0])) w = w.replace(/^(\w+)/, '$1s');
+  return `${n}${w ? ' ' + w : ''}`;
 }
 
 async function logSheet({ date, slot, recipe }) {
@@ -904,7 +961,7 @@ async function viewRecipe(main, [id, sub]) {
         <div class="card"><div class="section-title" style="margin-top:0"><h2>Ingredients</h2>
           <div class="stepper" title="Servings"><button id="sm">−</button><span>${fmtNum(want)} serv.</span><button id="sp">+</button></div></div>
           <ul class="ing">${ingHTML || '<li class="muted">No ingredients yet.</li>'}</ul>
-          <div class="row" style="margin-top:12px"><button class="btn primary" id="togroc">${icon('cart')}Add to grocery list</button><button class="btn" id="made" title="Take what it used out of the fridge">${icon('check')}Made it</button><button class="btn" id="tolog">Log it</button><button class="btn" id="toplan">${icon('cal')}Plan it</button></div>
+          <div class="row" style="margin-top:12px"><button class="btn primary" id="togroc">${icon('cart')}Add to grocery list</button><button class="btn" id="made" title="Take what it used out of the fridge">${icon('check')}Made it</button><button class="btn" id="tolog">Log it</button><button class="btn" id="toplan">${icon('cal')}Plan it</button><button class="btn" id="tokit" title="Made a batch: put the portions in my kitchen">${icon('snow')}Keep some</button></div>
         </div>
       </div>
       <div class="stack">
@@ -923,6 +980,7 @@ async function viewRecipe(main, [id, sub]) {
   $('#made').onclick = () => madeRecipe(r, want);
   $('#tolog').onclick = () => logSheet({ date: todayISO(), recipe: r });
   $('#toplan').onclick = () => planSheet({ date: todayISO(), recipe: r });
+  $('#tokit').onclick = () => mealSheet({ name: r.title, recipe_id: r.id, n: want, loc: 'freezer' });
   if ($('#hero')) $('#hero').onclick = (e) => { if (!e.target.closest('a')) coverSheet(r, coverPh); };
 }
 
@@ -1288,13 +1346,14 @@ async function viewFridge(main) {
     if (fsel) {
       const on = fsel.has(it.id);
       return `<li class="fitem sel exp-${x.cls} ${on ? 'picked' : ''}" data-pick="${it.id}"><span class="check ${on ? 'on' : ''}" aria-hidden="true">${on ? icon('check') : ''}</span>
-        ${ithumb(it.name, it.photo_id, false)}<div class="grow"><div>${esc(it.name)}${it.qty ? ` <span class="muted">· ${esc(it.qty)}</span>` : ''}</div>${it.note ? `<div class="sub">${esc(it.note)}</div>` : ''}${x.text ? `<span class="exp exp-${x.cls} inrow">${x.text}</span>` : ''}<div class="sub">${it.location === 'freezer' && it.frozen_at ? 'Frozen ' + fmtWhen(it.frozen_at) : 'Got ' + fmtWhen(it.purchased_at)}</div></div></li>`;
+        ${ithumb(it.name, it.photo_id, false)}<div class="grow"><div>${esc(it.name)}${it.qty ? ` <span class="muted">· ${esc(it.qty)}</span>` : ''}</div>${it.note ? `<div class="sub">${esc(it.note)}</div>` : ''}${x.text ? `<span class="exp exp-${x.cls} inrow">${x.text}</span>` : ''}<div class="sub">${it.location === 'freezer' && it.frozen_at ? 'Frozen ' + fmtWhen(it.frozen_at) : (it.meal ? 'Made ' : 'Got ') + fmtWhen(it.purchased_at)}</div></div>${ftype(it)}</li>`;
     }
     return `<li class="fitem exp-${x.cls}">${ithumb(it.name, it.photo_id)}<div class="grow" data-fedit="${it.id}" style="cursor:pointer"><div>${esc(it.name)}${it.qty ? ` <span class="muted">· ${esc(it.qty)}</span>` : ''}</div>${it.note ? `<div class="sub">${esc(it.note)}</div>` : ''}
-      ${x.text ? `<span class="exp exp-${x.cls} inrow">${x.text}</span>` : ''}<div class="sub">${it.location === 'freezer' && it.frozen_at ? 'Frozen ' + fmtWhen(it.frozen_at) : 'Got ' + fmtWhen(it.purchased_at)}${it.kind ? ' · ' + esc(it.kind) : ''}${it.expires_manual ? ' · date set by hand' : ''}${(it.planned || []).length ? ` · <span class="held">for ${it.planned.map((u) => `${esc(u.title || 'a meal')} (${fmtDay(u.date, { weekday: 'short' })}${u.qty ? ', ' + esc(u.qty) : ''})`).join(', ')}</span>` : ''}</div></div>
-      ${it.location === 'freezer' ? `<button class="btn sm" data-move="${it.id}" data-to="fridge" title="Thaw in the fridge">${icon('sun')}<span class="wide-only">Thaw</span></button>`
+      ${x.text ? `<span class="exp exp-${x.cls} inrow">${x.text}</span>` : ''}<div class="sub">${it.location === 'freezer' && it.frozen_at ? 'Frozen ' + fmtWhen(it.frozen_at) : (it.meal ? 'Made ' : 'Got ') + fmtWhen(it.purchased_at)}${it.kind && !it.meal ? ' · ' + esc(it.kind) : ''}${it.expires_manual ? ' · date set by hand' : ''}${(it.planned || []).length ? ` · <span class="held">for ${it.planned.map((u) => `${esc(u.title || 'a meal')} (${fmtDay(u.date, { weekday: 'short' })}${u.qty ? ', ' + esc(u.qty) : ''})`).join(', ')}</span>` : ''}</div></div>
+      ${ftype(it)}${it.location === 'freezer' ? `<button class="btn sm" data-move="${it.id}" data-to="fridge" title="Thaw in the fridge">${icon('sun')}<span class="wide-only">Thaw</span></button>`
         : `<button class="btn sm" data-move="${it.id}" data-to="freezer" title="I froze it">${icon('snow')}<span class="wide-only">Freeze</span></button>`}
-      <button class="btn sm icon" data-used="${it.id}" title="Used it up" aria-label="Used up ${esc(it.name)}">${icon('check')}</button></li>`;
+      ${eatOne(it) ? `<button class="btn sm icon" data-used="${it.id}" title="Ate one (${esc(it.qty)} left)" aria-label="Ate one ${esc(it.name)}">${icon('check')}</button>`
+        : `<button class="btn sm icon" data-used="${it.id}" title="Used it up" aria-label="Used up ${esc(it.name)}">${icon('check')}</button>`}</li>`;
   };
   const nSel = fsel ? fsel.size : 0;
   const right = (fsel ? `<button class="btn primary" id="fselect" title="Leave select mode">Done</button>` : '')
@@ -1306,7 +1365,8 @@ async function viewFridge(main) {
   main.innerHTML = topbar('My kitchen', right) + `
     ${fsel ? '' : `<form id="fadd" class="row" style="margin-bottom:12px;flex-wrap:nowrap"><input type="text" id="f-name" placeholder="Add something (leftovers, a gift...)" autocomplete="off" style="flex:3">
       <select id="f-loc" style="flex:1;min-width:96px;width:auto"><option value="">Auto</option>${LOCS.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select>
-      <button class="btn primary icon" aria-label="Add">${icon('plus')}</button></form>`}
+      <button class="btn primary icon" aria-label="Add">${icon('plus')}</button></form>
+      <p class="muted hint">Cooked a batch? Type the recipe (or any dish) and pick it to add it as a meal.</p>`}
     <div class="chips" id="floc" style="margin-bottom:12px"><button class="chip ${!where ? 'on' : ''}" data-l="">All (${items.length})</button>${LOCS.map(([k, l]) => `<button class="chip ${where === k ? 'on' : ''}" data-l="${k}">${l} (${items.filter((i) => i.location === k).length})</button>`).join('')}</div>
     ${alerts ? `<div class="banner">${icon('fridge')}<span>${alerts} item${alerts === 1 ? '' : 's'} expired or close to it. They're at the top.</span></div>` : ''}
     ${fsel ? `<p class="muted hint">Tap items to pick them, then choose what to do below.</p>` : ''}
@@ -1332,7 +1392,7 @@ async function viewFridge(main) {
   };
   foodSuggest($('#f-name'), (f) => foodQtySheet(f, { title: 'Add to my kitchen', withLoc: true, loc: $('#f-loc').value }, async (x) => {
     await POST('/api/fridge', x); toast(`Added ${x.name}`); render();
-  }));
+  }), { onMeal: (m) => { $('#f-name').value = ''; mealSheet({ ...m, loc: $('#f-loc').value }); } });
   if ($('#snap')) $('#snap').onclick = () => snapPhoto('auto');
   $('#floc').onclick = (e) => { const b = e.target.closest('[data-l]'); if (b) { S.set('fridgeLoc', b.dataset.l); render(); } };
   main.onclick = async (e) => {
@@ -1347,6 +1407,7 @@ async function viewFridge(main) {
     const used = e.target.closest('[data-used]');
     if (used) {
       const it = items.find((i) => i.id === Number(used.dataset.used));
+      if (it.meal) return mealUsed(it);
       try {
         await DEL(`/api/fridge/${it.id}`);
         toast(`${it.name} used up`, 6000, { label: 'Add to grocery list', run: async () => { try { await POST('/api/grocery', { name: it.name, qty: it.qty, aisle: it.aisle }); toast('Added to the grocery list'); } catch (err) { fail(err); } } });
@@ -1411,9 +1472,29 @@ async function fridgeSelectClick(e, items, shown) {
     run({ action: 'delete' }, `Removed ${word}`);
   }
 }
+// The tag on the right of a kitchen row: something bought, or a meal someone cooked.
+const ftype = (it) => (it.meal ? '<span class="ftype meal" title="Homemade meal">Meal</span>' : '<span class="ftype" title="Bought item">Item</span>');
+const eatOne = (it) => it.meal && (countOf(it.qty)?.n || 0) > 1;
+// Ate one container of a meal (or the last one / all of it): no "buy again", just Undo.
+async function mealUsed(it, all = false) {
+  const c = countOf(it.qty);
+  const undo = { label: 'Undo', run: async () => { try { await POST('/api/fridge/batch', { action: 'restore', rows: [it] }); toast('Put back'); render(); } catch (err) { fail(err); } } };
+  try {
+    if (!all && c && c.n > 1) {
+      const qty = withCount(c, c.n - 1);
+      await PUT(`/api/fridge/${it.id}`, { qty });
+      toast(`Ate one ${it.name}: ${qty} left`, 6000, undo);
+    } else {
+      await DEL(`/api/fridge/${it.id}`);
+      toast(`${it.name} all eaten`, 6000, undo);
+    }
+    render();
+  } catch (err) { fail(err); }
+}
 function fridgeEdit(it) {
   const s = sheet(`<h2>${esc(it.name)}</h2><div class="stack">
     <div class="grid2"><label class="f"><span>Item</span><input type="text" id="fe-n" value="${esc(it.name)}"></label><label class="f"><span>Qty</span><input type="text" id="fe-q" value="${esc(it.qty)}"></label></div>
+    <div class="f"><span style="font-size:.85rem;color:var(--ink-2);font-weight:500">What is it?</span><div class="seg" id="fe-t"><button type="button" data-t="0" class="${it.meal ? '' : 'on'}">Item (bought)</button><button type="button" data-t="1" class="${it.meal ? 'on' : ''}">Meal (homemade)</button></div></div>
     <div class="f"><span style="font-size:.85rem;color:var(--ink-2);font-weight:500">Where is it?</span><div class="seg" id="fe-l">${LOCS.map(([k, l]) => `<button type="button" data-l="${k}" class="${it.location === k ? 'on' : ''}">${l}</button>`).join('')}</div>
       <small class="muted">Moving it works out a new use-by date (frozen keeps for months).</small></div>
     <div class="grid2"><label class="f"><span>Bought</span><input type="date" id="fe-b" value="${esc((it.purchased_at || '').slice(0, 10))}"></label>${it.location === 'freezer' ? `<label class="f"><span>Frozen</span><input type="date" id="fe-fz" value="${esc((it.frozen_at || '').slice(0, 10))}"></label>` : ''}</div>
@@ -1421,12 +1502,15 @@ function fridgeEdit(it) {
     <label class="f"><span>Description</span><input type="text" id="fe-no" value="${esc(it.note)}" placeholder="e.g. Prego three cheese, opened"></label>
     <div class="row" style="flex-wrap:wrap"><button class="btn danger" id="fe-d">${icon('trash')}Tossed it</button><button class="btn" id="fe-u">${icon('check')}Used up</button><button class="btn" id="fe-r" title="Add it to the grocery list (it stays here)">${icon('cart')}Buy again</button></div>
     <div class="row"><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="fe-s">Save</button></div></div>`);
+  let meal = it.meal ? 1 : 0;
+  $('#fe-t', s.el).onclick = (e) => { const b = e.target.closest('[data-t]'); if (!b) return; meal = Number(b.dataset.t); $$('#fe-t [data-t]', s.el).forEach((x) => x.classList.toggle('on', x === b)); };
   $('#fe-l', s.el).onclick = async (e) => {
     const b = e.target.closest('[data-l]'); if (!b || b.dataset.l === it.location) return;
     try { await POST(`/api/fridge/${it.id}/move`, { location: b.dataset.l }); s.close(); render(); } catch (err) { fail(err); }
   };
   $('#fe-s', s.el).onclick = async () => {
     const body = { name: $('#fe-n', s.el).value.trim() || it.name, qty: $('#fe-q', s.el).value.trim(), note: $('#fe-no', s.el).value.trim() };
+    if (meal !== (it.meal ? 1 : 0)) body.meal = meal;
     const x = $('#fe-x', s.el).value; if (x && x !== it.expires_at) body.expires_at = x;
     const b = $('#fe-b', s.el).value; if (b && b !== (it.purchased_at || '').slice(0, 10)) body.purchased_at = b;
     const fz = $('#fe-fz', s.el)?.value; if (fz && fz !== (it.frozen_at || '').slice(0, 10)) body.frozen_at = fz;
@@ -1434,6 +1518,7 @@ function fridgeEdit(it) {
   };
   $('#fe-d', s.el).onclick = async () => { try { await DEL(`/api/fridge/${it.id}`); s.close(); render(); } catch (e) { fail(e); } };
   $('#fe-u', s.el).onclick = async () => {
+    if (it.meal) { s.close(); return mealUsed(it, true); }
     try {
       await DEL(`/api/fridge/${it.id}`); s.close();
       toast(`${it.name} used up`, 6000, { label: 'Add to grocery list', run: async () => { try { await POST('/api/grocery', { name: it.name, qty: it.qty, aisle: it.aisle }); toast('Added to the grocery list'); } catch (err) { fail(err); } } });
@@ -1613,7 +1698,7 @@ function scanMealSheet(m, blob, opts) {
         servings: linked ? (val('sm-s') ?? 1) : 1, kcal: val('sm-k'), protein_g: val('sm-p'), carbs_g: val('sm-c'), fat_g: val('sm-f'), note: m.portion_note || '', photo_id: ph.id });
       let msg = 'Logged with photo';
       if ($('#sm-lo', s.el).checked) {
-        await POST('/api/fridge', { name: $('#sm-lon', s.el).value.trim() || 'Leftovers: ' + text, qty: $('#sm-loq', s.el).value.trim(), location: 'fridge' });
+        await POST('/api/fridge', { name: $('#sm-lon', s.el).value.trim() || 'Leftovers: ' + text, qty: $('#sm-loq', s.el).value.trim(), location: 'fridge', meal: true });
         msg += ', leftovers in the fridge';
       }
       s.close(); URL.revokeObjectURL(url); toast(msg); render();

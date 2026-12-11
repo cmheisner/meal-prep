@@ -25,12 +25,13 @@ alter a live table). Startup also merges profiles with the same name.
 Tables: `profiles`, `weight_log`, `recipes`, `ingredients` (qty text, unit, item, prep, section,
 `is_alt` for "OR" substitutes), `steps`, `photos`, `grocery`, `diary`, `plan`, `foods` (calorie
 reference table), `notes`, `fridge` (bought food: location fridge/freezer/pantry, purchased_at,
-expires_at, expires_manual, frozen_at, kind), `autophoto` (which recipes the photo finder tried),
+expires_at, expires_manual, frozen_at, kind, `meal` = homemade meal vs bought item), `autophoto` (which recipes the photo finder tried),
 `item_tried` (which single foods the item-picture finder tried, and which pictures it has shown).
 
 Fridge: `POST /api/grocery/{id}/to-fridge` moves a ticked item in one transaction. The use-by date
 comes from `server/shelf_life.py` (keyword rules, then the grocery aisle); `POST /api/fridge/{id}/move`
-recalculates it when frozen, thawed or moved to the pantry. Household items aren't stocked.
+recalculates it when frozen, thawed or moved to the pantry. Household items aren't stocked. A `meal` row
+(cooked food, optionally with `recipe_id`) gets `shelf_life.meal()` dates and is skipped by `_stock_for`.
 `POST /api/fridge/batch` applies one action to many items in one transaction (`set` dates/note,
 `move`, `grocery`, `delete` [+ `grocery`]) and returns the old rows plus their `plan_use` rows;
 `action=restore` puts them back (the app's Undo). The Fridge tab's select mode (`fsel`) uses it.

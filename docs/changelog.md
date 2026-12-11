@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-10: homemade meals in My kitchen
+
+- Kitchen items can be a **Meal** (something cooked, like chili frozen in containers) or an **Item**
+  (bought); a tag on the right of each row says which. New `fridge.meal` column (old "Leftovers" rows
+  become meals). Meals keep like cooked food (4 days fridge, 3 months frozen) whatever the name, and
+  planning/"Made it" never treat them as recipe ingredients.
+- Add one from the kitchen search (matching recipes are listed first, plus "Add ... as a homemade
+  meal"), or with "Keep some" on a recipe. The sheet asks how many containers; the row's check button
+  then eats one at a time (with Undo). The edit sheet can switch Item/Meal. Scan leftovers are meals.
+  Service worker cache v34.
+
 ## 2026-12-10: "How many" field styling
 
 - The "How many" stepper in the add-food sheet now uses the same label font and layout as the other

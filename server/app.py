@@ -214,6 +214,10 @@ def init_db() -> None:
     _add_column(con, "plan", "shopped", "INTEGER DEFAULT 0")
     _add_column(con, "diary", "photo_id", "INTEGER")
     _add_column(con, "recipes", "serving_size", "TEXT DEFAULT ''")  # what one serving is, e.g. "1 cup"
+    if "meal" not in {r["name"] for r in con.execute("PRAGMA table_info(fridge)")}:
+        # A cooked meal (chili in containers) rather than something bought; leftovers already were one.
+        _add_column(con, "fridge", "meal", "INTEGER DEFAULT 0")
+        con.execute("UPDATE fridge SET meal=1 WHERE kind='Leftovers'")
     # Food catalog (importer/import_usda.py): nutrition per `serving`, plus per-100 g values and
     # household measures as JSON so the app can work out any portion, and typical package sizes.
     for col, decl in FOOD_COLUMNS.items():
@@ -712,18 +716,24 @@ def clear_grocery(body: dict | None = None):
 
 # ---------------------------------------------------------------- fridge
 
-FRIDGE_COLS = {"name", "qty", "location", "expires_at", "note", "purchased_at", "frozen_at"}
+FRIDGE_COLS = {"name", "qty", "location", "expires_at", "note", "purchased_at", "frozen_at", "meal"}
 LOCATIONS = ("fridge", "freezer", "pantry")
 
 
+def _info(name: str, aisle: str = "", meal=0) -> dict:
+    """Shelf life: a cooked meal keeps like leftovers whatever it's called; anything else by its name."""
+    return shelf_life.meal() if meal else shelf_life.classify(name, aisle)
+
+
 def _stock(con, name: str, qty: str = "", aisle: str = "", recipe_id=None, note: str = "",
-           location: str = "") -> int:
-    info = shelf_life.classify(name, aisle or guess_aisle(name))
+           location: str = "", meal: bool = False) -> int:
+    info = _info(name, aisle or guess_aisle(name), meal)
     loc = location if location in LOCATIONS else info["location"]
     return _insert(con, "fridge", {
         "name": name, "qty": qty or "", "kind": info["kind"], "location": loc, "purchased_at": now(),
         "expires_at": shelf_life.expiry(info, loc), "frozen_at": now() if loc == "freezer" else None,
-        "aisle": aisle or guess_aisle(name), "recipe_id": recipe_id, "note": note,
+        "aisle": "" if meal else aisle or guess_aisle(name), "recipe_id": recipe_id, "note": note,
+        "meal": 1 if meal else 0,
     })
 
 
@@ -744,14 +754,19 @@ def fridge_list():
     return items
 
 
-@app.post("/api/fridge", dependencies=auth, summary="Add something (leftovers, a gift...); the use-by date is guessed")
+@app.post("/api/fridge", dependencies=auth,
+          summary="Add something (a gift, or meal=true for a cooked meal, optionally with its recipe_id); "
+                  "the use-by date is guessed")
 def fridge_add(body: dict):
     name = (body.get("name") or "").strip()
     if not name:
         raise HTTPException(400, "name required")
+    rid = body.get("recipe_id")
     with db(True) as con:
-        fid = _stock(con, name, body.get("qty") or "", body.get("aisle") or "", None, body.get("note") or "",
-                     body.get("location") or "")
+        if rid and not one(con.execute("SELECT id FROM recipes WHERE id=?", (int(rid),))):
+            rid = None
+        fid = _stock(con, name, body.get("qty") or "", body.get("aisle") or "", int(rid) if rid else None,
+                     body.get("note") or "", body.get("location") or "", bool(body.get("meal")))
     return {"id": fid}
 
 
@@ -767,7 +782,7 @@ def fridge_bulk(body: dict):
 
 
 FRIDGE_RESTORE_COLS = ("id", "name", "qty", "kind", "location", "purchased_at", "expires_at", "expires_manual",
-                       "frozen_at", "aisle", "note", "recipe_id")
+                       "frozen_at", "aisle", "note", "recipe_id", "meal")
 
 
 @app.post("/api/fridge/batch", dependencies=auth,
@@ -843,6 +858,9 @@ def _fridge_edit(con, fid: int, data: dict) -> None:
         raise HTTPException(404, "not found")
     if "expires_at" in data:
         data["expires_manual"] = 1
+    if "meal" in data:
+        data["meal"] = 1 if data["meal"] else 0
+    meal = data.get("meal", it["meal"])
     # Bought/frozen date changed: keep the old time of day, and re-work the use-by date unless set by hand.
     for col in ("purchased_at", "frozen_at"):
         if col in data:
@@ -855,15 +873,15 @@ def _fridge_edit(con, fid: int, data: dict) -> None:
     start_col = "frozen_at" if it["location"] == "freezer" else "purchased_at"
     if start_col in data and data[start_col] != it[start_col] and not it["expires_manual"] \
             and "expires_at" not in data:
-        info = shelf_life.classify(data.get("name") or it["name"], it["aisle"])
+        info = _info(data.get("name") or it["name"], it["aisle"], meal)
         data["expires_at"] = shelf_life.expiry(info, it["location"], date.fromisoformat(data[start_col][:10]))
-    if "name" in data:  # renamed: re-guess the kind, and the date unless it was set by hand
-        if data["name"] != it["name"]:
-            info = shelf_life.classify(data["name"], it["aisle"])
-            data["kind"] = info["kind"]
-            if not it["expires_manual"] and "expires_at" not in data:
-                start = date.fromisoformat((data.get(start_col) or it[start_col] or now())[:10])
-                data["expires_at"] = shelf_life.expiry(info, it["location"], start)
+    # renamed, or switched between item and meal: re-guess the kind, and the date unless it was set by hand
+    if data.get("name", it["name"]) != it["name"] or meal != it["meal"]:
+        info = _info(data.get("name") or it["name"], it["aisle"], meal)
+        data["kind"] = info["kind"]
+        if not it["expires_manual"] and "expires_at" not in data:
+            start = date.fromisoformat((data.get(start_col) or it[start_col] or now())[:10])
+            data["expires_at"] = shelf_life.expiry(info, it["location"], start)
     _update(con, "fridge", fid, data)
 
 
@@ -882,7 +900,7 @@ def _fridge_move(con, fid: int, to: str):
     it = one(con.execute("SELECT * FROM fridge WHERE id=?", (fid,)))
     if not it:
         raise HTTPException(404, "not found")
-    info = shelf_life.classify(it["name"], it["aisle"])
+    info = _info(it["name"], it["aisle"], it["meal"])
     if to == "freezer":
         exp, frozen = shelf_life.expiry(info, "freezer"), now()
     elif it["location"] == "freezer":  # thawing
@@ -1014,7 +1032,8 @@ def _needs(r: dict, factor: float) -> list[dict]:
 def _stock_for(con, name: str, other_plans_only: Optional[int] = None) -> list[dict]:
     """Matching fridge items (soonest use-by first) with what other planned meals have set aside."""
     items = [it for it in rows(con.execute(
-        "SELECT * FROM fridge ORDER BY expires_at IS NULL, expires_at, id")) if same_food(it["name"], name)]
+        "SELECT * FROM fridge WHERE meal=0 ORDER BY expires_at IS NULL, expires_at, id"))  # a cooked meal isn't an ingredient
+        if same_food(it["name"], name)]
     for it in items:
         q = "SELECT u.qty FROM plan_use u JOIN plan p ON p.id=u.plan_id WHERE u.fridge_id=? AND p.made_at IS NULL"
         args: list = [it["id"]]

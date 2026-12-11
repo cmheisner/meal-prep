@@ -100,6 +100,11 @@ def classify(name: str, aisle: str = "") -> dict:
     return {"kind": kind, "location": loc, "pantry": pantry, "fridge": fridge, "freezer": freezer}
 
 
+def meal() -> dict:
+    """A cooked meal (a batch of chili in containers): 3-4 days in the fridge, ~3 months frozen."""
+    return {"kind": "Cooked meal", "location": "fridge", "pantry": None, "fridge": 4, "freezer": 90}
+
+
 def days_for(info: dict, location: str) -> int:
     d = info.get(location)
     if d is None:  # e.g. eggs in the freezer: fall back to something sensible instead of no date
