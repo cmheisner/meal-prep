@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-10: "Find another online" previews instead of replacing
+
+- In the Recipe photo sheet, "Find another online" now shows the found photo (and its caption) in
+  the sheet, which stays open. **Save** makes it the cover (and drops the old automatic photo);
+  **Cancel** keeps the original and throws the found one(s) away. You can press it again to look
+  for another. Web only, no server change. Service worker cache v47.
+
 ## 2026-12-10: paste a picture with Ctrl+V in the photo sheets
 
 - With the Recipe photo sheet or an item's picture sheet open, Ctrl+V with an image on the clipboard
