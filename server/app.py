@@ -320,6 +320,8 @@ def init_db() -> None:
     # (the grocery row then shows the household's usual kind from item_pref, or none).
     _add_column(con, "grocery", "variety", "TEXT DEFAULT ''")
     _add_column(con, "ingredients", "variety", "TEXT DEFAULT ''")  # the recipe's recommended kind
+    # How much of it ends up in the food ('3 tbsp' of a quart of frying oil); '' = all of it (or the fry default).
+    _add_column(con, "ingredients", "eaten", "TEXT DEFAULT ''")
     if "meal" not in {r["name"] for r in con.execute("PRAGMA table_info(fridge)")}:
         # A cooked meal (chili in containers) rather than something bought; leftovers already were one.
         _add_column(con, "fridge", "meal", "INTEGER DEFAULT 0")
@@ -860,10 +862,11 @@ def _recipe_children(con, rid: int, body: dict) -> None:
                 continue
             qty, unit, extra = units.norm_ing(ing.get("qty"), ing.get("unit"))  # words that aren't a unit -> prep
             con.execute(
-                "INSERT INTO ingredients(recipe_id,pos,section,qty,unit,item,prep,is_alt,variety) VALUES(?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO ingredients(recipe_id,pos,section,qty,unit,item,prep,is_alt,variety,eaten) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?)",
                 (rid, i, ing.get("section", ""), qty, unit,
                  ing["item"].strip(), units.note_with(ing.get("prep", ""), extra), 1 if ing.get("is_alt") else 0,
-                 (ing.get("variety") or "").strip()),
+                 (ing.get("variety") or "").strip(), str(ing.get("eaten") or "").strip()),
             )
     if "steps" in body:
         con.execute("DELETE FROM steps WHERE recipe_id=?", (rid,))
@@ -2538,12 +2541,54 @@ def _ing_nutrition(i: dict) -> Optional[tuple[dict, dict]]:
     return {k: (p.get(k) or 0) * g / 100 for k in _NUTRI}, {"item": i["item"], "food": f["name"], "g": round(g)}
 
 
+FRY_OIL_TBSP = 1.0  # deep-frying oil counted as eaten, tbsp per serving (breaded food soaks up ~10% of its weight)
+_FRY = re.compile(r"deep[- ]?fr|\bfr(?:y|ies|ied|ying)\b", re.I)
+
+
+def _fry_oil(i: dict, r: dict) -> bool:
+    """An oil row that's for frying in: its prep says fry ('enough to deep fry the chicken'), or it's a cup or
+    more and a step fries. Most of it stays in the pan."""
+    w = _words(i.get("item") or "")
+    if not w or w[-1] != "oil":
+        return False
+    if _FRY.search(i.get("prep") or ""):
+        return True
+    t = _term(f"{i.get('qty') or ''} {i.get('unit') or ''}")
+    return bool(t and t["key"] == "vol" and t["amt"] >= 48
+                and any(_FRY.search(s.get("text") or "") for s in r.get("steps") or []))
+
+
+def _as_eaten(i: dict, r: dict) -> dict:
+    """The row as it's eaten, for nutrition: its `eaten` amount when set ('0' = none of it), else for frying oil
+    FRY_OIL_TBSP a serving (no more than the recipe uses), else as written. `eaten` on the result = the
+    amount counted, `fry` = it's the frying default."""
+    e = str(i.get("eaten") or "").strip()
+    if e:
+        m = _NUM.match(e)
+        try:
+            n = _num(m.group(1)) if m else 0
+        except (ValueError, ZeroDivisionError):
+            n = 0
+        return {**i, "qty": m.group(1) if n else "", "unit": m.group(2).strip() if n else "", "eaten": e}
+    if not _fry_oil(i, r):
+        return i
+    tbsp = FRY_OIL_TBSP * (float(r.get("servings") or 1) or 1)
+    t = _term(f"{i.get('qty') or ''} {i.get('unit') or ''}")
+    if t and t["key"] == "vol":
+        tbsp = min(tbsp, t["amt"] / 3)
+    n = f"{round(tbsp * 2) / 2:g}" if tbsp >= 1 else f"{round(tbsp * 3, 2):g}"
+    unit = "tbsp" if tbsp >= 1 else "tsp"
+    return {**i, "qty": n, "unit": unit, "eaten": f"{n} {unit}", "fry": 1}
+
+
 def estimate_nutrition(r: dict) -> dict:
     """Per-serving kcal/macros from the ingredients; 'used' and 'missed' say what was counted.
-    Ingredients with no amount ('salt to taste') are left out without counting as missed."""
+    Ingredients with no amount ('salt to taste') are left out without counting as missed.
+    Amounts are as eaten (`_as_eaten`: frying oil mostly stays in the pan)."""
     tot = dict.fromkeys(_NUTRI, 0.0)
     used, missed = [], []
     for i in r.get("ingredients") or []:
+        i = _as_eaten(i, r)
         if not _ing_counts(i):
             continue
         res = _ing_nutrition(i)
@@ -2552,7 +2597,7 @@ def estimate_nutrition(r: dict) -> dict:
             continue
         for k in _NUTRI:
             tot[k] += res[0][k]
-        used.append(res[1])
+        used.append({**res[1], **({"eaten": i["eaten"], "fry": i.get("fry", 0)} if i.get("eaten") else {})})
     if not used:
         return {"used": [], "missed": missed}
     n = float(r.get("servings") or 1) or 1
@@ -2613,6 +2658,7 @@ def mods_delta(r: dict, mods, servings: float = 1) -> dict:
     skip, swap = set(m.get("skip", [])), m.get("swap", {})
 
     def val(i):
+        i = _as_eaten(i, r)
         if not _ing_counts(i):
             return dict.fromkeys(_NUTRI, 0.0)
         res = _ing_nutrition(i)

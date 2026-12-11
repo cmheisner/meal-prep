@@ -1228,7 +1228,7 @@ async function viewRecipe(main, [id, sub]) {
         ${r.serving_size || portion || est || !kcalPer ? `<div class="card slim">
         ${r.serving_size ? `<p style="margin:0">One serving is <b>${esc(r.serving_size)}</b>. Makes ${fmtNum(base)}.</p>` : ''}
         ${portion ? `<p style="margin:8px 0 0">For <b>${esc(p.name)}</b>: about <b>${fmtNum(portion)} serving${portion === 1 ? '' : 's'}</b> (~${round(portion * kcalPer)} kcal) fits a ${per[slot]} kcal ${slot.toLowerCase()}.</p>` : (!kcalPer ? '<p class="muted" style="margin:8px 0 0">Add calories per serving (Edit) to get portion sizes.</p>' : '')}
-        ${est ? `<p class="muted" style="margin:8px 0 0;font-size:.85rem" title="${esc((calc.used || []).map((u) => `${u.item}: ${u.g} g of ${u.food}`).join('\n'))}">Nutrition estimated from the ingredients${calc.missed && calc.missed.length ? `; not counted: ${esc(calc.missed.join(', '))}` : ''}.</p>` : ''}
+        ${est ? `<p class="muted" style="margin:8px 0 0;font-size:.85rem" title="${esc((calc.used || []).map((u) => `${u.item}: ${u.g} g of ${u.food}`).join('\n'))}">Nutrition estimated from the ingredients${calc.missed && calc.missed.length ? `; not counted: ${esc(calc.missed.join(', '))}` : ''}.${(calc.used || []).filter((u) => u.eaten).map((u) => ` ${esc(ingKey(u.item).replace(/^./, (c) => c.toUpperCase()))}: ${esc(u.eaten)} counted for the whole batch${u.fry ? ' (what frying soaks up; most stays in the pan)' : ' (as eaten)'}.`).join('')}</p>` : ''}
         </div>` : ''}
         <div class="card"><div class="section-title" style="margin-top:0"><h2>Ingredients</h2>
           <div class="stepper" title="Servings"><button id="sm" aria-label="Fewer servings">−</button><span>${fmtNum(want)} serv.</span><button id="sp" aria-label="More servings">+</button></div></div>
@@ -2138,6 +2138,7 @@ function recipeEditor(main, r, opts = {}) {
   r = { ...r, ingredients: r.ingredients.map(fixIng) };
   const ingSum = (i) => `${ithumb(i.item, i.photo_id, false, 'sm')}<span class="isum-t">${i.is_alt ? '<i class="or">or</i> ' : ''}${i.qty || i.unit ? `<b>${esc(amtJoin(i.qty, i.unit))}</b> ` : ''}${esc(i.item || 'New ingredient')}${i.prep ? `<span class="muted">, ${esc(i.prep)}</span>` : ''}${i.variety ? ` <span class="tag kind">${esc(i.variety)}</span>` : ''}</span>`;
   const kindList = (item) => { const v = Varieties.find(item || ''); return v ? 'vk-' + v.group.key.replace(/ /g, '-') : ''; };
+  const isOil = (item) => /\boils?\s*$/i.test(ingKey(item || ''));
   const ingRow = (i = {}, open = false) => `<div class="irow${open ? ' open' : ''}" data-pid="${i.photo_id || ''}">${HANDLE}
     <div class="isum" role="button" tabindex="0" aria-expanded="${open}" title="Tap to change">${ingSum(i)}</div>
     <button type="button" class="btn sm icon ghost" data-rm title="Remove" aria-label="Remove">${icon('x')}</button>
@@ -2147,6 +2148,7 @@ function recipeEditor(main, r, opts = {}) {
       <label class="f c"><span>Ingredient</span><input type="text" class="i" placeholder="e.g. Chicken breast" value="${esc(i.item)}"></label>
       <label class="f d" ${kindList(i.item) || i.variety ? '' : 'hidden'}><span>Kind (recommended)</span><input type="text" class="v" placeholder="any" value="${esc(i.variety)}" ${kindList(i.item) ? `list="${kindList(i.item)}"` : ''}></label>
       <label class="f e"><span>Prep</span><input type="text" class="p" placeholder="chopped, drained..." value="${esc(i.prep)}"></label>
+      <div class="f k" ${isOil(i.item) || i.eaten ? '' : 'hidden'}><span>Amount eaten <small class="muted">(for calories)</small></span>${amtField(i.eaten, { cls: 'ea' })}<small class="muted">Leave empty to count it all, or 1 tbsp a serving when it's oil for frying. 0 = none.</small></div>
       <label class="row g" style="gap:8px"><input type="checkbox" class="alt" ${i.is_alt ? 'checked' : ''}> Substitute for the one above (“or”)</label>
       <div class="row end h"><button type="button" class="btn sm" data-done>${icon('check')}Done</button></div>
     </div></div>`;
@@ -2254,7 +2256,7 @@ function recipeEditor(main, r, opts = {}) {
     $$('.srow', steps).forEach((row, k) => { $('.snum', row).textContent = k + 1; });
     const firstIng = $('.irow', ings); $$('.irow .alt', ings).forEach((c) => { c.disabled = c.closest('.irow') === firstIng; });
   };
-  const rowData = (row) => ({ qty: $('.q', row).value.trim(), unit: unitFor($('.u-sel', row).value, $('.q', row).value.trim()), item: $('.i', row).value.trim(), prep: $('.p', row).value.trim(), variety: $('.v', row).value.trim(), is_alt: $('.alt', row).checked, photo_id: Number(row.dataset.pid) || null });
+  const rowData = (row) => ({ qty: $('.q', row).value.trim(), unit: unitFor($('.u-sel', row).value, $('.q', row).value.trim()), item: $('.i', row).value.trim(), prep: $('.p', row).value.trim(), variety: $('.v', row).value.trim(), eaten: $('.ea .amt-n', row).value.trim() ? amtValue($('.ea', row)) : '', is_alt: $('.alt', row).checked, photo_id: Number(row.dataset.pid) || null });
   const refresh = (row) => { $('.isum', row).innerHTML = ingSum(rowData(row)); hydratePhotos($('.isum', row)); };
   const openRow = (row, on = !row.classList.contains('open')) => {
     $$('.irow.open', ings).forEach((x) => { if (x !== row) { x.classList.remove('open'); $('.isum', x).setAttribute('aria-expanded', 'false'); } });
@@ -2271,6 +2273,7 @@ function recipeEditor(main, r, opts = {}) {
     if (e.target.matches('input.i')) { // the Kind box shows for items that have kinds (apples, pasta sauce...)
       const k = kindList(e.target.value), v = $('.v', row);
       v.closest('label').hidden = !k && !v.value.trim(); if (k) v.setAttribute('list', k);
+      $('.f.k', row).hidden = !isOil(e.target.value) && !$('.ea .amt-n', row).value.trim();
     }
     refresh(row);
   });
@@ -2344,7 +2347,7 @@ function recipeEditor(main, r, opts = {}) {
     for (const row of ings.children) {
       if (row.matches('.secrow')) { section = $('.sname', row).value.trim(); continue; }
       const d = rowData(row);
-      ingredients.push({ qty: d.qty, unit: d.unit, item: d.item, prep: d.prep, section, is_alt: d.is_alt, variety: d.variety });
+      ingredients.push({ qty: d.qty, unit: d.unit, item: d.item, prep: d.prep, section, is_alt: d.is_alt, variety: d.variety, eaten: d.eaten });
     }
     return {
       title: f.title.value.trim(), category: potValue($('.pot:has([name=category])', form)) || 'Dinner', servings: num(f.servings.value) || 1,

@@ -1,5 +1,12 @@
 ﻿# Changelog
 
+## 2026-12-11: Frying oil counts only what the food soaks up
+
+- An ingredient can have an "Amount eaten" (recipe editor, shown on oil rows): calories use it, while the written
+  amount (a quart of frying oil) stays what's cooked with and goes on the grocery list. 0 = none of it.
+- With none set, oil for frying (prep says fry, or a cup or more in a recipe whose steps fry) counts 1 tbsp a
+  serving (no more than the recipe uses). The recipe page says how much oil was counted.
+
 ## 2026-12-11: Every-day meals put running-low food on the grocery list
 
 - A kitchen item an every-day meal uses goes on the grocery list (one full container, note "running low") when it

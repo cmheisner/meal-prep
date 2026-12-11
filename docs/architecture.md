@@ -201,6 +201,10 @@ USDA group prefixes like "Fish," skipped; plain/raw beats prepared) and weighed 
 directly, cups/tbsp/tsp and counts (large, cloves, stalks) through the food's `portions`, a size in the
 unit ("24oz Can") or the food's typical `package` for a bare can. Nothing is guessed when no measure fits;
 items with no amount and water are skipped. The app prefers typed-in values and scales by the stepper.
+Amounts are as eaten (`_as_eaten`, also in `mods_delta`): `ingredients.eaten` ('3 tbsp'; '0' = none) replaces the
+written amount, which stays what's cooked with and shopped for. With none set, frying oil (`_fry_oil`: an "oil" row whose
+prep says fry, or a cup+ while a step fries) counts `FRY_OIL_TBSP` (1 tbsp) a serving, no more than the written amount.
+`calc.used` rows carry `eaten` and `fry` for the recipe page's note. The editor shows "Amount eaten" on oil rows.
 The estimate is saved in `recipes.est_*` (`save_estimate`: on create, on update of ingredients/servings,
 when opened if it changed, and a start-up backfill thread). `with_estimate()` fills missing typed
 values from it for the recipe list (`kcal_est`=1 marks it) and diary logging/scans; plan, ideas and
