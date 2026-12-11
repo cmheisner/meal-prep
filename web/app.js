@@ -1231,7 +1231,7 @@ function groceryEdit(it) {
     <label class="f"><span>Item</span><input type="text" id="e-n" value="${esc(it.name)}"></label>
     <div class="grid2"><label class="f"><span>Qty</span><input type="text" id="e-q" value="${esc(it.qty)}"></label>
     <label class="f"><span>Aisle</span><select id="e-a">${[...new Set([...AISLES, it.aisle])].map((a) => `<option ${a === it.aisle ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></label></div>
-    <label class="f"><span>Note</span><input type="text" id="e-no" value="${esc(it.note)}" placeholder="brand, size..."></label>
+    <label class="f"><span>Description</span><input type="text" id="e-no" value="${esc(it.note)}" placeholder="e.g. Prego three cheese"></label>
     <div class="row"><button class="btn danger" id="e-d">${icon('trash')}Remove</button><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="e-s">Save</button></div></div>`);
   $('#e-s', s.el).onclick = async () => { try { await PUT(`/api/grocery/${it.id}`, { name: $('#e-n', s.el).value.trim(), qty: $('#e-q', s.el).value.trim(), aisle: $('#e-a', s.el).value, note: $('#e-no', s.el).value.trim() }); s.close(); render(); } catch (e) { fail(e); } };
   $('#e-d', s.el).onclick = async () => { try { await DEL(`/api/grocery/${it.id}`); s.close(); render(); } catch (e) { fail(e); } };
@@ -1418,7 +1418,7 @@ function fridgeEdit(it) {
       <small class="muted">Moving it works out a new use-by date (frozen keeps for months).</small></div>
     <div class="grid2"><label class="f"><span>Bought</span><input type="date" id="fe-b" value="${esc((it.purchased_at || '').slice(0, 10))}"></label>${it.location === 'freezer' ? `<label class="f"><span>Frozen</span><input type="date" id="fe-fz" value="${esc((it.frozen_at || '').slice(0, 10))}"></label>` : ''}</div>
     <label class="f"><span>Use by</span><input type="date" id="fe-x" value="${esc(it.expires_at)}"><small class="muted">Worked out for you${it.kind ? ` (${esc(it.kind)})` : ''}. Changing the bought date works it out again; change this only if you know better.</small></label>
-    <label class="f"><span>Note</span><input type="text" id="fe-no" value="${esc(it.note)}" placeholder="opened, half left..."></label>
+    <label class="f"><span>Description</span><input type="text" id="fe-no" value="${esc(it.note)}" placeholder="e.g. Prego three cheese, opened"></label>
     <div class="row" style="flex-wrap:wrap"><button class="btn danger" id="fe-d">${icon('trash')}Tossed it</button><button class="btn" id="fe-u">${icon('check')}Used up</button><button class="btn" id="fe-r" title="Add it to the grocery list (it stays here)">${icon('cart')}Buy again</button></div>
     <div class="row"><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="fe-s">Save</button></div></div>`);
   $('#fe-l', s.el).onclick = async (e) => {
