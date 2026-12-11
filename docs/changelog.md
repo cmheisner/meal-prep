@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-10: Move a diary entry to another meal
+
+- Each Food diary entry has a small Breakfast/Lunch/Dinner/Snack picker next to its remove button; changing
+  it moves the entry to that meal (uses the existing PUT /api/diary). Web only; cache v71.
+
 ## 2026-12-10: Log food picks the recipe's meal
 
 - Logging a recipe now sets the Meal to the recipe's category (Breakfast/Lunch/Dinner/Snack) instead of

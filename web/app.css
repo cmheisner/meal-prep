@@ -573,6 +573,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent-2); 
 .ftype { font-size: .72rem; font-weight: 600; padding: 3px 9px; border-radius: 999px; white-space: nowrap; flex: none;
   background: var(--surface-2); color: var(--ink-2); }
 .ftype.meal { background: var(--accent-soft); color: var(--accent); }
+.dslot { width: auto; padding: 4px 8px; font-size: .85rem; }
 
 /* recipe equipment list */
 .equip { margin: 6px 0 0; padding-left: 20px; line-height: 1.6; }

@@ -732,13 +732,14 @@ function diaryDay(entries, p, isToday = true, canEdit = true) {
     return `<div class="aisle">${slot} · ${round(sum)} kcal${per ? ` <span class="muted">of ~${per[slot]}</span>` : ''}</div>
       <ul class="list">${xs.map((e) => `<li>${e.photo_id ? `<img class="dthumb" data-photo="${e.photo_id}" data-big="${e.photo_id}" alt="">` : ''}<div class="grow">${e.recipe_id ? `<a href="#/recipe/${e.recipe_id}">${esc(e.recipe_title || e.text)}</a>` : esc(e.text)}
         <div class="sub">${e.servings && e.servings != 1 ? e.servings + ' servings · ' : ''}${e.kcal != null ? round(e.kcal) + ' kcal' : 'no calories set'}${e.note ? ' · ' + esc(e.note) : ''}</div></div>
-        ${canEdit ? `<button class="btn sm icon ghost" title="Remove" data-deldiary="${e.id}">${icon('x')}</button>` : ''}</li>`).join('')}</ul>`;
+        ${canEdit ? `<select class="dslot" title="Move to another meal" data-dslot="${e.id}">${SLOTS.map((x) => `<option ${x === slot ? 'selected' : ''}>${x}</option>`).join('')}</select><button class="btn sm icon ghost" title="Remove" data-deldiary="${e.id}">${icon('x')}</button>` : ''}</li>`).join('')}</ul>`;
   }).join('');
 }
 function bindDiaryDelete(root) {
   hydratePhotos(root);
   $$('[data-big]', root).forEach((img) => img.onclick = () => { const s = sheet(`<img class="bigphoto" src="${img.src}" alt=""><div class="row end" style="margin-top:10px"><button class="btn" data-close>Close</button></div>`, { wide: true }); });
   $$('[data-deldiary]', root).forEach((b) => b.onclick = async () => { try { await DEL(`/api/diary/${b.dataset.deldiary}`); render(); } catch (e) { fail(e); } });
+  $$('[data-dslot]', root).forEach((sel) => sel.onchange = async () => { try { await PUT(`/api/diary/${sel.dataset.dslot}`, { slot: sel.value }); toast('Moved to ' + sel.value); render(); } catch (e) { fail(e); } });
 }
 
 // Food catalog pick: choose a measure (1 cup, 1 container, 100 g) and how many, see the nutrition.
