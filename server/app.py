@@ -636,9 +636,12 @@ def _grocery_add(con, items: list[dict]) -> dict:
             continue
         qty = (it.get("qty") or "").strip()
         # Same item already on the list and not bought yet: combine quantities instead of a duplicate row.
-        dup = one(con.execute("SELECT id, qty FROM grocery WHERE checked=0 AND lower(name)=lower(?)", (name,)))
+        dup = one(con.execute("SELECT id, qty, note FROM grocery WHERE checked=0 AND lower(name)=lower(?)", (name,)))
         if dup:
             merged_qty = merge_qty(dup["qty"], qty)
+            note = (it.get("note") or "").strip()
+            if note and not dup["note"]:  # keep a description added with the second copy
+                con.execute("UPDATE grocery SET note=? WHERE id=?", (note, dup["id"]))
             con.execute("UPDATE grocery SET qty=? WHERE id=?", (merged_qty, dup["id"]))
             ids.append(dup["id"])
             merged.append({"id": dup["id"], "qty": dup["qty"]})

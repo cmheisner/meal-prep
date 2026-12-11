@@ -5,6 +5,8 @@
 - The "Add to my kitchen" / "Add to the grocery list" sheet has a Description field
   (e.g. "Prego three cheese"), saved as the item's note. Kitchen rows now show the note under the name.
   The edit sheets call the same field "Description" too. Service worker cache v32.
+- Adding an item already on the grocery list keeps the new description if the existing row had none
+  (it used to be dropped when the quantities merged).
 
 ## 2026-12-10: plan shows calories; tap a meal to open that day's diary
 
