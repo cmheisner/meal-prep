@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-10: open a photo's recipe
+
+- The photo sheet (Photos > tap a photo) has View recipe and Edit recipe buttons when the photo is
+  linked to a recipe. They follow the Recipe dropdown, so a recipe you just picked opens too.
+  Service worker cache v29.
+
 ## 2026-12-10: food suggestions when adding items
 
 - Grocery, My kitchen and the recipe editor's ingredient names show a dropdown of matching foods
