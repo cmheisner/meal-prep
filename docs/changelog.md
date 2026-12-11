@@ -1,5 +1,29 @@
 # Changelog
 
+## 2026-12-10: households, and people's data kept apart
+
+- **Households.** Each household has its own key, so its people, food diaries, weights, kitchen, grocery list,
+  meal plan, notes, photos, usual kinds and favourites are its own. Everything that existed is the owner's
+  (household 1, `API_KEY`). Settings → Other households (owner only, needs `ADMIN_PIN`): add one (gives an
+  invite link with its key), make a new link (the old one stops working), move one of your people there (their
+  diary and weights go along), or remove one. A household's own invite (Settings → Invite someone) joins that household.
+- **Recipes are a shared library.** Everyone can read and cook every recipe; only the household that added one can
+  edit, delete or change its photo. Others get **Copy to edit** ("(my version)"). A recipe another household has
+  planned can't be deleted. Personal photos of a recipe are only seen by the household that took them (covers by all).
+- **No more wrong-diary logging.** A device whose person was removed goes back to "Who are you?" instead of using
+  the first person; removing your own person does the same. Adding a person no longer makes this device theirs.
+- **Same name is no longer the same person.** Joining with a name that's taken is refused ("tap your name
+  instead"), and the start-up merge of same-named profiles is gone.
+- **Name chips are view only.** Tapping someone else's name on Today, Food diary or Health shows their numbers
+  with a "Viewing ... (view only)" bar; Log, Snap, delete and the Health form are hidden or locked. "I'm ..." (with
+  a confirm) switches the device.
+- **Meal photos** from Snap a meal are their own kind (`meal`), out of the Photos gallery, and deleted with their
+  diary entry or person.
+- Server: every query on those tables is scoped to the key's household; another household's row ids give 404,
+  and undo/restore can't reuse another household's ids. Export is per household. New: `GET /api/household`,
+  `POST /api/households`, `/api/households/list`, `/api/households/{id}/key|rename|delete`,
+  `POST /api/profiles/{id}/move`, `POST /api/recipes/{id}/copy`. Restart MealPrepAPI; cache v52.
+
 ## 2026-12-10: pictures and video clips in cook mode
 
 - **Start cooking** shows each step's picture or video above the step (capped so the text and "You'll need"

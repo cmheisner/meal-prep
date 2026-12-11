@@ -329,18 +329,34 @@ function confirmSheet(msg, okLabel = 'Delete') {
     s.el.parentElement.addEventListener('click', (e) => { if (e.target.closest('[data-close]') || e.target === s.el.parentElement) resolve(false); });
   });
 }
+// Who uses this device (mp.profileId). Never a guess: if that person is gone, the router sends the
+// device to #/join to pick again, so food is never logged into someone else's diary.
 function profileId() {
   const id = S.get('profileId');
-  if (state.profiles.some((p) => p.id === id)) return id;
-  return state.profiles[0] && state.profiles[0].id;
+  return state.profiles.some((p) => p.id === id) ? id : null;
 }
 const currentProfile = () => state.profiles.find((p) => p.id === profileId()) || null;
+// The name chips only LOOK at another person's diary/health (in memory, view only); logging,
+// editing and deleting always act as this device's own person.
+let viewPid = null;
+const viewedId = () => (state.profiles.some((p) => p.id === viewPid) && viewPid !== profileId() ? viewPid : profileId());
+const viewedProfile = () => state.profiles.find((p) => p.id === viewedId()) || null;
+const viewingOther = () => viewedId() !== profileId();
 function profileChips() {
   if (state.profiles.length < 2) return '';
-  return `<div class="chips" role="tablist">${state.profiles.map((p) => `<button class="chip ${p.id === profileId() ? 'on' : ''}" data-profile="${p.id}">${esc(p.name)}</button>`).join('')}</div>`;
+  const chips = `<div class="chips" role="tablist">${state.profiles.map((p) => `<button class="chip ${p.id === viewedId() ? 'on' : ''}" data-profile="${p.id}">${esc(p.name)}${p.id === profileId() ? ' (you)' : ''}</button>`).join('')}</div>`;
+  const v = viewingOther() && viewedProfile();
+  return chips + (v ? `<p class="banner row" style="margin-top:10px;gap:8px"><span class="grow">Viewing <b>${esc(v.name)}</b> (view only). Anything you log goes in your own diary.</span>
+    <button class="btn sm" data-viewme>Back to me</button><button class="btn sm ghost" data-become>I'm ${esc(v.name)}</button></p>` : '');
 }
 function bindProfileChips(root) {
-  $$('[data-profile]', root).forEach((b) => b.onclick = () => { S.set('profileId', Number(b.dataset.profile)); render(); });
+  $$('[data-profile]', root).forEach((b) => b.onclick = () => { const id = Number(b.dataset.profile); viewPid = id === profileId() ? null : id; render(); });
+  $$('[data-viewme]', root).forEach((b) => b.onclick = () => { viewPid = null; render(); });
+  $$('[data-become]', root).forEach((b) => b.onclick = async () => {
+    const v = viewedProfile(); if (!v) return;
+    if (!(await confirmSheet(`Use this device as ${v.name}? Food logged here will go in ${v.name}'s diary.`, 'Switch'))) return;
+    S.set('profileId', v.id); viewPid = null; toast(`This device is now ${v.name}'s`); render();
+  });
 }
 async function loadProfiles() { state.profiles = await GET('/api/profiles'); return state.profiles; }
 function md(text) {
@@ -415,7 +431,8 @@ async function render() {
     if (!state.profiles.length && parts[0] !== 'settings') await loadProfiles().catch(() => {});
     if (seq !== renderSeq) return;
     // A device that hasn't said who uses it picks (or creates) a person once.
-    if (state.connected && state.profiles.length && S.get('profileId') == null && parts[0] !== 'settings') { location.hash = '#/join'; return; }
+    // (also when the saved person was removed, so nothing is logged into someone else's diary)
+    if (state.connected && state.profiles.length && profileId() == null && parts[0] !== 'settings') { location.hash = '#/join'; return; }
     const v = {
       today: viewToday, recipes: viewRecipes, recipe: viewRecipe, grocery: viewGrocery, fridge: viewFridge, plan: viewPlan, diary: viewDiary,
       health: viewHealth, photos: viewPhotos, notes: viewNotes, settings: viewSettings, more: viewMore,
@@ -493,9 +510,8 @@ async function viewJoin(main) {
     const name = new FormData(e.target).get('name').trim();
     if (!name) return;
     try {
-      const { id, existing } = await POST('/api/profiles', { name, sex });
+      const { id } = await POST('/api/profiles', { name, sex }); // 409 if the name is taken: pick it above instead
       await loadProfiles();
-      if (existing) toast(`${name} already has a profile, so you're signed in as them.`, 3500);
       done(id, name);
     } catch (err) { fail(err); }
   };
@@ -512,7 +528,12 @@ function bindSettingsForm(root) {
   $('#s-save', root).onclick = async () => {
     S.set('gistUrl', $('#s-gist', root).value.trim());
     S.set('apiBase', $('#s-base', root).value.trim().replace(/\/+$/, ''));
-    S.set('apiKey', $('#s-key', root).value.trim());
+    const key = $('#s-key', root).value.trim();
+    if (key !== S.get('apiKey', '')) { // another key can be another household: forget the old one's people and copies
+      S.set('profileId', null); viewPid = null; state.profiles = [];
+      for (const k of Object.keys(localStorage)) if (k.startsWith('mp.cache.')) localStorage.removeItem(k);
+    }
+    S.set('apiKey', key);
     const msg = $('#s-msg', root); msg.textContent = 'Connecting...';
     gistMisses = 0;
     if (!S.get('apiBase')) await refreshFromGist({ force: true });
@@ -528,9 +549,11 @@ function bindSettingsForm(root) {
 function viewSettings(main) {
   main.innerHTML = topbar('Settings') + `<div class="stack" style="max-width:640px">
     <div class="card stack"><h2>Connection</h2>${settingsForm()}<small class="muted">Now using: <code>${esc(apiBase() || 'not set')}</code></small></div>
-    <div class="card stack"><h2>Invite someone</h2><p class="muted">Send this link to a new person, or to your own other device. Opening it connects everything; they only make a profile. It contains the API key, so send it privately (a direct text, not a group chat).</p>
+    <div class="card stack"><h2>Invite someone<span class="muted" id="hh-name" style="font-weight:400;font-size:.9rem"></span></h2><p class="muted">Send this link to someone who lives with you, or to your own other device. They share your kitchen, grocery list and plan, and make their own profile for their diary. It contains your household's key, so send it privately (a direct text, not a group chat).</p>
       <label class="row" style="gap:8px"><input type="checkbox" id="inv-scan"> Let them use photo scanning (needs the owner PIN)</label>
       <div class="row"><button class="btn primary" id="share">${icon('upload')}Share invite link</button><button class="btn" id="copy-inv">${icon('copy')}Copy</button></div></div>
+    <div class="card stack" id="hh-card" hidden><h2>Other households</h2><p class="muted">Someone who doesn't live with you gets their own household: their own kitchen, grocery list, plan, notes, photos and diaries. Recipes are shared, but only the household that added a recipe can change it. Needs the owner PIN.</p>
+      <div class="row"><button class="btn primary" id="hh-add">${icon('plus')}Add a household</button><button class="btn" id="hh-man">Manage households</button></div></div>
     <div class="card stack"><h2>Photo scanning</h2><p class="muted">Snap (My kitchen) and Snap a meal use the owner's Claude account, so they only appear on devices the owner turns on.</p>
       <p style="margin:0" id="scan-st">${canScan() ? 'On for this device.' : 'Off for this device.'}</p>
       <div class="row">${canScan() ? '<button class="btn" id="scan-off">Turn off here</button>' : '<button class="btn primary" id="scan-on">Turn on for this device</button>'}<button class="btn" id="scan-man">Manage devices</button></div></div>
@@ -552,6 +575,10 @@ function viewSettings(main) {
   };
   if ($('#scan-off')) $('#scan-off').onclick = () => { S.set('scanToken', null); toast('Photo scanning is off here'); render(); };
   $('#scan-man').onclick = manageScanDevices;
+  api('/api/household', { nocache: true }).then((h) => {
+    if ($('#hh-name')) $('#hh-name').textContent = h.name ? ` · ${h.name}` : '';
+    if (h.owner && $('#hh-card')) { $('#hh-card').hidden = false; $('#hh-add').onclick = addHousehold; $('#hh-man').onclick = manageHouseholds; }
+  }).catch(() => {});
   api('/api/scan/status', { nocache: true }).then((r) => {
     if (canScan() && !r.enabled) { S.set('scanToken', null); $('#scan-st').textContent = 'Off for this device (the owner turned it off).'; }
     else if (r.enabled) $('#scan-st').textContent = `On for this device (${r.label}).`;
@@ -593,26 +620,26 @@ function viewMore(main) {
 // ------------------------------------------------------------------ TODAY
 async function viewToday(main) {
   const day = todayISO();
-  const pid = profileId();
+  const pid = viewedId(), other = viewingOther();
   const [diary, plan, ideas, fridge] = await Promise.all([
     pid ? GET(`/api/diary?profile_id=${pid}&start=${day}`) : [], GET(`/api/plan?start=${day}&end=${day}`), GET('/api/ideas?limit=4'),
     GET('/api/fridge').catch(() => []),
   ]);
   const useSoon = fridge.filter((i) => expInfo(i).cls !== 'ok').slice(0, 6);
-  const p = currentProfile();
+  const p = viewedProfile();
   main.innerHTML = topbar(`${fmtDay(day, { weekday: 'long', month: 'long', day: 'numeric' })}`) + `
     ${profileChips()}
     <div class="cols" style="margin-top:12px">
       <div class="stack">
         ${calorieCard(p, diary)}
-        <div class="card">${diaryDay(diary, p)}<div class="row" style="margin-top:10px"><button class="btn primary" id="log">${icon('plus')}Log food</button>${canScan() ? `<button class="btn" id="snapmeal">${icon('camera')}Snap a meal</button>` : ''}<a class="btn ghost" href="#/diary">Full diary</a></div></div>
+        <div class="card">${diaryDay(diary, p, true, !other)}<div class="row" style="margin-top:10px">${other ? '' : `<button class="btn primary" id="log">${icon('plus')}Log food</button>${canScan() ? `<button class="btn" id="snapmeal">${icon('camera')}Snap a meal</button>` : ''}`}<a class="btn ghost" href="#/diary">Full diary</a></div></div>
       </div>
       <div class="stack">
         ${useSoon.length ? `<div class="card"><div class="section-title" style="margin-top:0"><h2>Use soon</h2><a class="btn sm" href="#/fridge">My kitchen</a></div>
           <ul class="list">${useSoon.map((i) => { const x = expInfo(i); return `<li class="fitem exp-${x.cls}"><span class="grow">${esc(i.name)}</span><span class="exp exp-${x.cls}">${x.text}</span></li>`; }).join('')}</ul></div>` : ''}
         <div class="card"><div class="section-title" style="margin-top:0"><h2>On the menu today</h2><a class="btn sm" href="#/plan">Plan</a></div>
           ${plan.length ? `<ul class="list">${plan.map((x) => `<li class="pitem ${catClass(x.category)}"><div class="grow"><a href="#/recipe/${x.recipe_id}">${esc(x.recipe_title || x.note)}</a><div class="sub">${esc(x.slot)} · ${x.servings} servings${x.kcal_per_serving ? ` · ${round(x.kcal_per_serving)} kcal each` : ''}</div></div>
-            ${x.made_at ? '<span class="tag">made</span>' : `<button class="btn sm" data-made="${x.id}" title="Take what it used out of the kitchen">${icon('check')}<span class="wide-only">Made it</span></button>`}<button class="btn sm" data-logplan="${x.id}">Log it</button></li>`).join('')}</ul>` : '<p class="muted">Nothing planned. Pick something below or open the planner.</p>'}
+            ${x.made_at ? '<span class="tag">made</span>' : `<button class="btn sm" data-made="${x.id}" title="Take what it used out of the kitchen">${icon('check')}<span class="wide-only">Made it</span></button>`}${other ? '' : `<button class="btn sm" data-logplan="${x.id}">Log it</button>`}</li>`).join('')}</ul>` : '<p class="muted">Nothing planned. Pick something below or open the planner.</p>'}
         </div>
         <div class="card"><div class="section-title" style="margin-top:0"><h2>Ideas</h2><button class="btn sm" id="moreideas">${icon('spark')}Shuffle</button></div>
           <div class="rgrid" id="ideas">${ideas.map(recipeCard).join('')}</div></div>
@@ -620,7 +647,7 @@ async function viewToday(main) {
     </div>`;
   bindProfileChips(main);
   bindDiaryDelete(main);
-  $('#log').onclick = () => logSheet({ date: day });
+  if ($('#log')) $('#log').onclick = () => logSheet({ date: day });
   if ($('#snapmeal')) $('#snapmeal').onclick = () => snapPhoto('meal', { date: day });
   $('#moreideas').onclick = async () => { $('#ideas').innerHTML = (await api('/api/ideas?limit=4', { nocache: true })).map(recipeCard).join(''); hydratePhotos($('#ideas')); };
   $$('[data-made]').forEach((b) => b.onclick = () => madePlan(b.dataset.made));
@@ -649,7 +676,7 @@ function calorieCard(p, entries) {
         ${mbar('Protein', t.protein, st.protein_g)}${mbar('Carbs', t.carbs, st.carbs_g)}${mbar('Fat', t.fat, st.fat_g)}
       </div></div></div>`;
 }
-function diaryDay(entries, p, isToday = true) {
+function diaryDay(entries, p, isToday = true, canEdit = true) {
   if (!entries.length) return `<h2>Food diary</h2><p class="muted">Nothing logged ${isToday ? 'yet today' : 'on this day'}.</p>`;
   const per = p && p.stats && p.stats.per_meal;
   return `<h2>Food diary</h2>` + SLOTS.map((slot) => {
@@ -659,7 +686,7 @@ function diaryDay(entries, p, isToday = true) {
     return `<div class="aisle">${slot} · ${round(sum)} kcal${per ? ` <span class="muted">of ~${per[slot]}</span>` : ''}</div>
       <ul class="list">${xs.map((e) => `<li>${e.photo_id ? `<img class="dthumb" data-photo="${e.photo_id}" data-big="${e.photo_id}" alt="">` : ''}<div class="grow">${e.recipe_id ? `<a href="#/recipe/${e.recipe_id}">${esc(e.recipe_title || e.text)}</a>` : esc(e.text)}
         <div class="sub">${e.servings && e.servings != 1 ? e.servings + ' servings · ' : ''}${e.kcal != null ? round(e.kcal) + ' kcal' : 'no calories set'}${e.note ? ' · ' + esc(e.note) : ''}</div></div>
-        <button class="btn sm icon ghost" title="Remove" data-deldiary="${e.id}">${icon('x')}</button></li>`).join('')}</ul>`;
+        ${canEdit ? `<button class="btn sm icon ghost" title="Remove" data-deldiary="${e.id}">${icon('x')}</button>` : ''}</li>`).join('')}</ul>`;
   }).join('');
 }
 function bindDiaryDelete(root) {
@@ -1039,6 +1066,8 @@ async function viewRecipes(main) {
 async function viewRecipe(main, [id, sub]) {
   if (id === 'new') { const url = state.importUrl; state.importUrl = null; return recipeEditor(main, null, { url }); }
   const r = await GET(`/api/recipes/${id}`);
+  // Recipes are shared by every household; only the one that added a recipe can change it.
+  if (sub === 'edit' && !r.mine) { toast('This recipe belongs to another household. Use Copy to make your own version.', 3500); location.hash = `#/recipe/${r.id}`; return; }
   if (sub === 'edit') return recipeEditor(main, r);
   const base = Number(r.servings) || 1;
   const want = state.recipeScale[r.id] || base;
@@ -1071,7 +1100,8 @@ async function viewRecipe(main, [id, sub]) {
   }).join('');
   const t = totalMin(r);
   const tags = (r.tags || '').split(',').map((x) => x.trim()).filter(Boolean);
-  main.innerHTML = topbar(esc(r.title), `<a class="btn sm" href="#/recipe/${r.id}/edit">${icon('edit')}Edit</a>`) + `
+  main.innerHTML = topbar(esc(r.title), r.mine ? `<a class="btn sm" href="#/recipe/${r.id}/edit">${icon('edit')}Edit</a>`
+    : `<button class="btn sm" id="rcopy" title="Shared by another household: make your own copy to change it">${icon('copy')}Copy to edit</button>`) + `
     <div class="rhead">
       ${catPill(r.category)}${r.meal_prep ? `<span class="tag warm">${icon('box')}meal-prep friendly</span>` : ''}
       ${tags.map((x) => `<span class="tag">${esc(x)}</span>`).join('')}
@@ -1079,8 +1109,8 @@ async function viewRecipe(main, [id, sub]) {
     <div class="cols">
       <div class="stack">
         <div class="herowrap">
-        ${cover ? `<figure class="hero ${catClass(r.category)}" id="hero" title="Change photo"><img data-photo="${cover}" alt="${esc(r.title)}">${coverPh && coverPh.source_url ? `<figcaption><a href="${esc(coverPh.source_url)}" target="_blank" rel="noopener">${esc(coverPh.caption || 'Photo source')}</a></figcaption>` : ''}</figure>`
-    : `<figure class="hero empty ${catClass(r.category)}" id="hero"><span>${icon('image')}Add a photo</span></figure>`}
+        ${cover ? `<figure class="hero ${catClass(r.category)}" ${r.mine ? 'id="hero" title="Change photo"' : ''}><img data-photo="${cover}" alt="${esc(r.title)}">${coverPh && coverPh.source_url ? `<figcaption><a href="${esc(coverPh.source_url)}" target="_blank" rel="noopener">${esc(coverPh.caption || 'Photo source')}</a></figcaption>` : ''}</figure>`
+    : `<figure class="hero empty ${catClass(r.category)}" ${r.mine ? `id="hero"><span>${icon('image')}Add a photo</span>` : '>'}</figure>`}
           <button type="button" class="favbtn big ${r.favorite ? 'on' : ''}" data-fav="${r.id}" aria-pressed="${!!r.favorite}" aria-label="Favorite" title="Favorite">${icon('heart')}</button>
         </div>
         <div class="statstrip">
@@ -1105,7 +1135,7 @@ async function viewRecipe(main, [id, sub]) {
       </div>
       <div class="stack">
         ${r.steps.length ? `<button class="cookbtn" id="cook"><span class="cb-ic">${icon('chef')}</span><span><b>Start cooking</b><small>Big step-by-step view · screen stays on · timers</small></span>${icon('right')}</button>` : ''}
-        <div class="card"><h2>Steps</h2>${stepsHTML(r.steps)}${r.steps.length ? '<small class="muted">Tap a step to cross it off while you cook.</small>' : `<p class="muted"><a href="#/recipe/${r.id}/edit">Add the steps</a> or import them from a link.</p>`}</div>
+        <div class="card"><h2>Steps</h2>${stepsHTML(r.steps)}${r.steps.length ? '<small class="muted">Tap a step to cross it off while you cook.</small>' : r.mine ? `<p class="muted"><a href="#/recipe/${r.id}/edit">Add the steps</a> or import them from a link.</p>` : '<p class="muted">No steps yet.</p>'}</div>
         ${equipmentCard(r)}
         ${r.notes ? `<div class="card"><h2>Notes</h2>${md(r.notes)}</div>` : ''}
         ${r.source ? `<div class="card"><h2>Source</h2>${/^https?:/.test(r.source) ? `<a href="${esc(r.source)}" target="_blank" rel="noopener" class="srclink">${esc(r.source.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, ''))}</a>` : esc(r.source)}</div>` : ''}
@@ -1129,6 +1159,9 @@ async function viewRecipe(main, [id, sub]) {
   $('#tokit').onclick = () => mealSheet({ name: r.title, recipe_id: r.id, n: want, loc: 'freezer' });
   if ($('#cook')) $('#cook').onclick = () => cookMode(r, f, want);
   if ($('#hero')) $('#hero').onclick = (e) => { if (!e.target.closest('a')) coverSheet(r, coverPh); };
+  if ($('#rcopy')) $('#rcopy').onclick = async () => {
+    try { const { id: nid } = await POST(`/api/recipes/${r.id}/copy`, {}); toast('Copied. This one is yours to change.'); location.hash = `#/recipe/${nid}/edit`; } catch (e) { fail(e); }
+  };
 }
 
 // Cook mode: one step at a time in big type, the ingredients that step uses, a timer when the step
@@ -2273,6 +2306,64 @@ async function manageScanDevices() {
     try { await POST(`/api/scan/devices/${b.dataset.rev}/revoke`, { pin: a.pin }); b.closest('li').remove(); toast('Turned off. That device can no longer scan.'); } catch (err) { fail(err); }
   };
 }
+// ------------------------------------------------------------------ HOUSEHOLDS (owner only, with the PIN)
+// Each household has its own key; its invite link carries that key, so its devices only ever see its data.
+function householdInvite(name, key) {
+  const link = baseInviteLink({ key });
+  const s = sheet(`<h2>Invite link for ${esc(name)}</h2><p class="muted">Send it privately to someone in that household. Anyone with it joins ${esc(name)}, not your household. It won't be shown again; you can make a new one under Manage households (the old one then stops working).</p>
+    <input type="text" readonly value="${esc(link)}" id="hi-l">
+    <div class="row end" style="margin-top:12px"><button class="btn" data-close>Close</button><button class="btn" id="hi-c">${icon('copy')}Copy</button>${navigator.share ? `<button class="btn primary" id="hi-s">${icon('upload')}Share</button>` : ''}</div>`);
+  $('#hi-c', s.el).onclick = async () => { try { await navigator.clipboard.writeText(link); toast('Invite link copied'); } catch { $('#hi-l', s.el).select(); } };
+  if ($('#hi-s', s.el)) $('#hi-s', s.el).onclick = () => navigator.share({ title: 'Meal Prep', text: 'Join Meal Prep: open this link and make your profile.', url: link }).catch(() => {});
+}
+async function addHousehold() {
+  const a = await askPin('Add a household');
+  if (!a) return;
+  const s = sheet(`<h2>Add a household</h2><label class="f"><span>Name</span><input type="text" id="hn" placeholder="The Smiths"></label>
+    <div class="row end" style="margin-top:12px"><button class="btn" data-close>Cancel</button><button class="btn primary" id="hn-ok">Add</button></div>`);
+  $('#hn-ok', s.el).onclick = async () => {
+    const name = $('#hn', s.el).value.trim(); if (!name) return;
+    try { const h = await POST('/api/households', { pin: a.pin, name }); s.close(); householdInvite(h.name, h.key); }
+    catch (e) { if (e.status === 401) adminPin = ''; fail(e); }
+  };
+}
+async function manageHouseholds() {
+  const a = await askPin('Households');
+  if (!a) return;
+  let list;
+  try { list = await POST('/api/households/list', { pin: a.pin }); } catch (e) { if (e.status === 401) adminPin = ''; return fail(e); }
+  const others = list.filter((h) => h.id !== 1);
+  const mine = state.profiles;
+  const s = sheet(`<h2>Households</h2>${others.length ? `<ul class="list">${others.map((h) => `<li style="flex-wrap:wrap"><div class="grow">${esc(h.name)}<div class="sub">${h.people} ${h.people === 1 ? 'person' : 'people'}</div></div>
+      <button class="btn sm" data-hkey="${h.id}">New invite link</button>${mine.length ? `<button class="btn sm" data-hmove="${h.id}">Move a person here</button>` : ''}<button class="btn sm danger" data-hdel="${h.id}">Remove</button></li>`).join('')}</ul>` : '<p class="muted">No other households yet.</p>'}
+    <div class="row end" style="margin-top:12px"><button class="btn" data-close>Close</button></div>`);
+  const byId = (id) => others.find((h) => h.id === Number(id));
+  s.el.onclick = async (e) => {
+    const k = e.target.closest('[data-hkey]'), m = e.target.closest('[data-hmove]'), d = e.target.closest('[data-hdel]');
+    if (k) {
+      const h = byId(k.dataset.hkey);
+      if (!(await confirmSheet(`Make a new invite link for ${h.name}? Their devices keep working only after they open the new link.`, 'New link'))) return;
+      try { const r = await POST(`/api/households/${h.id}/key`, { pin: a.pin }); s.close(); householdInvite(h.name, r.key); } catch (err) { fail(err); }
+    } else if (m) {
+      const h = byId(m.dataset.hmove);
+      const ps = sheet(`<h2>Move a person to ${esc(h.name)}</h2><p class="muted">Their diary and weights go with them. Kitchen, grocery and plan items stay here.</p>
+        <label class="f"><span>Person</span><select id="mv-p">${mine.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></label>
+        <div class="row end" style="margin-top:12px"><button class="btn" data-close>Cancel</button><button class="btn primary" id="mv-ok">Move</button></div>`);
+      $('#mv-ok', ps.el).onclick = async () => {
+        const pid = Number($('#mv-p', ps.el).value);
+        try {
+          await POST(`/api/profiles/${pid}/move`, { pin: a.pin, household_id: h.id }); ps.close(); s.close();
+          await loadProfiles(); if (pid === S.get('profileId')) S.set('profileId', null);
+          toast(`Moved to ${h.name}. Send them ${h.name}'s invite link.`, 3500); render();
+        } catch (err) { fail(err); }
+      };
+    } else if (d) {
+      const h = byId(d.dataset.hdel);
+      if (!(await confirmSheet(`Remove ${h.name} and all its data (people, diaries, kitchen, grocery list, plan, notes, photos)? Recipes it added stay, as yours.`, 'Remove'))) return;
+      try { await POST(`/api/households/${h.id}/delete`, { pin: a.pin }); d.closest('li').remove(); toast(`Removed ${h.name}`); } catch (err) { fail(err); }
+    }
+  };
+}
 // camera=false lets the phone offer the gallery too (a receipt screenshot), not only the camera.
 function pickPhoto(camera = true) {
   return new Promise((resolve) => {
@@ -2421,8 +2512,7 @@ function scanMealSheet(m, blob, opts) {
     const linked = m.recipe_id && $('#sm-r', s.el)?.checked;
     try {
       const fd = new FormData();
-      fd.append('file', blob, 'meal.jpg'); fd.append('kind', 'personal'); fd.append('caption', text);
-      if (linked) fd.append('recipe_id', m.recipe_id);
+      fd.append('file', blob, 'meal.jpg'); fd.append('kind', 'meal'); fd.append('caption', text); // private: not in the gallery
       const ph = await api('/api/photos', { method: 'POST', body: fd, timeout: 60000 });
       await POST('/api/diary', { profile_id: pid, date: $('#sm-d', s.el).value, slot: $('#sm-slot', s.el).value, text, recipe_id: linked ? m.recipe_id : null,
         servings: linked ? (val('sm-s') ?? 1) : 1, kcal: val('sm-k'), protein_g: val('sm-p'), carbs_g: val('sm-c'), fat_g: val('sm-f'), note: m.portion_note || '', photo_id: ph.id });
@@ -2509,8 +2599,8 @@ async function planSheet({ date, recipe }) {
 // The day is in the route (#/diary/2026-12-10) so a link can open any day; plain #/diary is always today.
 async function viewDiary(main, [routeDay] = []) {
   const day = /^\d{4}-\d\d-\d\d$/.test(routeDay || '') ? routeDay : todayISO();
-  const pid = profileId();
-  const p = currentProfile();
+  const pid = viewedId(), other = viewingOther();
+  const p = viewedProfile();
   const from = addDays(day, -29);
   const [entries, hist] = pid ? await Promise.all([GET(`/api/diary?profile_id=${pid}&start=${day}`), GET(`/api/diary?profile_id=${pid}&start=${from}&end=${day}`)]) : [[], []];
   // Planned meals for the day that this person hasn't logged yet, each with a Log button.
@@ -2518,8 +2608,8 @@ async function viewDiary(main, [routeDay] = []) {
   const target = p && p.stats && p.stats.target_kcal;
   const byDay = {}; hist.forEach((e) => (byDay[e.date] = (byDay[e.date] || 0) + (+e.kcal || 0)));
   main.innerHTML = topbar('Food diary') + `${profileChips()}
-    <div class="row" style="margin:12px 0"><button class="btn icon" id="dp" aria-label="Previous day">${icon('left')}</button><input type="date" id="dd" value="${day}" style="width:auto;flex:1;max-width:200px"><button class="btn icon" id="dn" aria-label="Next day">${icon('right')}</button>${day !== todayISO() ? '<button class="btn sm" id="dt">Today</button>' : ''}<span class="spacer"></span>${canScan() ? `<button class="btn" id="snapmeal" aria-label="Snap a meal">${icon('camera')}<span class="wide-only">Snap a meal</span></button>` : ''}<button class="btn primary" id="log">${icon('plus')}Log food</button></div>
-    <div class="cols"><div class="stack">${calorieCard(p, entries)}${planned.length ? `<div class="card"><h2>Planned</h2><ul class="list">${planned.map((x) => `<li class="pitem ${catClass(x.category)}"><div class="grow"><a href="#/recipe/${x.recipe_id}">${esc(x.recipe_title)}</a><div class="sub">${esc(x.slot)} · ${x.kcal_per_serving ? round(x.kcal_per_serving) + ' kcal a serving' : 'no kcal set'}</div></div><button class="btn sm" data-logplan="${x.id}">${icon('plus')}Log it</button></li>`).join('')}</ul></div>` : ''}<div class="card">${diaryDay(entries, p, day === todayISO())}</div></div>
+    <div class="row" style="margin:12px 0"><button class="btn icon" id="dp" aria-label="Previous day">${icon('left')}</button><input type="date" id="dd" value="${day}" style="width:auto;flex:1;max-width:200px"><button class="btn icon" id="dn" aria-label="Next day">${icon('right')}</button>${day !== todayISO() ? '<button class="btn sm" id="dt">Today</button>' : ''}<span class="spacer"></span>${other ? '' : `${canScan() ? `<button class="btn" id="snapmeal" aria-label="Snap a meal">${icon('camera')}<span class="wide-only">Snap a meal</span></button>` : ''}<button class="btn primary" id="log">${icon('plus')}Log food</button>`}</div>
+    <div class="cols"><div class="stack">${calorieCard(p, entries)}${planned.length && !other ? `<div class="card"><h2>Planned</h2><ul class="list">${planned.map((x) => `<li class="pitem ${catClass(x.category)}"><div class="grow"><a href="#/recipe/${x.recipe_id}">${esc(x.recipe_title)}</a><div class="sub">${esc(x.slot)} · ${x.kcal_per_serving ? round(x.kcal_per_serving) + ' kcal a serving' : 'no kcal set'}</div></div><button class="btn sm" data-logplan="${x.id}">${icon('plus')}Log it</button></li>`).join('')}</ul></div>` : ''}<div class="card">${diaryDay(entries, p, day === todayISO(), !other)}</div></div>
     <div class="card"><h2>Last 30 days</h2>${historyChart(byDay, from, day, target)}
       <ul class="list" style="margin-top:8px">${Object.keys(byDay).sort().reverse().slice(0, 14).map((d) => `<li data-day="${d}" style="cursor:pointer"><span class="grow">${fmtDay(d)}</span><b>${round(byDay[d])}</b><span class="muted">kcal</span></li>`).join('') || '<li class="muted">No history yet.</li>'}</ul></div></div>`;
   bindProfileChips(main); bindDiaryDelete(main);
@@ -2527,7 +2617,7 @@ async function viewDiary(main, [routeDay] = []) {
   $('#dp').onclick = () => go(addDays(day, -1)); $('#dn').onclick = () => go(addDays(day, 1));
   $('#dd').onchange = (e) => e.target.value && go(e.target.value);
   if ($('#dt')) $('#dt').onclick = () => go(todayISO());
-  $('#log').onclick = () => logSheet({ date: day });
+  if ($('#log')) $('#log').onclick = () => logSheet({ date: day });
   if ($('#snapmeal')) $('#snapmeal').onclick = () => snapPhoto('meal', { date: day });
   $$('[data-day]').forEach((li) => li.onclick = () => go(li.dataset.day));
   $$('[data-logplan]').forEach((b) => b.onclick = async () => {
@@ -2574,14 +2664,14 @@ function recommendPace(v) {
 
 async function viewHealth(main) {
   await loadProfiles();
-  const p = currentProfile();
+  const p = viewedProfile(), other = viewingOther();
   if (!p) { main.innerHTML = topbar('Health') + '<div class="empty">No people yet.</div><button class="btn primary" id="np">Add a person</button>'; $('#np').onclick = newProfile; return; }
   const st = p.stats || {};
   const weights = await GET(`/api/profiles/${p.id}/weights`);
   const ft = p.height_in ? Math.floor(p.height_in / 12) : '', inch = p.height_in ? Math.round((p.height_in % 12) * 10) / 10 : '';
   main.innerHTML = topbar('Health', `<button class="btn sm" id="np">${icon('plus')}Person</button>`) + `${profileChips()}
     <div class="cols" style="margin-top:12px">
-      <form class="card stack" id="hf">
+      <form class="card stack" id="hf"><fieldset ${other ? 'disabled' : ''} style="border:0;padding:0;margin:0;min-width:0" class="stack">
         <h2>${esc(p.name)}'s details</h2>
         <div class="grid2"><label class="f"><span>Name</span><input type="text" name="name" value="${esc(p.name)}"></label>
           <label class="f"><span>Sex (for the BMR formula)</span><select name="sex"><option value="female" ${p.sex === 'female' ? 'selected' : ''}>Female</option><option value="male" ${p.sex === 'male' ? 'selected' : ''}>Male</option></select></label>
@@ -2592,7 +2682,8 @@ async function viewHealth(main) {
           <label class="f"><span>Pace</span><select name="goal_rate_lb_week">${PACES.map((v) => `<option value="${v}" ${Number(p.goal_rate_lb_week) === v ? 'selected' : ''}>${v} lb / week</option>`).join('')}</select><small class="muted" id="pace-hint"></small></label>
           <label class="f"><span>Activity</span><select name="activity">${[['sedentary', 'Mostly sitting'], ['light', 'Light (1-3 workouts/wk)'], ['moderate', 'Moderate (3-5/wk)'], ['active', 'Active (6-7/wk)'], ['very_active', 'Very active / physical job']].map(([v, l]) => `<option value="${v}" ${p.activity === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         </div>
-        <div class="row"><button type="button" class="btn ghost danger" id="dp">Remove person</button><span class="spacer"></span><button class="btn primary">Save</button></div>
+        </fieldset>
+        <div class="row"><button type="button" class="btn ghost danger" id="dp">Remove person</button><span class="spacer"></span>${other ? '' : '<button class="btn primary">Save</button>'}</div>
       </form>
       <div class="stack">
         <div class="card">${st.complete ? `<h2>Daily targets</h2>
@@ -2608,7 +2699,7 @@ async function viewHealth(main) {
           : `<h2>Daily targets</h2><p class="muted">Still needed: <b>${[!p.height_in && 'height', !p.weight_lb && 'current weight'].filter(Boolean).join(' and ') || 'height and weight'}</b>. Fill it in and press Save to see calorie and portion targets.</p>`}</div>
         <div class="card"><div class="section-title" style="margin-top:0"><h2>Weight</h2></div>
           ${weightChart(weights, p.goal_weight_lb)}
-          <form class="row" id="wf" style="margin-top:10px;flex-wrap:nowrap"><input type="date" name="date" value="${todayISO()}" style="flex:1"><input type="number" step="0.1" inputmode="decimal" name="w" placeholder="lb" style="flex:1"><button class="btn primary">Log</button></form></div>
+          ${other ? '' : `<form class="row" id="wf" style="margin-top:10px;flex-wrap:nowrap"><input type="date" name="date" value="${todayISO()}" style="flex:1"><input type="number" step="0.1" inputmode="decimal" name="w" placeholder="lb" style="flex:1"><button class="btn primary">Log</button></form>`}</div>
       </div>
     </div>`;
   bindProfileChips(main);
@@ -2636,6 +2727,7 @@ async function viewHealth(main) {
   }
   $('#hf').onsubmit = async (e) => {
     e.preventDefault();
+    if (other) return;
     const bdIn = e.target.elements.birthdate;
     if (bdIn.validity.badInput) { toast('Birthday is incomplete. Fill in month, day and year.'); bdIn.focus(); return; }
     const fd = new FormData(e.target);
@@ -2646,16 +2738,18 @@ async function viewHealth(main) {
       toast('Saved'); render();
     } catch (err) { fail(err); }
   };
-  $('#wf').onsubmit = async (e) => {
+  if ($('#wf')) $('#wf').onsubmit = async (e) => {
     e.preventDefault(); const fd = new FormData(e.target);
     if (!fd.get('w')) return;
     try { await POST(`/api/profiles/${p.id}/weights`, { date: fd.get('date'), weight_lb: Number(fd.get('w')) }); toast('Logged'); render(); } catch (err) { fail(err); }
   };
-  $('#dp').onclick = async () => { if (await confirmSheet(`Remove ${p.name} and their diary?`)) { try { await DEL(`/api/profiles/${p.id}`); await loadProfiles(); S.set('profileId', state.profiles[0] ? state.profiles[0].id : null); toast(`Removed ${p.name}`); render(); } catch (e) { fail(e); } } };
+  // Removing this device's own person sends it to "who are you?", never to someone else's diary.
+  $('#dp').onclick = async () => { if (await confirmSheet(`Remove ${p.name} and their diary?`)) { try { await DEL(`/api/profiles/${p.id}`); await loadProfiles(); viewPid = null; if (p.id === S.get('profileId')) S.set('profileId', null); toast(`Removed ${p.name}`); render(); } catch (e) { fail(e); } } };
 }
 async function newProfile() {
   const s = sheet(`<h2>Add a person</h2><label class="f"><span>Name</span><input type="text" id="pn"></label><div class="row end" style="margin-top:12px"><button class="btn" data-close>Cancel</button><button class="btn primary" id="ok">Add</button></div>`);
-  $('#ok', s.el).onclick = async () => { const name = $('#pn', s.el).value.trim(); if (!name) return; try { const { id } = await POST('/api/profiles', { name }); S.set('profileId', id); s.close(); render(); } catch (e) { fail(e); } };
+  // Adds someone to the household without making this device theirs ("I'm ..." on their page does that).
+  $('#ok', s.el).onclick = async () => { const name = $('#pn', s.el).value.trim(); if (!name) return; try { const { id } = await POST('/api/profiles', { name }); await loadProfiles(); viewPid = id; s.close(); toast(`Added ${name}. On their own phone, send them an invite (Settings).`, 3500); render(); } catch (e) { fail(e); } };
 }
 function weightChart(ws, goal) {
   if (ws.length < 2) return `<p class="muted">${ws.length ? `Logged ${ws[0].weight_lb} lb on ${fmtDay(ws[0].date)}. ` : ''}Log your weight now and then to see a trend.</p>`;

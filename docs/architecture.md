@@ -20,7 +20,22 @@ FastAPI, stdlib `sqlite3`, WAL mode. Every write bumps `meta.version`; clients p
 open). The same response carries the nav badge counts (`grocery_open`, `fridge_alerts`), so the
 badges stay right even when only the date moved. CORS allows `ALLOWED_ORIGINS` only.
 New columns on existing tables go through `_add_column` (`CREATE TABLE IF NOT EXISTS` doesn't
-alter a live table). Startup also merges profiles with the same name.
+alter a live table).
+
+Households: `households` (id 1 = the owner's, authenticated by `API_KEY`; others by the SHA-256 of their own
+key). `require_key` (async, so the value reaches the endpoint's worker thread) maps the `X-API-Key` to a household
+and sets the `_HH` context var; `hh()` reads it and fails closed. `profiles`, `grocery`, `fridge`, `plan`, `notes`
+and `recipes` carry `household_id` (`HH_TABLES`): `_insert` always stamps the request's household, `_update`
+only touches its rows, `_own()` returns 404 for another household's row. Diary and weights belong through the
+profile; `plan_use` through plan + fridge; `item_pref` and `recipe_fav` are keyed by household. Recipes are a
+shared library: everyone reads them, `_own_recipe()` (409, not 403, which the app reads as a bad key) guards
+changes, `/copy` makes an editable copy. Photos: `household_id` NULL = found online (shared); a household sees its
+own, shared, step and item pictures, and every recipe cover (`PHOTO_VISIBLE`); the gallery lists only its own and
+shared ones. `kind='meal'` = a diary photo (private, not in the gallery, deleted with the entry). Household admin
+endpoints need household 1 plus `ADMIN_PIN`. The startup migration (meta `households`) gave everything to
+household 1. Item pictures, the food catalog, scan devices and `autophoto` stay global.
+In the app, `mp.profileId` is who uses the device; `profileId()` returns null (→ `#/join`) if that person is gone.
+The name chips set `viewPid` (memory only): `viewedId()` is shown, logging always uses `profileId()`.
 
 Tables: `profiles`, `weight_log`, `recipes`, `ingredients` (qty text, unit, item, prep, section,
 `is_alt` for "OR" substitutes), `steps`, `photos`, `grocery`, `diary`, `plan`, `foods` (calorie
