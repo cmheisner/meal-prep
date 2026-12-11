@@ -1148,11 +1148,11 @@ async function viewRecipe(main, [id, sub]) {
   state.ingGot = state.ingGot || {};
   const got = state.ingGot[r.id] || (state.ingGot[r.id] = new Set());
   let section = null;
-  const ingPics = r.ingredients.some((i) => i.photo_id);
+  // The picture slot opens the ingredient sheet (picture + edit); the rest of the row ticks it off.
   const ingHTML = r.ingredients.map((i, k) => {
     let h = '';
     if ((i.section || '') !== (section || '')) { section = i.section; if (section) h += `<li class="sec">${esc(section)}</li>`; }
-    return h + `<li class="${i.is_alt ? 'alt' : ''} ${got.has(k) ? 'got' : ''}" data-k="${k}"><span class="tick" aria-hidden="true">${icon('check')}</span>${i.photo_id ? ithumb(i.item, i.photo_id, true, 'sm') : ingPics ? '<span class="ithumb sm blank"></span>' : ''}<span class="q">${i.is_alt ? 'or ' : ''}${esc(scaleQty(i.qty, f))} ${esc(i.unit)}</span><span class="grow">${esc(i.item)}${i.prep ? `<span class="muted">, ${esc(i.prep)}</span>` : ''}${i.variety ? ` <span class="tag kind" title="Recommended kind">${esc(i.variety)}</span>` : ''}</span></li>`;
+    return h + `<li class="${i.is_alt ? 'alt' : ''} ${got.has(k) ? 'got' : ''}" data-k="${k}"><span class="tick" aria-hidden="true">${icon('check')}</span><button type="button" class="ithumb sm ${i.photo_id ? '' : 'blank'}" data-ing="${k}" aria-label="Picture and details of ${esc(i.item)}" title="${r.mine ? 'Edit ingredient or picture' : 'Change picture'}">${i.photo_id ? `<img data-photo="${i.photo_id}" alt="">` : icon('image')}</button><span class="q">${i.is_alt ? 'or ' : ''}${esc(scaleQty(i.qty, f))} ${esc(i.unit)}</span><span class="grow">${esc(i.item)}${i.prep ? `<span class="muted">, ${esc(i.prep)}</span>` : ''}${i.variety ? ` <span class="tag kind" title="Recommended kind">${esc(i.variety)}</span>` : ''}</span></li>`;
   }).join('');
   const t = totalMin(r);
   const tags = (r.tags || '').split(',').map((x) => x.trim()).filter(Boolean);
@@ -1201,6 +1201,8 @@ async function viewRecipe(main, [id, sub]) {
   $('#sm').onclick = () => setScale(want - (want > 2 ? 1 : 0.5));
   $('#sp').onclick = () => setScale(want + (want >= 2 ? 1 : 0.5));
   $('.ing').onclick = (e) => {
+    const ib = e.target.closest('[data-ing]');
+    if (ib) { ingSheet(r, Number(ib.dataset.ing)); return; }
     if (ipicClick(e)) return;
     const li = e.target.closest('li[data-k]'); if (!li) return;
     const k = Number(li.dataset.k); got.has(k) ? got.delete(k) : got.add(k); li.classList.toggle('got', got.has(k));
@@ -1445,6 +1447,61 @@ function itemPhotoSheet(name, pid) {
   $('#iu', s.el).onchange = (e) => { const file = e.target.files[0]; if (file) upload(file); };
   onPasteImage(s.el, upload);
   if (pid) $('#id', s.el).onclick = async () => { try { await DEL(`/api/photos/${pid}`); photoCache.delete(pid); done('Picture removed'); } catch (e) { fail(e); } };
+}
+
+// Tap an ingredient's picture slot on a recipe page: change the food's picture (saved at once, shown in
+// place) and, on your own recipe, edit the amount, unit, name and prep (saved with Save).
+function ingSheet(r, k) {
+  const i = r.ingredients[k]; if (!i) return;
+  let pid = i.photo_id || null, changed = false;
+  const name = i.item;
+  const s = sheet(`<h2>${esc(name)}</h2><div class="stack">
+    <div id="ip"></div>
+    <p class="muted" style="margin:0;font-size:.85rem">Every "${esc(name)}" in the grocery list, kitchen and recipes uses this picture.</p>
+    <div class="row"><button class="btn" id="if">${icon('image')}<span></span></button>
+      <label class="btn">${icon('upload')}Upload my own<input type="file" accept="image/*" hidden id="iu"></label>
+      <button class="btn danger" id="id">${icon('trash')}Remove</button></div>
+    ${PASTE_HINT}
+    ${r.mine ? `<div class="grid2"><label class="f"><span>Amount</span><input type="text" id="iq" value="${esc(i.qty || '')}" placeholder="e.g. 1/2"></label>
+      <label class="f"><span>Unit</span><input type="text" id="iun" list="ing-units" value="${esc(i.unit || '')}" placeholder="cup, tbsp, large..."></label></div>
+      <datalist id="ing-units">${UNITS.map((u) => `<option value="${esc(u)}">`).join('')}</datalist>
+      <label class="f"><span>Item</span><input type="text" id="ii" value="${esc(name)}"></label>
+      <label class="f"><span>Prep / note</span><input type="text" id="ipr" value="${esc(i.prep || '')}" placeholder="e.g. chopped, optional"></label>`
+    : '<p class="muted" style="margin:0;font-size:.85rem">This recipe is shared by another household. Use "Copy to edit" to change its ingredients.</p>'}
+    <div class="row"><span class="spacer"></span><button class="btn" data-close>${r.mine ? 'Cancel' : 'Close'}</button>${r.mine ? `<button class="btn primary" id="is">${icon('check')}Save</button>` : ''}</div></div>`,
+  { onClose: () => { if (changed) render(); } });
+  const paint = () => {
+    $('#ip', s.el).innerHTML = pid ? `<img data-photo="${pid}" alt="" class="ibig">` : '<p class="muted" style="margin:0">No picture yet.</p>';
+    $('#if span', s.el).textContent = pid ? 'Find another online' : 'Find one online';
+    $('#id', s.el).hidden = !pid;
+    hydratePhotos(s.el);
+  };
+  paint();
+  const got = (id, msg) => { if (pid && pid !== id) photoCache.delete(pid); pid = id; changed = true; paint(); toast(msg); };
+  $('#if', s.el).onclick = async (e) => {
+    const b = e.currentTarget; b.disabled = true; $('#if span', s.el).textContent = 'Looking...';
+    try { const x = await api('/api/items/photo', { method: 'POST', body: { name }, timeout: 60000 }); got(x.id, 'Found a picture'); } catch (err) { fail(err); paint(); }
+    b.disabled = false;
+  };
+  const upload = async (file) => {
+    const fd = new FormData();
+    fd.append('file', await shrinkImage(file)); fd.append('kind', 'personal'); fd.append('item', name);
+    try { const x = await api('/api/photos', { method: 'POST', body: fd, timeout: 60000 }); got(x.id, 'Picture saved'); } catch (err) { fail(err); }
+  };
+  $('#iu', s.el).onchange = (e) => { const file = e.target.files[0]; if (file) upload(file); e.target.value = ''; };
+  onPasteImage(s.el, upload);
+  $('#id', s.el).onclick = async () => {
+    try { await DEL(`/api/photos/${pid}`); photoCache.delete(pid); pid = null; changed = true; paint(); toast('Picture removed'); } catch (e) { fail(e); }
+  };
+  if (r.mine) $('#is', s.el).onclick = async (e) => {
+    const item = $('#ii', s.el).value.trim();
+    if (!item) { toast('Give the ingredient a name'); $('#ii', s.el).focus(); return; }
+    const ings = r.ingredients.map((x, n) => (n === k
+      ? { ...x, qty: $('#iq', s.el).value.trim(), unit: $('#iun', s.el).value.trim(), item, prep: $('#ipr', s.el).value.trim() } : x));
+    const b = e.currentTarget; b.disabled = true;
+    try { await PUT(`/api/recipes/${r.id}`, { ingredients: ings }); changed = true; toast('Ingredient saved'); s.close(); }
+    catch (err) { b.disabled = false; fail(err); }
+  };
 }
 
 // Tap the big photo on a recipe (or "Add a photo"): rename it, pick another of its photos,

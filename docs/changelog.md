@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-10: edit an ingredient from the recipe page
+
+- Every ingredient row on a recipe page has a picture slot. An empty one shows a faint image icon. Tapping it
+  opens an ingredient sheet: find a picture online, upload or paste your own, or remove it (the preview updates in
+  place). On your own recipes it also edits the amount, unit, item and prep, saved with Save. Tapping the rest of
+  the row still ticks it off. Web only; cache v63.
+
 ## 2026-12-10: clearer nav counts
 
 - The sidebar says what each count means under the label ("7 to buy", "2 expired", "2 use soon") and shows a
