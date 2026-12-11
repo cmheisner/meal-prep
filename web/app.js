@@ -2903,15 +2903,13 @@ async function viewPlan(main) {
     <div class="week">${days.map((d) => {
       const xs = plan.filter((p) => p.date === d);
       const kc = xs.reduce((s, x) => s + (x.kcal_per_serving || 0), 0);
-      return `<div class="day ${d === today ? 'today' : ''}" data-dayd="${d}" title="Open the food diary for this day"><h3><span>${fmtDay(d)}</span>${kc ? `<span>${round(kc)} kcal/pp</span>` : ''}</h3>
+      return `<div class="day ${d === today ? 'today' : ''}"><h3><a class="dayhead" href="${d === today ? '#/diary' : '#/diary/' + d}" title="Open the food diary for this day"><span>${fmtDay(d)}</span>${kc ? `<span>${round(kc)} kcal/pp</span>` : ''}</a></h3>
         ${xs.map((x) => `<div class="pitem ${catClass(x.category)} ${x.made_at ? 'made' : ''}"><a class="grow plink" href="#/diary/${d}" title="Open the food diary for this day (${fmtNum(x.servings)} servings planned)"><span class="ptitle">${esc(x.recipe_title || x.note)}</span><div class="muted" style="font-size:.75rem">${esc(x.slot)} · ${x.kcal_per_serving ? round(x.kcal_per_serving) + ' kcal' : 'no kcal set'}${x.made_at ? ' · made' : ''}</div></a>${x.made_at ? '' : `<button class="btn sm icon ghost" data-made="${x.id}" aria-label="Made it" title="Made it: take what it used out of the kitchen">${icon('check')}</button>`}<button class="btn sm icon ghost" data-delplan="${x.id}" aria-label="Remove">${icon('x')}</button></div>`).join('')}
         <button class="btn sm ghost" data-addplan="${d}">${icon('plus')}Add</button></div>`;
     }).join('')}</div>`;
   const go = (iso) => { S.set('planWeek', iso); render(); };
   $('#pw').onclick = () => go(addDays(start, -7)); $('#nw').onclick = () => go(addDays(start, 7)); $('#tw').onclick = () => go(weekStart(today));
   $$('[data-addplan]').forEach((b) => b.onclick = () => planSheet({ date: b.dataset.addplan }));
-  // Clicking a day anywhere but its buttons/links opens that day's food diary.
-  $$('[data-dayd]').forEach((el) => el.onclick = (ev) => { if (!ev.target.closest('button, a, select, input')) location.hash = el.dataset.dayd === today ? '#/diary' : '#/diary/' + el.dataset.dayd; });
   $$('[data-made]').forEach((b) => b.onclick = () => madePlan(b.dataset.made));
   $$('[data-delplan]').forEach((b) => b.onclick = async () => { try { await DEL(`/api/plan/${b.dataset.delplan}`); render(); } catch (e) { fail(e); } });
   // Meals are shopped for when they're planned; this catches ones planned before that.

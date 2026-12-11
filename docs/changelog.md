@@ -2,8 +2,8 @@
 
 ## 2026-12-11: Plan day opens the diary
 
-- Clicking a day card on the Plan page (anywhere but its buttons) opens the Food diary for that day
-  (`#/diary/<date>`; today goes to `#/diary`). Web only; cache v76.
+- On the Plan page, a day's header (date and kcal) is a link to the Food diary for that day
+  (`#/diary/<date>`; today goes to `#/diary`). The rest of the card is unchanged. Web only; cache v77.
 
 ## 2026-12-11: Meal changes (skip, swap, extras)
 
