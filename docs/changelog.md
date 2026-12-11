@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-10: new recipe from Log food
+
+- The Log food sheet's Recipe tab has a "New recipe" button next to the search. It closes the sheet and opens
+  the New recipe page, with whatever you typed in the search as the recipe's name. When a search finds nothing,
+  the list offers to make that name a new recipe. Web only; cache v64.
+
 ## 2026-12-10: edit an ingredient from the recipe page
 
 - Every ingredient row on a recipe page has a picture slot. An empty one shows a faint image icon. Tapping it

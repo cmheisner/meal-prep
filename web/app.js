@@ -999,12 +999,15 @@ async function logSheet({ date, slot, recipe }) {
         $('#go', body).onclick = () => save({ recipe_id: r.id, servings: sv });
         return;
       }
-      body.innerHTML = `<input type="search" id="q" placeholder="Search recipes"><ul class="list" id="res" style="max-height:46vh;overflow:auto"></ul>`;
+      body.innerHTML = `<div class="row"><input type="search" id="q" placeholder="Search recipes" style="flex:1;min-width:0"><button class="btn" id="l-new">${icon('plus')}<span>New recipe</span></button></div><ul class="list" id="res" style="max-height:46vh;overflow:auto"></ul>`;
       const all = await GET('/api/recipes');
-      const show = (q) => { $('#res', body).innerHTML = all.filter((r) => r.title.toLowerCase().includes(q.toLowerCase())).slice(0, 40).map((r) => `<li data-r="${r.id}" style="cursor:pointer"><div class="grow">${esc(r.title)}<div class="sub">${esc(r.category)}${r.kcal_per_serving ? ' · ' + round(r.kcal_per_serving) + ' kcal/serving' : ''}</div></div>${icon('right')}</li>`).join('') || '<li class="muted">No match</li>'; };
+      const show = (q) => { $('#res', body).innerHTML = all.filter((r) => r.title.toLowerCase().includes(q.toLowerCase())).slice(0, 40).map((r) => `<li data-r="${r.id}" style="cursor:pointer"><div class="grow">${esc(r.title)}<div class="sub">${esc(r.category)}${r.kcal_per_serving ? ' · ' + round(r.kcal_per_serving) + ' kcal/serving' : ''}</div></div>${icon('right')}</li>`).join('') || `<li class="muted">No match${q.trim() ? `. <a href="#" id="l-new2">Make "${esc(q.trim())}" a new recipe</a>` : ''}</li>`; };
+      // Leave the sheet for the recipe editor; a typed search becomes the new recipe's name.
+      const newRecipe = () => { state.newTitle = $('#q', body).value.trim() || null; s.close(); location.hash = '#/recipe/new'; };
       show('');
       $('#q', body).oninput = (e) => show(e.target.value);
-      $('#res', body).onclick = (e) => { const li = e.target.closest('[data-r]'); if (li) { chosen = all.find((r) => r.id === Number(li.dataset.r)); draw(); } };
+      $('#l-new', body).onclick = newRecipe;
+      $('#res', body).onclick = (e) => { if (e.target.closest('#l-new2')) { e.preventDefault(); return newRecipe(); } const li = e.target.closest('[data-r]'); if (li) { chosen = all.find((r) => r.id === Number(li.dataset.r)); draw(); } };
     } else if (mode === 'food') {
       if (food) return foodPortion(body, food, save, () => { food = null; draw(); });
       body.innerHTML = `<input type="search" id="q" placeholder="Search foods: black beans, 2% milk, banana" value="${esc(foodQ)}"><ul class="list" id="res" style="max-height:46vh;overflow:auto"></ul>`;
@@ -1120,7 +1123,7 @@ async function viewRecipes(main) {
 }
 
 async function viewRecipe(main, [id, sub]) {
-  if (id === 'new') { const url = state.importUrl; state.importUrl = null; return recipeEditor(main, null, { url }); }
+  if (id === 'new') { const url = state.importUrl, title = state.newTitle; state.importUrl = state.newTitle = null; return recipeEditor(main, null, { url, title }); }
   const r = await GET(`/api/recipes/${id}`);
   // Recipes are shared by every household; only the one that added a recipe can change it.
   if (sub === 'edit' && !r.mine) { toast('This recipe belongs to another household. Use Copy to make your own version.', 3500); location.hash = `#/recipe/${r.id}`; return; }
@@ -1760,7 +1763,7 @@ function draftRecipe(d) {
 function recipeEditor(main, r, opts = {}) {
   state.editing = true;
   const isNew = !r || !r.id;
-  r = r || { title: '', category: 'Dinner', servings: 4, ingredients: [], steps: [], notes: '', tags: '', source: '' };
+  r = r || { title: opts.title || '', category: 'Dinner', servings: 4, ingredients: [], steps: [], notes: '', tags: '', source: '' };
   const calc = r.calc || {};
   const unitOpts = [...new Set([...UNITS, ...r.ingredients.map((i) => (i.unit || '').trim())].filter(Boolean))];
   const ingSum = (i) => `${ithumb(i.item, i.photo_id, false, 'sm')}<span class="isum-t">${i.is_alt ? '<i class="or">or</i> ' : ''}${i.qty || i.unit ? `<b>${esc([i.qty, i.unit].filter(Boolean).join(' '))}</b> ` : ''}${esc(i.item || 'New ingredient')}${i.prep ? `<span class="muted">, ${esc(i.prep)}</span>` : ''}${i.variety ? ` <span class="tag kind">${esc(i.variety)}</span>` : ''}</span>`;
