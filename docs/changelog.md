@@ -1,5 +1,9 @@
 ﻿# Changelog
 
+## 2026-12-11: Clear button on the recipe search
+
+- The recipe search box has an X that clears it. Leaving Recipes (another tab, or opening a recipe) clears the search; the 5 s refresh doesn't, so typing isn't interrupted (`render` in `web/app.js`).
+
 ## 2026-12-11: Serving size is a number and a unit too
 
 - The recipe's Serving size and the label sheet's Serving size are now a number box and the unit dropdown; the server cleans both (`units.norm_text`). Added serving, bowl and plate to the units, so "1 bowl" can be picked.
