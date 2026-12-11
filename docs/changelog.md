@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-10: Fridge tab renamed "My kitchen"
+
+- The Fridge tab is now called **My kitchen** in the sidebar, page title, "Use soon" button and the
+  Snap label. The storage location "Fridge" on items is unchanged. Shell cache v24.
+
 ## 2026-12-10: new dark mode
 
 - Dark mode is now a deep slate-green night instead of mocha brown with pink. Accent is warm amber

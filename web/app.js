@@ -308,7 +308,7 @@ function md(text) {
 
 // ------------------------------------------------------------------ shell / nav
 const NAV = [
-  ['today', 'Today', 'home'], ['recipes', 'Recipes', 'book'], ['grocery', 'Grocery', 'cart'], ['fridge', 'Fridge', 'fridge'], ['plan', 'Plan', 'cal'],
+  ['today', 'Today', 'home'], ['recipes', 'Recipes', 'book'], ['grocery', 'Grocery', 'cart'], ['fridge', 'My kitchen', 'fridge'], ['plan', 'Plan', 'cal'],
   ['diary', 'Food diary', 'diary'], ['health', 'Health', 'heart'], ['photos', 'Photos', 'photo'], ['notes', 'Ideas & notes', 'bulb'],
   ['settings', 'Settings', 'gear'],
 ];
@@ -480,7 +480,7 @@ function viewSettings(main) {
     <div class="card stack"><h2>Invite someone</h2><p class="muted">Send this link to a new person, or to your own other device. Opening it connects everything; they only make a profile. It contains the API key, so send it privately (a direct text, not a group chat).</p>
       <label class="row" style="gap:8px"><input type="checkbox" id="inv-scan"> Let them use photo scanning (needs the owner PIN)</label>
       <div class="row"><button class="btn primary" id="share">${icon('upload')}Share invite link</button><button class="btn" id="copy-inv">${icon('copy')}Copy</button></div></div>
-    <div class="card stack"><h2>Photo scanning</h2><p class="muted">Snap (Fridge) and Snap a meal use the owner's Claude account, so they only appear on devices the owner turns on.</p>
+    <div class="card stack"><h2>Photo scanning</h2><p class="muted">Snap (My kitchen) and Snap a meal use the owner's Claude account, so they only appear on devices the owner turns on.</p>
       <p style="margin:0" id="scan-st">${canScan() ? 'On for this device.' : 'Off for this device.'}</p>
       <div class="row">${canScan() ? '<button class="btn" id="scan-off">Turn off here</button>' : '<button class="btn primary" id="scan-on">Turn on for this device</button>'}<button class="btn" id="scan-man">Manage devices</button></div></div>
     <div class="card stack"><h2>Look</h2><div class="seg" id="theme">${[['auto', 'Match my device'], ['light', 'Light'], ['dark', 'Dark']].map(([k, l]) => `<button data-th="${k}" class="${S.get('theme', 'auto') === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
@@ -557,7 +557,7 @@ async function viewToday(main) {
         <div class="card">${diaryDay(diary, p)}<div class="row" style="margin-top:10px"><button class="btn primary" id="log">${icon('plus')}Log food</button>${canScan() ? `<button class="btn" id="snapmeal">${icon('camera')}Snap a meal</button>` : ''}<a class="btn ghost" href="#/diary">Full diary</a></div></div>
       </div>
       <div class="stack">
-        ${useSoon.length ? `<div class="card"><div class="section-title" style="margin-top:0"><h2>Use soon</h2><a class="btn sm" href="#/fridge">Fridge</a></div>
+        ${useSoon.length ? `<div class="card"><div class="section-title" style="margin-top:0"><h2>Use soon</h2><a class="btn sm" href="#/fridge">My kitchen</a></div>
           <ul class="list">${useSoon.map((i) => { const x = expInfo(i); return `<li class="fitem exp-${x.cls}"><span class="grow">${esc(i.name)}</span><span class="exp exp-${x.cls}">${x.text}</span></li>`; }).join('')}</ul></div>` : ''}
         <div class="card"><div class="section-title" style="margin-top:0"><h2>On the menu today</h2><a class="btn sm" href="#/plan">Plan</a></div>
           ${plan.length ? `<ul class="list">${plan.map((x) => `<li class="pitem ${catClass(x.category)}"><div class="grow"><a href="#/recipe/${x.recipe_id}">${esc(x.recipe_title || x.note)}</a><div class="sub">${esc(x.slot)} · ${x.servings} servings${x.kcal_per_serving ? ` · ${round(x.kcal_per_serving)} kcal each` : ''}</div></div>
@@ -1145,7 +1145,7 @@ async function viewFridge(main) {
     const ids = shown.filter((i) => i.location === k).map((i) => i.id), all = fsel && ids.every((id) => fsel.has(id));
     return `<div class="section-title"><h2 class="row" style="gap:8px">${icon(ic)}${l}</h2>${fsel ? `<button class="btn sm ghost" data-pickall="${k}">${all ? 'Clear' : 'Select all'}</button>` : ''}</div>`;
   };
-  main.innerHTML = topbar('Fridge', right) + `
+  main.innerHTML = topbar('My kitchen', right) + `
     ${fsel ? '' : `<form id="fadd" class="row" style="margin-bottom:12px;flex-wrap:nowrap"><input type="text" id="f-name" placeholder="Add something (leftovers, a gift...)" autocomplete="off" style="flex:3">
       <select id="f-loc" style="flex:1;min-width:96px;width:auto"><option value="">Auto</option>${LOCS.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select>
       <button class="btn primary icon" aria-label="Add">${icon('plus')}</button></form>`}
