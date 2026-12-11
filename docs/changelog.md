@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-10: photo grid shows recipe names
+
+- Photos grid labels each photo with its linked recipe title, falling back to the caption.
+
 ## 2026-12-10: open a photo's recipe
 
 - The photo sheet (Photos > tap a photo) has View recipe and Edit recipe buttons when the photo is
