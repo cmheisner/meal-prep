@@ -3284,6 +3284,10 @@ async function planSheet({ date, recipe }) {
       if (location.hash.startsWith('#/plan')) render();
     } catch (e) { fail(e); }
   };
+  // An every-day meal is usually one serving (one coffee); 2 is the dinner default. Typed-in servings stay.
+  let nTyped = false;
+  $('#p-n', s.el).oninput = () => { nTyped = true; };
+  $('#p-rep', s.el).onchange = (e) => { if (!nTyped) $('#p-n', s.el).value = e.target.checked ? 1 : recipe ? recipe.servings || 2 : 2; };
   if (recipe) { $('#p-go', s.el).onclick = () => add(recipe.id); return; }
   const ideas = await GET('/api/ideas?limit=200');
   const show = (q) => { $('#p-res', s.el).innerHTML = ideas.filter((r) => r.title.toLowerCase().includes(q.toLowerCase())).slice(0, 50).map((r) => `<li data-r="${r.id}" style="cursor:pointer"><div class="grow">${esc(r.title)}<div class="sub">${esc(r.category)}${r.last_eaten ? ' · last eaten ' + fmtDay(r.last_eaten) : ''}</div></div>${icon('plus')}</li>`).join(''); };

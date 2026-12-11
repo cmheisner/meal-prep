@@ -2133,7 +2133,8 @@ def _run_repeats(con) -> None:
             _insert(con, "plan", {"date": d.isoformat(), "slot": rp["slot"], "recipe_id": rp["recipe_id"],
                                   "servings": rp["servings"], "repeat_id": rp["id"]})
             d += timedelta(days=1)
-        con.execute("UPDATE plan_repeat SET filled_to=? WHERE id=?", (horizon.isoformat(), rp["id"]))
+        if d > horizon:  # never move back (a start more than REPEAT_DAYS away would add its first day twice)
+            con.execute("UPDATE plan_repeat SET filled_to=? WHERE id=?", ((d - timedelta(days=1)).isoformat(), rp["id"]))
     for p in rows(con.execute("SELECT * FROM plan WHERE household_id=? AND repeat_id IS NOT NULL AND made_at IS NULL "
                               "AND date<? AND recipe_id IS NOT NULL ORDER BY date, id", (hh(), today.isoformat()))):
         _consume(con, p["recipe_id"], p["servings"], p["id"])
