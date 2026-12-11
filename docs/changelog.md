@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-12-10: food catalog from USDA (~6,900 foods)
+
+- `importer/import_usda.py` fills the food catalog from USDA FoodData Central SR Legacy (public
+  domain): 6,862 generic grocery foods with calories, protein, carbs, fat, fiber, sugars,
+  saturated fat, cholesterol, sodium and potassium, plus every household measure USDA lists
+  (1 cup = 244 g, 1 container (6 oz), 1 large egg). Re-running updates in place; the sheet's foods
+  are untouched. The download stays in `data/usda/`.
+- Typical package sizes (`server/packages.py`): "15.5 oz can · 29 oz can", "1 gal · ½ gal",
+  "1 dozen · 18 count" on ~6,000 of them.
+- `GET /api/foods` matches every word anywhere ("black beans" → "Beans, black, ... canned") and
+  ranks plain matches first; `limit=0` returns all (the sheet importer's duplicate check, which
+  the old 100-row cap broke).
+- Diary → Food list: tap a food to pick the measure and how many; shows package sizes and the
+  full nutrition table, and logs the scaled numbers.
+
 ## 2026-12-10: recommended weight-loss pace
 
 - Health: the Pace dropdown picks a safe pace from the other fields, updating as they change, and

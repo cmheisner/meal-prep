@@ -333,7 +333,7 @@ def load(data: dict, api: str, key: str) -> None:
         post(api, key, "/api/recipes", r)
         n += 1
     print(f"recipes added: {n}")
-    have_foods = {f["name"].lower() for f in get(api, key, "/api/foods")}
+    have_foods = {f["name"].lower() for f in get(api, key, "/api/foods?limit=0")}
     nf = 0
     for f in data["foods"]:
         if f["name"].lower() not in have_foods:

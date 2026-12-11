@@ -196,6 +196,14 @@ def merge_duplicate_profiles(con) -> None:
             print(f"Merged duplicate profile {other['id']} into {keep['id']}", flush=True)
 
 
+FOOD_COLUMNS = {
+    "source": "TEXT DEFAULT ''", "source_id": "TEXT DEFAULT ''", "serving_g": "REAL",
+    "fiber_g": "REAL", "sugar_g": "REAL", "sat_fat_g": "REAL", "sodium_mg": "REAL",
+    "cholesterol_mg": "REAL", "potassium_mg": "REAL",
+    "per100": "TEXT DEFAULT ''", "portions": "TEXT DEFAULT ''", "package": "TEXT DEFAULT ''",
+}
+
+
 def init_db() -> None:
     con = connect()
     con.executescript(SCHEMA)
@@ -206,6 +214,11 @@ def init_db() -> None:
     _add_column(con, "plan", "shopped", "INTEGER DEFAULT 0")
     _add_column(con, "diary", "photo_id", "INTEGER")
     _add_column(con, "recipes", "serving_size", "TEXT DEFAULT ''")  # what one serving is, e.g. "1 cup"
+    # Food catalog (importer/import_usda.py): nutrition per `serving`, plus per-100 g values and
+    # household measures as JSON so the app can work out any portion, and typical package sizes.
+    for col, decl in FOOD_COLUMNS.items():
+        _add_column(con, "foods", col, decl)
+    con.execute("CREATE UNIQUE INDEX IF NOT EXISTS foods_source ON foods(source, source_id) WHERE source <> ''")
     merge_duplicate_profiles(con)
     if not con.execute("SELECT 1 FROM profiles LIMIT 1").fetchone():
         # First run: people from DEFAULT_PROFILES in .env, e.g. "Alex:female,Jordan:male"
@@ -1259,18 +1272,36 @@ def ideas(limit: int = 6, category: str = ""):
 
 # ---------------------------------------------------------------- foods reference + notes
 
-@app.get("/api/foods", dependencies=auth)
-def foods(q: str = ""):
+@app.get("/api/foods", dependencies=auth, summary="Search the food catalog; every word must match")
+def foods(q: str = "", limit: int = 100):
+    """'black beans' finds USDA's 'Beans, black, mature seeds, canned'. Ranking: your own foods
+    (the recipe sheet, added by hand) first, then names where the words are whole words, most of
+    all in the part before the first comma (USDA's 'Milk, reduced fat, 2%' is milk; 'Eggplant' is
+    not eggs), then shorter (plainer) names. limit=0 returns everything (the sheet importer's
+    duplicate check)."""
+    # 'beans' should also find 'bean' and the other way round
+    stems = [w[:-1] if len(w) > 3 and w.endswith("s") else w for w in re.findall(r"[\w%']+", q.lower())][:8]
+    where = " AND ".join("lower(name) LIKE ?" for _ in stems) or "1"
     with db() as con:
-        return rows(con.execute("SELECT * FROM foods WHERE name LIKE ? ORDER BY food_group, name LIMIT 100",
-                                (f"%{q}%",)))
+        found = rows(con.execute(f"SELECT * FROM foods WHERE {where}", [f"%{s}%" for s in stems]))
+    pats = [re.compile(rf"(?<![\w%]){re.escape(s)}(e?s)?(?![\w%])") for s in stems]
+
+    def rank(f):
+        name = f["name"].lower()
+        head = name.split(",")[0]
+        score = sum(2 * bool(p.search(head)) + bool(p.search(name)) for p in pats)
+        score += bool(re.search(r"\b(raw|fresh)\b", name))  # plain eggs before dried egg powder
+        return (f.get("source") == "usda", -score, len(name), name)
+
+    found.sort(key=rank)
+    return found[:min(limit, 500)] if limit > 0 else found
 
 
 @app.post("/api/foods", dependencies=auth)
 def add_food(body: dict):
     with db(True) as con:
         return {"id": _insert(con, "foods", _clean(body, {"name", "food_group", "serving", "kcal", "carbs_g",
-                                                           "protein_g", "fat_g"}))}
+                                                           "protein_g", "fat_g", *FOOD_COLUMNS}))}
 
 
 @app.get("/api/notes", dependencies=auth)

@@ -617,6 +617,51 @@ function bindDiaryDelete(root) {
   $$('[data-deldiary]', root).forEach((b) => b.onclick = async () => { try { await DEL(`/api/diary/${b.dataset.deldiary}`); render(); } catch (e) { fail(e); } });
 }
 
+// Food catalog pick: choose a measure (1 cup, 1 container, 100 g) and how many, see the nutrition.
+// USDA foods carry per-100 g values and gram weights; foods typed in by hand only have one serving.
+function parseJSON(t, d) { try { return t ? JSON.parse(t) : d; } catch { return d; } }
+const NUTR_ROWS = [['kcal', 'Calories', ''], ['protein_g', 'Protein', 'g'], ['carbs_g', 'Carbs', 'g'], ['fiber_g', 'Fiber', 'g'],
+  ['sugar_g', 'Sugars', 'g'], ['fat_g', 'Fat', 'g'], ['sat_fat_g', 'Saturated fat', 'g'], ['cholesterol_mg', 'Cholesterol', 'mg'],
+  ['sodium_mg', 'Sodium', 'mg'], ['potassium_mg', 'Potassium', 'mg']];
+function foodPortion(body, f, save, back) {
+  const per100 = parseJSON(f.per100, null);
+  const portions = per100 ? parseJSON(f.portions, []) : [];
+  let pi = 0, amt = 1;
+  const nutr = () => {
+    const out = {};
+    for (const [k] of NUTR_ROWS) {
+      if (per100 && portions.length) out[k] = per100[k] == null ? null : per100[k] * portions[pi].g / 100 * amt;
+      else out[k] = f[k] == null ? null : f[k] * amt;
+    }
+    return out;
+  };
+  const label = () => portions.length ? portions[pi].label : (f.serving || '1 serving');
+  body.innerHTML = `<div class="stack"><b>${esc(f.name)}</b>
+    ${f.package ? `<div class="sub muted">Typical package: ${esc(f.package)}</div>` : ''}
+    ${portions.length > 1 ? `<label class="f"><span>Measure</span><select id="fp-p">${portions.map((p, i) => `<option value="${i}">${esc(p.label)}${p.label === '100 g' ? '' : ` (${Math.round(p.g)} g)`}</option>`).join('')}</select></label>` : ''}
+    <div class="row"><span class="grow">How many<div class="sub muted" id="fp-l"></div></span><div class="stepper"><button id="m">−</button><span id="sv">1</span><button id="p">+</button></div></div>
+    <table id="fp-n" style="width:100%;font-size:14px"></table>
+    ${f.source === 'usda' ? '<div class="sub muted">Nutrition: USDA FoodData Central (SR Legacy).</div>' : ''}
+    <div class="row end"><button class="btn" id="back">Pick another</button><button class="btn primary" id="go">Log it</button></div></div>`;
+  const upd = () => {
+    $('#sv', body).textContent = fmtNum(amt);
+    $('#fp-l', body).textContent = `× ${label()}`;
+    const n = nutr();
+    $('#fp-n', body).innerHTML = NUTR_ROWS.filter(([k]) => n[k] != null).map(([k, name, u]) =>
+      `<tr><td>${name}</td><td style="text-align:right"><b>${k === 'kcal' ? round(n[k]) : Math.round(n[k] * 10) / 10}</b> ${u}</td></tr>`).join('');
+  };
+  upd();
+  if ($('#fp-p', body)) $('#fp-p', body).onchange = (e) => { pi = Number(e.target.value); upd(); };
+  $('#m', body).onclick = () => { amt = Math.max(0.25, amt - 0.25); upd(); };
+  $('#p', body).onclick = () => { amt += 0.25; upd(); };
+  $('#back', body).onclick = back;
+  $('#go', body).onclick = () => {
+    const n = nutr();
+    const r = (x) => x == null ? null : Math.round(x * 10) / 10;
+    save({ text: `${f.name} (${amt === 1 ? '' : fmtNum(amt) + ' × '}${label()})`, kcal: r(n.kcal), carbs_g: r(n.carbs_g), protein_g: r(n.protein_g), fat_g: r(n.fat_g) });
+  };
+}
+
 async function logSheet({ date, slot, recipe }) {
   const pid = profileId();
   if (!pid) return toast('Add a person in Health first');
@@ -627,7 +672,7 @@ async function logSheet({ date, slot, recipe }) {
       <label class="f"><span>Date</span><input type="date" id="l-date" value="${date}"></label></div>
     <div class="seg" id="l-tabs"><button data-t="recipe" class="on">Recipe</button><button data-t="food">Food list</button><button data-t="custom">Custom</button></div>
     <div id="l-body" style="margin-top:12px"></div>`);
-  let mode = 'recipe', chosen = recipe || null;
+  let mode = 'recipe', chosen = recipe || null, food = null, foodQ = '';
   const body = $('#l-body', s.el);
   const save = async (payload) => {
     try { await POST('/api/diary', { profile_id: pid, date: $('#l-date', s.el).value, slot: $('#l-slot', s.el).value, ...payload }); s.close(); toast('Logged'); render(); } catch (e) { fail(e); }
@@ -661,10 +706,15 @@ async function logSheet({ date, slot, recipe }) {
       $('#q', body).oninput = (e) => show(e.target.value);
       $('#res', body).onclick = (e) => { const li = e.target.closest('[data-r]'); if (li) { chosen = all.find((r) => r.id === Number(li.dataset.r)); draw(); } };
     } else if (mode === 'food') {
-      body.innerHTML = `<input type="search" id="q" placeholder="Search foods (from your calorie sheet)"><ul class="list" id="res" style="max-height:46vh;overflow:auto"></ul>`;
-      const show = async (q) => { const fs = await GET('/api/foods?q=' + encodeURIComponent(q)); $('#res', body).innerHTML = fs.map((f) => `<li><div class="grow">${esc(f.name)}<div class="sub">${esc(f.serving)} · ${round(f.kcal)} kcal${f.carbs_g != null ? ' · ' + round(f.carbs_g) + ' g carbs' : ''}</div></div><button class="btn sm" data-f="${f.id}">Add</button></li>`).join('') || '<li class="muted">No match. Use Custom.</li>';
-        $$('[data-f]', body).forEach((b) => b.onclick = () => { const f = fs.find((x) => x.id === Number(b.dataset.f)); save({ text: `${f.name}${f.serving ? ' (' + f.serving + ')' : ''}`, kcal: f.kcal, carbs_g: f.carbs_g, protein_g: f.protein_g, fat_g: f.fat_g }); }); };
-      show('');
+      if (food) return foodPortion(body, food, save, () => { food = null; draw(); });
+      body.innerHTML = `<input type="search" id="q" placeholder="Search foods: black beans, 2% milk, banana" value="${esc(foodQ)}"><ul class="list" id="res" style="max-height:46vh;overflow:auto"></ul>`;
+      const show = async (q) => {
+        foodQ = q;
+        const fs = await GET('/api/foods?q=' + encodeURIComponent(q) + '&limit=60');
+        $('#res', body).innerHTML = fs.map((f) => `<li data-f="${f.id}" style="cursor:pointer"><div class="grow">${esc(f.name)}<div class="sub">${esc(f.serving || '1 serving')} · ${round(f.kcal)} kcal${f.protein_g != null ? ' · ' + round(f.protein_g) + ' g protein' : ''}${f.food_group ? ' · ' + esc(f.food_group) : ''}</div>${f.package ? `<div class="sub muted">Package: ${esc(f.package)}</div>` : ''}</div>${icon('right')}</li>`).join('') || '<li class="muted">No match. Try fewer words, or use Custom.</li>';
+        $$('[data-f]', body).forEach((li) => li.onclick = () => { food = fs.find((x) => x.id === Number(li.dataset.f)); draw(); });
+      };
+      show(foodQ);
       let t; $('#q', body).oninput = (e) => { clearTimeout(t); t = setTimeout(() => show(e.target.value), 200); };
     } else {
       body.innerHTML = `<div class="stack"><label class="f"><span>What did you eat?</span><input type="text" id="c-t" placeholder="e.g. Greek yogurt with berries"></label>
