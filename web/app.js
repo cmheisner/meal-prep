@@ -747,7 +747,7 @@ function parseJSON(t, d) { try { return t ? JSON.parse(t) : d; } catch { return 
 const NUTR_ROWS = [['kcal', 'Calories', ''], ['protein_g', 'Protein', 'g'], ['carbs_g', 'Carbs', 'g'], ['fiber_g', 'Fiber', 'g'],
   ['sugar_g', 'Sugars', 'g'], ['fat_g', 'Fat', 'g'], ['sat_fat_g', 'Saturated fat', 'g'], ['cholesterol_mg', 'Cholesterol', 'mg'],
   ['sodium_mg', 'Sodium', 'mg'], ['potassium_mg', 'Potassium', 'mg']];
-function foodPortion(body, f, save, back) {
+function foodPortion(body, f, save, back, foot) {
   const per100 = parseJSON(f.per100, null);
   const portions = per100 ? parseJSON(f.portions, []) : [];
   let pi = 0, amt = 1;
@@ -765,8 +765,7 @@ function foodPortion(body, f, save, back) {
     ${portions.length > 1 ? `<label class="f"><span>Measure</span><select id="fp-p">${portions.map((p, i) => `<option value="${i}">${esc(p.label)}${p.label === '100 g' ? '' : ` (${Math.round(p.g)} g)`}</option>`).join('')}</select></label>` : ''}
     <div class="row"><span class="grow">How many<div class="sub muted" id="fp-l"></div></span><div class="stepper"><button id="m">−</button><span id="sv">1</span><button id="p">+</button></div></div>
     <table id="fp-n" style="width:100%;font-size:14px"></table>
-    ${f.source === 'usda' ? '<div class="sub muted">Nutrition: USDA FoodData Central (SR Legacy).</div>' : ''}
-    <div class="row end"><button class="btn" id="back">Pick another</button><button class="btn primary" id="go">Log it</button></div></div>`;
+    ${f.source === 'usda' ? '<div class="sub muted">Nutrition: USDA FoodData Central (SR Legacy).</div>' : ''}</div>`;
   const upd = () => {
     $('#sv', body).textContent = fmtNum(amt);
     $('#fp-l', body).textContent = `× ${label()}`;
@@ -778,12 +777,11 @@ function foodPortion(body, f, save, back) {
   if ($('#fp-p', body)) $('#fp-p', body).onchange = (e) => { pi = Number(e.target.value); upd(); };
   $('#m', body).onclick = () => { amt = Math.max(0.25, amt - 0.25); upd(); };
   $('#p', body).onclick = () => { amt += 0.25; upd(); };
-  $('#back', body).onclick = back;
-  $('#go', body).onclick = () => {
+  foot(() => {
     const n = nutr();
     const r = (x) => x == null ? null : Math.round(x * 10) / 10;
     save({ text: `${f.name} (${amt === 1 ? '' : fmtNum(amt) + ' × '}${label()})`, kcal: r(n.kcal), carbs_g: r(n.carbs_g), protein_g: r(n.protein_g), fat_g: r(n.fat_g) });
-  };
+  }, back);
 }
 
 // A plain name for a catalog food: USDA's 'Sauce, pasta, spaghetti/marinara, ready-to-serve' ->
@@ -966,18 +964,25 @@ async function logSheet({ date, slot, recipe }) {
   const hour = new Date().getHours();
   slot = slot || (hour < 10.5 ? 'Breakfast' : hour < 15 ? 'Lunch' : hour < 21 ? 'Dinner' : 'Snack');
   const s = sheet(`<h2>Log food for ${esc(currentProfile().name)}</h2>
-    <div class="grid2" style="margin:8px 0 12px"><label class="f"><span>Meal</span><select id="l-slot">${SLOTS.map((x) => `<option ${x === slot ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
+    <div class="grid2" style="margin:4px 0 10px"><label class="f"><span>Meal</span><select id="l-slot">${SLOTS.map((x) => `<option ${x === slot ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
       <label class="f"><span>Date</span><input type="date" id="l-date" value="${date}"></label></div>
     <div class="seg" id="l-tabs"><button data-t="recipe" class="on">Recipe</button><button data-t="food">Food list</button><button data-t="custom">Custom</button></div>
-    <div id="l-body" style="margin-top:12px"></div>
-    <div class="row end"><button class="btn" data-close>Cancel</button></div>`);
+    <div id="l-body" style="margin-top:10px"></div>
+    <div class="row"><button class="btn" id="l-back">Pick another</button><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="l-go">Log it</button></div>`);
   let mode = 'recipe', chosen = recipe || null, food = null, foodQ = '';
   const body = $('#l-body', s.el);
+  // Each step puts its own Log it / Pick another in the pinned footer row (hidden while picking).
+  const foot = (go, back) => {
+    const g = $('#l-go', s.el), b = $('#l-back', s.el);
+    g.style.display = go ? '' : 'none'; g.onclick = go;
+    b.style.display = back ? '' : 'none'; b.onclick = back;
+  };
   const save = async (payload) => {
     try { await POST('/api/diary', { profile_id: pid, date: $('#l-date', s.el).value, slot: $('#l-slot', s.el).value, ...payload }); s.close(); toast('Logged'); render(); } catch (e) { fail(e); }
   };
   const draw = async () => {
     $$('#l-tabs button', s.el).forEach((b) => b.classList.toggle('on', b.dataset.t === mode));
+    foot(null, null);
     if (mode === 'recipe') {
       if (chosen) {
         const r = chosen; let sv = 1;
@@ -986,16 +991,13 @@ async function logSheet({ date, slot, recipe }) {
         const budget = per ? per[$('#l-slot', s.el).value] : null;
         const sugg = budget && kcal ? Math.max(0.25, Math.floor((budget / kcal) * 4) / 4) : null;
         body.innerHTML = `<div class="stack"><b>${esc(r.title)}</b>
-          ${sugg ? `<div class="banner" style="margin:0">Suggested portion: <b>${fmtNum(sugg)} serving${sugg === 1 ? '' : 's'}</b> (~${round(sugg * kcal)} kcal of a ${budget} kcal ${esc($('#l-slot', s.el).value.toLowerCase())} budget)</div>` : ''}
-          <div class="row"><span class="grow">Servings eaten${r.serving_size ? `<div class="sub muted">1 serving = ${esc(r.serving_size)}</div>` : ''}</span><div class="stepper"><button id="m">−</button><span id="sv">1</span><button id="p">+</button></div></div>
-          <div class="muted" id="kc"></div>
-          <div class="row end"><button class="btn" id="back">Pick another</button><button class="btn primary" id="go">Log it</button></div></div>`;
+          ${sugg ? `<div class="banner" style="margin:0"><span>Suggested portion: <b>${fmtNum(sugg)} serving${sugg <= 1 ? '' : 's'}</b> (~${round(sugg * kcal)} kcal of a ${budget} kcal ${esc($('#l-slot', s.el).value.toLowerCase())} budget)</span></div>` : ''}
+          <div class="row"><span class="grow">Servings eaten<div class="sub muted"><span id="kc"></span>${r.serving_size ? ` · 1 serving = ${esc(r.serving_size)}` : ''}</div></span><div class="stepper"><button id="m">−</button><span id="sv">1</span><button id="p">+</button></div></div></div>`;
         const upd = () => { $('#sv', body).textContent = fmtNum(sv); $('#kc', body).textContent = kcal ? `${r.kcal_per_serving == null ? '~' : ''}${round(sv * kcal)} kcal` : 'This recipe has no calories set yet; you can add them in the recipe editor.'; };
         upd();
         $('#m', body).onclick = () => { sv = Math.max(0.25, sv - 0.25); upd(); };
         $('#p', body).onclick = () => { sv += 0.25; upd(); };
-        $('#back', body).onclick = () => { chosen = null; draw(); };
-        $('#go', body).onclick = () => save({ recipe_id: r.id, servings: sv });
+        foot(() => save({ recipe_id: r.id, servings: sv }), () => { chosen = null; draw(); });
         return;
       }
       body.innerHTML = `<div class="row"><input type="search" id="q" placeholder="Search recipes" style="flex:1;min-width:0"><button class="btn" id="l-new">${icon('plus')}<span>New recipe</span></button></div><ul class="list" id="res" style="max-height:46vh;overflow:auto"></ul>`;
@@ -1008,7 +1010,7 @@ async function logSheet({ date, slot, recipe }) {
       $('#l-new', body).onclick = newRecipe;
       $('#res', body).onclick = (e) => { if (e.target.closest('#l-new2')) { e.preventDefault(); return newRecipe(); } const li = e.target.closest('[data-r]'); if (li) { chosen = all.find((r) => r.id === Number(li.dataset.r)); draw(); } };
     } else if (mode === 'food') {
-      if (food) return foodPortion(body, food, save, () => { food = null; draw(); });
+      if (food) return foodPortion(body, food, save, () => { food = null; draw(); }, foot);
       body.innerHTML = `<input type="search" id="q" placeholder="Search foods: black beans, 2% milk, banana" value="${esc(foodQ)}"><ul class="list" id="res" style="max-height:46vh;overflow:auto"></ul>`;
       const show = async (q) => {
         foodQ = q;
@@ -1022,10 +1024,9 @@ async function logSheet({ date, slot, recipe }) {
       body.innerHTML = `<div class="stack"><label class="f"><span>What did you eat?</span><input type="text" id="c-t" placeholder="e.g. Greek yogurt with berries"></label>
         <div class="grid2"><label class="f"><span>Calories</span><input type="number" inputmode="decimal" id="c-k"></label><label class="f"><span>Protein (g)</span><input type="number" inputmode="decimal" id="c-p"></label>
         <label class="f"><span>Carbs (g)</span><input type="number" inputmode="decimal" id="c-c"></label><label class="f"><span>Fat (g)</span><input type="number" inputmode="decimal" id="c-f"></label></div>
-        <label class="f"><span>Note</span><input type="text" id="c-n"></label>
-        <div class="row end"><button class="btn primary" id="go">Log it</button></div></div>`;
+        <label class="f"><span>Note</span><input type="text" id="c-n"></label></div>`;
       const num = (id) => { const v = $(id, body).value; return v === '' ? null : Number(v); };
-      $('#go', body).onclick = () => { const t = $('#c-t', body).value.trim(); if (!t) return toast('Type what you ate'); save({ text: t, kcal: num('#c-k'), protein_g: num('#c-p'), carbs_g: num('#c-c'), fat_g: num('#c-f'), note: $('#c-n', body).value }); };
+      foot(() => { const t = $('#c-t', body).value.trim(); if (!t) return toast('Type what you ate'); save({ text: t, kcal: num('#c-k'), protein_g: num('#c-p'), carbs_g: num('#c-c'), fat_g: num('#c-f'), note: $('#c-n', body).value }); });
     }
   };
   $('#l-tabs', s.el).onclick = (e) => { const b = e.target.closest('[data-t]'); if (b) { mode = b.dataset.t; draw(); } };

@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-10: Log food buttons in the footer
+
+- The Log food sheet's Pick another / Log it buttons now sit in the pinned footer row under the line, with
+  Cancel (Pick another on the left), so there is one button row instead of two. The kcal total moved under
+  "Servings eaten", and the suggested-portion banner reads as one sentence on phones (it was split into
+  columns) and says "1/4 serving", not "servings". Other sheets already kept their actions in the footer.
+  Web only; cache v68.
+
 ## 2026-12-10: Log food starts at 1 serving
 
 - Logging a recipe now always starts the "Servings eaten" stepper at 1. The suggested portion banner is still
