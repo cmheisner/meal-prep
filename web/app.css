@@ -175,6 +175,7 @@ input:focus, select:focus, textarea:focus, .btn:focus-visible { outline: 2px sol
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
 .seg button { border: 0; background: var(--surface); padding: 8px 14px; cursor: pointer; }
 .seg button.on { background: var(--accent); color: var(--accent-ink); }
+.seg.wrap { flex-wrap: wrap; }
 
 /* ---------- cards */
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; box-shadow: var(--shadow); }
@@ -483,6 +484,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent-2); 
 .chip.on { background: var(--surface); color: var(--accent); border: 1.5px solid var(--accent-2); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-2) 15%, transparent); font-weight: 600; }
 .seg { border-color: var(--glass-line); border-radius: 999px; background: var(--glass); padding: 3px; gap: 2px; box-shadow: var(--shadow); }
 .seg button { background: transparent; border-radius: 999px; }
+.seg.wrap { border-radius: 18px; }
 .seg button.on { background: linear-gradient(135deg, var(--accent-2), var(--accent)); }
 .tag { background: color-mix(in srgb, var(--surface-2) 80%, transparent); font-weight: 500; padding: 3px 10px; }
 .tag.green { background: var(--ok-soft); color: var(--ok); }

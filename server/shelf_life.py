@@ -121,3 +121,45 @@ def thawed_expiry(info: dict, start: date | None = None) -> str:
     perishable = info["kind"] in {"Ground meat", "Raw poultry", "Fish & seafood", "Raw meat", "Sausage"}
     fridge = info.get("fridge") or info.get("pantry") or 3
     return ((start or date.today()) + timedelta(days=2 if perishable else min(fridge, 4))).isoformat()
+
+
+# How it was bought changes how long it keeps: frozen spinach lasts months, a bag of it days.
+# key -> (label, where it goes, days in pantry, days in fridge, days in freezer); None = keep the food's own number.
+# Fridge days for a can or jar are for once it's opened.
+PACKAGES: dict[str, tuple[str, str | None, int | None, int | None, int | None]] = {
+    "fresh": ("Fresh / loose", None, None, None, None),
+    "bag": ("Bag", None, None, None, None),
+    "frozen": ("Frozen pack", "freezer", None, 3, 240),
+    "can": ("Can", "pantry", 730, 4, 60),
+    "jar": ("Jar / bottle", "pantry", 365, 30, None),
+    "box": ("Box / dry", "pantry", 365, None, None),
+}
+
+
+def guess_package(name: str) -> str:
+    """'Frozen peas' -> frozen, 'canned tuna' -> can; '' when the name doesn't say."""
+    n = _words(name)
+    if re.search(r"\sfrozen\s", n):
+        return "frozen"
+    if re.search(r"\s(canned|can|cans|tinned)\s", n):
+        return "can"
+    if re.search(r"\s(jar|jarred|bottle|bottled)\s", n):
+        return "jar"
+    if re.search(r"\s(bag|bagged)\s", n):
+        return "bag"
+    return ""
+
+
+def with_package(info: dict, package: str) -> dict:
+    """The food's shelf life adjusted for its packaging (unchanged for '' / fresh / bag)."""
+    p = PACKAGES.get(package or "")
+    if not p or p[1] is None and p[2:] == (None, None, None):
+        return info
+    _, loc, pantry, fridge, freezer = p
+    out = dict(info)
+    if loc:
+        out["location"] = loc
+    for k, v in (("pantry", pantry), ("fridge", fridge), ("freezer", freezer)):
+        if v is not None:
+            out[k] = v
+    return out

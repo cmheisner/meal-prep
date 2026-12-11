@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-10: how a kitchen item was packaged
+
+- Kitchen items have a **packaging** (Fresh, Bag, Frozen pack, Can, Jar, Box): chips in the edit sheet and a
+  "Packaging" choice when adding from a food suggestion. It changes the use-by date: a frozen pack keeps ~8 months
+  and moves to the freezer when picked, a can ~2 years in the pantry (4 days once opened in the fridge), a jar
+  or box a year. Names that say it ("Frozen peas", "canned tuna") and the grocery Frozen aisle set it on their own.
+  The row shows it after the food kind.
+- Server: `fridge.package`, `shelf_life.PACKAGES` / `with_package` / `guess_package`. Restart MealPrepAPI; cache v59.
+
 ## 2026-12-10: search My kitchen
 
 - The add box on My kitchen also searches: typing filters the list by name, description and food kind,

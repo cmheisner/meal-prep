@@ -858,7 +858,8 @@ function foodQtySheet(f, { title, verb = 'Add', withLoc = false, loc = '' }, onA
     <div class="grid2"><label class="f"><span>Size</span><select id="fq-s">${sizes.map((z) => `<option>${esc(z)}</option>`).join('')}<option value="each">Each (count)</option><option value="">Other…</option></select><input type="text" id="fq-o" placeholder="e.g. 2 lb, half a bag" hidden></label>
       <div class="f"><span>How many</span><div class="stepper"><button type="button" id="fq-m">−</button><span id="fq-c">1</span><button type="button" id="fq-p">+</button></div></div></div>
     <label class="f"><span>Description</span><input type="text" id="fq-d" placeholder="e.g. Prego three cheese"></label>
-    ${withLoc ? `<label class="f"><span>Where</span><select id="fq-l"><option value="">Auto</option>${LOCS.map(([k, l]) => `<option value="${k}" ${k === loc ? 'selected' : ''}>${l}</option>`).join('')}</select></label>` : ''}
+    ${withLoc ? `<div class="grid2"><label class="f"><span>Where</span><select id="fq-l"><option value="">Auto</option>${LOCS.map(([k, l]) => `<option value="${k}" ${k === loc ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label class="f"><span>Packaging</span><select id="fq-k"><option value="">Auto</option>${PKGS.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></label></div>` : ''}
     <div class="muted" id="fq-x"></div>
     <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" id="fq-go">${esc(verb)}</button></div></div>`);
   const el = s.el, size = $('#fq-s', el);
@@ -886,7 +887,7 @@ function foodQtySheet(f, { title, verb = 'Add', withLoc = false, loc = '' }, onA
   $('#fq-go', el).onclick = async () => {
     const name = $('#fq-n', el).value.trim(); if (!name) return toast('Give it a name');
     $('#fq-go', el).disabled = true;
-    try { await onAdd({ name, qty: qty(), note: $('#fq-d', el).value.trim(), location: withLoc ? $('#fq-l', el).value : undefined }); s.close(true); }
+    try { await onAdd({ name, qty: qty(), note: $('#fq-d', el).value.trim(), location: withLoc ? $('#fq-l', el).value : undefined, package: withLoc ? $('#fq-k', el).value || undefined : undefined }); s.close(true); }
     catch (err) { $('#fq-go', el).disabled = false; fail(err); }
   };
   el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); $('#fq-go', el).click(); } });
@@ -2067,6 +2068,9 @@ function groceryEdit(it, prefs = {}) {
 // guesses from the food (raw chicken: 2 days, frozen: months). Freezing or thawing recalculates it;
 // a date only needs typing to override the guess.
 const LOCS = [['fridge', 'Fridge', 'fridge'], ['freezer', 'Freezer', 'snow'], ['pantry', 'Pantry', 'box']];
+// How it was bought (server/shelf_life.py PACKAGES); it changes the use-by date. '' = fresh / not said.
+const PKGS = [['fresh', 'Fresh'], ['bag', 'Bag'], ['frozen', 'Frozen pack'], ['can', 'Can'], ['jar', 'Jar'], ['box', 'Box']];
+const pkgLabel = (k) => (PKGS.find((p) => p[0] === k) || [])[1] || '';
 function expInfo(it) {
   if (!it.expires_at) return { cls: 'ok', text: '' };
   const d = daysUntil(it.expires_at), frozen = it.location === 'freezer';
@@ -2130,7 +2134,7 @@ async function viewFridge(main) {
         ${ithumb(it.name, it.photo_id, false)}<div class="grow"><div>${esc(it.name)}${it.qty ? ` <span class="muted">· ${esc(it.qty)}</span>` : ''}</div>${it.note ? `<div class="sub">${esc(it.note)}</div>` : ''}${x.text ? `<span class="exp exp-${x.cls} inrow">${x.text}</span>` : ''}<div class="sub">${it.location === 'freezer' && it.frozen_at ? 'Frozen ' + fmtWhen(it.frozen_at) : (it.meal ? 'Made ' : 'Got ') + fmtWhen(it.purchased_at)}</div></div>${ftype(it)}</li>`;
     }
     return `<li class="fitem exp-${x.cls}">${ithumb(it.name, it.photo_id)}<div class="grow" data-fedit="${it.id}" style="cursor:pointer"><div>${esc(it.name)}${it.qty ? ` <span class="muted">· ${esc(it.qty)}</span>` : ''}</div>${it.note ? `<div class="sub">${esc(it.note)}</div>` : ''}
-      ${x.text ? `<span class="exp exp-${x.cls} inrow">${x.text}</span>` : ''}<div class="sub">${it.location === 'freezer' && it.frozen_at ? 'Frozen ' + fmtWhen(it.frozen_at) : (it.meal ? 'Made ' : 'Got ') + fmtWhen(it.purchased_at)}${it.kind && !it.meal ? ' · ' + esc(it.kind) : ''}${it.expires_manual ? ' · date set by hand' : ''}${(it.planned || []).length ? ` · <span class="held">for ${it.planned.map((u) => `${esc(u.title || 'a meal')} (${fmtDay(u.date, { weekday: 'short' })}${u.qty ? ', ' + esc(u.qty) : ''})`).join(', ')}</span>` : ''}</div></div>
+      ${x.text ? `<span class="exp exp-${x.cls} inrow">${x.text}</span>` : ''}<div class="sub">${it.location === 'freezer' && it.frozen_at ? 'Frozen ' + fmtWhen(it.frozen_at) : (it.meal ? 'Made ' : 'Got ') + fmtWhen(it.purchased_at)}${it.kind && !it.meal ? ' · ' + esc(it.kind) : ''}${it.package && !it.meal ? ' · ' + esc(pkgLabel(it.package)) : ''}${it.expires_manual ? ' · date set by hand' : ''}${(it.planned || []).length ? ` · <span class="held">for ${it.planned.map((u) => `${esc(u.title || 'a meal')} (${fmtDay(u.date, { weekday: 'short' })}${u.qty ? ', ' + esc(u.qty) : ''})`).join(', ')}</span>` : ''}</div></div>
       ${ftype(it)}${it.location === 'freezer' ? `<button class="btn sm" data-move="${it.id}" data-to="fridge" title="Thaw in the fridge">${icon('sun')}<span class="wide-only">Thaw</span></button>`
         : `<button class="btn sm" data-move="${it.id}" data-to="freezer" title="I froze it">${icon('snow')}<span class="wide-only">Freeze</span></button>`}
       ${eatOne(it) ? `<button class="btn sm icon" data-used="${it.id}" title="Ate one (${esc(it.qty)} left)" aria-label="Ate one ${esc(it.name)}">${icon('check')}</button>`
@@ -2285,13 +2289,16 @@ function fridgeEdit(it) {
     <div class="f"><span style="font-size:.85rem;color:var(--ink-2);font-weight:500">Meal or item/recipe?</span><div class="seg" id="fe-t"><button type="button" data-t="0" class="${it.meal ? '' : 'on'}">Item</button><button type="button" data-t="1" class="${it.meal ? 'on' : ''}">Meal</button></div></div>
     <div class="f"><span style="font-size:.85rem;color:var(--ink-2);font-weight:500">Where is it stored?</span><div class="seg" id="fe-l">${LOCS.map(([k, l]) => `<button type="button" data-l="${k}" class="${it.location === k ? 'on' : ''}">${l}</button>`).join('')}</div>
       <small class="muted">Moving it works out a new use-by date (frozen keeps for months).</small></div>
+    <div class="f" id="fe-pw" ${it.meal ? 'hidden' : ''}><span style="font-size:.85rem;color:var(--ink-2);font-weight:500">How was it packaged?</span><div class="seg wrap" id="fe-p">${PKGS.map(([k, l]) => `<button type="button" data-p="${k}" class="${(it.package || 'fresh') === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+      <small class="muted">A frozen pack keeps for months and goes in the freezer; cans and jars keep a long time until opened.</small></div>
     <div class="grid2"><label class="f"><span>Bought</span><input type="date" id="fe-b" value="${esc((it.purchased_at || '').slice(0, 10))}"></label>${it.location === 'freezer' ? `<label class="f"><span>Frozen</span><input type="date" id="fe-fz" value="${esc((it.frozen_at || '').slice(0, 10))}"></label>` : ''}</div>
     <label class="f"><span>Use by</span><input type="date" id="fe-x" value="${esc(it.expires_at)}"><small class="muted">Worked out for you${it.kind ? ` (${esc(it.kind)})` : ''}. Changing the bought date works it out again; change this only if you know better.</small></label>
     <label class="f"><span>Description</span><input type="text" id="fe-no" value="${esc(it.note)}" placeholder="e.g. Prego three cheese, opened"></label>
     <div class="row" style="flex-wrap:wrap"><button class="btn danger" id="fe-d">${icon('trash')}Tossed it</button><button class="btn" id="fe-u">${icon('check')}Used up</button><button class="btn" id="fe-r" title="Add it to the grocery list (it stays here)">${icon('cart')}Buy again</button></div>
     <div class="row"><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="fe-s">Save</button></div></div>`);
-  let meal = it.meal ? 1 : 0;
-  $('#fe-t', s.el).onclick = (e) => { const b = e.target.closest('[data-t]'); if (!b) return; meal = Number(b.dataset.t); $$('#fe-t [data-t]', s.el).forEach((x) => x.classList.toggle('on', x === b)); };
+  let meal = it.meal ? 1 : 0, pkg = it.package || 'fresh';
+  $('#fe-t', s.el).onclick = (e) => { const b = e.target.closest('[data-t]'); if (!b) return; meal = Number(b.dataset.t); $$('#fe-t [data-t]', s.el).forEach((x) => x.classList.toggle('on', x === b)); $('#fe-pw', s.el).hidden = !!meal; };
+  $('#fe-p', s.el).onclick = (e) => { const b = e.target.closest('[data-p]'); if (!b) return; pkg = b.dataset.p; $$('#fe-p [data-p]', s.el).forEach((x) => x.classList.toggle('on', x === b)); };
   $('#fe-l', s.el).onclick = async (e) => {
     const b = e.target.closest('[data-l]'); if (!b || b.dataset.l === it.location) return;
     try { await POST(`/api/fridge/${it.id}/move`, { location: b.dataset.l }); s.close(); render(); } catch (err) { fail(err); }
@@ -2299,6 +2306,7 @@ function fridgeEdit(it) {
   $('#fe-s', s.el).onclick = async () => {
     const body = { name: $('#fe-n', s.el).value.trim() || it.name, qty: $('#fe-q', s.el).value.trim(), note: $('#fe-no', s.el).value.trim() };
     if (meal !== (it.meal ? 1 : 0)) body.meal = meal;
+    if (!meal && pkg !== (it.package || 'fresh')) body.package = pkg === 'fresh' ? '' : pkg;
     const x = $('#fe-x', s.el).value; if (x && x !== it.expires_at) body.expires_at = x;
     const b = $('#fe-b', s.el).value; if (b && b !== (it.purchased_at || '').slice(0, 10)) body.purchased_at = b;
     const fz = $('#fe-fz', s.el)?.value; if (fz && fz !== (it.frozen_at || '').slice(0, 10)) body.frozen_at = fz;
