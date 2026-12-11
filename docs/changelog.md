@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-10: recipes sorted newest first
+
+- The Recipes page now sorts by Newest (most recently added first) by default, and Newest is the first choice
+  in the sort menu. A sort you pick yourself is still remembered. Web only; cache v65.
+
 ## 2026-12-10: new recipe from Log food
 
 - The Log food sheet's Recipe tab has a "New recipe" button next to the search. It closes the sheet and opens

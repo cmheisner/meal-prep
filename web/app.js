@@ -1055,7 +1055,7 @@ document.addEventListener('click', async (e) => {
   try { await PUT(`/api/recipes/${b.dataset.fav}`, { favorite: on ? 1 : 0 }); toast(on ? 'Added to favorites' : 'Removed from favorites'); } catch (err) { b.classList.toggle('on', !on); fail(err); }
 }, true);
 
-const RSORTS = [['fav', 'Favorites first'], ['az', 'A to Z'], ['new', 'Newest'], ['quick', 'Quickest'], ['kcal', 'Fewest calories'], ['protein', 'Most protein']];
+const RSORTS = [['new', 'Newest'], ['fav', 'Favorites first'], ['az', 'A to Z'], ['quick', 'Quickest'], ['kcal', 'Fewest calories'], ['protein', 'Most protein']];
 const RFILTERS = [['quick', 'clock', 'Under 30 min', (r) => totalMin(r) > 0 && totalMin(r) <= 30], ['prep', 'box', 'Meal prep', (r) => !!r.meal_prep],
   ['protein', 'bolt', 'High protein', (r) => Number(r.protein_g) >= 25], ['light', 'flame', 'Under 500 kcal', (r) => r.kcal_per_serving && Number(r.kcal_per_serving) < 500]];
 function sortRecipes(xs, how) {
@@ -1070,7 +1070,7 @@ function sortRecipes(xs, how) {
   return [...xs].sort(by);
 }
 async function viewRecipes(main) {
-  const cat = S.get('recipeCat', ''), q = S.get('recipeQ', ''), sort = S.get('recipeSort', 'fav');
+  const cat = S.get('recipeCat', ''), q = S.get('recipeQ', ''), sort = S.get('recipeSort', 'new');
   const [list, cats] = await Promise.all([GET('/api/recipes'), GET('/api/categories')]);
   const catNames = [...new Set([...cats.map((c) => c.category), ...CATEGORIES.filter((c) => cats.some((x) => x.category === c))])];
   state.catNames = catNames;
@@ -1089,7 +1089,7 @@ async function viewRecipes(main) {
     let xs = qq ? await GET('/api/recipes?q=' + encodeURIComponent(qq)) : list;
     if (c === '★') xs = xs.filter((r) => r.favorite); else if (c) xs = xs.filter((r) => r.category === c);
     for (const [k, , , test] of RFILTERS) if (fs.includes(k)) xs = xs.filter(test);
-    shown = sortRecipes(xs, S.get('recipeSort', 'fav'));
+    shown = sortRecipes(xs, S.get('recipeSort', 'new'));
     $('#rcount').textContent = qq || c || fs.length ? `${shown.length} recipe${shown.length === 1 ? '' : 's'}` : '';
     $('#grid').innerHTML = shown.map(recipeCard).join('') || (list.length
       ? '<div class="empty">Nothing matches. Try fewer filters.</div>'
