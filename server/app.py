@@ -1658,7 +1658,8 @@ def diary(profile_id: int, start: str, end: str = ""):
     with db() as con:
         _own(con, "profiles", profile_id, "person")
         return rows(con.execute(
-            "SELECT d.*, r.title AS recipe_title FROM diary d LEFT JOIN recipes r ON r.id=d.recipe_id "
+            "SELECT d.*, r.title AS recipe_title, r.servings AS recipe_servings, r.serving_size "
+            "FROM diary d LEFT JOIN recipes r ON r.id=d.recipe_id "
             "WHERE d.profile_id=? AND d.date BETWEEN ? AND ? ORDER BY d.date, "
             "CASE d.slot WHEN 'Breakfast' THEN 0 WHEN 'Lunch' THEN 1 WHEN 'Dinner' THEN 2 ELSE 3 END, d.id",
             (profile_id, start, end)))

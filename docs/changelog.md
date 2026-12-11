@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-11: Diary servings you can see and change
+
+- Food diary: a recipe entry always shows its servings ("1 serving (1/4 of the recipe) · 1039 kcal"); tapping
+  the servings opens Edit meal, whose stepper changes them and the calories follow. The pencil's tooltip says so.
+- What a serving is: the recipe's serving size if set ("1 serving = 1 sandwich"), else its share of the batch
+  ("1/2 serving = 1/8 of the recipe, which makes 4"), under the stepper in Edit meal and Log food.
+- Server: `GET /api/diary` adds `recipe_servings` and `serving_size` from the recipe (the app works without
+  them until the PC restarts). Cache v78.
+
 ## 2026-12-11: Plan day opens the diary
 
 - On the Plan page, a day's header (date and kcal) is a link to the Food diary for that day

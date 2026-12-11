@@ -722,6 +722,28 @@ function calorieCard(p, entries) {
         ${mbar('Protein', t.protein, st.protein_g)}${mbar('Carbs', t.carbs, st.carbs_g)}${mbar('Fat', t.fat, st.fat_g)}
       </div></div></div>`;
 }
+// What one serving of a recipe is. The recipe's own serving size ("1 sandwich") if it has one, else
+// the share of the batch, so "1 serving" of a recipe that makes 4 reads "1/4 of the recipe".
+function batchShare(sv, makes) {
+  const a = Math.round(sv * 8), b = Math.round(makes * 8);
+  if (!a || !b) return '';
+  if (a >= b) return a === b ? 'the whole recipe' : `${fmtNum(sv / makes)} × the recipe`;
+  const gcd = (x, y) => (y ? gcd(y, x % y) : x), g = gcd(a, b);
+  return `${a / g}/${b / g} of the recipe`;
+}
+function servingNote(sv, size, makes) {
+  const n = Number(makes) || 0;
+  if (size) return `1 serving = ${size}${n > 1 ? ` (the recipe makes ${fmtNum(n)})` : ''}`;
+  if (n <= 1) return '';
+  return `${fmtNum(sv)} serving${sv <= 1 ? '' : 's'} = ${batchShare(sv, n)}, which makes ${fmtNum(n)}`;
+}
+// A recipe row's servings in the diary: tap to change them (opens Edit meal).
+function diaryServings(e, canEdit) {
+  const sv = Number(e.servings) || 1, n = Number(e.recipe_servings) || 0;
+  const words = `${fmtNum(sv)} serving${sv <= 1 ? '' : 's'}`;
+  const what = e.serving_size ? `1 serving = ${esc(e.serving_size)}` : n > 1 ? batchShare(sv, n) : '';
+  return `${canEdit ? `<button class="linkbtn" title="Change how much you ate" data-editdiary="${e.id}">${words}</button>` : words}${what ? ` (${what})` : ''} · `;
+}
 function diaryDay(entries, p, isToday = true, canEdit = true) {
   if (!entries.length) return `<h2>Food diary</h2><p class="muted">Nothing logged ${isToday ? 'yet today' : 'on this day'}.</p>`;
   const per = p && p.stats && p.stats.per_meal;
@@ -732,8 +754,8 @@ function diaryDay(entries, p, isToday = true, canEdit = true) {
     const sum = totals(xs).kcal;
     return `<div class="aisle">${slot} · ${round(sum)} kcal${per ? ` <span class="muted">of ~${per[slot]}</span>` : ''}</div>
       <ul class="list">${xs.map((e) => `<li>${e.photo_id ? `<img class="dthumb" data-photo="${e.photo_id}" data-big="${e.photo_id}" alt="">` : ''}<div class="grow">${e.recipe_id ? `<a href="#/recipe/${e.recipe_id}">${esc(e.recipe_title || e.text)}</a>` : esc(e.text)}
-        <div class="sub">${e.servings && e.servings != 1 ? e.servings + ' servings · ' : ''}${e.kcal != null ? round(e.kcal) + ' kcal' : 'no calories set'}${e.note ? ' · ' + esc(e.note) : ''}</div>${modsEmpty(e.mods) ? '' : `<div class="sub mods">${esc(modsSummary(e.mods))}</div>`}</div>
-        ${canEdit && e.recipe_id ? `<button class="btn sm icon ghost" title="Change what was in it: skip, swap or add" aria-label="Change what was in it" data-editdiary="${e.id}">${icon('edit')}</button>` : ''}${canEdit ? `<select class="dslot" title="Move to another meal" data-dslot="${e.id}">${SLOTS.map((x) => `<option ${x === slot ? 'selected' : ''}>${x}</option>`).join('')}</select><button class="btn sm icon ghost" title="Remove" data-deldiary="${e.id}">${icon('x')}</button>` : ''}</li>`).join('')}</ul>`;
+        <div class="sub">${e.recipe_id ? diaryServings(e, canEdit) : e.servings && e.servings != 1 ? e.servings + ' servings · ' : ''}${e.kcal != null ? round(e.kcal) + ' kcal' : 'no calories set'}${e.note ? ' · ' + esc(e.note) : ''}</div>${modsEmpty(e.mods) ? '' : `<div class="sub mods">${esc(modsSummary(e.mods))}</div>`}</div>
+        ${canEdit && e.recipe_id ? `<button class="btn sm icon ghost" title="Change servings or what was in it: skip, swap or add" aria-label="Change servings or what was in it" data-editdiary="${e.id}">${icon('edit')}</button>` : ''}${canEdit ? `<select class="dslot" title="Move to another meal" data-dslot="${e.id}">${SLOTS.map((x) => `<option ${x === slot ? 'selected' : ''}>${x}</option>`).join('')}</select><button class="btn sm icon ghost" title="Remove" data-deldiary="${e.id}">${icon('x')}</button>` : ''}</li>`).join('')}</ul>`;
   }).join('');
 }
 function bindDiaryDelete(root) {
@@ -1003,10 +1025,11 @@ async function logSheet({ date, slot, recipe, mods }) {
         const sugg = budget && kcal ? Math.max(0.25, Math.floor((budget / kcal) * 4) / 4) : null;
         body.innerHTML = `<div class="stack"><b>${esc(r.title)}</b>
           ${sugg ? `<div class="banner" style="margin:0"><span>Suggested portion: <b>${fmtNum(sugg)} serving${sugg <= 1 ? '' : 's'}</b> (~${round(sugg * kcal)} kcal of a ${budget} kcal ${esc(bslot.toLowerCase())} budget)</span></div>` : ''}
-          <div class="row"><span class="grow">Servings eaten<div class="sub muted"><span id="kc"></span>${r.serving_size ? ` · 1 serving = ${esc(r.serving_size)}` : ''}</div></span><div class="stepper"><button id="m">−</button><span id="sv">1</span><button id="p">+</button></div></div>
+          <div class="row"><span class="grow">Servings eaten<div class="sub muted"><span id="kc"></span><div id="l-what"></div></div></span><div class="stepper"><button id="m">−</button><span id="sv">1</span><button id="p">+</button></div></div>
           ${r.ingredients && r.ingredients.length ? `<details class="mods" id="l-mods" ${modsEmpty(mods) ? '' : 'open'}><summary>Change ingredients <span class="muted" id="l-msum">${esc(modsSummary(mods))}</span></summary><div id="l-mbox"></div>${usualBox(r)}</details>` : ''}</div>`;
         const upd = () => {
           $('#sv', body).textContent = fmtNum(sv);
+          $('#l-what', body).textContent = servingNote(sv, r.serving_size, r.servings);
           $('#kc', body).textContent = total && total.kcal != null ? `${r.kcal_per_serving == null ? '~' : ''}${round(total.kcal)} kcal with your changes`
             : kcal ? `${r.kcal_per_serving == null ? '~' : ''}${round(sv * kcal)} kcal` : 'This recipe has no calories set yet; you can add them in the recipe editor.';
         };
@@ -1383,11 +1406,13 @@ async function editMealSheet(e) {
   try { r = await GET(`/api/recipes/${e.recipe_id}`); } catch (err) { return fail(err); }
   let sv = Number(e.servings) || 1;
   const s = sheet(`<h2>${esc(r.title)}</h2><p class="muted" style="margin-top:0">What was different this time? Skip, swap or add, and the calories follow.</p>
-    <div class="row"><span class="grow">Servings eaten</span><div class="stepper"><button id="em-m">−</button><span id="em-sv">${fmtNum(sv)}</span><button id="em-p">+</button></div></div>
+    <div class="row"><span class="grow">Servings eaten<div class="sub muted" id="em-what"></div></span><div class="stepper"><button id="em-m">−</button><span id="em-sv">${fmtNum(sv)}</span><button id="em-p">+</button></div></div>
     <div id="em-box" style="margin-top:8px"></div>${usualBox(r)}
     <div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary" id="em-save">Save</button></div>`, { wide: true });
   const ed = modsEditor($('#em-box', s.el), r, e.mods, { getServings: () => sv });
-  const step = (d) => { sv = Math.max(0.25, sv + d); $('#em-sv', s.el).textContent = fmtNum(sv); ed.refresh(); };
+  const what = () => { $('#em-what', s.el).textContent = servingNote(sv, r.serving_size, r.servings); };
+  what();
+  const step = (d) => { sv = Math.max(0.25, sv + d); $('#em-sv', s.el).textContent = fmtNum(sv); what(); ed.refresh(); };
   $('#em-m', s.el).onclick = () => step(-0.25);
   $('#em-p', s.el).onclick = () => step(0.25);
   $('#em-save', s.el).onclick = async () => {
