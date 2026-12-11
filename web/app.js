@@ -1135,25 +1135,45 @@ function itemPhotoSheet(name, pid) {
 // find one online, upload your own, or remove it.
 function coverSheet(r, ph) {
   const others = r.photos.filter((x) => !ph || x.id !== ph.id);
+  const preview = (id, caption) => `<img data-photo="${id}" alt="" style="border-radius:10px;max-height:40vh;object-fit:contain;margin:auto">
+    <label class="f"><span>Caption</span><input type="text" id="cc" value="${esc(caption)}"></label>`;
+  // "Find another online" only previews the new photo here; Save makes it the cover, Cancel throws it away.
+  const found = []; let pick = null, keep = null;
   const s = sheet(`<h2>Recipe photo</h2><div class="stack">
-    ${ph ? `<img data-photo="${ph.id}" alt="" style="border-radius:10px;max-height:40vh;object-fit:contain;margin:auto">
-    <label class="f"><span>Caption</span><input type="text" id="cc" value="${esc(ph.caption)}"></label>` : '<p class="muted" style="margin:0">No photo yet.</p>'}
+    <div class="stack" id="cpv">${ph ? preview(ph.id, ph.caption) : '<p class="muted" style="margin:0">No photo yet.</p>'}</div>
     ${others.length ? `<div><div class="muted" style="margin-bottom:6px">Use another photo of this recipe</div><div class="pgrid">${others.map((x) => `<figure data-use="${x.id}"><img data-photo="${x.id}" alt=""></figure>`).join('')}</div></div>` : ''}
     <div class="row"><button class="btn" id="cf">${icon('image')}${ph ? 'Find another online' : 'Find one online'}</button>
       <label class="btn">${icon('upload')}Upload my own<input type="file" accept="image/*" hidden id="cu"></label></div>
     ${PASTE_HINT}
     <div class="row">${ph ? `<button class="btn danger" id="cd">${icon('trash')}Remove</button>` : ''}<span class="spacer"></span>
-      <button class="btn" data-close>${ph ? 'Cancel' : 'Close'}</button>${ph ? '<button class="btn primary" id="ccs">Save</button>' : ''}</div></div>`, { wide: true });
+      <button class="btn" data-close id="ccx">${ph ? 'Cancel' : 'Close'}</button><button class="btn primary" id="ccs" ${ph ? '' : 'style="display:none"'}>Save</button></div></div>`,
+  { wide: true, onClose: () => found.filter((id) => id !== keep).forEach((id) => DEL(`/api/photos/${id}`).catch(() => {})) });
   hydratePhotos(s.el);
   const setCover = async (id, msg) => { await PUT(`/api/recipes/${r.id}`, { cover_photo_id: id }); toast(msg); s.close(); render(); };
-  if (ph) $('#ccs', s.el).onclick = async () => { try { await PUT(`/api/photos/${ph.id}`, { caption: $('#cc', s.el).value }); toast('Saved'); s.close(); render(); } catch (e) { fail(e); } };
+  $('#ccs', s.el).onclick = async () => {
+    try {
+      const caption = $('#cc', s.el).value;
+      if (pick) {
+        await PUT(`/api/photos/${pick}`, { caption }); keep = pick;
+        if (ph && ph.source_url) { await DEL(`/api/photos/${ph.id}`).catch(() => {}); photoCache.delete(ph.id); } // drop the old automatic photo
+        await setCover(pick, 'Photo changed');
+      } else { await PUT(`/api/photos/${ph.id}`, { caption }); toast('Saved'); s.close(); render(); }
+    } catch (e) { fail(e); }
+  };
   $$('[data-use]', s.el).forEach((f) => f.onclick = async () => { try { await setCover(Number(f.dataset.use), 'Photo changed'); } catch (e) { fail(e); } });
   $('#cf', s.el).onclick = async (e) => {
-    const b = e.currentTarget, label = b.lastChild.textContent; b.disabled = true; b.lastChild.textContent = 'Looking...';
+    const b = e.currentTarget, label = ph || pick ? 'Find another online' : 'Find one online';
+    b.disabled = true; b.lastChild.textContent = 'Looking...';
     try {
-      const res = await api(`/api/recipes/${r.id}/find-photo`, { method: 'POST', body: { replace: !!(ph && ph.source_url) }, timeout: 90000 });
-      await setCover(res.id, 'Found a photo');
-    } catch (err) { b.disabled = false; b.lastChild.textContent = label; fail(err); }
+      const res = await api(`/api/recipes/${r.id}/find-photo`, { method: 'POST', body: {}, timeout: 90000 });
+      if (!s.el.isConnected) { DEL(`/api/photos/${res.id}`).catch(() => {}); return; } // sheet closed while looking
+      found.push(res.id); pick = res.id;
+      $('#cpv', s.el).innerHTML = preview(res.id, res.caption || '');
+      hydratePhotos($('#cpv', s.el));
+      $('#ccs', s.el).style.display = ''; $('#ccx', s.el).textContent = 'Cancel';
+      b.lastChild.textContent = 'Find another online';
+    } catch (err) { b.lastChild.textContent = label; fail(err); }
+    b.disabled = false;
   };
   const upload = async (file) => {
     const fd = new FormData();
