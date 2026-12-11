@@ -882,8 +882,9 @@ function foodQtySheet(f, { title, verb = 'Add', withLoc = false, loc = '' }, onA
   const s = sheet(`<h2>${esc(title)}</h2><div class="stack">
     <label class="f"><span>Name</span><input type="text" id="fq-n" value="${esc(shortFood(f))}"></label>
     ${f.name !== shortFood(f) ? `<div class="sub muted" style="margin-top:-6px">${esc(f.name)}</div>` : ''}
-    <div class="grid2"><label class="f"><span>Size</span><select id="fq-s">${sizes.map((z) => `<option>${esc(z)}</option>`).join('')}<option value="each">Each (count)</option><option value="">Other…</option></select><input type="text" id="fq-o" placeholder="e.g. 2 lb, half a bag" hidden></label>
+    <div class="grid2"><label class="f"><span>Size</span><select id="fq-s">${sizes.map((z) => `<option>${esc(z)}</option>`).join('')}<option value="each">Each (count)</option><option value="">Other amount…</option></select></label>
       <div class="f"><span>How many</span><div class="stepper wide"><button type="button" id="fq-m" aria-label="Fewer">−</button><input type="number" id="fq-c" inputmode="decimal" min="0" step="1" value="1" aria-label="How many"><button type="button" id="fq-p" aria-label="More">+</button></div></div></div>
+    <div class="f" id="fq-ow" hidden><span>Amount</span>${amtField('', { id: 'fq-o' })}</div>
     <label class="f"><span>Description</span><input type="text" id="fq-d" placeholder="e.g. Prego three cheese"></label>
     ${withLoc ? `<div class="grid2"><label class="f"><span>Where</span><select id="fq-l"><option value="">Auto</option>${LOCS.map(([k, l]) => `<option value="${k}" ${k === loc ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="f"><span>Packaging</span><select id="fq-k"><option value="">Auto</option>${PKGS.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></label></div>` : ''}
@@ -891,7 +892,7 @@ function foodQtySheet(f, { title, verb = 'Add', withLoc = false, loc = '' }, onA
     <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" id="fq-go">${esc(verb)}</button></div></div>`);
   const el = s.el, size = $('#fq-s', el);
   const qty = () => {
-    const z = size.value === '' ? other.value.trim() : size.value;
+    const z = size.value === '' ? amtValue(other) : size.value;
     if (z === 'each') return String(n);
     if (!z) return n === 1 ? '' : String(n);
     return n === 1 ? z : `${fmtNum(n)} × ${z}`;
@@ -905,11 +906,11 @@ function foodQtySheet(f, { title, verb = 'Add', withLoc = false, loc = '' }, onA
     $('#fq-x', el).textContent = q ? 'Quantity: ' + q : '';
   };
   size.onchange = () => {
-    if (!size.value) { size.hidden = true; other.hidden = false; other.focus(); }
+    $('#fq-ow', el).hidden = size.value !== '';
+    if (!size.value) $('.amt-n', other).focus();
     upd();
   };
-  other.oninput = upd;
-  other.onblur = () => { if (!other.value.trim()) { other.hidden = true; size.hidden = false; size.selectedIndex = 0; upd(); } };
+  other.addEventListener('input', () => upd(true)); other.addEventListener('change', () => upd(true));
   $('#fq-m', el).onclick = () => { n = Math.max(1, n - 1); upd(); };
   $('#fq-p', el).onclick = () => { n += 1; upd(); };
   // The count can also be typed; a blank or zero box snaps back on blur.
@@ -1280,8 +1281,6 @@ function modsSummary(m) {
   return [...m.skip.map((k) => 'no ' + k), ...Object.entries(m.swap).map(([k, s]) => `${s.item} for ${k}`),
     ...m.add.map((a) => '+ ' + [amtText(a), a.item].filter(Boolean).join(' '))].join(' · ');
 }
-// '1 slice' -> { qty: '1', unit: 'slice' }; no number -> all of it is the unit-less name
-function splitAmt(t) { const m = String(t || '').trim().match(/^((?:\d+\s+)?\d+(?:[./]\d+)?)\s*(.*)$/); return m ? { qty: m[1], unit: m[2] } : { qty: '', unit: String(t || '').trim() }; }
 async function getUsual(rid) {
   const pid = profileId();
   if (!pid) return {};
@@ -1321,9 +1320,9 @@ function modsEditor(box, r, mods, { getServings = () => 1, onChange = () => {} }
         <div class="sub">${esc(sw ? amtText(sw) || amtText(i) : amtText(i))}${sk ? ' · left out' : ''}</div></div>
         ${sk ? '' : `<button type="button" class="btn sm" data-mswap>${sw ? 'Undo swap' : 'Swap'}</button>`}<button type="button" class="btn sm ${sk ? 'primary' : ''}" data-mskip>${sk ? 'Put back' : 'Skip'}</button>
         ${open === k ? `<div class="swappick">${kitchen(k).length ? `<div class="muted">From my kitchen</div><div class="chips">${kitchen(k).map((f) => `<button type="button" class="chip" data-mfr="${f.id}">${esc(f.name)}${f.qty ? ` <span class="muted">${esc(f.qty)}</span>` : ''}</button>`).join('')}</div>` : ''}
-          <div class="row"><input type="text" class="m-sw-n" placeholder="Use instead: light mayo, turkey bacon" style="flex:2;min-width:0"><input type="text" class="m-sw-a" value="${esc(amtText(i))}" placeholder="Amount" style="flex:1;min-width:0"><button type="button" class="btn sm primary" data-muse>Use</button></div></div>` : ''}</li>`;
+          <div class="row"><input type="text" class="m-sw-n" placeholder="Use instead: light mayo, turkey bacon" style="flex:2;min-width:0">${amtField(amtText(i), { cls: 'm-sw-a' })}<button type="button" class="btn sm primary" data-muse>Use</button></div></div>` : ''}</li>`;
     }).join('')}${m.add.map((a, j) => `<li class="extra"><div class="grow">+ ${esc([amtText(a), a.item].filter(Boolean).join(' '))}<div class="sub">extra on my plate</div></div><button type="button" class="btn sm icon ghost" title="Take it off" data-mxdel="${j}">${icon('x')}</button></li>`).join('')}</ul>
-      <div class="row" style="margin-top:8px"><input type="text" class="m-x-n" placeholder="Add an extra: Swiss cheese, avocado" style="flex:2;min-width:0"><input type="text" class="m-x-a" value="1" placeholder="Amount" style="flex:1;min-width:0"><button type="button" class="btn sm" data-mxadd>${icon('plus')}Add</button></div>
+      <div class="row" style="margin-top:8px"><input type="text" class="m-x-n" placeholder="Add an extra: Swiss cheese, avocado" style="flex:2;min-width:0">${amtField('1', { cls: 'm-x-a' })}<button type="button" class="btn sm" data-mxadd>${icon('plus')}Add</button></div>
       <div class="m-kc muted" style="margin-top:8px"></div>`;
     let swFood = null, xFood = null;
     const sn = $('.m-sw-n', box), xn = $('.m-x-n', box);
@@ -1332,7 +1331,7 @@ function modsEditor(box, r, mods, { getServings = () => 1, onChange = () => {} }
     xn.addEventListener('input', () => { xFood = null; });
     const addX = () => {
       const item = xn.value.trim(); if (!item) return xn.focus();
-      m.add.push({ item, ...splitAmt($('.m-x-a', box).value), ...(xFood ? { food_id: xFood.id } : {}) });
+      m.add.push({ item, ...amtParts($('.m-x-a', box)), ...(xFood ? { food_id: xFood.id } : {}) });
       draw();
     };
     $('[data-mxadd]', box).onclick = addX;
@@ -1340,7 +1339,7 @@ function modsEditor(box, r, mods, { getServings = () => 1, onChange = () => {} }
     if (sn) sn.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('[data-muse]', box).click(); } };
     $('[data-muse]', box)?.addEventListener('click', () => {
       const item = sn.value.trim(); if (!item) return sn.focus();
-      m.swap[open] = { item, ...splitAmt($('.m-sw-a', box).value), ...(swFood ? { food_id: swFood.id } : {}) };
+      m.swap[open] = { item, ...amtParts($('.m-sw-a', box)), ...(swFood ? { food_id: swFood.id } : {}) };
       open = null; draw();
     });
     preview();
@@ -1364,7 +1363,7 @@ function modsEditor(box, r, mods, { getServings = () => 1, onChange = () => {} }
     if (fr) {
       const f = kitchen(k).find((x) => String(x.id) === fr.dataset.mfr);
       const i = ings.find((x) => ingKey(x.item) === k);
-      m.swap[k] = { item: f.name, ...splitAmt($('.m-sw-a', box)?.value ?? amtText(i)), fridge_id: f.id };
+      m.swap[k] = { item: f.name, ...($('.m-sw-a', box) ? amtParts($('.m-sw-a', box)) : { qty: i.qty, unit: i.unit }), fridge_id: f.id };
       open = null; draw();
     }
   });
@@ -1653,9 +1652,8 @@ function ingSheet(r, k) {
       <label class="btn">${icon('upload')}Upload my own<input type="file" accept="image/*" hidden id="iu"></label>
       <button class="btn danger" id="id">${icon('trash')}Remove</button></div>
     ${PASTE_HINT}
-    ${r.mine ? `<div class="grid2"><label class="f"><span>Amount</span><input type="text" id="iq" value="${esc(i.qty || '')}" placeholder="e.g. 1/2"></label>
-      <label class="f"><span>Unit</span><input type="text" id="iun" list="ing-units" value="${esc(i.unit || '')}" placeholder="cup, tbsp, large..."></label></div>
-      <datalist id="ing-units">${UNITS.map((u) => `<option value="${esc(u)}">`).join('')}</datalist>
+    ${r.mine ? `<div class="grid2"><label class="f"><span>Amount</span><input type="text" class="amt-n" id="iq" inputmode="decimal" value="${esc(i.qty || '')}" placeholder="e.g. 1/2"></label>
+      <label class="f"><span>Unit</span>${unitSelect(i.unit, { id: 'iun' })}</label></div>
       <label class="f"><span>Item</span><input type="text" id="ii" value="${esc(name)}"></label>
       <label class="f"><span>Prep / note</span><input type="text" id="ipr" value="${esc(i.prep || '')}" placeholder="e.g. chopped, optional"></label>`
     : '<p class="muted" style="margin:0;font-size:.85rem">This recipe is shared by another household. Use "Copy to edit" to change its ingredients.</p>'}
@@ -1829,8 +1827,38 @@ async function shrinkImage(file) {
 }
 
 const UNITS = ['cup', 'cups', 'tbsp', 'tsp', 'oz', 'fl oz', 'lb', 'g', 'kg', 'ml', 'l', 'can', 'cans', 'jar', 'bottle',
-  'package', 'bag', 'box', 'bunch', 'head', 'clove', 'cloves', 'slice', 'slices', 'piece', 'pieces', 'stick', 'sprig',
-  'pinch', 'dash', 'handful', 'quart', 'pint', 'gallon', 'small', 'medium', 'large', 'whole', 'to taste'];
+  'package', 'bag', 'box', 'container', 'bunch', 'head', 'clove', 'cloves', 'slice', 'slices', 'piece', 'pieces', 'stick', 'sprig',
+  'pinch', 'dash', 'handful', 'quart', 'pint', 'gallon', 'small', 'medium', 'large', 'whole', 'each', 'to taste'];
+// An amount is a number box + a unit dropdown, so units are always ones the app can add up and convert.
+// A saved amount the list doesn't know ("15 oz can", "half a bag") stays selectable so nothing is lost.
+const UNIT_LOWER = new Map(UNITS.map((u) => [u.toLowerCase(), u]));
+function amtParse(t) {
+  t = String(t || '').trim();
+  const m = t.match(/^((?:\d+\s+)?\d+(?:[./]\d+)?)\s*(?:×\s*)?(.*)$/);
+  if (!m) return { qty: '', unit: t };
+  const rest = m[2].trim(), known = UNIT_LOWER.get(rest.toLowerCase());
+  if (!rest) return { qty: m[1], unit: '' };
+  if (known) return { qty: m[1], unit: known };
+  return /×/.test(t) ? { qty: m[1], unit: rest } : { qty: '', unit: t };
+}
+function amtJoin(qty, unit) {
+  qty = (qty || '').trim(); unit = (unit || '').trim();
+  if (!qty || !unit) return qty || unit;
+  return /^\d/.test(unit) ? `${qty} × ${unit}` : `${qty} ${unit}`;
+}
+function unitSelect(cur, { cls = '', id = '', label = 'Unit', blank = 'no unit' } = {}) {
+  cur = cur || '';
+  const list = cur && !UNITS.includes(cur) ? [...UNITS, cur] : UNITS;
+  return `<select class="${cls}" ${id ? `id="${id}"` : ''} aria-label="${esc(label)}"><option value="">${esc(blank)}</option>${list.map((u) => `<option value="${esc(u)}" ${u === cur ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select>`;
+}
+const amtField = (text, { id = '', cls = '' } = {}) => {
+  const a = amtParse(text);
+  return `<span class="amt ${cls}" ${id ? `id="${id}"` : ''}><input type="text" class="amt-n" inputmode="decimal" placeholder="Qty" aria-label="Amount" value="${esc(a.qty)}">${unitSelect(a.unit, { cls: 'amt-u' })}</span>`;
+};
+const amtParts = (w) => ({ qty: $('.amt-n', w).value.trim(), unit: $('.amt-u', w).value });
+const amtValue = (w) => amtJoin($('.amt-n', w).value, $('.amt-u', w).value);
+// numbers, fractions and decimals only in an amount box
+document.addEventListener('input', (e) => { const i = e.target.closest?.('.amt-n'); if (i) { const v = i.value.replace(/[^\d./\s]/g, ''); if (v !== i.value) i.value = v; } });
 const TIME_OPTS = [5, 10, 15, 20, 25, 30, 40, 45, 60, 75, 90, 120, 180, 240, 360, 480];
 const TAG_IDEAS = ['quick', 'high protein', 'healthy', 'vegetarian', 'vegan', 'gluten free', 'dairy free', 'low carb', 'kid friendly',
   'spicy', 'one pot', 'sheet pan', 'slow cooker', 'freezer friendly', 'comfort food', 'budget', 'date night', 'crowd pleaser'];
@@ -1839,11 +1867,11 @@ const minsLabel = (n) => (n < 60 ? `${n} min` : `${Math.floor(n / 60)} h${n % 60
 // A dropdown with an "Other…" choice that turns into a text box in place (like the quantity sheet);
 // clearing the box brings the list back. opts: values or [value, label]. The current value is always
 // offered, so an unusual unit ("24oz Can") or time survives a save untouched.
-function pickOrType(opts, cur, { cls = '', name = '', blank = null, type = 'text', placeholder = '', label = '' } = {}) {
+function pickOrType(opts, cur, { cls = '', name = '', blank = null, type = 'text', placeholder = '', label = '', other = true } = {}) {
   cur = cur == null ? '' : String(cur);
   const list = opts.map((o) => (Array.isArray(o) ? o.map(String) : [String(o), String(o)]));
   if (cur && !list.some(([v]) => v === cur)) list.push([cur, cur]);
-  return `<span class="pot ${cls}"><select ${name ? `name="${name}"` : ''} ${label ? `aria-label="${esc(label)}"` : ''}>${blank != null ? `<option value="">${esc(blank)}</option>` : ''}${list.map(([v, l]) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(l)}</option>`).join('')}<option value="__other">Other…</option></select><input type="${type}" ${type === 'number' ? 'inputmode="decimal"' : ''} placeholder="${esc(placeholder)}" hidden></span>`;
+  return `<span class="pot ${cls}"><select ${name ? `name="${name}"` : ''} ${label ? `aria-label="${esc(label)}"` : ''}>${blank != null ? `<option value="">${esc(blank)}</option>` : ''}${list.map(([v, l]) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(l)}</option>`).join('')}${other ? '<option value="__other">Other…</option>' : ''}</select><input type="${type}" ${type === 'number' ? 'inputmode="decimal"' : ''} placeholder="${esc(placeholder)}" hidden></span>`;
 }
 const potValue = (w) => { const s = $('select', w), i = $('input', w); return s.hidden ? i.value.trim() : (s.value === '__other' ? '' : s.value); };
 function bindPickOrType(root) {
@@ -1976,8 +2004,8 @@ function recipeEditor(main, r, opts = {}) {
     <div class="isum" role="button" tabindex="0" aria-expanded="${open}" title="Tap to change">${ingSum(i)}</div>
     <button type="button" class="btn sm icon ghost" data-rm title="Remove" aria-label="Remove">${icon('x')}</button>
     <div class="iedit">
-      <label class="f a"><span>Amount</span><input type="text" class="q" placeholder="1 1/2" value="${esc(i.qty)}"></label>
-      <label class="f b"><span>Unit</span>${pickOrType(unitOpts, i.unit, { cls: 'u', blank: 'no unit', placeholder: 'e.g. 24 oz jar', label: 'Unit' })}</label>
+      <label class="f a"><span>Amount</span><input type="text" class="q amt-n" inputmode="decimal" placeholder="1 1/2" value="${esc(i.qty)}"></label>
+      <label class="f b"><span>Unit</span>${pickOrType(unitOpts, i.unit, { cls: 'u', blank: 'no unit', label: 'Unit', other: false })}</label>
       <label class="f c"><span>Ingredient</span><input type="text" class="i" placeholder="e.g. Chicken breast" value="${esc(i.item)}"></label>
       <label class="f d" ${kindList(i.item) || i.variety ? '' : 'hidden'}><span>Kind (recommended)</span><input type="text" class="v" placeholder="any" value="${esc(i.variety)}" ${kindList(i.item) ? `list="${kindList(i.item)}"` : ''}></label>
       <label class="f e"><span>Prep</span><input type="text" class="p" placeholder="chopped, drained..." value="${esc(i.prep)}"></label>
@@ -2272,7 +2300,7 @@ async function viewGrocery(main) {
     ${ithumb(i.name, i.photo_id)}<div class="grow" data-edit="${i.id}" style="cursor:pointer"><div>${esc(i.name)}${kinds[i.id].show ? ` <span class="tag kind" title="${kinds[i.id].isUsual ? 'Your usual kind' : 'Kind'}">${esc(kinds[i.id].show)}${kinds[i.id].isUsual ? ' ★' : ''}</span>` : ''}${i.qty ? ` <span class="muted">· ${esc(i.qty)}</span>` : ''}</div>${i.recipe_title || i.note ? `<div class="sub">${esc([i.note, i.recipe_title && 'for ' + i.recipe_title].filter(Boolean).join(' · '))}</div>` : ''}</div>
     <button class="btn sm icon ghost" data-rm="${i.id}" aria-label="Remove ${esc(i.name)}" title="Remove from list">${icon('x')}</button></li>`;
   main.innerHTML = topbar('Grocery list', `<button class="btn sm" id="pasteg" title="Add many items at once: type, paste, or read a screenshot of a list">${icon('plus')}<span>Add</span></button><button class="btn sm" id="copy" title="Copy as text">${icon('copy')}<span>Copy</span></button>`) + `
-    <form id="add" class="row" style="margin-bottom:12px;flex-wrap:nowrap"><input type="text" id="g-name" placeholder="Add an item" autocomplete="off" style="flex:3"><input type="text" id="g-qty" placeholder="Qty" style="flex:1;min-width:64px"><button class="btn primary icon" aria-label="Add">${icon('plus')}</button></form>
+    <form id="add" class="row" style="margin-bottom:12px;flex-wrap:nowrap"><input type="text" id="g-name" placeholder="Add an item" autocomplete="off" style="flex:3">${amtField('', { id: 'g-qty', cls: 'inl' })}<button class="btn primary icon" aria-label="Add">${icon('plus')}</button></form>
     ${open.length ? '<p class="muted hint">Tick an item once you have it and it moves to your <a href="#/fridge">kitchen</a>. The × removes it if it was added by mistake.</p>' : ''}
     <div class="card">${open.length ? order.filter((a) => byAisle[a]).map((a) => `<div class="aisle">${esc(a)}</div><ul class="list">${byAisle[a].map(li).join('')}</ul>`).join('') : '<div class="empty">List is empty. Add items above or from a recipe or the meal plan.</div>'}</div>
     ${done.length ? `<div class="section-title"><h2>Ticked earlier (${done.length})</h2><button class="btn sm" id="stockall">${icon('fridge')}Move to kitchen</button></div><div class="card"><ul class="list">${done.map(li).join('')}</ul></div>` : ''}
@@ -2280,7 +2308,7 @@ async function viewGrocery(main) {
   $('#add').onsubmit = async (e) => {
     e.preventDefault();
     const name = $('#g-name').value.trim(); if (!name) return;
-    try { await POST('/api/grocery', { name, qty: $('#g-qty').value.trim() }); await render(); $('#g-name').focus(); } catch (err) { fail(err); }
+    try { await POST('/api/grocery', { name, qty: amtValue($('#g-qty')) }); await render(); $('#g-name').focus(); } catch (err) { fail(err); }
   };
   foodSuggest($('#g-name'), (f) => foodQtySheet(f, { title: 'Add to the grocery list' }, async (x) => {
     await POST('/api/grocery', { name: x.name, qty: x.qty }); toast(`Added ${x.name}`); render();
@@ -2361,7 +2389,7 @@ function groceryEdit(it, prefs = {}) {
     <div id="e-kind" hidden><div class="grid2"><label class="f"><span>Kind</span><select id="e-k"></select></label>
       <label class="f" id="e-ol" hidden><span>Which kind</span><input type="text" id="e-ko" placeholder="e.g. SweeTango"></label></div>
       <label class="row" id="e-ul" style="gap:8px;margin-top:8px"><input type="checkbox" id="e-u"><span id="e-ut"></span></label></div>
-    <div class="grid2"><label class="f"><span>Qty</span><input type="text" id="e-q" value="${esc(it.qty)}"></label>
+    <div class="grid2"><div class="f"><span>Qty</span>${amtField(it.qty, { id: 'e-q' })}</div>
     <label class="f"><span>Aisle</span><select id="e-a">${[...new Set([...AISLES, it.aisle])].map((a) => `<option ${a === it.aisle ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></label></div>
     <label class="f"><span>Description</span><input type="text" id="e-no" value="${esc(it.note)}" placeholder="e.g. Prego three cheese"></label>
     <div class="row"><button class="btn danger" id="e-d">${icon('trash')}Remove</button><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="e-s">Save</button></div></div>`);
@@ -2392,7 +2420,7 @@ function groceryEdit(it, prefs = {}) {
   $('#e-s', s.el).onclick = async () => {
     const variety = $('#e-kind', s.el).hidden ? '' : chosen();
     try {
-      await PUT(`/api/grocery/${it.id}`, { name: $('#e-n', s.el).value.trim(), qty: $('#e-q', s.el).value.trim(), aisle: $('#e-a', s.el).value, note: $('#e-no', s.el).value.trim(), variety });
+      await PUT(`/api/grocery/${it.id}`, { name: $('#e-n', s.el).value.trim(), qty: amtValue($('#e-q', s.el)), aisle: $('#e-a', s.el).value, note: $('#e-no', s.el).value.trim(), variety });
       if (k?.v && variety && box.checked !== (variety === k.usual)) await PUT('/api/varieties/prefs', { key: k.v.group.key, variety: box.checked ? variety : '' });
       s.close(); render();
     } catch (e) { fail(e); }
@@ -2622,7 +2650,7 @@ async function mealUsed(it, all = false) {
 }
 function fridgeEdit(it) {
   const s = sheet(`<h2>${esc(it.name)}</h2><div class="stack">
-    <div class="grid2"><label class="f"><span>Item</span><input type="text" id="fe-n" value="${esc(it.name)}"></label><label class="f"><span>Qty</span><input type="text" id="fe-q" value="${esc(it.qty)}"></label></div>
+    <div class="grid2"><label class="f"><span>Item</span><input type="text" id="fe-n" value="${esc(it.name)}"></label><div class="f"><span>Qty</span>${amtField(it.qty, { id: 'fe-q' })}</div></div>
     <div class="f"><span style="font-size:.85rem;color:var(--ink-2);font-weight:500">Meal or item/recipe?</span><div class="seg" id="fe-t"><button type="button" data-t="0" class="${it.meal ? '' : 'on'}">Item</button><button type="button" data-t="1" class="${it.meal ? 'on' : ''}">Meal</button></div></div>
     <div class="f"><span style="font-size:.85rem;color:var(--ink-2);font-weight:500">Where is it stored?</span><div class="seg" id="fe-l">${LOCS.map(([k, l]) => `<button type="button" data-l="${k}" class="${it.location === k ? 'on' : ''}">${l}</button>`).join('')}</div>
       <small class="muted">Moving it works out a new use-by date (frozen keeps for months).</small></div>
@@ -2641,7 +2669,7 @@ function fridgeEdit(it) {
     try { await POST(`/api/fridge/${it.id}/move`, { location: b.dataset.l }); s.close(); render(); } catch (err) { fail(err); }
   };
   $('#fe-s', s.el).onclick = async () => {
-    const body = { name: $('#fe-n', s.el).value.trim() || it.name, qty: $('#fe-q', s.el).value.trim(), note: $('#fe-no', s.el).value.trim() };
+    const body = { name: $('#fe-n', s.el).value.trim() || it.name, qty: amtValue($('#fe-q', s.el)), note: $('#fe-no', s.el).value.trim() };
     if (meal !== (it.meal ? 1 : 0)) body.meal = meal;
     if (!meal && pkg !== (it.package || 'fresh')) body.package = pkg === 'fresh' ? '' : pkg;
     const x = $('#fe-x', s.el).value; if (x && x !== it.expires_at) body.expires_at = x;
@@ -2947,8 +2975,8 @@ async function labelFood(pre, onAdd) {
       <b>Per serving</b>
       <div class="grid2 g4">${LABEL_FIELDS.map(nf).join('')}</div>
       <b>In this recipe</b>
-      <div class="grid2"><label class="f"><span>Amount</span><input type="text" id="lb-q" placeholder="1" value="${esc(amt.qty)}"></label>
-        <label class="f"><span>Unit</span><input type="text" id="lb-u" placeholder="15 oz can, cups..." value="${esc(amt.unit)}"></label></div>
+      <div class="grid2"><label class="f"><span>Amount</span><input type="text" class="amt-n" inputmode="decimal" id="lb-q" placeholder="1" value="${esc(amt.qty)}"></label>
+        <label class="f"><span>Unit</span>${unitSelect(UNIT_LOWER.get(String(amt.unit).toLowerCase()) || amt.unit, { id: 'lb-u' })}</label></div>
       <small class="muted">Saved to the food list, so this recipe's calories (and any other recipe using it) come from the label. The serving weight in grams is what makes that work.</small>
       ${r.text ? `<details><summary class="muted">What the reader saw</summary><pre style="white-space:pre-wrap;font-size:12px">${esc(r.text)}</pre></details>` : ''}
       <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn" id="lb-again">${icon('camera')}Another photo</button><button type="button" class="btn primary" id="lb-go">Add ingredient</button></div></div>`);
@@ -2968,7 +2996,7 @@ async function labelFood(pre, onAdd) {
 }
 function scanGrocerySheet(items, blob, opts) {
   const row = (it, i) => `<li class="scanrow" data-i="${i}"><input type="checkbox" class="sc-on" checked aria-label="Add ${esc(it.name)}">
-    <div class="grow stack" style="gap:6px"><div class="grid2"><input type="text" class="sc-n" value="${esc(it.name)}" aria-label="Item"><input type="text" class="sc-q" value="${esc(it.qty)}" placeholder="Qty" aria-label="Qty"></div>
+    <div class="grow stack" style="gap:6px"><div class="grid2"><input type="text" class="sc-n" value="${esc(it.name)}" aria-label="Item">${amtField(it.qty, { cls: 'sc-q' })}</div>
     <div class="row" style="gap:8px"><select class="sc-l" style="width:auto">${LOCS.map(([k, l]) => `<option value="${k}" ${it.location === k ? 'selected' : ''}>${l}</option>`).join('')}</select><span class="muted sc-x" style="font-size:.8rem"></span></div>
     ${it.raw ? `<small class="muted">On the receipt: ${esc(it.raw)}</small>` : ''}</div></li>`;
   const s = sheet(`<h2>${icon(opts.receipt ? 'cart' : 'camera')} Found ${items.length} item${items.length === 1 ? '' : 's'}${opts.receipt ? ' on the receipt' : ''}</h2>
@@ -2990,7 +3018,7 @@ function scanGrocerySheet(items, blob, opts) {
   if (!opts.receipt) bindSwitch(s, 'sc-meal', 'meal', opts, blob);
   $('#sc-add', s.el).onclick = async () => {
     const chosen = $$('.scanrow', s.el).filter((li) => $('.sc-on', li).checked)
-      .map((li) => ({ name: $('.sc-n', li).value.trim(), qty: $('.sc-q', li).value.trim(), location: $('.sc-l', li).value })).filter((x) => x.name);
+      .map((li) => ({ name: $('.sc-n', li).value.trim(), qty: amtValue($('.sc-q', li)), location: $('.sc-l', li).value })).filter((x) => x.name);
     try {
       const r = await POST('/api/fridge/bulk', { items: chosen, date: opts.receipt ? $('#sc-date', s.el).value : '' });
       s.close();
@@ -3019,7 +3047,7 @@ function scanMealSheet(m, blob, opts) {
       <div class="grid2">${num('sm-f', 'Fat g', m.fat_g)}<span></span></div>
       <small class="muted">Amounts are estimates from the photo. Adjust if you know better.</small>
       <label class="row" style="gap:8px"><input type="checkbox" id="sm-lo"> Save leftovers to the kitchen</label>
-      <div class="grid2 hide" id="sm-lob"><label class="f"><span>Leftovers</span><input type="text" id="sm-lon" value="Leftovers: ${esc(m.description)}"></label><label class="f"><span>How much</span><input type="text" id="sm-loq" placeholder="2 portions"></label></div>
+      <div class="grid2 hide" id="sm-lob"><label class="f"><span>Leftovers</span><input type="text" id="sm-lon" value="Leftovers: ${esc(m.description)}"></label><div class="f"><span>How much</span>${amtField('', { id: 'sm-loq' })}</div></div>
       <div class="row">${opts.prev ? backBtn('sm-g') : `<button class="btn sm ghost" id="sm-g">It's groceries</button>`}<span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="sm-save">${icon('check')}Log it</button></div>
     </div>`, { wide: true, sticky: true, onClose: () => opts.prev && opts.prev.close() });
   const per1 = (v) => (typeof v === 'number' && m.servings ? v / m.servings : null); // per serving; unknown stays unknown, never 0
@@ -3042,7 +3070,7 @@ function scanMealSheet(m, blob, opts) {
         servings: linked ? (val('sm-s') ?? 1) : 1, kcal: val('sm-k'), protein_g: val('sm-p'), carbs_g: val('sm-c'), fat_g: val('sm-f'), note: m.portion_note || '', photo_id: ph.id });
       let msg = 'Logged with photo';
       if ($('#sm-lo', s.el).checked) {
-        await POST('/api/fridge', { name: $('#sm-lon', s.el).value.trim() || 'Leftovers: ' + text, qty: $('#sm-loq', s.el).value.trim(), location: 'fridge', meal: true });
+        await POST('/api/fridge', { name: $('#sm-lon', s.el).value.trim() || 'Leftovers: ' + text, qty: amtValue($('#sm-loq', s.el)), location: 'fridge', meal: true });
         msg += ', leftovers in the kitchen';
       }
       s.close(); URL.revokeObjectURL(url); toast(msg); render();

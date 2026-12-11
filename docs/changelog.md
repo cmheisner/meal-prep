@@ -1,4 +1,8 @@
-# Changelog
+﻿# Changelog
+
+## 2026-12-11: Amounts are a number plus a unit dropdown
+
+- Everywhere you typed an amount (grocery add/edit, My kitchen edit, scanned items, label food, meal changes, leftovers, the recipe ingredient sheet and rows) is now a number box and a unit dropdown, so units are always ones the app can convert. Recipe rows no longer have Other. Saved odd amounts (such as 15 oz can) stay selectable. Added container and each.
 
 ## 2026-12-11: Camera or photos when adding a picture on a phone
 

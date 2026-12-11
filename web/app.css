@@ -957,3 +957,9 @@ b, strong { font-weight: 800; }
   .meal .list li > .grow { flex: 1 1 200px; }
   .meal .list li > .grow + * { margin-left: auto; }
 }
+
+/* amount = number + unit dropdown */
+.amt { display: flex; gap: 6px; min-width: 0; }
+.amt > .amt-n { flex: 1 1 56px; min-width: 56px; width: 0; }
+.amt > .amt-u { flex: 1.5 1 0; min-width: 0; }
+.amt.inl { flex: 2; }
