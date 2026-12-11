@@ -9,3 +9,9 @@
   `MealPrepBackup`). After a server change, tell the user to `git pull` and restart `MealPrepAPI`.
 - Local test: `MEALPREP_DATA_DIR=<scratch> API_KEY=x python3 -m uvicorn server.app:app --port 8770`,
   then open http://localhost:8770/app/#setup=<base64 of {"key":"x"}>.
+
+## UI style rules
+
+- Every sheet/modal has a **Cancel** button (`<button class="btn" data-close>Cancel</button>`, or
+  "Close" when there's nothing to save) in its bottom-right button row, left of the primary action,
+  like the Edit item sheet. No ✕ icons in corners. Only sticky "working..." spinners skip it.

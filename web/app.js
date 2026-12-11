@@ -831,7 +831,8 @@ async function logSheet({ date, slot, recipe }) {
     <div class="grid2" style="margin:8px 0 12px"><label class="f"><span>Meal</span><select id="l-slot">${SLOTS.map((x) => `<option ${x === slot ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
       <label class="f"><span>Date</span><input type="date" id="l-date" value="${date}"></label></div>
     <div class="seg" id="l-tabs"><button data-t="recipe" class="on">Recipe</button><button data-t="food">Food list</button><button data-t="custom">Custom</button></div>
-    <div id="l-body" style="margin-top:12px"></div>`);
+    <div id="l-body" style="margin-top:12px"></div>
+    <div class="row end"><button class="btn" data-close>Cancel</button></div>`);
   let mode = 'recipe', chosen = recipe || null, food = null, foodQ = '';
   const body = $('#l-body', s.el);
   const save = async (payload) => {
@@ -1162,7 +1163,7 @@ function recipeEditor(main, r) {
   $('#addi').onclick = () => { ings.insertAdjacentHTML('beforeend', ingRow()); $('.erow:last-child .q', ings).focus(); };
   $('#adds').onclick = () => { steps.insertAdjacentHTML('beforeend', stepRow()); $('.srow:last-child textarea', steps).focus(); };
   $('#pastei').onclick = () => {
-    const s = sheet(`<h2>Paste ingredients</h2><p class="muted">One per line, like "2 cups flour, sifted".</p><textarea id="pt" style="min-height:180px"></textarea><div class="row end" style="margin-top:10px"><button class="btn primary" id="ok">Add</button></div>`);
+    const s = sheet(`<h2>Paste ingredients</h2><p class="muted">One per line, like "2 cups flour, sifted".</p><textarea id="pt" style="min-height:180px"></textarea><div class="row end" style="margin-top:10px"><button class="btn" data-close>Cancel</button><button class="btn primary" id="ok">Add</button></div>`);
     $('#ok', s.el).onclick = () => {
       $('#pt', s.el).value.split('\n').map((l) => l.replace(/^[-•*\s]+/, '').trim()).filter(Boolean).forEach((l) => {
         const m = l.match(/^((?:\d+\s+)?\d+(?:[./]\d+)?)\s*(\S+)?\s*(.*)$/);
@@ -1276,7 +1277,7 @@ async function viewGrocery(main) {
     } catch (e) { fail(e); }
   }
   $('#pasteg').onclick = () => {
-    const s = sheet(`<h2>Paste a list</h2><p class="muted">One item per line. Put the amount after a comma, like "Chicken breasts, 2 lb". Headings or blank lines are fine to leave out.</p><textarea id="pg" style="min-height:220px"></textarea><div class="row end" style="margin-top:10px"><button class="btn primary" id="ok">Add</button></div>`);
+    const s = sheet(`<h2>Paste a list</h2><p class="muted">One item per line. Put the amount after a comma, like "Chicken breasts, 2 lb". Headings or blank lines are fine to leave out.</p><textarea id="pg" style="min-height:220px"></textarea><div class="row end" style="margin-top:10px"><button class="btn" data-close>Cancel</button><button class="btn primary" id="ok">Add</button></div>`);
     $('#ok', s.el).onclick = () => addPasted($('#pg', s.el).value, s);
   };
   $('#copy').onclick = async () => {
@@ -1756,8 +1757,8 @@ async function planSheet({ date, recipe }) {
     <div class="grid3"><label class="f"><span>Date</span><input type="date" id="p-d" value="${date}"></label>
       <label class="f"><span>Meal</span><select id="p-s">${SLOTS.map((x) => `<option ${x === 'Dinner' ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
       <label class="f"><span>Servings</span><input type="number" id="p-n" step="0.5" min="0.5" value="${recipe ? recipe.servings || 2 : 2}"></label></div>
-    ${recipe ? `<p>Recipe: <b>${esc(recipe.title)}</b></p><div class="row end"><button class="btn primary" id="p-go">Add to plan</button></div>`
-    : `<input type="search" id="p-q" placeholder="Search recipes"><div class="muted" style="font-size:.8rem">Not made recently, listed first:</div><ul class="list" id="p-res" style="max-height:44vh;overflow:auto"></ul>`}</div>`);
+    ${recipe ? `<p>Recipe: <b>${esc(recipe.title)}</b></p><div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary" id="p-go">Add to plan</button></div>`
+    : `<input type="search" id="p-q" placeholder="Search recipes"><div class="muted" style="font-size:.8rem">Not made recently, listed first:</div><ul class="list" id="p-res" style="max-height:44vh;overflow:auto"></ul><div class="row end"><button class="btn" data-close>Cancel</button></div>`}</div>`);
   const add = async (rid) => {
     try {
       const res = await POST('/api/plan', { date: $('#p-d', s.el).value, slot: $('#p-s', s.el).value, recipe_id: rid, servings: Number($('#p-n', s.el).value) || 2 });
@@ -1924,7 +1925,7 @@ async function viewHealth(main) {
   $('#dp').onclick = async () => { if (await confirmSheet(`Remove ${p.name} and their diary?`)) { try { await DEL(`/api/profiles/${p.id}`); await loadProfiles(); S.set('profileId', state.profiles[0] ? state.profiles[0].id : null); toast(`Removed ${p.name}`); render(); } catch (e) { fail(e); } } };
 }
 async function newProfile() {
-  const s = sheet(`<h2>Add a person</h2><label class="f"><span>Name</span><input type="text" id="pn"></label><div class="row end" style="margin-top:12px"><button class="btn primary" id="ok">Add</button></div>`);
+  const s = sheet(`<h2>Add a person</h2><label class="f"><span>Name</span><input type="text" id="pn"></label><div class="row end" style="margin-top:12px"><button class="btn" data-close>Cancel</button><button class="btn primary" id="ok">Add</button></div>`);
   $('#ok', s.el).onclick = async () => { const name = $('#pn', s.el).value.trim(); if (!name) return; try { const { id } = await POST('/api/profiles', { name }); S.set('profileId', id); s.close(); render(); } catch (e) { fail(e); } };
 }
 function weightChart(ws, goal) {

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-10: Cancel button on every sheet
+
+- Log food, Plan a meal, Paste ingredients, Paste a list and Add a person now have a Cancel button
+  in their button row, like every other sheet. Made a standing UI rule in `CLAUDE.md`.
+
 ## 2026-12-10: tap a note bullet for its foods
 
 - In Ideas & notes, each bullet opens a sheet for the foods in it: "Whey Protein: ..." is whey
