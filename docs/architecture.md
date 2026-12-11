@@ -32,7 +32,16 @@ shared library: everyone reads them, `_own_recipe()` (409, not 403, which the ap
 changes, `/copy` makes an editable copy. Photos: `household_id` NULL = found online (shared); a household sees its
 own, shared, step and item pictures, and every recipe cover (`PHOTO_VISIBLE`); the gallery lists only its own and
 shared ones. `kind='meal'` = a diary photo (private, not in the gallery, deleted with the entry). Household admin
-endpoints need household 1 plus `ADMIN_PIN`. The startup migration (meta `households`) gave everything to
+endpoints need household 1 plus `ADMIN_PIN`.
+Sharing with the owner: `households.share_kitchen/share_grocery/share_recipes`. `require_key` also sets `_SCOPE`
+(`_scope_for`): `kh()` / `gh()` are 1 when the household shares its kitchen / grocery list, else `hh()`, and every
+fridge / grocery / `item_pref` query uses them (`_insert`/`_update`/`_own` pick the scope by table). So shared rows
+are stored as household 1's; plan, notes, people and diaries stay per household, and a shared kitchen shows every
+household's `plan_use` set-asides. Recipes: `rgroup()` = the owner plus households sharing recipes (else just this
+one) may change each other's (`_own_recipe`, `mine`); `rh()` keys `recipe_fav`. `_set_sharing` moves a household's
+rows into household 1's list when turned on (grocery through `_grocery_add`, so duplicates merge) and, when turned
+off, leaves the list with the owner and copies usual kinds / favourites back; unsharing the kitchen drops that
+household's `plan_use`. The startup migration (meta `households`) gave everything to
 household 1. Item pictures, the food catalog, scan devices and `autophoto` stay global.
 People sign in with name + password (`profiles.pass_hash`, PBKDF2; '' = not set, the first `/api/login` sets it;
 the owner's reset clears it). A sign-in creates a `sessions` row (token hash); the app sends `X-Person-Token`.

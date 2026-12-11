@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-11: Households can share the kitchen, grocery list and recipes
+
+- Add a household is now one sheet: name, which lists it shares with yours (kitchen, grocery list, recipes),
+  optionally people of yours to move there, and the owner PIN. It then shows "Invite people to <name>": one
+  link for everyone in that family (with an optional photo-scanning token), and a note that once someone has
+  joined they can invite the rest from their own Settings → Invite someone.
+- Manage households: each household shows what it shares, with a Sharing button to change it.
+- Server: `households.share_kitchen/share_grocery/share_recipes`. A shared kitchen or grocery list is household
+  1's rows (`kh()`/`gh()`); turning sharing on moves the household's own rows in (grocery rows merge),
+  turning it off leaves the list with the owner and the household starts an empty one. Recipes stay a library
+  everyone reads; sharing households (and the owner) may change each other's and keep one set of favourites
+  (`rgroup()`/`rh()`). New `POST /api/households/{id}/sharing`; `POST /api/households` takes `share`;
+  `GET /api/household` returns `shared`/`shared_with`, shown in Settings → Invite someone. Cache v82.
+
 ## 2026-12-11: Health timeline, clearer weigh-in, details in a sheet
 
 - Health: a Timeline card (2 weeks / 30 days / 90 days) with weight, calories stacked by meal against the

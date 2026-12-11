@@ -250,6 +250,10 @@ def _households_migrate(con) -> None:
         con.execute(f"CREATE INDEX IF NOT EXISTS ix_{t}_hh ON {t}(household_id)")
     # Each person signs in with their own password ('' = not set yet: the first sign-in sets it).
     _add_column(con, "profiles", "pass_hash", "TEXT DEFAULT ''")
+    # Lists a household shares with the owner's (household 1): one kitchen / grocery list for both,
+    # and recipes either can change plus shared favourites. See _scope_for.
+    for col in ("share_kitchen", "share_grocery", "share_recipes"):
+        _add_column(con, "households", col, "INTEGER DEFAULT 0")
 
 
 def init_db() -> None:
@@ -330,11 +334,33 @@ def _household_for(key: Optional[str]) -> Optional[int]:
     return None if API_KEY else 1
 
 
+# Which household's rows a request uses for each shared list (see _scope_for).
+_SCOPE: contextvars.ContextVar[Optional[dict]] = contextvars.ContextVar("scope", default=None)
+
+
+def _scope_for(hid: int) -> dict:
+    """A household that shares its kitchen / grocery list with the owner's uses household 1's rows
+    (shared rows are stored as household 1's). Recipes stay a library everyone reads: households
+    sharing recipes (and the owner) may change each other's and keep one set of favourites."""
+    con = connect()
+    try:
+        hs = {r["id"]: dict(r) for r in con.execute(
+            "SELECT id, share_kitchen, share_grocery, share_recipes FROM households")}
+    finally:
+        con.close()
+    me = hs.get(hid) or {}
+    in_circle = hid == 1 or bool(me.get("share_recipes"))
+    circle = (1, *sorted(i for i, h in hs.items() if i != 1 and h["share_recipes"]))
+    return {"kitchen": 1 if me.get("share_kitchen") else hid, "grocery": 1 if me.get("share_grocery") else hid,
+            "recipes": 1 if in_circle else hid, "rgroup": circle if in_circle else (hid,)}
+
+
 async def require_key(api_key: Optional[str] = Depends(_api_key_header)):
     hid = _household_for(api_key)
     if hid is None:
         raise HTTPException(status_code=403, detail="Invalid or missing API key")
     _HH.set(hid)
+    _SCOPE.set(_scope_for(hid))
     return hid
 
 
@@ -343,6 +369,41 @@ def hh() -> int:
     if v is None:
         raise RuntimeError("no household for this request")
     return v
+
+
+def _sc(k: str):
+    v = _SCOPE.get()
+    if v is None:
+        raise RuntimeError("no household for this request")
+    return v[k]
+
+
+def kh() -> int:
+    """Whose kitchen (fridge rows) this request uses."""
+    return _sc("kitchen")
+
+
+def gh() -> int:
+    """Whose grocery list (and usual kinds) this request uses."""
+    return _sc("grocery")
+
+
+def rh() -> int:
+    """Whose recipe favourites this request uses."""
+    return _sc("recipes")
+
+
+def rgroup() -> tuple:
+    """Households whose recipes this one may change."""
+    return _sc("rgroup")
+
+
+def _in(ids) -> str:
+    return ",".join("?" * len(ids))
+
+
+def _scope_of(table: str) -> int:
+    return kh() if table == "fridge" else gh() if table == "grocery" else hh()
 
 
 if not API_KEY:
@@ -376,7 +437,7 @@ def _insert(con, table: str, data: dict) -> int:
     if not data:
         raise HTTPException(400, "empty body")
     if table in HH_TABLES:  # always this request's household, whatever the body said
-        data = {**data, "household_id": hh()}
+        data = {**data, "household_id": _scope_of(table)}
     cols = ",".join(data)
     qs = ",".join("?" for _ in data)
     return con.execute(f"INSERT INTO {table}({cols}) VALUES({qs})", list(data.values())).lastrowid
@@ -387,8 +448,12 @@ def _update(con, table: str, id_: int, data: dict) -> None:
         return
     data = {k: v for k, v in data.items() if k != "household_id"}
     sets = ",".join(f"{k}=?" for k in data)
-    if table in HH_TABLES:
-        cur = con.execute(f"UPDATE {table} SET {sets} WHERE id=? AND household_id=?", [*data.values(), id_, hh()])
+    if table == "recipes":
+        g = rgroup()
+        cur = con.execute(f"UPDATE {table} SET {sets} WHERE id=? AND household_id IN ({_in(g)})", [*data.values(), id_, *g])
+    elif table in HH_TABLES:
+        cur = con.execute(f"UPDATE {table} SET {sets} WHERE id=? AND household_id=?",
+                          [*data.values(), id_, _scope_of(table)])
     else:
         cur = con.execute(f"UPDATE {table} SET {sets} WHERE id=?", [*data.values(), id_])
     if cur.rowcount == 0:
@@ -397,7 +462,7 @@ def _update(con, table: str, id_: int, data: dict) -> None:
 
 def _own(con, table: str, id_, what: str = "item") -> dict:
     """A row of this household, or 404 (another household's row looks the same as a missing one)."""
-    r = one(con.execute(f"SELECT * FROM {table} WHERE id=? AND household_id=?", (id_, hh())))
+    r = one(con.execute(f"SELECT * FROM {table} WHERE id=? AND household_id=?", (id_, _scope_of(table))))
     if not r:
         raise HTTPException(404, f"{what} not found")
     return r
@@ -408,7 +473,7 @@ def _own_recipe(con, rid: int) -> dict:
     r = one(con.execute("SELECT * FROM recipes WHERE id=?", (rid,)))
     if not r:
         raise HTTPException(404, "recipe not found")
-    if r["household_id"] != hh():
+    if r["household_id"] not in rgroup():
         raise HTTPException(409, "This recipe belongs to another household. Use Copy to make your own version.")
     return r
 
@@ -431,12 +496,12 @@ def version():
     soon = (date.today() + timedelta(days=2)).isoformat()
     with db() as con:
         r = con.execute("SELECT value FROM meta WHERE key='version'").fetchone()
-        g = con.execute("SELECT COUNT(*) FROM grocery WHERE checked=0 AND household_id=?", (hh(),)).fetchone()[0]
+        g = con.execute("SELECT COUNT(*) FROM grocery WHERE checked=0 AND household_id=?", (gh(),)).fetchone()[0]
         f = con.execute("SELECT COUNT(*) FROM fridge WHERE household_id=? AND (location<>'freezer' AND expires_at<=? "
                         "OR location='freezer' AND expires_at<=?)",
-                        (hh(), soon, (date.today() + timedelta(days=14)).isoformat())).fetchone()[0]
+                        (kh(), soon, (date.today() + timedelta(days=14)).isoformat())).fetchone()[0]
         x = con.execute("SELECT COUNT(*) FROM fridge WHERE household_id=? AND expires_at<?",
-                        (hh(), date.today().isoformat())).fetchone()[0]
+                        (kh(), date.today().isoformat())).fetchone()[0]
         return {"version": int(r["value"]) if r else 0, "grocery_open": g, "fridge_alerts": f, "fridge_expired": x}
 
 
@@ -779,21 +844,21 @@ def _full_recipe(con, rid: int) -> dict:
     if _HH.get() is not None:  # a request (background estimates only need the ingredients)
         r["photos"] = rows(con.execute(f"SELECT * FROM photos p WHERE recipe_id=? AND {PHOTO_VISIBLE} ORDER BY id",
                                        (rid, hh())))
-        r["mine"] = r["household_id"] == hh()
+        r["mine"] = r["household_id"] in rgroup()
         r["favorite"] = int(bool(con.execute("SELECT 1 FROM recipe_fav WHERE household_id=? AND recipe_id=?",
-                                             (hh(), rid)).fetchone()))
+                                             (rh(), rid)).fetchone()))
     return r
 
 
 def _favs(con) -> set[int]:
-    return {r[0] for r in con.execute("SELECT recipe_id FROM recipe_fav WHERE household_id=?", (hh(),))}
+    return {r[0] for r in con.execute("SELECT recipe_id FROM recipe_fav WHERE household_id=?", (rh(),))}
 
 
 def _set_fav(con, rid: int, on) -> None:
     if on:
-        con.execute("INSERT OR IGNORE INTO recipe_fav(household_id, recipe_id) VALUES(?,?)", (hh(), rid))
+        con.execute("INSERT OR IGNORE INTO recipe_fav(household_id, recipe_id) VALUES(?,?)", (rh(), rid))
     else:
-        con.execute("DELETE FROM recipe_fav WHERE household_id=? AND recipe_id=?", (hh(), rid))
+        con.execute("DELETE FROM recipe_fav WHERE household_id=? AND recipe_id=?", (rh(), rid))
 
 
 @app.get("/api/recipes", dependencies=auth)
@@ -813,7 +878,7 @@ def list_recipes(q: str = "", category: str = ""):
     with db() as con:
         out, favs = rows(con.execute(sql, args)), _favs(con)
     for r in out:
-        r["favorite"], r["mine"] = int(r["id"] in favs), r["household_id"] == hh()
+        r["favorite"], r["mine"] = int(r["id"] in favs), r["household_id"] in rgroup()
         with_estimate(r)
     out.sort(key=lambda r: -r["favorite"])  # stable: favourites first, then by title
     return out
@@ -993,7 +1058,7 @@ def grocery_list():
     with db() as con:
         out = _with_item_photos(con, rows(con.execute(
             "SELECT g.*, r.title AS recipe_title FROM grocery g LEFT JOIN recipes r ON r.id=g.recipe_id "
-            "WHERE g.household_id=? ORDER BY g.checked, g.aisle, g.name COLLATE NOCASE", (hh(),))))
+            "WHERE g.household_id=? ORDER BY g.checked, g.aisle, g.name COLLATE NOCASE", (gh(),))))
     _kick_item_photos()
     return out
 
@@ -1010,8 +1075,8 @@ def _grocery_add(con, items: list[dict]) -> dict:
         # A picked kind only joins a row of that same kind (Granny Smith for a pie doesn't turn the
         # snacking apples into Granny Smith); no kind joins any row of the item, a no-kind row first.
         q = "SELECT id, qty, note FROM grocery WHERE household_id=? AND checked=0 AND lower(name)=lower(?)"
-        dup = one(con.execute(q + " AND lower(COALESCE(variety,''))=lower(?)", (hh(), name, variety))) if variety else \
-            one(con.execute(q + " ORDER BY COALESCE(variety,'')<>'', id", (hh(), name)))
+        dup = one(con.execute(q + " AND lower(COALESCE(variety,''))=lower(?)", (gh(), name, variety))) if variety else \
+            one(con.execute(q + " ORDER BY COALESCE(variety,'')<>'', id", (gh(), name)))
         if dup:
             merged_qty = merge_qty(dup["qty"], qty)
             note = (it.get("note") or "").strip()
@@ -1041,9 +1106,9 @@ def add_grocery(body: dict):
 def undo_grocery(body: dict):
     with db(True) as con:
         for gid in body.get("added") or []:
-            con.execute("DELETE FROM grocery WHERE id=? AND household_id=?", (int(gid), hh()))
+            con.execute("DELETE FROM grocery WHERE id=? AND household_id=?", (int(gid), gh()))
         for m in reversed(body.get("merged") or []):  # oldest quantity wins
-            con.execute("UPDATE grocery SET qty=? WHERE id=? AND household_id=?", (m.get("qty") or "", int(m["id"]), hh()))
+            con.execute("UPDATE grocery SET qty=? WHERE id=? AND household_id=?", (m.get("qty") or "", int(m["id"]), gh()))
     return {"ok": True}
 
 
@@ -1072,7 +1137,7 @@ def update_grocery(gid: int, body: dict):
 @app.get("/api/varieties/prefs", dependencies=auth, summary="The household's usual kind per item group")
 def variety_prefs():
     with db() as con:
-        return {r["vkey"]: r["variety"] for r in con.execute("SELECT vkey, variety FROM item_pref WHERE household_id=?", (hh(),))}
+        return {r["vkey"]: r["variety"] for r in con.execute("SELECT vkey, variety FROM item_pref WHERE household_id=?", (gh(),))}
 
 
 @app.put("/api/varieties/prefs", dependencies=auth, summary="Set (or with an empty variety, clear) the usual kind")
@@ -1083,16 +1148,16 @@ def set_variety_pref(body: dict):
     with db(True) as con:
         if variety:
             con.execute("INSERT INTO item_pref(household_id, vkey, variety) VALUES(?, ?, ?) "
-                        "ON CONFLICT(household_id, vkey) DO UPDATE SET variety=excluded.variety", (hh(), key, variety))
+                        "ON CONFLICT(household_id, vkey) DO UPDATE SET variety=excluded.variety", (gh(), key, variety))
         else:
-            con.execute("DELETE FROM item_pref WHERE household_id=? AND vkey=?", (hh(), key))
+            con.execute("DELETE FROM item_pref WHERE household_id=? AND vkey=?", (gh(), key))
     return {"ok": True}
 
 
 @app.delete("/api/grocery/{gid}", dependencies=auth)
 def delete_grocery(gid: int):
     with db(True) as con:
-        con.execute("DELETE FROM grocery WHERE id=? AND household_id=?", (gid, hh()))
+        con.execute("DELETE FROM grocery WHERE id=? AND household_id=?", (gid, gh()))
     return {"ok": True}
 
 
@@ -1100,9 +1165,9 @@ def delete_grocery(gid: int):
 def clear_grocery(body: dict | None = None):
     with db(True) as con:
         if body and body.get("all"):
-            con.execute("DELETE FROM grocery WHERE household_id=?", (hh(),))
+            con.execute("DELETE FROM grocery WHERE household_id=?", (gh(),))
         else:
-            con.execute("DELETE FROM grocery WHERE checked=1 AND household_id=?", (hh(),))
+            con.execute("DELETE FROM grocery WHERE checked=1 AND household_id=?", (gh(),))
     return {"ok": True}
 
 
@@ -1140,10 +1205,11 @@ def fridge_list():
     with db() as con:
         items = _with_item_photos(con, rows(con.execute(
             "SELECT * FROM fridge WHERE household_id=? ORDER BY expires_at IS NULL, expires_at, name COLLATE NOCASE",
-            (hh(),))))
-        uses = rows(con.execute(
+            (kh(),))))
+        uses = rows(con.execute(  # a shared kitchen shows every household's set-asides
             "SELECT u.fridge_id, u.qty, p.date, p.slot, r.title FROM plan_use u JOIN plan p ON p.id=u.plan_id "
-            "LEFT JOIN recipes r ON r.id=p.recipe_id WHERE p.household_id=? ORDER BY p.date", (hh(),)))
+            "LEFT JOIN recipes r ON r.id=p.recipe_id WHERE u.fridge_id IN (SELECT id FROM fridge WHERE household_id=?) "
+            "ORDER BY p.date", (kh(),)))
     by = {}
     for u in uses:
         by.setdefault(u.pop("fridge_id"), []).append(u)
@@ -1200,14 +1266,14 @@ def fridge_batch(body: dict):
             for u in body.get("uses") or []:  # meal set-asides that went with a delete
                 if not one(con.execute("SELECT id FROM plan_use WHERE id=?", (int(u["id"]),))) \
                         and one(con.execute("SELECT id FROM plan WHERE id=? AND household_id=?", (int(u["plan_id"]), hh()))) \
-                        and one(con.execute("SELECT id FROM fridge WHERE id=? AND household_id=?", (int(u["fridge_id"]), hh()))):
+                        and one(con.execute("SELECT id FROM fridge WHERE id=? AND household_id=?", (int(u["fridge_id"]), kh()))):
                     _insert(con, "plan_use", {k: u.get(k) for k in ("id", "plan_id", "fridge_id", "qty")})
         return {"ok": True}
     if not ids:
         raise HTTPException(400, "ids required")
     with db(True) as con:
         before = rows(con.execute(f"SELECT * FROM fridge WHERE household_id=? AND id IN ({','.join('?' * len(ids))})",
-                                  [hh(), *ids]))
+                                  [kh(), *ids]))
         if len(before) != len(set(ids)):
             raise HTTPException(404, "some items are gone (refresh and try again)")
         uses = rows(con.execute(f"SELECT * FROM plan_use WHERE fridge_id IN ({','.join('?' * len(ids))})", ids))
@@ -1233,7 +1299,7 @@ def fridge_batch(body: dict):
             res.update(_grocery_add(con, [{"name": it["name"], "qty": it["qty"], "aisle": it["aisle"]} for it in before]))
             res.pop("before"); res.pop("uses")
         elif action == "delete":  # tossed / used up; with grocery=true it also goes on the list
-            con.execute(f"DELETE FROM fridge WHERE household_id=? AND id IN ({','.join('?' * len(ids))})", [hh(), *ids])
+            con.execute(f"DELETE FROM fridge WHERE household_id=? AND id IN ({','.join('?' * len(ids))})", [kh(), *ids])
             if body.get("grocery"):
                 res.update(_grocery_add(con, [{"name": it["name"], "qty": it["qty"], "aisle": it["aisle"]} for it in before]))
         else:
@@ -1257,7 +1323,7 @@ def _restore_fridge_row(con, data: dict) -> None:
     """Undo: put a fridge row back as it was. A row id another household now uses gets a new id."""
     fid = int(data.get("id") or 0)
     rest = {k: v for k, v in data.items() if k != "id"}
-    if fid and one(con.execute("SELECT id FROM fridge WHERE id=? AND household_id=?", (fid, hh()))):
+    if fid and one(con.execute("SELECT id FROM fridge WHERE id=? AND household_id=?", (fid, kh()))):
         _update(con, "fridge", fid, rest)
     elif fid and not one(con.execute("SELECT id FROM fridge WHERE id=?", (fid,))):
         _insert(con, "fridge", data)
@@ -1336,7 +1402,7 @@ def fridge_rebuy(fid: int):
         it = _own(con, "fridge", fid, "kitchen item")
         con.execute("DELETE FROM fridge WHERE id=?", (fid,))
         if not one(con.execute("SELECT id FROM grocery WHERE household_id=? AND checked=0 AND lower(name)=lower(?)",
-                               (hh(), it["name"]))):
+                               (gh(), it["name"]))):
             _insert(con, "grocery", {"name": it["name"], "qty": it["qty"], "aisle": it["aisle"] or guess_aisle(it["name"]),
                                      "note": "", "created_at": now()})
     return {"ok": True}
@@ -1345,7 +1411,7 @@ def fridge_rebuy(fid: int):
 @app.post("/api/fridge/{fid}/unstock", dependencies=auth, summary="Undo a check-off: back to the grocery list")
 def fridge_unstock(fid: int, body: dict | None = None):
     with db(True) as con:
-        it = one(con.execute("SELECT * FROM fridge WHERE id=? AND household_id=?", (fid, hh())))
+        it = one(con.execute("SELECT * FROM fridge WHERE id=? AND household_id=?", (fid, kh())))
         if it:
             con.execute("DELETE FROM fridge WHERE id=?", (fid,))
         g = (body or {}).get("grocery") or it
@@ -1360,7 +1426,7 @@ def fridge_unstock(fid: int, body: dict | None = None):
 @app.delete("/api/fridge/{fid}", dependencies=auth)
 def fridge_delete(fid: int):
     with db(True) as con:
-        con.execute("DELETE FROM fridge WHERE id=? AND household_id=?", (fid, hh()))
+        con.execute("DELETE FROM fridge WHERE id=? AND household_id=?", (fid, kh()))
     return {"ok": True}
 
 
@@ -1454,7 +1520,7 @@ def _stock_for(con, name: str, other_plans_only: Optional[int] = None) -> list[d
     """Matching fridge items (soonest use-by first) with what other planned meals have set aside."""
     items = [it for it in rows(con.execute(
         "SELECT * FROM fridge WHERE household_id=? AND meal=0 ORDER BY expires_at IS NULL, expires_at, id",
-        (hh(),)))  # a cooked meal isn't an ingredient
+        (kh(),)))  # a cooked meal isn't an ingredient
         if same_food(it["name"], name)]
     for it in items:
         q = "SELECT u.qty FROM plan_use u JOIN plan p ON p.id=u.plan_id WHERE u.fridge_id=? AND p.made_at IS NULL"
@@ -1524,7 +1590,7 @@ def _consume(con, rid: int, servings: Optional[float], plan_id: Optional[int] = 
     for need in _needs(r, factor, mods):
         picks, _ = _take(con, need, plan_id)
         for it, t, amt in picks:
-            cur = one(con.execute("SELECT * FROM fridge WHERE id=? AND household_id=?", (it["id"], hh())))
+            cur = one(con.execute("SELECT * FROM fridge WHERE id=? AND household_id=?", (it["id"], kh())))
             if not cur:
                 continue
             before.setdefault(cur["id"], dict(cur))
@@ -1594,7 +1660,7 @@ def recipe_swaps(rid: int):
     with db() as con:
         r = _full_recipe(con, rid)
         fridge = rows(con.execute("SELECT id, name, qty, location, expires_at FROM fridge WHERE household_id=? AND meal=0 "
-                                  "ORDER BY expires_at IS NULL, expires_at, id", (hh(),)))
+                                  "ORDER BY expires_at IS NULL, expires_at, id", (kh(),)))
     out = []
     for i in r["ingredients"]:
         if i.get("is_alt") or not clean_item(i["item"]):
@@ -1633,7 +1699,7 @@ def made_undo(body: dict):
     with db(True) as con:
         for f in u.get("fridge") or []:
             f = _clean(f, FRIDGE_COLS | {"id", "kind", "purchased_at", "expires_manual", "frozen_at", "aisle", "recipe_id"})
-            if one(con.execute("SELECT id FROM fridge WHERE id=? AND household_id=?", (f["id"], hh()))):
+            if one(con.execute("SELECT id FROM fridge WHERE id=? AND household_id=?", (f["id"], kh()))):
                 con.execute("UPDATE fridge SET qty=? WHERE id=?", (f.get("qty") or "", f["id"]))
             else:
                 _restore_fridge_row(con, f)
@@ -1641,7 +1707,7 @@ def made_undo(body: dict):
         if pid and one(con.execute("SELECT id FROM plan WHERE id=? AND household_id=?", (pid, hh()))):
             con.execute("UPDATE plan SET made_at=NULL WHERE id=?", (pid,))
             for x in u.get("uses") or []:
-                if one(con.execute("SELECT id FROM fridge WHERE id=? AND household_id=?", (x["fridge_id"], hh()))):
+                if one(con.execute("SELECT id FROM fridge WHERE id=? AND household_id=?", (x["fridge_id"], kh()))):
                     _insert(con, "plan_use", {"plan_id": pid, "fridge_id": x["fridge_id"], "qty": x.get("qty") or ""})
     return {"ok": True}
 
@@ -1806,7 +1872,7 @@ def ideas(limit: int = 6, category: str = ""):
            " WHERE d.recipe_id=r.id AND pr.household_id=?) AS last_eaten, "
            "(SELECT MAX(date) FROM plan p WHERE p.recipe_id=r.id AND p.household_id=?) AS last_planned "
            "FROM recipes r WHERE r.category NOT IN ('Reference')")
-    args: list = [hh()] * 4
+    args: list = [rh(), hh(), hh(), hh()]
     if category:
         sql += " AND r.category=?"
         args.append(category)
@@ -2288,7 +2354,8 @@ def _changeable_photo(con, pid: int) -> Optional[dict]:
         if p["item_key"]:
             return p
         rid = p["recipe_id"] or (one(con.execute("SELECT recipe_id FROM steps WHERE photo_id=?", (pid,))) or {}).get("recipe_id")
-        if rid and one(con.execute("SELECT id FROM recipes WHERE id=? AND household_id=?", (rid, hh()))):
+        if rid and one(con.execute(f"SELECT id FROM recipes WHERE id=? AND household_id IN ({_in(rgroup())})",
+                                   (rid, *rgroup()))):
             return p
         if not rid and p["kind"] == "step":  # an imported step picture not on a step yet
             return p
@@ -2400,8 +2467,54 @@ def scan_device_revoke(did: int, body: dict):
 @app.get("/api/household", dependencies=auth, summary="Which household this key belongs to")
 def my_household():
     with db() as con:
-        h = one(con.execute("SELECT id, name FROM households WHERE id=?", (hh(),)))
-    return {**(h or {"id": hh(), "name": ""}), "owner": hh() == 1}
+        h = one(con.execute("SELECT id, name, share_kitchen, share_grocery, share_recipes FROM households WHERE id=?",
+                            (hh(),)))
+        home = one(con.execute("SELECT name FROM households WHERE id=1")) or {"name": ""}
+    h = h or {"id": hh(), "name": ""}
+    shared = [k for k in SHARE_KEYS if h.pop(f"share_{k}", 0)] if hh() != 1 else []
+    return {**h, "owner": hh() == 1, "shared": shared, "shared_with": home["name"] if shared else ""}
+
+
+# What a household can share with the owner's (household 1). Shared kitchen and grocery rows are
+# stored as household 1's (see _scope_for); recipes stay with whoever added them.
+SHARE_KEYS = ("kitchen", "grocery", "recipes")
+
+
+def _set_sharing(con, hid: int, body: dict) -> None:
+    """Turn sharing on or off. On: the household's own rows join the owner's list (grocery rows merge
+    like any add). Off: the shared list stays with the owner and the household starts an empty one;
+    its usual kinds and favourites are copied so it keeps them."""
+    h = _other_household(con, hid)
+    for k in SHARE_KEYS:
+        if k not in body or bool(body[k]) == bool(h[f"share_{k}"]):
+            continue
+        on = bool(body[k])
+        con.execute(f"UPDATE households SET share_{k}=? WHERE id=?", (int(on), hid))
+        if k == "kitchen":
+            if on:
+                con.execute("UPDATE fridge SET household_id=1 WHERE household_id=?", (hid,))
+            else:  # its meals no longer hold food in the owner's kitchen
+                con.execute("DELETE FROM plan_use WHERE plan_id IN (SELECT id FROM plan WHERE household_id=?)", (hid,))
+        elif k == "grocery":
+            if on:
+                open_ = rows(con.execute("SELECT * FROM grocery WHERE household_id=? AND checked=0 ORDER BY id", (hid,)))
+                con.execute("DELETE FROM grocery WHERE household_id=? AND checked=0", (hid,))
+                con.execute("UPDATE grocery SET household_id=1 WHERE household_id=?", (hid,))
+                _grocery_add(con, open_)  # an owner's request, so these land on household 1's list
+                con.execute("INSERT OR IGNORE INTO item_pref(household_id, vkey, variety) "
+                            "SELECT 1, vkey, variety FROM item_pref WHERE household_id=?", (hid,))
+                con.execute("DELETE FROM item_pref WHERE household_id=?", (hid,))
+            else:
+                con.execute("INSERT OR IGNORE INTO item_pref(household_id, vkey, variety) "
+                            "SELECT ?, vkey, variety FROM item_pref WHERE household_id=1", (hid,))
+        else:
+            if on:
+                con.execute("INSERT OR IGNORE INTO recipe_fav(household_id, recipe_id) "
+                            "SELECT 1, recipe_id FROM recipe_fav WHERE household_id=?", (hid,))
+                con.execute("DELETE FROM recipe_fav WHERE household_id=?", (hid,))
+            else:
+                con.execute("INSERT OR IGNORE INTO recipe_fav(household_id, recipe_id) "
+                            "SELECT ?, recipe_id FROM recipe_fav WHERE household_id=1", (hid,))
 
 
 def _owner(body: dict) -> None:
@@ -2421,8 +2534,9 @@ def _other_household(con, hid: int) -> dict:
 def households_list(body: dict):
     _owner(body)
     with db() as con:
-        hs = rows(con.execute("SELECT h.id, h.name, h.created_at, (SELECT COUNT(*) FROM profiles p "
-                              "WHERE p.household_id=h.id) AS people FROM households h ORDER BY h.id"))
+        hs = rows(con.execute("SELECT h.id, h.name, h.created_at, h.share_kitchen, h.share_grocery, h.share_recipes, "
+                              "(SELECT COUNT(*) FROM profiles p WHERE p.household_id=h.id) AS people "
+                              "FROM households h ORDER BY h.id"))
         ps = rows(con.execute("SELECT id, name, household_id, pass_hash<>'' AS has_password FROM profiles ORDER BY id"))
     for h in hs:
         h["members"] = [{k: p[k] for k in ("id", "name", "has_password")} for p in ps if p["household_id"] == h["id"]]
@@ -2451,7 +2565,17 @@ def household_add(body: dict):
     with db(True) as con:
         hid = con.execute("INSERT INTO households(name, key_hash, created_at) VALUES(?,?,?)",
                           (name, _token_hash(key), now())).lastrowid
+        _set_sharing(con, hid, _clean(body.get("share") or {}, set(SHARE_KEYS)))
     return {"id": hid, "name": name, "key": key}
+
+
+@app.post("/api/households/{hid}/sharing", dependencies=auth,
+          summary="Owner (with ADMIN_PIN): which lists (kitchen, grocery, recipes) a household shares with the owner's")
+def household_sharing(hid: int, body: dict):
+    _owner(body)
+    with db(True) as con:
+        _set_sharing(con, hid, _clean(body.get("share") or {}, set(SHARE_KEYS)))
+    return {"ok": True}
 
 
 @app.post("/api/households/{hid}/key", dependencies=auth,
@@ -2851,8 +2975,8 @@ def items_lookup(body: dict):
     with db() as con:
         out = _with_item_photos(con, [{"name": n} for n in names])
         fridge = rows(con.execute("SELECT id, name, qty, location, expires_at, note, meal FROM fridge WHERE household_id=?",
-                                  (hh(),)))
-        grocery = rows(con.execute("SELECT id, name, qty, note FROM grocery WHERE checked=0 AND household_id=?", (hh(),)))
+                                  (kh(),)))
+        grocery = rows(con.execute("SELECT id, name, qty, note FROM grocery WHERE checked=0 AND household_id=?", (gh(),)))
         tried = {r["item_key"] for r in con.execute("SELECT item_key FROM item_tried")}
     for it in out:
         n = it["name"]
@@ -2938,15 +3062,15 @@ def export_all():
         "ingredients": (f"SELECT * FROM ingredients WHERE recipe_id IN ({mine_r})", (h,)),
         "steps": (f"SELECT * FROM steps WHERE recipe_id IN ({mine_r})", (h,)),
         "photos": ("SELECT * FROM photos WHERE household_id=?", (h,)),
-        "grocery": ("SELECT * FROM grocery WHERE household_id=?", (h,)),
+        "grocery": ("SELECT * FROM grocery WHERE household_id=?", (gh(),)),
         "diary": (f"SELECT * FROM diary WHERE profile_id IN ({people})", (h,)),
         "recipe_usual": (f"SELECT * FROM recipe_usual WHERE profile_id IN ({people})", (h,)),
         "plan": ("SELECT * FROM plan WHERE household_id=?", (h,)),
         "notes": ("SELECT * FROM notes WHERE household_id=?", (h,)),
-        "fridge": ("SELECT * FROM fridge WHERE household_id=?", (h,)),
+        "fridge": ("SELECT * FROM fridge WHERE household_id=?", (kh(),)),
         "plan_use": ("SELECT * FROM plan_use WHERE plan_id IN (SELECT id FROM plan WHERE household_id=?)", (h,)),
-        "item_pref": ("SELECT vkey, variety FROM item_pref WHERE household_id=?", (h,)),
-        "favorites": ("SELECT recipe_id FROM recipe_fav WHERE household_id=?", (h,)),
+        "item_pref": ("SELECT vkey, variety FROM item_pref WHERE household_id=?", (gh(),)),
+        "favorites": ("SELECT recipe_id FROM recipe_fav WHERE household_id=?", (rh(),)),
         "foods": ("SELECT * FROM foods", ()),
     }
     with db() as con:

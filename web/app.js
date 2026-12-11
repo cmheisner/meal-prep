@@ -588,10 +588,11 @@ function viewSettings(main) {
     <div class="card stack"><h2>Connection</h2>${settingsForm()}<small class="muted">Now using: <code>${esc(apiBase() || 'not set')}</code></small></div>
     ${currentProfile() ? `<div class="card stack"><h2>You</h2><p class="muted" style="margin:0">Signed in as <b>${esc(currentProfile().name)}</b> on this device.</p>
       <div class="row"><button class="btn" id="pw-ch">Change password</button><button class="btn" id="sign-out">Sign out</button></div></div>` : ''}
-    <div class="card stack"><h2>Invite someone<span class="muted" id="hh-name" style="font-weight:400;font-size:.9rem"></span></h2><p class="muted">Send this link to someone who lives with you, or to your own other device. They share your kitchen, grocery list and plan, and make their own profile for their diary. It contains your household's key, so send it privately (a direct text, not a group chat).</p>
+    <div class="card stack"><h2>Invite someone<span class="muted" id="hh-name" style="font-weight:400;font-size:.9rem"></span></h2><p class="muted">Send this link to someone in your household, or to your own other device. They share your kitchen, grocery list and plan, and make their own profile for their diary. It contains your household's key, so send it privately (a direct text, not a group chat).</p>
+      <p class="muted" id="hh-shared" style="margin:0" hidden></p>
       <label class="row" style="gap:8px"><input type="checkbox" id="inv-scan"> Let them use photo scanning (needs the owner PIN)</label>
       <div class="row"><button class="btn primary" id="share">${icon('upload')}Share invite link</button><button class="btn" id="copy-inv">${icon('copy')}Copy</button></div></div>
-    <div class="card stack" id="hh-card" hidden><h2>Other households</h2><p class="muted">Someone who doesn't live with you gets their own household: their own kitchen, grocery list, plan, notes, photos and diaries. Recipes are shared, but only the household that added a recipe can change it. Needs the owner PIN.</p>
+    <div class="card stack" id="hh-card" hidden><h2>Other households</h2><p class="muted">A family that doesn't live with you gets its own household, with its own people, plan, notes, photos and diaries. You choose whether it shares your kitchen, grocery list and recipes, and you can invite its people or move yours there. Everyone sees every recipe. Sharing recipes lets both households edit each other's and keep one set of favourites. Needs the owner PIN.</p>
       <div class="row"><button class="btn primary" id="hh-add">${icon('plus')}Add a household</button><button class="btn" id="hh-man">Manage households</button></div></div>
     <div class="card stack"><h2>Photo scanning</h2><p class="muted">Snap (My kitchen) and Snap a meal use the owner's Claude account, so they only appear on devices the owner turns on.</p>
       <p style="margin:0" id="scan-st">${canScan() ? 'On for this device.' : 'Off for this device.'}</p>
@@ -626,6 +627,10 @@ function viewSettings(main) {
   };
   api('/api/household', { nocache: true }).then((h) => {
     if ($('#hh-name')) $('#hh-name').textContent = h.name ? ` · ${h.name}` : '';
+    if ((h.shared || []).length && $('#hh-shared')) {
+      $('#hh-shared').hidden = false;
+      $('#hh-shared').textContent = `${h.name || 'This household'} shares its ${shareText(Object.fromEntries(h.shared.map((k) => ['share_' + k, 1])))} with ${h.shared_with || 'the owner\'s household'}.`;
+    }
     if (h.owner && $('#hh-card')) { $('#hh-card').hidden = false; $('#hh-add').onclick = addHousehold; $('#hh-man').onclick = manageHouseholds; }
   }).catch(() => {});
   api('/api/scan/status', { nocache: true }).then((r) => {
@@ -2669,23 +2674,70 @@ async function manageScanDevices() {
 }
 // ------------------------------------------------------------------ HOUSEHOLDS (owner only, with the PIN)
 // Each household has its own key; its invite link carries that key, so its devices only ever see its data.
+// What a household can share with yours. Shared = one list both households see and change.
+const SHARES = [
+  ['kitchen', 'Kitchen', 'one fridge, freezer and pantry list'],
+  ['grocery', 'Grocery list', 'one shopping list, and the same usual kinds'],
+  ['recipes', 'Recipes', 'each can edit the other\'s recipes, one set of favourites'],
+];
+const shareBoxes = (h = {}) => SHARES.map(([k, l, d]) => `<label class="row" style="gap:8px;align-items:flex-start"><input type="checkbox" data-share="${k}"${h['share_' + k] ? ' checked' : ''}><span><b>${l}</b> <span class="muted">· ${d}</span></span></label>`).join('');
+const readShares = (el) => Object.fromEntries($$('[data-share]', el).map((b) => [b.dataset.share, b.checked]));
+const shareText = (h) => SHARES.filter(([k]) => h['share_' + k]).map(([, l]) => l.toLowerCase()).join(', ');
+// Each household's link carries its key, so one link serves the whole family; it is only shown now.
 function householdInvite(name, key) {
   const link = baseInviteLink({ key });
-  const s = sheet(`<h2>Invite link for ${esc(name)}</h2><p class="muted">Send it privately to someone in that household. Anyone with it joins ${esc(name)}, not your household. It won't be shown again; you can make a new one under Manage households (the old one then stops working).</p>
+  const s = sheet(`<h2>Invite people to ${esc(name)}</h2><div class="stack">
+    <p class="muted" style="margin:0">Send this link privately to each person in ${esc(name)} (a direct text, not a group chat). Opening it, they make their own profile and password. Once one of them has joined, they can invite the rest from their own Settings → Invite someone.</p>
+    <p class="muted" style="margin:0">It won't be shown again. Manage households can make a new one (the old one then stops working).</p>
+    <label class="row" style="gap:8px"><input type="checkbox" id="hi-scan"> Let them use photo scanning</label>
     <input type="text" readonly value="${esc(link)}" id="hi-l">
-    <div class="row end" style="margin-top:12px"><button class="btn" data-close>Close</button><button class="btn" id="hi-c">${icon('copy')}Copy</button>${navigator.share ? `<button class="btn primary" id="hi-s">${icon('upload')}Share</button>` : ''}</div>`);
-  $('#hi-c', s.el).onclick = async () => { try { await navigator.clipboard.writeText(link); toast('Invite link copied'); } catch { $('#hi-l', s.el).select(); } };
-  if ($('#hi-s', s.el)) $('#hi-s', s.el).onclick = () => navigator.share({ title: 'Meal Prep', text: 'Join Meal Prep: open this link and make your profile.', url: link }).catch(() => {});
+    <div class="row end"><button class="btn" data-close>Close</button><button class="btn" id="hi-c">${icon('copy')}Copy</button>${navigator.share ? `<button class="btn primary" id="hi-s">${icon('upload')}Share</button>` : ''}</div></div>`);
+  let url = link;
+  $('#hi-scan', s.el).onchange = async (e) => {
+    if (!e.target.checked) { url = link; $('#hi-l', s.el).value = url; return; }
+    try { const r = await POST('/api/scan/devices', { pin: adminPin, label: `${name} invite` }); url = baseInviteLink({ key, scan: r.token }); $('#hi-l', s.el).value = url; }
+    catch (err) { e.target.checked = false; if (err.status === 401) adminPin = ''; fail(err); }
+  };
+  $('#hi-c', s.el).onclick = async () => { try { await navigator.clipboard.writeText(url); toast('Invite link copied'); } catch { $('#hi-l', s.el).select(); } };
+  if ($('#hi-s', s.el)) $('#hi-s', s.el).onclick = () => navigator.share({ title: 'Meal Prep', text: `Join ${name} on Meal Prep: open this link and make your profile.`, url }).catch(() => {});
 }
 async function addHousehold() {
-  const a = await askPin('Add a household');
-  if (!a) return;
-  const s = sheet(`<h2>Add a household</h2><label class="f"><span>Name</span><input type="text" id="hn" placeholder="The Smiths"></label>
-    <div class="row end" style="margin-top:12px"><button class="btn" data-close>Cancel</button><button class="btn primary" id="hn-ok">Add</button></div>`);
+  let mine = state.profiles || [];
+  if (!mine.length) { try { mine = await loadProfiles(); } catch { /* offline: no one to move */ } }
+  let home = 'your household';
+  try { home = (await api('/api/household', { nocache: true })).name || home; } catch { /* keep the generic name */ }
+  const s = sheet(`<h2>Add a household</h2><div class="stack">
+    <label class="f"><span>Name</span><input type="text" id="hn" placeholder="The Smiths"></label>
+    <div class="stack" style="gap:6px"><b>Share with ${esc(home)}</b><small class="muted" style="margin-top:-4px">Ticked lists are one list for both households. Unticked ones are its own. Everyone always sees every recipe. You can change this later under Manage households.</small>${shareBoxes()}</div>
+    ${mine.length ? `<div class="stack" style="gap:6px"><b>Move people there</b><small class="muted" style="margin-top:-4px">Optional. Their diary and weights go with them. They open the new invite link to sign in there.</small>
+      ${mine.map((p) => `<label class="row" style="gap:8px"><input type="checkbox" data-mv="${p.id}"> ${esc(p.name)}</label>`).join('')}</div>` : ''}
+    <label class="f"><span>Owner PIN</span><input type="password" id="hn-pin" inputmode="numeric" autocomplete="off" value="${esc(adminPin)}"><small class="muted">ADMIN_PIN from the PC's .env.</small></label>
+    <div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary" id="hn-ok">${icon('plus')}Add household</button></div></div>`);
+  $('#hn', s.el).focus();
   $('#hn-ok', s.el).onclick = async () => {
-    const name = $('#hn', s.el).value.trim(); if (!name) return;
-    try { const h = await POST('/api/households', { pin: a.pin, name }); s.close(); householdInvite(h.name, h.key); }
-    catch (e) { if (e.status === 401) adminPin = ''; fail(e); }
+    const name = $('#hn', s.el).value.trim(); if (!name) { $('#hn', s.el).focus(); return toast('Give it a name'); }
+    const pin = $('#hn-pin', s.el).value.trim(); if (!pin) { $('#hn-pin', s.el).focus(); return toast('Enter the owner PIN'); }
+    const moves = $$('[data-mv]', s.el).filter((b) => b.checked).map((b) => Number(b.dataset.mv));
+    let h;
+    try { h = await POST('/api/households', { pin, name, share: readShares(s.el) }); adminPin = pin; }
+    catch (e) { if (e.status === 401) adminPin = ''; return fail(e); }
+    s.close();
+    const moved = [];
+    for (const pid of moves) {
+      try { await POST(`/api/profiles/${pid}/move`, { pin, household_id: h.id }); moved.push(pid); } catch (e) { fail(e); }
+    }
+    if (moved.length) { await loadProfiles(); if (moved.includes(S.get('profileId'))) signOut(); render(); }
+    householdInvite(h.name, h.key);
+  };
+}
+function householdSharing(h, pin, done) {
+  const s = sheet(`<h2>What ${esc(h.name)} shares</h2><div class="stack">
+    <p class="muted" style="margin:0">Turning a list on adds ${esc(h.name)}'s items to yours. Turning it off keeps the list with you, and ${esc(h.name)} starts an empty one.</p>
+    ${shareBoxes(h)}
+    <div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary" id="sh-ok">Save</button></div></div>`);
+  $('#sh-ok', s.el).onclick = async () => {
+    const share = readShares(s.el);
+    try { await POST(`/api/households/${h.id}/sharing`, { pin, share }); s.close(); toast('Sharing saved'); done(share); } catch (e) { fail(e); }
   };
 }
 async function manageHouseholds() {
@@ -2696,14 +2748,21 @@ async function manageHouseholds() {
   const others = list.filter((h) => h.id !== 1);
   const mine = state.profiles;
   const people = (h) => (h.members || []).map((m) => `<span class="tag">${esc(m.name)}${m.has_password ? '' : ' (no password yet)'} <button class="linkbtn" data-hreset="${m.id}" data-hname="${esc(m.name)}">reset password</button></span>`).join(' ');
-  const s = sheet(`<h2>Households</h2><ul class="list">${list.map((h) => `<li style="flex-wrap:wrap"><div class="grow">${esc(h.name)}${h.id === 1 ? ' (yours)' : ''}<div class="sub">${people(h) || 'No people yet'}</div></div>
-      ${h.id === 1 ? '' : `<button class="btn sm" data-hkey="${h.id}">New invite link</button>${mine.length ? `<button class="btn sm" data-hmove="${h.id}">Move a person here</button>` : ''}<button class="btn sm danger" data-hdel="${h.id}">Remove</button>`}</li>`).join('')}</ul>
+  const shares = (h) => (shareText(h) ? `Shares ${shareText(h)} with you` : 'Shares nothing with you');
+  const s = sheet(`<h2>Households</h2><ul class="list">${list.map((h) => `<li style="flex-wrap:wrap"><div class="grow">${esc(h.name)}${h.id === 1 ? ' (yours)' : ''}<div class="sub">${people(h) || 'No people yet'}</div>${h.id === 1 ? '' : `<div class="sub" data-hshares="${h.id}">${shares(h)}</div>`}</div>
+      ${h.id === 1 ? '' : `<button class="btn sm" data-hshare="${h.id}">Sharing</button><button class="btn sm" data-hkey="${h.id}">New invite link</button>${mine.length ? `<button class="btn sm" data-hmove="${h.id}">Move a person here</button>` : ''}<button class="btn sm danger" data-hdel="${h.id}">Remove</button>`}</li>`).join('')}</ul>
     ${others.length ? '' : '<p class="muted">No other households yet.</p>'}
     <div class="row end" style="margin-top:12px"><button class="btn" data-close>Close</button></div>`);
   const byId = (id) => others.find((h) => h.id === Number(id));
   s.el.onclick = async (e) => {
-    const k = e.target.closest('[data-hkey]'), m = e.target.closest('[data-hmove]'), d = e.target.closest('[data-hdel]'), r = e.target.closest('[data-hreset]');
-    if (r) {
+    const k = e.target.closest('[data-hkey]'), m = e.target.closest('[data-hmove]'), d = e.target.closest('[data-hdel]'), r = e.target.closest('[data-hreset]'), sh = e.target.closest('[data-hshare]');
+    if (sh) {
+      const h = byId(sh.dataset.hshare);
+      householdSharing(h, a.pin, (share) => {
+        for (const [key, on] of Object.entries(share)) h['share_' + key] = on ? 1 : 0;
+        const el = $(`[data-hshares="${h.id}"]`, s.el); if (el) el.textContent = shares(h);
+      });
+    } else if (r) {
       // Clears it and signs them out everywhere; their next sign-in sets a new one, so tell them to sign in right away.
       if (!(await confirmSheet(`Reset ${r.dataset.hname}'s password? They're signed out, and the next sign-in with their name sets a new one, so ask them to sign in right away.`, 'Reset'))) return;
       try { await POST(`/api/profiles/${r.dataset.hreset}/reset-password`, { pin: a.pin }); toast(`Reset. ${r.dataset.hname} can sign in with a new password now.`, 3500); r.closest('.tag').firstChild.textContent = `${r.dataset.hname} (no password yet) `; } catch (err) { fail(err); }
