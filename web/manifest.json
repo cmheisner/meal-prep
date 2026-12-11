@@ -1,7 +1,7 @@
 {
   "name": "Meal Prep",
   "short_name": "Meal Prep",
-  "start_url": "./#/today",
+  "start_url": "./#/diary",
   "scope": "./",
   "display": "standalone",
   "background_color": "#f7ece2",

@@ -234,8 +234,8 @@ desktop is not used. Log in `data\backup.log`; non-zero exit when an upload fail
 
 ## Web (`web/`)
 
-Single `app.js` (plus `receipt.js`, `varieties.js`, `recipeparse.js`), hash routes (`#/today`, `#/recipes`, `#/recipe/12`, `#/recipe/12/edit`,
-`#/grocery`, `#/plan`, `#/diary`, `#/health`, `#/photos`, `#/notes`, `#/settings`).
+Single `app.js` (plus `receipt.js`, `varieties.js`, `recipeparse.js`), hash routes (`#/diary` = home: the Food diary, which took over the old Today page; `#/diary/2026-12-10` for another day; old `#/today` links redirect; `#/recipes`, `#/recipe/12`, `#/recipe/12/edit`,
+`#/grocery`, `#/plan`, `#/health`, `#/photos`, `#/notes`, `#/settings`).
 Settings in `localStorage` (`mp.*`). Invite links (`#setup=<base64url {gist,key,base}>`, made in
 Settings → Invite someone) store the connection and open `#/join`, where the person creates or
 picks a profile; any connected device with no `mp.profileId` is sent there once. GET responses are cached in `localStorage` so the last copy
@@ -243,7 +243,7 @@ shows when the PC is off. On a network failure the app re-reads the Gist (GitHub
 raw URL, which caches for minutes) and retries once. Photos are fetched with the key and shown as
 blob URLs. Ingredient quantities scale by parsing numbers/fractions in the qty text.
 
-Bottom tab bar (6 tabs) under 900 px, sidebar above. Theme follows the system unless Settings → Look sets
+Bottom tab bar (6 tabs, Food diary first) under 900 px, sidebar above (each page has its own colour, `.nav-<route>` sets `--nc`). Fonts: Nunito (`--font`) and Fredoka (`--serif`, the display face) are self-hosted in `web/fonts`. Theme follows the system unless Settings → Look sets
 `mp.theme` (light/dark → `html[data-theme]`). Category colours come from `catClass()` + `--c-*` vars.
 
 ## Tests

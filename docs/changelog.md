@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-11: Today and Food diary are one page; a friendlier look
+
+- **One home page.** Today and Food diary merged into **Food diary**, first in the sidebar and the phone tab
+  bar. Old `#/today` links land on `#/diary`. Today it greets you ("Good afternoon, Alex"), shows the
+  calorie ring, one card per meal (Breakfast, Lunch, Dinner, Snack) with its own **Add** button, what's on the
+  menu (Made it / Log it / take it off the plan), what to use soon, ideas and the last 30 days. Other days
+  show the same thing without Use soon and Ideas. Empty meals ask instead of hiding ("What's for dinner?").
+- **Less techy, more inviting.** Rounded type: Nunito for text, Fredoka for headings and numbers, kept in
+  `web/fonts` (SIL OFL, licences beside them), so there is no outside request. A warmer cocoa dark theme
+  replaces the cool slate one. Each nav page has its own colour in an icon bubble. Meals get emoji and
+  colours. The macros get one colour each, with an encouraging line above them. Labels use normal case
+  instead of SHOUTY CAPS. The "Live" pill is now a quiet green dot; Offline still says so.
+- Cache v80.
+
 ## 2026-12-11: Lighter on the GPU when switching pages
 
 - Switching pages made other apps on the PC (a Discord call or stream) stutter. Every card, day and recipe

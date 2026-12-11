@@ -182,7 +182,7 @@ function setConnected(ok) {
   const b = $('#offline-banner');
   if (b) b.classList.toggle('hide', ok);
 }
-const connBadge = () => `<span class="dot ${state.connected ? 'ok' : state.connected === false ? 'bad' : ''}"></span>${state.connected ? 'Live' : state.connected === false ? 'Offline' : '...'}`;
+const connBadge = () => state.connected ? '<span class="dot ok" title="Connected to the home PC"></span><span class="sr">Connected</span>' : `<span class="dot ${state.connected === false ? 'bad' : ''}"></span>${state.connected === false ? 'Offline' : '...'}`;
 
 // photos need the API key header, so they are fetched as blobs
 const photoCache = new Map();
@@ -372,12 +372,13 @@ function md(text) {
 }
 
 // ------------------------------------------------------------------ shell / nav
+const SLOT_EMOJI = { Breakfast: '🍳', Lunch: '🥪', Dinner: '🍝', Snack: '🍎' };
 const NAV = [
-  ['today', 'Today', 'home'], ['recipes', 'Recipes', 'book'], ['grocery', 'Grocery', 'cart'], ['fridge', 'My kitchen', 'fridge'], ['plan', 'Plan', 'cal'],
-  ['diary', 'Food diary', 'diary'], ['health', 'Health', 'heart'], ['photos', 'Photos', 'photo'], ['notes', 'Ideas & notes', 'bulb'],
+  ['diary', 'Food diary', 'diary'], ['recipes', 'Recipes', 'book'], ['grocery', 'Grocery', 'cart'], ['fridge', 'My kitchen', 'fridge'], ['plan', 'Plan', 'cal'],
+  ['health', 'Health', 'heart'], ['photos', 'Photos', 'photo'], ['notes', 'Ideas & notes', 'bulb'],
   ['settings', 'Settings', 'gear'],
 ];
-const TABS = ['today', 'recipes', 'grocery', 'fridge', 'plan', 'more'];
+const TABS = ['diary', 'recipes', 'grocery', 'fridge', 'plan', 'more'];
 // Nav counts: open grocery items, and kitchen food that has expired (red) or should be used soon (amber).
 // The sidebar spells them out under the label ("2 expired · 2 use soon"); the tab bar shows one bubble.
 function navCounts(k) {
@@ -418,8 +419,8 @@ function drawNav(route) {
   const top = route.split('/')[0];
   const sideOn = (k) => (k === top || (top === 'recipe' && k === 'recipes') ? 'on' : '');
   $('#side').innerHTML = `<div class="brand">Meal Prep</div>` +
-    NAV.map(([k, l, i]) => `${k === 'settings' ? '<div class="grow"></div>' : ''}<a href="#/${k}" data-nav="${k}" class="${sideOn(k)}">${icon(i)}<span class="lbl">${l}${navSub(k)}</span>${badge(k, true)}</a>`).join('');
-  const inMore = ['diary', 'health', 'photos', 'notes', 'settings', 'more'].includes(top);
+    NAV.map(([k, l, i]) => `${k === 'settings' ? '<div class="grow"></div>' : ''}<a href="#/${k}" data-nav="${k}" class="${sideOn(k)} nav-${k}"><span class="nic">${icon(i)}</span><span class="lbl">${l}${navSub(k)}</span>${badge(k, true)}</a>`).join('');
+  const inMore = ['health', 'photos', 'notes', 'settings', 'more'].includes(top);
   $('#tabbar').innerHTML = TABS.map((k) => {
     const n = k === 'more' ? ['more', 'More', 'more'] : NAV.find((x) => x[0] === k);
     const on = k === 'more' ? inMore : sideOn(k);
@@ -434,7 +435,9 @@ function topbar(title, right = '') {
 // ------------------------------------------------------------------ router
 let renderSeq = 0;
 async function render() {
-  const route = (location.hash.replace(/^#\/?/, '') || 'today');
+  let route = (location.hash.replace(/^#\/?/, '') || 'diary');
+  // Today and the Food diary are one page now; old #/today links and bookmarks land on it.
+  if (route.split('/')[0] === 'today') { route = 'diary'; history.replaceState(null, '', location.pathname + location.search + '#/diary'); }
   drawNav(route);
   const parts = route.split('/');
   const seq = ++renderSeq;
@@ -451,9 +454,9 @@ async function render() {
     // (also when the saved person was removed, so nothing is logged into someone else's diary)
     if (state.connected && state.profiles.length && profileId() == null && parts[0] !== 'settings') { location.hash = '#/join'; return; }
     const v = {
-      today: viewToday, recipes: viewRecipes, recipe: viewRecipe, grocery: viewGrocery, fridge: viewFridge, plan: viewPlan, diary: viewDiary,
+      recipes: viewRecipes, recipe: viewRecipe, grocery: viewGrocery, fridge: viewFridge, plan: viewPlan, diary: viewDiary,
       health: viewHealth, photos: viewPhotos, notes: viewNotes, settings: viewSettings, more: viewMore,
-    }[parts[0]] || viewToday;
+    }[parts[0]] || viewDiary;
     if (parts[0] !== 'fridge') fsel = null; // leaving the Fridge ends select mode
     await v(main, parts.slice(1));
     hydratePhotos(main);
@@ -511,7 +514,7 @@ async function viewJoin(main) {
     return;
   }
   // Everyone signs in with their name and their own password: nobody can pick someone else from a list.
-  const done = (r, msg) => { signIn(r.id, r.token); toast(msg, 3500); location.hash = '#/today'; };
+  const done = (r, msg) => { signIn(r.id, r.token); toast(msg, 3500); location.hash = '#/diary'; };
   // One card with a Sign in / New user toggle. Sex and the rest are set on the Health page.
   let mode = state.profiles.length ? 'in' : 'new';
   main.innerHTML = `<div class="join stack"><h1>Welcome to Meal Prep</h1>
@@ -576,7 +579,7 @@ function bindSettingsForm(root) {
       await loadProfiles();
       msg.textContent = 'Connected.';
       toast('Connected');
-      if (location.hash === '' || location.hash === '#/today') render(); else location.hash = '#/today';
+      if (['', '#/', '#/diary', '#/today'].includes(location.hash)) render(); else location.hash = '#/diary';
     } catch (e) { msg.textContent = e.message; }
   };
 }
@@ -663,63 +666,31 @@ function viewMore(main) {
     `<li><a href="#/${k}" class="row" style="flex:1;text-decoration:none;color:inherit;gap:12px">${icon(i)}<span class="grow">${l}</span>${icon('right')}</a></li>`).join('')}</ul></div>`;
 }
 
-// ------------------------------------------------------------------ TODAY
-async function viewToday(main) {
-  const day = todayISO();
-  const pid = viewedId(), other = viewingOther();
-  const [diary, plan, ideas, fridge] = await Promise.all([
-    pid ? GET(`/api/diary?profile_id=${pid}&start=${day}`) : [], GET(`/api/plan?start=${day}&end=${day}`), GET('/api/ideas?limit=4'),
-    GET('/api/fridge').catch(() => []),
-  ]);
-  const useSoon = fridge.filter((i) => expInfo(i).cls !== 'ok').slice(0, 6);
-  const p = viewedProfile();
-  main.innerHTML = topbar(`${fmtDay(day, { weekday: 'long', month: 'long', day: 'numeric' })}`) + `
-    ${profileChips()}
-    <div class="cols" style="margin-top:12px">
-      <div class="stack">
-        ${calorieCard(p, diary)}
-        <div class="card">${diaryDay(diary, p, true, !other)}<div class="row" style="margin-top:10px">${other ? '' : `<button class="btn primary" id="log">${icon('plus')}Log food</button>${canScan() ? `<button class="btn" id="snapmeal">${icon('camera')}Snap a meal</button>` : ''}`}<a class="btn ghost" href="#/diary">Full diary</a></div></div>
-      </div>
-      <div class="stack">
-        ${useSoon.length ? `<div class="card"><div class="section-title" style="margin-top:0"><h2>Use soon</h2><a class="btn sm" href="#/fridge">My kitchen</a></div>
-          <ul class="list">${useSoon.map((i) => { const x = expInfo(i); return `<li class="fitem exp-${x.cls}"><span class="grow">${esc(i.name)}</span><span class="exp exp-${x.cls}">${x.text}</span></li>`; }).join('')}</ul></div>` : ''}
-        <div class="card"><div class="section-title" style="margin-top:0"><h2>On the menu today</h2><a class="btn sm" href="#/plan">Plan</a></div>
-          ${plan.length ? `<ul class="list">${plan.map((x) => `<li class="pitem ${catClass(x.category)}"><div class="grow"><a href="#/recipe/${x.recipe_id}">${esc(x.recipe_title || x.note)}</a><div class="sub">${esc(x.slot)} · ${x.servings} servings${x.kcal_per_serving ? ` · ${round(x.kcal_per_serving)} kcal each` : ''}</div></div>
-            ${x.made_at ? '<span class="tag">made</span>' : `<button class="btn sm" data-made="${x.id}" title="Take what it used out of the kitchen">${icon('check')}<span class="wide-only">Made it</span></button>`}${other ? '' : `<button class="btn sm" data-logplan="${x.id}">Log it</button>`}</li>`).join('')}</ul>` : '<p class="muted">Nothing planned. Pick something below or open the planner.</p>'}
-        </div>
-        <div class="card"><div class="section-title" style="margin-top:0"><h2>Ideas</h2><button class="btn sm" id="moreideas">${icon('spark')}Shuffle</button></div>
-          <div class="rgrid" id="ideas">${ideas.map(recipeCard).join('')}</div></div>
-      </div>
-    </div>`;
-  bindProfileChips(main);
-  bindDiaryDelete(main);
-  if ($('#log')) $('#log').onclick = () => logSheet({ date: day });
-  if ($('#snapmeal')) $('#snapmeal').onclick = () => snapPhoto('meal', { date: day });
-  $('#moreideas').onclick = async () => { $('#ideas').innerHTML = (await api('/api/ideas?limit=4', { nocache: true })).map(recipeCard).join(''); hydratePhotos($('#ideas')); };
-  $$('[data-made]').forEach((b) => b.onclick = () => madePlan(b.dataset.made));
-  $$('[data-logplan]').forEach((b) => b.onclick = async () => {
-    const x = plan.find((i) => i.id === Number(b.dataset.logplan));
-    try { await POST('/api/diary', { profile_id: pid, date: day, slot: x.slot, recipe_id: x.recipe_id, servings: 1 }); toast('Logged 1 serving'); render(); } catch (e) { fail(e); }
-  });
-}
+// ------------------------------------------------------------------ diary pieces (the Food diary page is under DIARY)
 function totals(entries) {
   return entries.reduce((t, e) => ({ kcal: t.kcal + (+e.kcal || 0), protein: t.protein + (+e.protein_g || 0), carbs: t.carbs + (+e.carbs_g || 0), fat: t.fat + (+e.fat_g || 0) }), { kcal: 0, protein: 0, carbs: 0, fat: 0 });
 }
-function calorieCard(p, entries) {
+// The day's calories as a ring, with a friendly line and one coloured bar per macro.
+// cheer: say something encouraging (today, your own diary).
+function calorieCard(p, entries, { cheer = false } = {}) {
   const t = totals(entries);
   const st = p && p.stats;
+  const n = (v) => Math.round(v).toLocaleString();
   if (!st || !st.complete) {
-    return `<div class="card row" style="gap:16px"><div class="ring"><div><span><b>${round(t.kcal)}</b><small>kcal</small></span></div></div>
-      <div class="grow"><p>${p ? esc(p.name) + "'s" : 'Your'} daily target shows up once height and weight are filled in.</p><a class="btn sm" href="#/health">Set up health stats</a></div></div>`;
+    return `<div class="card kcal-card row" style="gap:16px"><div class="ring"><div><span><b>${n(t.kcal)}</b><small>kcal</small></span></div></div>
+      <div class="grow"><p>${p ? esc(p.name) + "'s" : 'Your'} daily goal shows up once height and weight are filled in.</p><a class="btn sm" href="#/health">${icon('heart')}Set up my goal</a></div></div>`;
   }
   const pct = Math.min(100, (t.kcal / st.target_kcal) * 100);
   const left = st.target_kcal - t.kcal;
-  const mbar = (label, v, goal) => `<div><div class="row" style="font-size:.82rem"><span class="grow">${label}</span><span class="muted">${round(v)} / ${goal} g</span></div><div class="bar"><i style="width:${Math.min(100, (v / goal) * 100)}%"></i></div></div>`;
-  return `<div class="card"><div class="row" style="gap:18px;align-items:center">
-      <div class="ring ${left < 0 ? 'over' : ''}" style="--p:${pct}"><div><span><b>${round(Math.abs(left))}</b><small>${left < 0 ? 'kcal over' : 'kcal left'}</small></span></div></div>
-      <div class="grow stack" style="gap:8px;min-width:160px">
-        <div class="muted" style="font-size:.85rem">${round(t.kcal)} eaten of ${st.target_kcal} target</div>
-        ${mbar('Protein', t.protein, st.protein_g)}${mbar('Carbs', t.carbs, st.carbs_g)}${mbar('Fat', t.fat, st.fat_g)}
+  const line = !cheer ? '' : !t.kcal ? 'A fresh start. Log your first bite!' : left < 0 ? 'A little over today, and that\'s okay.'
+    : pct >= 85 ? 'Nearly there. Room for something light.' : pct >= 50 ? 'Halfway there. Nicely done!' : 'Plenty of room left. Enjoy!';
+  const mbar = (cls, label, v, goal) => `<div class="macro ${cls}"><div class="row"><span class="grow">${label}</span><span class="muted">${round(v)} of ${goal} g</span></div><div class="bar"><i style="width:${Math.min(100, (v / goal) * 100)}%"></i></div></div>`;
+  return `<div class="card kcal-card"><div class="row" style="gap:20px;align-items:center">
+      <div class="ring ${left < 0 ? 'over' : ''}" style="--p:${pct}"><div><span><b>${n(Math.abs(left))}</b><small>${left < 0 ? 'kcal over' : 'kcal to go'}</small></span></div></div>
+      <div class="grow stack" style="gap:9px;min-width:170px">
+        ${line ? `<div class="cheer">${line}</div>` : ''}
+        <div class="muted" style="font-size:.88rem">${n(t.kcal)} eaten · goal ${n(st.target_kcal)}</div>
+        ${mbar('prot', 'Protein', t.protein, st.protein_g)}${mbar('carb', 'Carbs', t.carbs, st.carbs_g)}${mbar('fat', 'Fat', t.fat, st.fat_g)}
       </div></div></div>`;
 }
 // What one serving of a recipe is. The recipe's own serving size ("1 sandwich") if it has one, else
@@ -744,18 +715,26 @@ function diaryServings(e, canEdit) {
   const what = e.serving_size ? `1 serving = ${esc(e.serving_size)}` : n > 1 ? batchShare(sv, n) : '';
   return `${canEdit ? `<button class="linkbtn" title="Change how much you ate" data-editdiary="${e.id}">${words}</button>` : words}${what ? ` (${what})` : ''} · `;
 }
+// One card per meal (Breakfast, Lunch, Dinner, Snack), always shown, each with its own Add button,
+// so an empty meal reads as an invitation rather than a gap.
+const MEAL_ASK = { Breakfast: "What's for breakfast?", Lunch: 'Anything for lunch?', Dinner: "What's for dinner?", Snack: 'A little something?' };
 function diaryDay(entries, p, isToday = true, canEdit = true) {
-  if (!entries.length) return `<h2>Food diary</h2><p class="muted">Nothing logged ${isToday ? 'yet today' : 'on this day'}.</p>`;
-  const per = p && p.stats && p.stats.per_meal;
+  const per = p && p.stats && p.stats.complete && p.stats.per_meal;
   state.diaryEntries = entries; // for Edit meal
-  return `<h2>Food diary</h2>` + SLOTS.map((slot) => {
+  return SLOTS.map((slot) => {
     const xs = entries.filter((e) => (e.slot || 'Snack') === slot);
-    if (!xs.length) return '';
-    const sum = totals(xs).kcal;
-    return `<div class="aisle">${slot} · ${round(sum)} kcal${per ? ` <span class="muted">of ~${per[slot]}</span>` : ''}</div>
-      <ul class="list">${xs.map((e) => `<li>${e.photo_id ? `<img class="dthumb" data-photo="${e.photo_id}" data-big="${e.photo_id}" alt="">` : ''}<div class="grow">${e.recipe_id ? `<a href="#/recipe/${e.recipe_id}">${esc(e.recipe_title || e.text)}</a>` : esc(e.text)}
+    const sum = totals(xs).kcal, goal = per && per[slot];
+    const sub = xs.length ? `${Math.round(sum).toLocaleString()} kcal${goal ? ` of about ${goal.toLocaleString()}` : ''}` : goal ? `about ${goal.toLocaleString()} kcal` : '';
+    const empty = canEdit && isToday ? MEAL_ASK[slot] : `Nothing logged for ${slot.toLowerCase()}.`;
+    return `<section class="card meal cat-${slot.toLowerCase()}">
+      <div class="meal-h"><span class="memo" aria-hidden="true">${SLOT_EMOJI[slot]}</span><div class="grow"><h3>${slot}</h3>${sub ? `<div class="sub">${sub}</div>` : ''}</div>
+        ${canEdit ? `<button class="btn sm addmeal" data-logslot="${slot}" aria-label="Add to ${slot}">${icon('plus')}Add</button>` : ''}</div>
+      ${goal && xs.length ? `<div class="bar mealbar"><i style="width:${Math.min(100, (sum / goal) * 100)}%"></i></div>` : ''}
+      ${xs.length ? `<ul class="list">${xs.map((e) => `<li>${e.photo_id ? `<img class="dthumb" data-photo="${e.photo_id}" data-big="${e.photo_id}" alt="">` : ''}<div class="grow">${e.recipe_id ? `<a href="#/recipe/${e.recipe_id}">${esc(e.recipe_title || e.text)}</a>` : esc(e.text)}
         <div class="sub">${e.recipe_id ? diaryServings(e, canEdit) : e.servings && e.servings != 1 ? e.servings + ' servings · ' : ''}${e.kcal != null ? round(e.kcal) + ' kcal' : 'no calories set'}${e.note ? ' · ' + esc(e.note) : ''}</div>${modsEmpty(e.mods) ? '' : `<div class="sub mods">${esc(modsSummary(e.mods))}</div>`}</div>
-        ${canEdit && e.recipe_id ? `<button class="btn sm icon ghost" title="Change servings or what was in it: skip, swap or add" aria-label="Change servings or what was in it" data-editdiary="${e.id}">${icon('edit')}</button>` : ''}${canEdit ? `<select class="dslot" title="Move to another meal" data-dslot="${e.id}">${SLOTS.map((x) => `<option ${x === slot ? 'selected' : ''}>${x}</option>`).join('')}</select><button class="btn sm icon ghost" title="Remove" data-deldiary="${e.id}">${icon('x')}</button>` : ''}</li>`).join('')}</ul>`;
+        ${canEdit && e.recipe_id ? `<button class="btn sm icon ghost" title="Change servings or what was in it: skip, swap or add" aria-label="Change servings or what was in it" data-editdiary="${e.id}">${icon('edit')}</button>` : ''}${canEdit ? `<select class="dslot" title="Move to another meal" aria-label="Move to another meal" data-dslot="${e.id}">${SLOTS.map((x) => `<option ${x === slot ? 'selected' : ''}>${x}</option>`).join('')}</select><button class="btn sm icon ghost" title="Remove" aria-label="Remove" data-deldiary="${e.id}">${icon('x')}</button>` : ''}</li>`).join('')}</ul>`
+        : `<p class="meal-empty">${empty}</p>`}
+    </section>`;
   }).join('');
 }
 function bindDiaryDelete(root) {
@@ -1091,7 +1070,7 @@ function recipeCard(r) {
     ${t ? `<span class="tbadge">${icon('clock')}${minsLabel(t)}</span>` : ''}</div>
     <div class="body"><span class="t">${esc(r.title)}</span>${meta ? `<span class="m">${meta}</span>` : ''}</div></a>`;
 }
-// The heart on a recipe card (Recipes, Today's ideas) or page: toggles without opening the recipe.
+// The heart on a recipe card (Recipes, the diary's ideas) or page: toggles without opening the recipe.
 document.addEventListener('click', async (e) => {
   const b = e.target.closest('[data-fav]'); if (!b) return;
   e.preventDefault(); e.stopPropagation();
@@ -2983,23 +2962,56 @@ async function planSheet({ date, recipe }) {
   $('#p-res', s.el).onclick = (e) => { const li = e.target.closest('[data-r]'); if (li) add(Number(li.dataset.r)); };
 }
 
-// ------------------------------------------------------------------ DIARY
-// The day is in the route (#/diary/2026-12-10) so a link can open any day; plain #/diary is always today.
+// ------------------------------------------------------------------ DIARY (the home page)
+// Food diary and the old Today page in one. The day is in the route (#/diary/2026-12-10) so a link can
+// open any day; plain #/diary is always today, which also shows what to use up and a few ideas.
+function greeting() { const h = new Date().getHours(); return h < 5 ? 'Up late' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'; }
+function dayWords(day) {
+  const d = daysUntil(day);
+  return d === -1 ? 'Yesterday' : d === 1 ? 'Tomorrow' : d < 0 ? `${-d} days ago` : `In ${d} days`;
+}
 async function viewDiary(main, [routeDay] = []) {
-  const day = /^\d{4}-\d\d-\d\d$/.test(routeDay || '') ? routeDay : todayISO();
+  const today = todayISO();
+  const day = /^\d{4}-\d\d-\d\d$/.test(routeDay || '') ? routeDay : today;
+  const isToday = day === today;
   const pid = viewedId(), other = viewingOther();
-  const p = viewedProfile();
+  const p = viewedProfile(), me = currentProfile();
   const from = addDays(day, -29);
-  const [entries, hist] = pid ? await Promise.all([GET(`/api/diary?profile_id=${pid}&start=${day}`), GET(`/api/diary?profile_id=${pid}&start=${from}&end=${day}`)]) : [[], []];
-  // Planned meals for the day that this person hasn't logged yet, each with a Log button.
-  const planned = (await GET(`/api/plan?start=${day}&end=${day}`).catch(() => [])).filter((x) => x.recipe_id && !entries.some((e) => e.recipe_id === x.recipe_id && e.slot === x.slot));
+  const [entries, hist, plan, fridge, ideas] = await Promise.all([
+    pid ? GET(`/api/diary?profile_id=${pid}&start=${day}`) : [],
+    pid ? GET(`/api/diary?profile_id=${pid}&start=${from}&end=${day}`) : [],
+    GET(`/api/plan?start=${day}&end=${day}`).catch(() => []),
+    isToday ? GET('/api/fridge').catch(() => []) : [],
+    isToday ? GET('/api/ideas?limit=4').catch(() => []) : [],
+  ]);
+  const useSoon = fridge.filter((i) => expInfo(i).cls !== 'ok').slice(0, 6);
   const target = p && p.stats && p.stats.target_kcal;
   const byDay = {}; hist.forEach((e) => (byDay[e.date] = (byDay[e.date] || 0) + (+e.kcal || 0)));
-  main.innerHTML = topbar('Food diary') + `${profileChips()}
-    <div class="row" style="margin:12px 0"><button class="btn icon" id="dp" aria-label="Previous day">${icon('left')}</button><input type="date" id="dd" value="${day}" style="width:auto;flex:1;max-width:200px"><button class="btn icon" id="dn" aria-label="Next day">${icon('right')}</button>${day !== todayISO() ? '<button class="btn sm" id="dt">Today</button>' : ''}<span class="spacer"></span>${other ? '' : `${canScan() ? `<button class="btn" id="snapmeal" aria-label="Snap a meal">${icon('camera')}<span class="wide-only">Snap a meal</span></button>` : ''}<button class="btn primary" id="log">${icon('plus')}Log food</button>`}</div>
-    <div class="cols"><div class="stack">${calorieCard(p, entries)}${planned.length && !other ? `<div class="card"><h2>Planned</h2><ul class="list">${planned.map((x) => `<li class="pitem ${catClass(x.category)}"><div class="grow"><a href="#/recipe/${x.recipe_id}">${esc(x.recipe_title)}</a><div class="sub">${esc(x.slot)} · ${x.kcal_per_serving ? round(x.kcal_per_serving) + ' kcal a serving' : 'no kcal set'}</div></div><button class="btn sm" data-logplan="${x.id}">${icon('plus')}Log it</button><button class="btn sm icon ghost" title="Remove from this day's plan" data-skipplan="${x.id}">${icon('x')}</button></li>`).join('')}</ul></div>` : ''}<div class="card">${diaryDay(entries, p, day === todayISO(), !other)}</div></div>
-    <div class="card"><h2>Last 30 days</h2>${historyChart(byDay, from, day, target)}
-      <ul class="list" style="margin-top:8px">${Object.keys(byDay).sort().reverse().slice(0, 14).map((d) => `<li data-day="${d}" style="cursor:pointer"><span class="grow">${fmtDay(d)}</span><b>${round(byDay[d])}</b><span class="muted">kcal</span></li>`).join('') || '<li class="muted">No history yet.</li>'}</ul></div></div>`;
+  const logged = (x) => entries.some((e) => e.recipe_id === x.recipe_id && e.slot === x.slot);
+  const longDay = fmtDay(day, { weekday: 'long', month: 'long', day: 'numeric' });
+  const title = isToday ? `${greeting()}${me && !other ? ', ' + esc(me.name.split(' ')[0]) : ''} <span aria-hidden="true">👋</span>` : longDay;
+  const sub = isToday ? `${longDay} · ${other ? `looking at ${esc(p.name)}'s day` : "here's your day"}` : dayWords(day);
+  // What's planned for the day: Made it takes it out of the kitchen; Log it puts a serving in the diary.
+  const menu = plan.map((x) => `<li class="pitem ${catClass(x.category)} ${x.made_at ? 'made' : ''}"><div class="grow">${x.recipe_id ? `<a href="#/recipe/${x.recipe_id}">${esc(x.recipe_title)}</a>` : esc(x.note || '')}
+      <div class="sub">${SLOT_EMOJI[x.slot] || ''} ${esc(x.slot)} · ${fmtNum(x.servings)} serving${x.servings == 1 ? '' : 's'}${x.kcal_per_serving ? ` · ${round(x.kcal_per_serving)} kcal each` : ''}</div></div>
+      ${x.made_at ? `<span class="tag green">${icon('check')}cooked</span>` : `<button class="btn sm" data-made="${x.id}" title="Take what it used out of the kitchen">${icon('check')}<span class="wide-only">Made it</span></button>`}
+      ${other || !x.recipe_id ? '' : logged(x) ? '<span class="tag">logged</span>' : `<button class="btn sm" data-logplan="${x.id}">${icon('plus')}Log it</button>`}
+      ${other || x.made_at || (x.recipe_id && logged(x)) ? '' : `<button class="btn sm icon ghost" title="Didn't have it: take it off this day's plan" aria-label="Take it off this day's plan" data-skipplan="${x.id}">${icon('x')}</button>`}</li>`).join('');
+  main.innerHTML = topbar(title) + `<p class="hello-sub">${sub}</p>${profileChips()}
+    <div class="row daynav"><button class="btn icon" id="dp" aria-label="Previous day">${icon('left')}</button><input type="date" id="dd" value="${day}" aria-label="Day"><button class="btn icon" id="dn" aria-label="Next day">${icon('right')}</button>${isToday ? '' : '<button class="btn sm" id="dt">Back to today</button>'}<span class="spacer"></span>${other ? '' : `${canScan() ? `<button class="btn" id="snapmeal" aria-label="Snap a meal">${icon('camera')}<span class="wide-only">Snap a meal</span></button>` : ''}<button class="btn primary" id="log">${icon('plus')}Log food</button>`}</div>
+    <div class="cols">
+      <div class="stack">${calorieCard(p, entries, { cheer: isToday && !other })}${diaryDay(entries, p, isToday, !other)}</div>
+      <div class="stack">
+        ${plan.length || isToday ? `<div class="card"><div class="section-title" style="margin-top:0"><h2><span aria-hidden="true">🍽️</span> On the menu</h2><a class="btn sm" href="#/plan">Plan</a></div>
+          ${plan.length ? `<ul class="list">${menu}</ul>` : `<p class="muted">Nothing planned yet. Pick an idea below or open the planner.</p>`}</div>` : ''}
+        ${useSoon.length ? `<div class="card"><div class="section-title" style="margin-top:0"><h2><span aria-hidden="true">⏳</span> Use soon</h2><a class="btn sm" href="#/fridge">My kitchen</a></div>
+          <ul class="list">${useSoon.map((i) => { const x = expInfo(i); return `<li class="fitem exp-${x.cls}"><span class="grow">${esc(i.name)}</span><span class="exp exp-${x.cls}">${x.text}</span></li>`; }).join('')}</ul></div>` : ''}
+        ${isToday && ideas.length ? `<div class="card"><div class="section-title" style="margin-top:0"><h2><span aria-hidden="true">✨</span> Ideas</h2><button class="btn sm" id="moreideas">${icon('dice')}Shuffle</button></div>
+          <div class="rgrid" id="ideas">${ideas.map(recipeCard).join('')}</div></div>` : ''}
+        <div class="card"><h2><span aria-hidden="true">📅</span> Last 30 days</h2>${historyChart(byDay, from, day, target)}
+          <ul class="list" style="margin-top:8px">${Object.keys(byDay).sort().reverse().slice(0, 14).map((d) => `<li data-day="${d}" style="cursor:pointer"><span class="grow">${fmtDay(d)}</span><b>${round(byDay[d]).toLocaleString()}</b><span class="muted">kcal</span></li>`).join('') || '<li class="muted">Nothing yet. Your days will show up here.</li>'}</ul></div>
+      </div>
+    </div>`;
   bindProfileChips(main); bindDiaryDelete(main);
   const go = (d) => { location.hash = d === todayISO() ? '#/diary' : '#/diary/' + d; };
   $('#dp').onclick = () => go(addDays(day, -1)); $('#dn').onclick = () => go(addDays(day, 1));
@@ -3007,15 +3019,18 @@ async function viewDiary(main, [routeDay] = []) {
   if ($('#dt')) $('#dt').onclick = () => go(todayISO());
   if ($('#log')) $('#log').onclick = () => logSheet({ date: day });
   if ($('#snapmeal')) $('#snapmeal').onclick = () => snapPhoto('meal', { date: day });
-  $$('[data-day]').forEach((li) => li.onclick = () => go(li.dataset.day));
+  $$('[data-logslot]', main).forEach((b) => b.onclick = () => logSheet({ date: day, slot: b.dataset.logslot }));
+  $$('[data-day]', main).forEach((li) => li.onclick = () => go(li.dataset.day));
+  if ($('#moreideas')) $('#moreideas').onclick = async () => { $('#ideas').innerHTML = (await api('/api/ideas?limit=4', { nocache: true })).map(recipeCard).join(''); hydratePhotos($('#ideas')); };
+  $$('[data-made]', main).forEach((b) => b.onclick = () => madePlan(b.dataset.made));
   // Didn't eat it: take it off that day's plan (same as removing it on the Plan page).
-  $$('[data-skipplan]').forEach((b) => b.onclick = async () => {
-    const x = planned.find((y) => String(y.id) === b.dataset.skipplan);
-    if (!(await confirmSheet(`Remove ${x.recipe_title} from ${fmtDay(day)}'s plan?`, 'Remove'))) return;
-    try { await DEL(`/api/plan/${x.id}`); toast('Removed from the plan'); render(); } catch (e) { fail(e); }
+  $$('[data-skipplan]', main).forEach((b) => b.onclick = async () => {
+    const x = plan.find((y) => String(y.id) === b.dataset.skipplan);
+    if (!(await confirmSheet(`Take ${x.recipe_title || 'this'} off ${fmtDay(day)}'s plan?`, 'Remove'))) return;
+    try { await DEL(`/api/plan/${x.id}`); toast('Taken off the plan'); render(); } catch (e) { fail(e); }
   });
-  $$('[data-logplan]').forEach((b) => b.onclick = async () => {
-    const x = planned.find((y) => String(y.id) === b.dataset.logplan);
+  $$('[data-logplan]', main).forEach((b) => b.onclick = async () => {
+    const x = plan.find((y) => String(y.id) === b.dataset.logplan);
     try { logSheet({ date: day, slot: x.slot, recipe: await GET(`/api/recipes/${x.recipe_id}`) }); } catch (e) { fail(e); }
   });
 }
@@ -3056,30 +3071,22 @@ function recommendPace(v) {
   return { rate: PACES.filter((x) => x <= cap + 1e-9).pop() || 0.5, why };
 }
 
+const ACTIVITIES = [['sedentary', 'Mostly sitting'], ['light', 'Light (1-3 workouts/wk)'], ['moderate', 'Moderate (3-5/wk)'], ['active', 'Active (6-7/wk)'], ['very_active', 'Very active / physical job']];
 async function viewHealth(main) {
   await loadProfiles();
   const p = viewedProfile(), other = viewingOther();
   if (!p) { main.innerHTML = topbar('Health') + '<div class="empty">Sign in first.</div>'; return; }
   const st = p.stats || {};
   const weights = await GET(`/api/profiles/${p.id}/weights`);
-  const ft = p.height_in ? Math.floor(p.height_in / 12) : '', inch = p.height_in ? Math.round((p.height_in % 12) * 10) / 10 : '';
+  // The details form lives in a sheet; the page shows a one-line summary of it.
+  const ht = p.height_in ? `${Math.floor(p.height_in / 12)} ft ${Math.round((p.height_in % 12) * 10) / 10} in` : '';
+  const act = (ACTIVITIES.find(([k]) => k === p.activity) || [])[1];
+  const summary = [ht, p.weight_lb && `${p.weight_lb} lb`, p.goal_weight_lb && `goal ${p.goal_weight_lb} lb`, p.goal_rate_lb_week && p.goal_weight_lb && `${p.goal_rate_lb_week} lb / week`, act].filter(Boolean).join(' · ');
+  const todayW = weights.filter((w) => w.date === todayISO()).at(-1);
   main.innerHTML = topbar('Health') + `${profileChips()}
-    <div class="cols" style="margin-top:12px">
-      <form class="card stack" id="hf"><fieldset ${other ? 'disabled' : ''} style="border:0;padding:0;margin:0;min-width:0" class="stack">
-        <h2>${esc(p.name)}'s details</h2>
-        <div class="grid2"><label class="f"><span>Name</span><input type="text" name="name" value="${esc(p.name)}"></label>
-          <label class="f"><span>Sex (for the BMR formula)</span><select name="sex"><option value="female" ${p.sex === 'female' ? 'selected' : ''}>Female</option><option value="male" ${p.sex === 'male' ? 'selected' : ''}>Male</option></select></label>
-          <label class="f"><span>Birthday (optional)</span><input type="date" name="birthdate" value="${esc(p.birthdate)}"></label>
-          <div class="f"><span style="font-size:.85rem;color:var(--ink-2);font-weight:500">Height</span><div class="row" style="flex-wrap:nowrap"><input type="number" name="ft" placeholder="ft" value="${ft}"><input type="number" step="0.5" name="in" placeholder="in" value="${inch}"></div></div>
-          <label class="f"><span>Current weight (lb)</span><input type="number" step="0.1" inputmode="decimal" name="weight_lb" value="${esc(p.weight_lb)}"></label>
-          <label class="f"><span>Goal weight (lb)</span><input type="number" step="0.1" inputmode="decimal" name="goal_weight_lb" value="${esc(p.goal_weight_lb)}"></label>
-          <label class="f"><span>Pace</span><select name="goal_rate_lb_week">${PACES.map((v) => `<option value="${v}" ${Number(p.goal_rate_lb_week) === v ? 'selected' : ''}>${v} lb / week</option>`).join('')}</select><small class="muted" id="pace-hint"></small></label>
-          <label class="f"><span>Activity</span><select name="activity">${[['sedentary', 'Mostly sitting'], ['light', 'Light (1-3 workouts/wk)'], ['moderate', 'Moderate (3-5/wk)'], ['active', 'Active (6-7/wk)'], ['very_active', 'Very active / physical job']].map(([v, l]) => `<option value="${v}" ${p.activity === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-        </div>
-        </fieldset>
-        ${other ? '' : '<div class="row"><button type="button" class="btn ghost danger" id="dp">Delete my profile</button><span class="spacer"></span><button class="btn primary">Save</button></div>'}
-      </form>
-      <div class="stack">
+    <div class="card row" style="margin-top:12px;align-items:center"><div class="grow" style="min-width:0"><h2 style="margin:0">${esc(p.name)}</h2><div class="muted" style="font-size:.9rem">${esc(summary) || 'No details yet'}</div></div>
+      <button class="btn" id="edit-me">${icon('edit')}${other ? 'See details' : 'Edit my details'}</button></div>
+    <div class="cols" style="margin-top:16px">
         <div class="card">${st.complete ? `<h2>Daily targets</h2>
           <div class="kv"><div><b>${st.target_kcal}</b><span>kcal / day to ${st.direction < 0 ? 'lose' : st.direction > 0 ? 'gain' : 'maintain'}</span></div>
             <div><b>${st.tdee}</b><span>maintenance kcal</span></div><div><b>${st.bmr}</b><span>resting burn (BMR)</span></div>
@@ -3090,17 +3097,53 @@ async function viewHealth(main) {
           ${st.floor_applied ? '<p class="banner" style="margin-top:12px">The pace you picked would go below a safe minimum, so the target is held at the floor. A slower pace is gentler.</p>' : ''}
           ${st.age_assumed ? '<p class="muted" style="font-size:.8rem">No birthday given, so this assumes age 30. Adding one is optional and only nudges the numbers a little.</p>' : ''}
           <p class="muted" style="font-size:.8rem;margin-bottom:0">Estimates from the Mifflin-St Jeor formula. A guide, not medical advice.</p>`
-          : `<h2>Daily targets</h2><p class="muted">Still needed: <b>${[!p.height_in && 'height', !p.weight_lb && 'current weight'].filter(Boolean).join(' and ') || 'height and weight'}</b>. Fill it in and press Save to see calorie and portion targets.</p>`}</div>
+          : `<h2>Daily targets</h2><p class="muted">Still needed: <b>${[!p.height_in && 'height', !p.weight_lb && 'current weight'].filter(Boolean).join(' and ') || 'height and weight'}</b>. ${other ? '' : 'Press Edit my details, fill it in and Save to see calorie and portion targets.'}</p>`}</div>
         <div class="card"><div class="section-title" style="margin-top:0"><h2>Weight</h2></div>
           ${weightChart(weights, p.goal_weight_lb)}
-          ${other ? '' : `<form class="row" id="wf" style="margin-top:10px;flex-wrap:nowrap"><input type="date" name="date" value="${todayISO()}" style="flex:1"><input type="number" step="0.1" inputmode="decimal" name="w" placeholder="lb" style="flex:1"><button class="btn primary">Log</button></form>`}</div>
-      </div>
-    </div>`;
+          ${other ? '' : `<form class="stack" id="wf" style="margin-top:10px;gap:6px">
+            <label for="w-in" id="w-lbl" style="font-weight:600">Today's weight</label>
+            <div class="row" style="flex-wrap:nowrap"><input type="number" id="w-in" step="0.1" inputmode="decimal" name="w" placeholder="Step on the scale, then type it (lb)" style="flex:1;min-width:0"><button class="btn primary" id="w-btn">Log today's weight</button></div>
+            <small class="muted">${todayW ? `Already logged ${todayW.weight_lb} lb today. ` : ''}Weighed on another day? <input type="date" name="date" value="${todayISO()}" max="${todayISO()}" aria-label="Day you weighed yourself" style="width:auto;padding:2px 6px;font-size:.85rem"></small></form>`}</div>
+    </div>
+    <div class="card" id="timeline" style="margin-top:16px"><p class="muted">Loading your timeline...</p></div>`;
   bindProfileChips(main);
+  $('#edit-me').onclick = () => detailsSheet(p, other);
+  if ($('#wf')) {
+    $('#wf').elements.date.onchange = (e) => {
+      const d = e.target.value || todayISO(), today = d === todayISO();
+      $('#w-lbl').textContent = today ? "Today's weight" : `Weight on ${fmtDay(d)}`;
+      $('#w-btn').textContent = today ? "Log today's weight" : 'Log it';
+    };
+    $('#wf').onsubmit = async (e) => {
+      e.preventDefault(); const fd = new FormData(e.target);
+      if (!fd.get('w')) return;
+      try { await POST(`/api/profiles/${p.id}/weights`, { date: fd.get('date') || todayISO(), weight_lb: Number(fd.get('w')) }); toast('Logged'); render(); } catch (err) { fail(err); }
+    };
+  }
+  timeline($('#timeline'), p, weights);
+}
+function detailsSheet(p, other) {
+  const ft = p.height_in ? Math.floor(p.height_in / 12) : '', inch = p.height_in ? Math.round((p.height_in % 12) * 10) / 10 : '';
+  const s = sheet(`<form class="stack" id="hf"><fieldset ${other ? 'disabled' : ''} style="border:0;padding:0;margin:0;min-width:0" class="stack">
+        <h2>${esc(p.name)}'s details</h2>
+        <div class="grid2"><label class="f"><span>Name</span><input type="text" name="name" value="${esc(p.name)}"></label>
+          <label class="f"><span>Sex (for the BMR formula)</span><select name="sex"><option value="female" ${p.sex === 'female' ? 'selected' : ''}>Female</option><option value="male" ${p.sex === 'male' ? 'selected' : ''}>Male</option></select></label>
+          <label class="f"><span>Birthday (optional)</span><input type="date" name="birthdate" value="${esc(p.birthdate)}"></label>
+          <div class="f"><span style="font-size:.85rem;color:var(--ink-2);font-weight:500">Height</span><div class="row" style="flex-wrap:nowrap"><input type="number" name="ft" placeholder="ft" value="${ft}"><input type="number" step="0.5" name="in" placeholder="in" value="${inch}"></div></div>
+          <label class="f"><span>Current weight (lb)</span><input type="number" step="0.1" inputmode="decimal" name="weight_lb" value="${esc(p.weight_lb)}"></label>
+          <label class="f"><span>Goal weight (lb)</span><input type="number" step="0.1" inputmode="decimal" name="goal_weight_lb" value="${esc(p.goal_weight_lb)}"></label>
+          <label class="f"><span>Pace</span><select name="goal_rate_lb_week">${PACES.map((v) => `<option value="${v}" ${Number(p.goal_rate_lb_week) === v ? 'selected' : ''}>${v} lb / week</option>`).join('')}</select><small class="muted" id="pace-hint"></small></label>
+          <label class="f"><span>Activity</span><select name="activity">${ACTIVITIES.map(([v, l]) => `<option value="${v}" ${p.activity === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+        </div>
+        </fieldset>
+        ${other ? '' : '<div><button type="button" class="btn ghost danger" id="dp">Delete my profile</button></div>'}
+      </form>
+      <div class="row end">${other ? '<button class="btn" data-close>Close</button>' : '<button class="btn" data-close>Cancel</button><button class="btn primary" type="submit" form="hf">Save</button>'}</div>`, { wide: true });
+  const hf = $('#hf', s.el);
   // Pace follows the recommendation while the other fields change, until a pace is picked by hand.
   // A saved pace slower than recommended is kept; a faster one is moved down to the safe pace.
   {
-    const hf = $('#hf'), sel = hf.elements.goal_rate_lb_week, hint = $('#pace-hint');
+    const sel = hf.elements.goal_rate_lb_week, hint = $('#pace-hint', s.el);
     const read = () => {
       const fd = new FormData(hf), n = (k) => (fd.get(k) === '' ? null : Number(fd.get(k)));
       const h = fd.get('ft') === '' && fd.get('in') === '' ? null : (n('ft') || 0) * 12 + (n('in') || 0);
@@ -3111,36 +3154,31 @@ async function viewHealth(main) {
     const upd = () => {
       const r = recommendPace(read());
       [...sel.options].forEach((o) => o.textContent = `${o.value} lb / week${r && Number(o.value) === r.rate ? ' (recommended)' : ''}`);
-      if (r && follow) sel.value = String(r.rate);
+      if (r && follow && !other) sel.value = String(r.rate);
       hint.textContent = r ? `Recommended ${r.rate} lb / week: ${r.why}.${Number(sel.value) > r.rate ? ' Your pick is faster than that.' : ''}` : '';
     };
     upd();
     hf.addEventListener('input', (e) => { if (e.target === sel) follow = false; upd(); });
     hf.addEventListener('change', (e) => { if (e.target === sel) follow = false; upd(); });
   }
-  $('#hf').onsubmit = async (e) => {
+  hf.onsubmit = async (e) => {
     e.preventDefault();
     if (other) return;
-    const bdIn = e.target.elements.birthdate;
+    const bdIn = hf.elements.birthdate;
     if (bdIn.validity.badInput) { toast('Birthday is incomplete. Fill in month, day and year.'); bdIn.focus(); return; }
-    const fd = new FormData(e.target);
+    const fd = new FormData(hf);
     const n = (k) => (fd.get(k) === '' ? null : Number(fd.get(k)));
     const h = fd.get('ft') === '' && fd.get('in') === '' ? null : (n('ft') || 0) * 12 + (n('in') || 0);
     try {
       await PUT(`/api/profiles/${p.id}`, { name: fd.get('name'), sex: fd.get('sex'), birthdate: fd.get('birthdate') || null, height_in: h, weight_lb: n('weight_lb'), goal_weight_lb: n('goal_weight_lb'), goal_rate_lb_week: n('goal_rate_lb_week'), activity: fd.get('activity') });
-      toast('Saved'); render();
+      s.close(); toast('Saved'); render();
     } catch (err) { fail(err); }
   };
-  if ($('#wf')) $('#wf').onsubmit = async (e) => {
-    e.preventDefault(); const fd = new FormData(e.target);
-    if (!fd.get('w')) return;
-    try { await POST(`/api/profiles/${p.id}/weights`, { date: fd.get('date'), weight_lb: Number(fd.get('w')) }); toast('Logged'); render(); } catch (err) { fail(err); }
-  };
   // Only your own profile (the server checks): afterwards this device signs in again.
-  if ($('#dp')) $('#dp').onclick = async () => { if (await confirmSheet(`Delete your profile, ${p.name}, with your food diary and weights?`)) { try { await DEL(`/api/profiles/${p.id}`); signOut(); state.profiles = []; toast('Profile deleted'); location.hash = '#/join'; } catch (e) { fail(e); } } };
+  if ($('#dp', s.el)) $('#dp', s.el).onclick = async () => { if (await confirmSheet(`Delete your profile, ${p.name}, with your food diary and weights?`)) { try { await DEL(`/api/profiles/${p.id}`); s.close(); signOut(); state.profiles = []; toast('Profile deleted'); location.hash = '#/join'; } catch (e) { fail(e); } } };
 }
 function weightChart(ws, goal) {
-  if (ws.length < 2) return `<p class="muted">${ws.length ? `Logged ${ws[0].weight_lb} lb on ${fmtDay(ws[0].date)}. ` : ''}Log your weight now and then to see a trend.</p>`;
+  if (ws.length < 2) return `<p class="muted">${ws.length ? `Logged ${ws[0].weight_lb} lb on ${fmtDay(ws[0].date)}. ` : ''}Weigh yourself every few days and log it below to see a trend.</p>`;
   const W = 600, H = 150, vals = ws.map((w) => w.weight_lb).concat(goal ? [goal] : []);
   const lo = Math.min(...vals) - 2, hi = Math.max(...vals) + 2;
   const t0 = new Date(ws[0].date).getTime(), t1 = new Date(ws.at(-1).date).getTime() || t0 + 1;
@@ -3152,6 +3190,133 @@ function weightChart(ws, goal) {
     <polyline points="${pts}" fill="none" stroke="var(--accent)" stroke-width="2.5" stroke-linejoin="round"/>
     ${ws.map((w) => `<circle cx="${x(w.date)}" cy="${y(w.weight_lb)}" r="3.5" fill="var(--accent)"><title>${fmtDay(w.date)}: ${w.weight_lb} lb</title></circle>`).join('')}
     <text x="8" y="${H - 4}">${fmtDay(ws[0].date, { month: 'short', day: 'numeric' })}</text><text x="${W - 8}" y="${H - 4}" text-anchor="end">${ws.at(-1).weight_lb} lb</text></svg>`;
+}
+
+// ------------------------------------------------------------------ TIMELINE (Health)
+// Weight, calories by meal and macros on one shared day axis: three stacked panels (never two scales on one
+// chart). Colours are their own validated set (the --c-* meal colours are too alike for a chart).
+const TL_MEALS = [['Breakfast', '--tl-1'], ['Lunch', '--tl-2'], ['Dinner', '--tl-3'], ['Snack', '--tl-4']];
+const TL_MACROS = [['protein_g', 'Protein', '--tl-5'], ['carbs_g', 'Carbs', '--tl-6'], ['fat_g', 'Fat', '--tl-7']];
+const TL_RANGES = [[14, '2 weeks'], [30, '30 days'], [90, '90 days']];
+async function timeline(box, p, weights) {
+  if (!box) return;
+  const n = S.get('tlDays', 30), end = todayISO(), start = addDays(end, -(n - 1));
+  let entries = [];
+  try { entries = await GET(`/api/diary?profile_id=${p.id}&start=${start}&end=${end}`); } catch { /* offline: chart what we have */ }
+  if (!box.isConnected) return;
+  const st = p.stats && p.stats.complete ? p.stats : {};
+  const days = []; for (let d = start; d <= end; d = addDays(d, 1)) days.push(d);
+  const by = Object.fromEntries(days.map((d) => [d, { meals: [], kcal: 0, slot: {}, protein_g: 0, carbs_g: 0, fat_g: 0, w: null }]));
+  entries.forEach((e) => {
+    const o = by[e.date]; if (!o) return;
+    const slot = SLOTS.includes(e.slot) ? e.slot : 'Snack', k = +e.kcal || 0;
+    o.meals.push({ slot, name: e.recipe_title || e.text || 'Food', kcal: k, servings: e.recipe_id ? e.servings : null });
+    o.kcal += k; o.slot[slot] = (o.slot[slot] || 0) + k;
+    TL_MACROS.forEach(([f]) => (o[f] += +e[f] || 0));
+  });
+  weights.forEach((w) => { if (by[w.date]) by[w.date].w = w.weight_lb; });
+  const target = st.target_kcal, tgt = { protein_g: st.protein_g, carbs_g: st.carbs_g, fat_g: st.fat_g };
+  const logged = days.filter((d) => by[d].meals.length);
+
+  // Geometry: one x for every panel, left gutter for the y labels.
+  const W = 720, L = 44, R = 12, bw = (W - L - R) / n;
+  const cx = (i) => L + i * bw + bw / 2;
+  const P1 = { top: 22, h: 90 }, P2 = { top: 150, h: 130 }, P3 = { top: 318, h: 90 }, H = P3.top + P3.h + 22;
+  const grid = (P, y, label) => `<line x1="${L}" x2="${W - R}" y1="${y}" y2="${y}" stroke="var(--line)"/><text x="${L - 6}" y="${y + 4}" text-anchor="end">${label}</text>`;
+  const title = (P, t) => `<text x="${L}" y="${P.top - 8}" class="tl-h">${t}</text>`;
+  let svg = '';
+
+  // 1. Weight: line through the weigh-ins in range, goal as a dashed reference.
+  const ws = days.map((d, i) => [i, by[d].w]).filter(([, v]) => v != null);
+  svg += title(P1, 'Weight (lb)');
+  if (ws.length) {
+    const vals = ws.map(([, v]) => v).concat(p.goal_weight_lb ? [p.goal_weight_lb] : []);
+    const lo = Math.floor(Math.min(...vals) - 2), hi = Math.ceil(Math.max(...vals) + 2);
+    const y = (v) => P1.top + (1 - (v - lo) / (hi - lo)) * P1.h;
+    svg += grid(P1, y(hi), hi) + grid(P1, y(lo), lo);
+    if (p.goal_weight_lb) svg += `<line x1="${L}" x2="${W - R}" y1="${y(p.goal_weight_lb)}" y2="${y(p.goal_weight_lb)}" stroke="var(--ink-2)" stroke-dasharray="4 4"/><text x="${W - R}" y="${y(p.goal_weight_lb) - 4}" text-anchor="end">goal ${p.goal_weight_lb}</text>`;
+    svg += `<polyline points="${ws.map(([i, v]) => `${cx(i)},${y(v)}`).join(' ')}" fill="none" stroke="var(--tl-1)" stroke-width="2" stroke-linejoin="round"/>`;
+    svg += ws.map(([i, v]) => `<circle cx="${cx(i)}" cy="${y(v)}" r="4" fill="var(--tl-1)" stroke="var(--surface)" stroke-width="2"/>`).join('');
+    const [li, lv] = ws.at(-1); svg += `<text x="${Math.min(cx(li) + 7, W - R)}" y="${y(lv) - 8}" text-anchor="${cx(li) + 40 > W ? 'end' : 'start'}" class="tl-v">${lv}</text>`;
+  } else svg += `<text x="${L + (W - L - R) / 2}" y="${P1.top + P1.h / 2}" text-anchor="middle">No weigh-ins in this range yet</text>`;
+
+  // 2. Calories: bars stacked by meal (2px gaps), target line and an on-target band (90-110 %).
+  const kmax = Math.max(target ? target * 1.25 : 0, ...days.map((d) => by[d].kcal), 500);
+  const ky = (v) => P2.top + P2.h - (v / kmax) * P2.h;
+  svg += title(P2, 'Calories by meal');
+  if (target) svg += `<rect x="${L}" width="${W - L - R}" y="${ky(target * 1.1)}" height="${ky(target * 0.9) - ky(target * 1.1)}" fill="var(--ok-soft)"/>`;
+  svg += grid(P2, ky(0), 0) + (target ? '' : grid(P2, ky(kmax / 1.1), round(kmax / 1.1)));
+  days.forEach((d, i) => {
+    let base = 0; const x = L + i * bw + Math.max(1, bw * 0.15), w = Math.max(2, bw * 0.7);
+    TL_MEALS.forEach(([s, c]) => {
+      const v = by[d].slot[s]; if (!v) return;
+      const y0 = ky(base), y1 = ky(base + v); base += v;
+      svg += `<rect x="${x}" y="${y1 + 1}" width="${w}" height="${Math.max(1, y0 - y1 - 2)}" rx="2" fill="var(${c})"/>`;
+    });
+    if (target && by[d].kcal > target * 1.1) svg += `<text x="${cx(i)}" y="${ky(by[d].kcal) - 3}" text-anchor="middle" class="tl-over">▲</text>`;
+  });
+  if (target) svg += `<line x1="${L}" x2="${W - R}" y1="${ky(target)}" y2="${ky(target)}" stroke="var(--ink-2)" stroke-dasharray="4 4"/><text x="${L - 6}" y="${ky(target) + 4}" text-anchor="end">${target}</text>`;
+
+  // 3. Macros as % of each day's target, one shared 100 % line.
+  svg += title(P3, target ? 'Protein, carbs, fat (% of target)' : 'Protein, carbs, fat (g)');
+  const mv = (d, f) => (target ? (by[d][f] / tgt[f]) * 100 : by[d][f]);
+  const mmax = Math.max(target ? 150 : 50, ...logged.flatMap((d) => TL_MACROS.map(([f]) => mv(d, f))));
+  const my = (v) => P3.top + P3.h - (v / mmax) * P3.h;
+  svg += grid(P3, my(0), target ? '0%' : 0);
+  if (target) svg += `<line x1="${L}" x2="${W - R}" y1="${my(100)}" y2="${my(100)}" stroke="var(--ink-2)" stroke-dasharray="4 4"/><text x="${L - 6}" y="${my(100) + 4}" text-anchor="end">100%</text>`;
+  TL_MACROS.forEach(([f, , c]) => {
+    // Break the line on days with nothing logged, so a gap never reads as zero.
+    const segs = []; let cur = [];
+    days.forEach((d, i) => { if (by[d].meals.length) cur.push(`${cx(i)},${my(mv(d, f))}`); else if (cur.length) { segs.push(cur); cur = []; } });
+    if (cur.length) segs.push(cur);
+    segs.forEach((sg) => { svg += sg.length > 1 ? `<polyline points="${sg.join(' ')}" fill="none" stroke="var(${c})" stroke-width="2" stroke-linejoin="round"/>` : `<circle cx="${sg[0].split(',')[0]}" cy="${sg[0].split(',')[1]}" r="3" fill="var(${c})"/>`; });
+  });
+
+  // Day labels along the bottom, and the hover crosshair.
+  const every = n <= 14 ? 2 : n <= 30 ? 7 : 14;
+  days.forEach((d, i) => { if ((n - 1 - i) % every === 0) svg += `<text x="${cx(i)}" y="${H - 4}" text-anchor="middle">${fmtDay(d, { month: 'short', day: 'numeric' })}</text>`; });
+  svg += `<line class="tl-x" x1="0" x2="0" y1="${P1.top - 4}" y2="${P3.top + P3.h}" stroke="var(--ink)" stroke-opacity=".35" visibility="hidden"/>`;
+
+  const legend = (list, line) => list.map(([, l, c]) => `<span class="tl-key"><i style="background:var(${c})" class="${line ? 'ln' : ''}"></i>${l}</span>`).join('');
+  const sum = logged.length ? Math.round(logged.reduce((a, d) => a + by[d].kcal, 0) / logged.length) : 0;
+  const onT = target ? logged.filter((d) => by[d].kcal >= target * 0.9 && by[d].kcal <= target * 1.1).length : 0;
+  box.innerHTML = `<div class="row" style="align-items:center"><h2 style="margin:0">Timeline</h2><span class="spacer"></span>
+      <div class="seg" id="tl-r">${TL_RANGES.map(([k, l]) => `<button type="button" data-n="${k}" class="${k === n ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+    <p class="muted" style="margin:8px 0">${logged.length ? `Logged food on ${logged.length} of ${n} days, ${sum} kcal a day on average${target ? `; ${onT} ${onT === 1 ? 'day' : 'days'} in the target band (${Math.round(target * 0.9)}-${Math.round(target * 1.1)} kcal), ▲ = over it` : ''}.` : 'No food logged in this range yet.'}${target ? '' : ' Fill in your details above to see your targets here.'} Point at a day to see its meals; tap it to open that day's diary.</p>
+    <div class="tl-legend">${legend(TL_MEALS.map(([s, c]) => [0, s, c]))}${legend(TL_MACROS, true)}${target ? '<span class="tl-key"><i class="band"></i>On target</span>' : ''}</div>
+    <div class="tl-wrap"><svg class="svgchart tl" viewBox="0 0 ${W} ${H}" role="img" tabindex="0" aria-label="Timeline of weight, calories by meal and macros, last ${n} days. Use the arrow keys to move between days.">${svg}</svg><div class="tl-tip" hidden></div></div>
+    <details style="margin-top:8px"><summary>Show as a table</summary><div style="overflow-x:auto"><table class="tl-table"><thead><tr><th>Day</th><th>Weight</th><th>kcal</th><th>Protein</th><th>Carbs</th><th>Fat</th><th>Meals</th></tr></thead><tbody>${days.slice().reverse().filter((d) => by[d].meals.length || by[d].w != null).map((d) => { const o = by[d]; return `<tr><td><a href="#/diary/${d}">${fmtDay(d)}</a></td><td>${o.w ?? ''}</td><td>${o.meals.length ? round(o.kcal) : ''}</td>${TL_MACROS.map(([f]) => `<td>${o.meals.length ? round(o[f]) + ' g' : ''}</td>`).join('')}<td>${o.meals.map((m) => `${esc(m.slot)}: ${esc(m.name)}`).join('; ')}</td></tr>`; }).join('') || '<tr><td colspan="7" class="muted">Nothing logged yet.</td></tr>'}</tbody></table></div></details>`;
+
+  $$('#tl-r [data-n]', box).forEach((b) => b.onclick = () => { S.set('tlDays', +b.dataset.n); box.style.opacity = '.5'; timeline(box, p, weights); });
+  const svgEl = $('svg.tl', box), tip = $('.tl-tip', box), xl = $('.tl-x', box);
+  let cur = -1;
+  const show = (i) => {
+    cur = i; const d = days[i], o = by[d];
+    xl.setAttribute('x1', cx(i)); xl.setAttribute('x2', cx(i)); xl.setAttribute('visibility', 'visible');
+    tip.replaceChildren();
+    const add = (tag, text, cls, color) => { const el = document.createElement(tag); if (cls) el.className = cls; if (color) { const k = document.createElement('i'); k.style.background = `var(${color})`; el.append(k); } el.append(text); tip.append(el); return el; };
+    add('div', fmtDay(d), 'tt-d');
+    if (o.w != null) add('div', `${o.w} lb`, 'tt-r', '--tl-1');
+    if (o.meals.length) {
+      add('div', `${round(o.kcal)} kcal${target ? ` of ${target} (${o.kcal > target * 1.1 ? 'over' : o.kcal < target * 0.9 ? 'under' : 'on target'})` : ''}`, 'tt-k');
+      o.meals.forEach((m) => add('div', `${m.slot}: ${m.name}${m.servings && m.servings !== 1 ? ` ×${m.servings}` : ''} · ${round(m.kcal)} kcal`, 'tt-r', TL_MEALS.find(([s]) => s === m.slot)[1]));
+      add('div', TL_MACROS.map(([f, l]) => `${l} ${round(o[f])}${tgt[f] ? `/${tgt[f]}` : ''} g`).join(' · '), 'tt-m');
+    } else add('div', 'Nothing logged', 'tt-m');
+    tip.hidden = false;
+    const r = svgEl.getBoundingClientRect(), px = (cx(i) / W) * r.width;
+    tip.style.left = Math.max(0, Math.min(px + 12 + tip.offsetWidth > r.width ? px - 12 - tip.offsetWidth : px + 12, r.width - tip.offsetWidth)) + 'px';
+  };
+  const hide = () => { cur = -1; tip.hidden = true; xl.setAttribute('visibility', 'hidden'); };
+  const at = (ev) => { const r = svgEl.getBoundingClientRect(); return Math.max(0, Math.min(n - 1, Math.floor((((ev.clientX - r.left) / r.width) * W - L) / bw))); };
+  svgEl.onpointermove = (ev) => { const i = at(ev); if (i !== cur) show(i); };
+  svgEl.onpointerleave = (ev) => { if (ev.pointerType === 'mouse') hide(); };
+  svgEl.onclick = (ev) => { const i = at(ev); if (ev.pointerType === 'mouse' || cur === i) location.hash = '#/diary/' + days[i]; else show(i); };
+  svgEl.onblur = hide;
+  svgEl.onkeydown = (ev) => {
+    if (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight') { ev.preventDefault(); show(Math.max(0, Math.min(n - 1, (cur < 0 ? n : cur) + (ev.key === 'ArrowLeft' ? -1 : 1)))); }
+    else if (ev.key === 'Enter' && cur >= 0) location.hash = '#/diary/' + days[cur];
+    else if (ev.key === 'Escape') hide();
+  };
 }
 
 // ------------------------------------------------------------------ PHOTOS
@@ -3327,7 +3492,7 @@ function applyInvite(text) {
 }
 if (/^#(setup|invite)=/.test(location.hash)) {
   const ok = applyInvite(location.hash);
-  history.replaceState(null, '', location.pathname + (ok ? '#/join' : '#/today')); // keep the key out of history
+  history.replaceState(null, '', location.pathname + (ok ? '#/join' : '#/diary')); // keep the key out of history
 }
 // Shared from another app (phone Share -> Meal Prep, manifest share_target): a recipe link opens the importer.
 {
