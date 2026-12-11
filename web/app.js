@@ -378,18 +378,37 @@ const NAV = [
   ['settings', 'Settings', 'gear'],
 ];
 const TABS = ['today', 'recipes', 'grocery', 'fridge', 'plan', 'more'];
-// Little count bubbles: open grocery items, and fridge food that is expired or about to be.
-function badge(k) {
+// Nav counts: open grocery items, and kitchen food that has expired (red) or should be used soon (amber).
+// The sidebar spells them out under the label ("2 expired · 2 use soon"); the tab bar shows one bubble.
+function navCounts(k) {
   const c = state.counts || {};
-  if (k === 'grocery' && c.grocery_open) return `<span class="nbadge" aria-label="${c.grocery_open} items">${c.grocery_open}</span>`;
-  if (k === 'fridge' && c.fridge_alerts) return `<span class="nbadge alert" aria-label="${c.fridge_alerts} to use soon">${c.fridge_alerts}</span>`;
-  return '';
+  if (k === 'grocery' && c.grocery_open) return { n: c.grocery_open, cls: '', ic: 'cart', parts: [['', `${c.grocery_open} to buy`]] };
+  if (k === 'fridge' && c.fridge_alerts) {
+    const x = Math.min(c.fridge_expired || 0, c.fridge_alerts), soon = c.fridge_alerts - x;
+    return { n: c.fridge_alerts, cls: x ? 'bad' : 'alert',
+      parts: [...(x ? [['bad', `${x} expired`, x, 'x']] : []), ...(soon ? [['alert', `${soon} use soon`, soon, 'clock']] : [])] };
+  }
+  return null;
 }
+// Sidebar: one pill per kind, with an icon. Tab bar: one bubble with the total, red if anything has expired.
+function badge(k, side) {
+  const v = navCounts(k); if (!v) return '';
+  const say = v.parts.map((p) => p[1]).join(', ');
+  if (!side) return `<span class="nbadge ${v.cls}" title="${say}" aria-label="${say}">${v.n}</span>`;
+  if (k === 'grocery') return `<span class="nbadge" title="${say}" aria-label="${say}">${icon('cart')}${v.n}</span>`;
+  return `<span class="nbadge-set">${v.parts.map(([c, t, n, ic]) => `<span class="nbadge ${c}" title="${t}" aria-label="${t}">${icon(ic)}${n}</span>`).join('')}</span>`;
+}
+const navSub = (k) => { const v = navCounts(k); return v ? `<small class="nsub">${v.parts.map(([c, t]) => `<span class="${c}">${t}</span>`).join('')}</small>` : ''; };
 function updateBadges(counts) {
   if (!counts) return;
-  state.counts = { grocery_open: counts.grocery_open || 0, fridge_alerts: counts.fridge_alerts || 0 };
+  state.counts = { grocery_open: counts.grocery_open || 0, fridge_alerts: counts.fridge_alerts || 0, fridge_expired: counts.fridge_expired || 0 };
   S.set('counts', state.counts);
-  $$('[data-nav]').forEach((a) => { const old = $('.nbadge', a); if (old) old.remove(); a.insertAdjacentHTML('beforeend', badge(a.dataset.nav)); });
+  $$('[data-nav]').forEach((a) => {
+    $$('.nbadge-set, .nbadge, .nsub', a).forEach((el) => el.remove());
+    const side = !!a.closest('#side');
+    a.insertAdjacentHTML('beforeend', badge(a.dataset.nav, side));
+    if (side) $('.lbl', a)?.insertAdjacentHTML('beforeend', navSub(a.dataset.nav));
+  });
 }
 async function refreshCounts() {
   if (!apiBase()) return;
@@ -399,7 +418,7 @@ function drawNav(route) {
   const top = route.split('/')[0];
   const sideOn = (k) => (k === top || (top === 'recipe' && k === 'recipes') ? 'on' : '');
   $('#side').innerHTML = `<div class="brand">Meal Prep</div>` +
-    NAV.map(([k, l, i]) => `${k === 'settings' ? '<div class="grow"></div>' : ''}<a href="#/${k}" data-nav="${k}" class="${sideOn(k)}">${icon(i)}<span class="lbl">${l}</span>${badge(k)}</a>`).join('');
+    NAV.map(([k, l, i]) => `${k === 'settings' ? '<div class="grow"></div>' : ''}<a href="#/${k}" data-nav="${k}" class="${sideOn(k)}">${icon(i)}<span class="lbl">${l}${navSub(k)}</span>${badge(k, true)}</a>`).join('');
   const inMore = ['diary', 'health', 'photos', 'notes', 'settings', 'more'].includes(top);
   $('#tabbar').innerHTML = TABS.map((k) => {
     const n = k === 'more' ? ['more', 'More', 'more'] : NAV.find((x) => x[0] === k);

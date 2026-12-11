@@ -428,7 +428,9 @@ def version():
         f = con.execute("SELECT COUNT(*) FROM fridge WHERE household_id=? AND (location<>'freezer' AND expires_at<=? "
                         "OR location='freezer' AND expires_at<=?)",
                         (hh(), soon, (date.today() + timedelta(days=14)).isoformat())).fetchone()[0]
-        return {"version": int(r["value"]) if r else 0, "grocery_open": g, "fridge_alerts": f}
+        x = con.execute("SELECT COUNT(*) FROM fridge WHERE household_id=? AND expires_at<?",
+                        (hh(), date.today().isoformat())).fetchone()[0]
+        return {"version": int(r["value"]) if r else 0, "grocery_open": g, "fridge_alerts": f, "fridge_expired": x}
 
 
 @app.get("/tunnel-url", summary="Current cloudflared quick-tunnel URL (no auth, LAN debugging)")

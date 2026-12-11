@@ -17,7 +17,7 @@
 
 FastAPI, stdlib `sqlite3`, WAL mode. Every write bumps `meta.version`; clients poll
 `GET /api/version` every 5 s and re-render when it changes (skipped while an editor or dialog is
-open). The same response carries the nav badge counts (`grocery_open`, `fridge_alerts`), so the
+open). The same response carries the nav badge counts (`grocery_open`, `fridge_alerts`, and `fridge_expired`, the part of the alerts already past their date), so the
 badges stay right even when only the date moved. CORS allows `ALLOWED_ORIGINS` only.
 New columns on existing tables go through `_add_column` (`CREATE TABLE IF NOT EXISTS` doesn't
 alter a live table).

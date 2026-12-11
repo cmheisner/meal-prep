@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-10: clearer nav counts
+
+- The sidebar says what each count means under the label ("7 to buy", "2 expired", "2 use soon") and shows a
+  pill for each with an icon: cart for grocery, red ✕ for expired kitchen food (gently pulsing), amber clock for
+  food to use soon. The phone tab bar keeps one bubble per tab, red when anything in the kitchen has expired.
+- Server: `/api/version` also returns `fridge_expired` (kitchen items past their date). Restart MealPrepAPI; cache v62.
+
 ## 2026-12-10: a celebration at the end of cook mode
 
 - The cook mode "All done" page bursts confetti from the chef badge, then a green check stamps on and two rings
