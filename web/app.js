@@ -586,7 +586,7 @@ function calorieCard(p, entries) {
   const st = p && p.stats;
   if (!st || !st.complete) {
     return `<div class="card row" style="gap:16px"><div class="ring"><div><span><b>${round(t.kcal)}</b><small>kcal</small></span></div></div>
-      <div class="grow"><p>${p ? esc(p.name) + "'s" : 'Your'} daily target shows up once height, weight and birthday are filled in.</p><a class="btn sm" href="#/health">Set up health stats</a></div></div>`;
+      <div class="grow"><p>${p ? esc(p.name) + "'s" : 'Your'} daily target shows up once height and weight are filled in.</p><a class="btn sm" href="#/health">Set up health stats</a></div></div>`;
   }
   const pct = Math.min(100, (t.kcal / st.target_kcal) * 100);
   const left = st.target_kcal - t.kcal;
@@ -1577,7 +1577,7 @@ async function viewHealth(main) {
         <h2>${esc(p.name)}'s details</h2>
         <div class="grid2"><label class="f"><span>Name</span><input type="text" name="name" value="${esc(p.name)}"></label>
           <label class="f"><span>Sex (for the BMR formula)</span><select name="sex"><option value="female" ${p.sex === 'female' ? 'selected' : ''}>Female</option><option value="male" ${p.sex === 'male' ? 'selected' : ''}>Male</option></select></label>
-          <label class="f"><span>Birthday</span><input type="date" name="birthdate" value="${esc(p.birthdate)}"></label>
+          <label class="f"><span>Birthday (optional)</span><input type="date" name="birthdate" value="${esc(p.birthdate)}"></label>
           <div class="f"><span style="font-size:.85rem;color:var(--ink-2);font-weight:500">Height</span><div class="row" style="flex-wrap:nowrap"><input type="number" name="ft" placeholder="ft" value="${ft}"><input type="number" step="0.5" name="in" placeholder="in" value="${inch}"></div></div>
           <label class="f"><span>Current weight (lb)</span><input type="number" step="0.1" inputmode="decimal" name="weight_lb" value="${esc(p.weight_lb)}"></label>
           <label class="f"><span>Goal weight (lb)</span><input type="number" step="0.1" inputmode="decimal" name="goal_weight_lb" value="${esc(p.goal_weight_lb)}"></label>
@@ -1595,8 +1595,9 @@ async function viewHealth(main) {
             ${st.weeks_to_goal ? `<div><b>${st.weeks_to_goal}</b><span>weeks to goal</span></div>` : ''}</div>
           <h3 style="margin-top:14px">Per meal</h3><div class="kv">${Object.entries(st.per_meal).map(([k, v]) => `<div><b>${v}</b><span>${k}</span></div>`).join('')}</div>
           ${st.floor_applied ? '<p class="banner" style="margin-top:12px">The pace you picked would go below a safe minimum, so the target is held at the floor. A slower pace is gentler.</p>' : ''}
+          ${st.age_assumed ? '<p class="muted" style="font-size:.8rem">No birthday given, so this assumes age 30. Adding one is optional and only nudges the numbers a little.</p>' : ''}
           <p class="muted" style="font-size:.8rem;margin-bottom:0">Estimates from the Mifflin-St Jeor formula. A guide, not medical advice.</p>`
-          : '<h2>Daily targets</h2><p class="muted">Fill in birthday, height and weight to see calorie and portion targets.</p>'}</div>
+          : `<h2>Daily targets</h2><p class="muted">Still needed: <b>${[!p.height_in && 'height', !p.weight_lb && 'current weight'].filter(Boolean).join(' and ') || 'height and weight'}</b>. Fill it in and press Save to see calorie and portion targets.</p>`}</div>
         <div class="card"><div class="section-title" style="margin-top:0"><h2>Weight</h2></div>
           ${weightChart(weights, p.goal_weight_lb)}
           <form class="row" id="wf" style="margin-top:10px;flex-wrap:nowrap"><input type="date" name="date" value="${todayISO()}" style="flex:1"><input type="number" step="0.1" inputmode="decimal" name="w" placeholder="lb" style="flex:1"><button class="btn primary">Log</button></form></div>
@@ -1606,6 +1607,8 @@ async function viewHealth(main) {
   $('#np').onclick = newProfile;
   $('#hf').onsubmit = async (e) => {
     e.preventDefault();
+    const bdIn = e.target.elements.birthdate;
+    if (bdIn.validity.badInput) { toast('Birthday is incomplete. Fill in month, day and year.'); bdIn.focus(); return; }
     const fd = new FormData(e.target);
     const n = (k) => (fd.get(k) === '' ? null : Number(fd.get(k)));
     const h = fd.get('ft') === '' && fd.get('in') === '' ? null : (n('ft') || 0) * 12 + (n('in') || 0);

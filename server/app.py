@@ -317,11 +317,16 @@ def compute_stats(p: dict) -> dict:
     try:
         h_cm = float(p["height_in"]) * 2.54
         w_kg = float(p["weight_lb"]) * 0.453592
-        bd = date.fromisoformat(p["birthdate"])
     except (TypeError, ValueError, KeyError):
         return out
-    today = date.today()
-    age = today.year - bd.year - ((today.month, today.day) < (bd.month, bd.day))
+    # Birthday is optional: without it assume age 30 (each year moves BMR by only 5 kcal).
+    age_assumed = False
+    try:
+        bd = date.fromisoformat(p.get("birthdate") or "")
+        today = date.today()
+        age = today.year - bd.year - ((today.month, today.day) < (bd.month, bd.day))
+    except ValueError:
+        age, age_assumed = 30, True
     male = (p.get("sex") or "").lower().startswith("m")
     bmr = 10 * w_kg + 6.25 * h_cm - 5 * age + (5 if male else -161)
     tdee = bmr * ACTIVITY.get(p.get("activity") or "light", 1.375)
@@ -346,7 +351,7 @@ def compute_stats(p: dict) -> dict:
     carbs_g = max(0, round((target - protein_g * 4 - fat_g * 9) / 4))
     meal_split = {"Breakfast": 0.25, "Lunch": 0.30, "Dinner": 0.35, "Snack": 0.10}
     out.update(
-        complete=True, age=age, bmr=round(bmr), tdee=round(tdee), target_kcal=round(target),
+        complete=True, age=age, age_assumed=age_assumed, bmr=round(bmr), tdee=round(tdee), target_kcal=round(target),
         floor_applied=clamped, direction=direction, weeks_to_goal=weeks, bmi=round(bmi, 1),
         protein_g=protein_g, fat_g=fat_g, carbs_g=carbs_g,
         per_meal={k: round(target * v) for k, v in meal_split.items()},

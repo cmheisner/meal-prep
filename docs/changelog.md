@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-10: birthday is optional for daily targets
+
+- Daily targets now need only height and weight. Without a birthday the formula assumes age 30
+  (each year moves the estimate by about 5 kcal) and the card says so. Birthday field is labelled
+  "(optional)".
+- The card names whichever of height and weight is still missing. Save refuses a half-typed
+  birthday instead of silently saving it blank. Shell cache v25.
+
 ## 2026-12-10: Fridge tab renamed "My kitchen"
 
 - The Fridge tab is now called **My kitchen** in the sidebar, page title, "Use soon" button and the
