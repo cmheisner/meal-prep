@@ -1855,7 +1855,7 @@ async function viewPhotos(main) {
   const photos = await GET('/api/photos' + (kind ? '?kind=' + kind : ''));
   main.innerHTML = topbar('Photos', `<label class="btn primary">${icon('upload')}<span>Upload</span><input type="file" accept="image/*" multiple hidden id="up"></label>`) + `
     <div class="seg" id="pk" style="margin-bottom:12px">${[['', 'All'], ['personal', 'Personal'], ['professional', 'Professional']].map(([k, l]) => `<button data-k="${k}" class="${k === kind ? 'on' : ''}">${l}</button>`).join('')}</div>
-    <div class="pgrid">${photos.map((p) => `<figure data-ph="${p.id}"><img data-photo="${p.id}" alt="${esc(p.caption)}" loading="lazy">${p.caption || p.recipe_title ? `<figcaption>${esc(p.caption || p.recipe_title)}</figcaption>` : ''}</figure>`).join('') || '<div class="empty">No photos yet. Upload your own food photos or professional shots.</div>'}</div>`;
+    <div class="pgrid">${photos.map((p) => `<figure data-ph="${p.id}"><img data-photo="${p.id}" alt="${esc(p.caption)}" loading="lazy">${p.recipe_title || p.caption ? `<figcaption>${esc(p.recipe_title || p.caption)}</figcaption>` : ''}</figure>`).join('') || '<div class="empty">No photos yet. Upload your own food photos or professional shots.</div>'}</div>`;
   $('#pk').onclick = (e) => { const b = e.target.closest('[data-k]'); if (b) { S.set('photoKind', b.dataset.k); render(); } };
   $('#up').onchange = (e) => uploadPhotos(e.target.files, { kind: kind || 'personal' });
   $$('[data-ph]').forEach((f) => f.onclick = () => photoLightbox(photos.find((p) => p.id === Number(f.dataset.ph))));
