@@ -1201,8 +1201,9 @@ async function viewRecipe(main, [id, sub]) {
       </div>
     </div>`;
   const setScale = (v) => { state.recipeScale[r.id] = Math.max(0.5, v); render(); };
-  $('#sm').onclick = () => setScale(want - (want > 2 ? 1 : 0.5));
-  $('#sp').onclick = () => setScale(want + (want >= 2 ? 1 : 0.5));
+  // whole servings (… 3, 2, 1), with 1/2 as the only step below one
+  $('#sm').onclick = () => setScale(want > 1 ? Math.max(1, Math.ceil(want) - 1) : 0.5);
+  $('#sp').onclick = () => setScale(want < 1 ? 1 : Math.floor(want) + 1);
   $('.ing').onclick = (e) => {
     const ib = e.target.closest('[data-ing]');
     if (ib) { ingSheet(r, Number(ib.dataset.ing)); return; }

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-10: servings step by whole numbers
+
+- The recipe page's servings − / + now goes 1/2, 1, 2, 3, 4… (no more 1 1/2). A fractional count snaps to the
+  next whole number. Web only; cache v66.
+
 ## 2026-12-10: recipes sorted newest first
 
 - The Recipes page now sorts by Newest (most recently added first) by default, and Newest is the first choice
