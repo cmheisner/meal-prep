@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-10: Log food starts at 1 serving
+
+- Logging a recipe now always starts the "Servings eaten" stepper at 1. The suggested portion banner is still
+  shown as a hint but no longer changes the starting count. Web only; cache v67.
+
 ## 2026-12-10: servings step by whole numbers
 
 - The recipe page's servings − / + now goes 1/2, 1, 2, 3, 4… (no more 1 1/2). A fractional count snaps to the
