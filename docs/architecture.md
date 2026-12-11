@@ -95,7 +95,15 @@ chooser (measure × how many) with the full nutrition table.
 The add fields (Grocery, My kitchen, recipe ingredients) use `foodSuggest` in `web/app.js`: a dropdown
 of catalog matches under the field. Picking one in Grocery/My kitchen opens `foodQtySheet` (name made
 plain by `shortFood`, size from the package/measures, how many, and where for the kitchen);
-in the recipe editor it only fills the name. Enter with nothing highlighted adds the text as typed.
+in the recipe editor's rows it only fills the name. The editor's quick-add box searches only the food part
+(`query` option: "2 cups bla" searches "bla") and a pick adds a row keeping the typed amount and prep.
+Enter with nothing highlighted adds the text as typed.
+Nutrition labels (`web/label.js`, recipe editor → Scan a label): no AI. The receipt reader (`Receipt.readText`)
+reads the photo on the device, `parseLabel` takes serving size/grams, servings, net weight and each nutrient
+(OCR fixes: "Og" → 0g, a g read as 9 resolved against the %DV, sugar/fiber > carbs dropped). The person checks it
+in a sheet; `POST /api/foods/label` stores a `source='label'` food (`source_id` = name|brand, so a rescan updates
+it) with `per100` and `portions` from the serving grams, so `_grams`/the estimate weigh it like a USDA food and
+search ranks it first. Node test: `require('./web/label.js').parseLabel(text)`.
 
 Photo scanning (`server/vision.py`): `POST /api/scan` sends the photo (shrunk to 1568 px JPEG in the
 browser) plus the recipe titles and today's plan to Claude Haiku 5.5 with a JSON-schema output

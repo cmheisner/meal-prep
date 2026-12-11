@@ -701,6 +701,7 @@ details.card[open] > summary::after { transform: rotate(-135deg); }
 @media (min-width: 700px) { .srow { grid-template-columns: 30px 28px 1fr 290px; grid-template-areas: "h n t c"; } .srow .sctl { padding-top: 4px; } }
 .quick { display: flex; gap: 8px; margin-top: 10px; align-items: flex-end; }
 .quick input, .quick textarea { flex: 1; min-width: 0; border-style: dashed; }
+.quick .sugg-wrap { flex: 1; }
 .quick textarea { min-height: 42px; resize: none; overflow: hidden; }
 .hint-drag { text-align: right; font-size: .78rem; }
 @media (max-width: 520px) { .hint-drag { flex-basis: 100%; text-align: left; } }

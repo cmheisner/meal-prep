@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-11: Scan a nutrition label; search foods in the recipe quick-add
+
+- Recipe editor → Ingredients → **Scan a label**: photo of a package's Nutrition Facts. Read on the device
+  (`web/label.js`, the same Tesseract reader as receipts, no AI). A sheet shows the food name, serving size and
+  grams, package size and every nutrient to check, plus the amount for this recipe; Add ingredient saves the food
+  to the food list (`POST /api/foods/label`) and adds the row. Recipe calorie estimates then use the label's numbers.
+- The quick-add box ("Add: 2 cups flour, sifted") now has the food dropdown: it searches the food part of what's
+  typed, and picking one keeps the amount.
+
 ## 2026-12-11: Households can share the kitchen, grocery list and recipes
 
 - Add a household is now one sheet: name, which lists it shares with yours (kitchen, grocery list, recipes),

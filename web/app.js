@@ -816,7 +816,8 @@ function foodSizes(f) {
 // arrow keys + Enter. Enter with nothing highlighted leaves the field as typed (the form submits).
 // With onMeal (My kitchen), recipes whose title matches come first, and the last row adds the
 // typed text as a homemade meal: onMeal({ name, recipe_id }).
-function foodSuggest(input, onPick, { onMeal } = {}) {
+// query(text) picks the part to search for (the recipe quick-add drops the amount: "2 cups flo" -> "flo").
+function foodSuggest(input, onPick, { onMeal, query } = {}) {
   if (input.dataset.sugg) return;
   input.dataset.sugg = '1';
   input.setAttribute('autocomplete', 'off');
@@ -834,7 +835,7 @@ function foodSuggest(input, onPick, { onMeal } = {}) {
   const hide = () => { ul.hidden = true; hi = -1; };
   const mark = () => $$('li', ul).forEach((li, i) => li.classList.toggle('hi', i === hi));
   const search = async () => {
-    const q = input.value.trim(), my = ++seq;
+    const q = (query ? query(input.value) : input.value).trim(), my = ++seq;
     if (q.length < 2) return hide();
     const words = q.toLowerCase().split(/\s+/);
     let fs, rs = [];
@@ -866,7 +867,7 @@ function foodSuggest(input, onPick, { onMeal } = {}) {
   input.addEventListener('keydown', (e) => {
     if (ul.hidden) return;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); hi = (hi + (e.key === 'ArrowDown' ? 1 : -1) + foods.length + 1) % (foods.length + 1); if (hi === foods.length) hi = -1; mark(); }
-    else if (e.key === 'Enter' && hi >= 0) { e.preventDefault(); pick(hi); }
+    else if (e.key === 'Enter' && hi >= 0) { e.preventDefault(); e.stopImmediatePropagation(); pick(hi); }
     else if (e.key === 'Escape') { e.stopPropagation(); hide(); }
   });
   input.addEventListener('blur', () => setTimeout(hide, 150));
@@ -2014,7 +2015,7 @@ function recipeEditor(main, r, opts = {}) {
       <div class="card"><div class="section-title" style="margin-top:0"><h2>Ingredients</h2><small class="muted" id="ingn"></small></div>
         <div id="ings" class="sortlist">${ingHTML}</div>
         <div class="quick"><input type="text" id="qadd" placeholder="Add: 2 cups flour, sifted" enterkeyhint="enter" aria-label="Add an ingredient"><button type="button" class="btn primary icon" id="qadd-go" aria-label="Add ingredient">${icon('plus')}</button></div>
-        <div class="row" style="margin-top:8px"><button type="button" class="btn sm ghost" id="addsec">${icon('plus')}Section heading</button><button type="button" class="btn sm ghost" id="pastei">${icon('copy')}Paste a list</button><small class="muted grow hint-drag">Drag ⠿ to reorder · tap a row to change it</small></div></div>
+        <div class="row" style="margin-top:8px"><button type="button" class="btn sm ghost" id="addsec">${icon('plus')}Section heading</button><button type="button" class="btn sm ghost" id="pastei">${icon('copy')}Paste a list</button><button type="button" class="btn sm ghost" id="lblscan" title="Photo of a package's Nutrition Facts">${icon('camera')}Scan a label</button><small class="muted grow hint-drag">Drag ⠿ to reorder · tap a row to change it</small></div></div>
       <div class="card"><div class="section-title" style="margin-top:0"><h2>Steps</h2><small class="muted" id="stepn"></small></div>
         <div id="steps" class="sortlist">${r.steps.map(stepRow).join('')}</div>
         <div class="quick"><textarea id="sadd" rows="1" placeholder="Add a step" aria-label="Add a step"></textarea><button type="button" class="btn primary icon" id="sadd-go" aria-label="Add step">${icon('plus')}</button></div></div>
@@ -2106,6 +2107,18 @@ function recipeEditor(main, r, opts = {}) {
     return section;
   };
   const qadd = $('#qadd');
+  const addIng = (p) => {
+    ings.insertAdjacentHTML('beforeend', ingRow(p, !p.qty && !p.unit));
+    const row = $('.irow:last-child', ings); hydratePhotos(row); counts();
+    if (row.classList.contains('open')) $('.q', row).focus(); else qadd.focus();
+  };
+  // Type "2 cups flo" and the dropdown searches for "flo"; picking keeps the amount and prep typed.
+  foodSuggest(qadd, (f) => { const p = RecipeParse.parseIngLine(qadd.value); qadd.value = ''; addIng({ ...p, item: shortFood(f) }); },
+    { query: (t) => RecipeParse.parseIngLine(t).item || t });
+  $('#lblscan').onclick = () => {
+    const p = qadd.value.trim() ? RecipeParse.parseIngLine(qadd.value) : {};
+    labelFood({ name: p.item || '', qty: p.qty || '', unit: p.unit || '' }, (ing) => { qadd.value = ''; addIng(ing); });
+  };
   const quickAdd = () => { if (!qadd.value.trim()) return; addLines(qadd.value); qadd.value = ''; qadd.focus(); };
   qadd.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); quickAdd(); } });
   qadd.addEventListener('paste', (e) => { const t = e.clipboardData.getData('text'); if (/\n/.test(t.trim())) { e.preventDefault(); addLines(t); toast('Added the pasted list'); } });
@@ -2868,6 +2881,56 @@ async function receiptImport() {
     return;
   }
   scanGrocerySheet(items, null, { receipt: true, date: r.date && r.date <= todayISO() ? r.date : todayISO() });
+}
+// Nutrition Facts label: read on this device (web/label.js, the receipt reader, no AI), checked in a sheet,
+// then saved to the food catalog (POST /api/foods/label) so recipe estimates use the package's numbers.
+// pre = { name, qty, unit } from what was typed; onAdd({ qty, unit, item }).
+const LABEL_FIELDS = [['kcal', 'Calories', ''], ['fat_g', 'Fat', 'g'], ['sat_fat_g', 'Saturated fat', 'g'], ['carbs_g', 'Carbs', 'g'],
+  ['fiber_g', 'Fiber', 'g'], ['sugar_g', 'Sugars', 'g'], ['protein_g', 'Protein', 'g'], ['sodium_mg', 'Sodium', 'mg'],
+  ['cholesterol_mg', 'Cholesterol', 'mg'], ['potassium_mg', 'Potassium', 'mg']];
+async function labelFood(pre, onAdd) {
+  const file = await pickPhoto(false);
+  if (!file) return;
+  const busy = sheet(`<div class="row" style="gap:12px"><span class="spinner"></span><h2 style="margin:0" id="lb-msg">Reading the label...</h2></div>
+    <p class="muted" style="margin-bottom:0">The first time takes a little longer while the text reader downloads.</p>`, { sticky: true });
+  let r;
+  try {
+    r = await Label.readLabel(file, (p) => { const m = $('#lb-msg', busy.el); if (m) m.textContent = `Reading the label... ${Math.round(p * 100)}%`; });
+  } catch (e) { busy.close(); return fail(e); }
+  busy.close();
+  const sv = (r.serving || '').match(/^([\d\s/.½¼¾⅓⅔]+)\s*(.*)$/), pk = (r.package || '').match(/^([\d.]+)\s*(fl oz|oz|lb|kg|g|ml|l)$/i);
+  const amt = pre.qty || pre.unit ? { qty: pre.qty || '', unit: pre.unit || '' } : pk ? { qty: pk[1], unit: pk[2] } : r.package ? { qty: '1', unit: r.package }
+    : sv ? { qty: sv[1].trim(), unit: sv[2] } : { qty: '', unit: '' };
+  const nf = ([k, l, u]) => `<label class="f"><span>${l}${u ? ' ' + u : ''}</span><input type="number" inputmode="decimal" step="any" min="0" data-k="${k}" value="${r[k] ?? ''}"></label>`;
+  const s = sheet(`<h2>Food from a label</h2>
+    <p class="muted">${r.found ? 'Check the numbers against the label: the reader can misread one.' : 'Couldn’t read a Nutrition Facts panel there. Type the numbers in, or try a closer, straighter photo of just the panel.'}</p>
+    <div class="stack">
+      <div class="grid2"><label class="f"><span>Food</span><input type="text" id="lb-n" placeholder="e.g. Black beans" value="${esc(pre.name || '')}"></label>
+        <label class="f"><span>Brand (optional)</span><input type="text" id="lb-b" value=""></label></div>
+      <div class="grid2"><label class="f"><span>Serving size</span><input type="text" id="lb-s" placeholder="2/3 cup" value="${esc(r.serving)}"></label>
+        <label class="f"><span>Serving weight g</span><input type="number" inputmode="decimal" step="any" min="0" id="lb-g" placeholder="55" value="${r.serving_g ?? ''}"></label></div>
+      <label class="f"><span>Package</span><input type="text" id="lb-p" placeholder="e.g. 15 oz can" value="${esc(r.package)}"></label>
+      <b>Per serving</b>
+      <div class="grid2 g4">${LABEL_FIELDS.map(nf).join('')}</div>
+      <b>In this recipe</b>
+      <div class="grid2"><label class="f"><span>Amount</span><input type="text" id="lb-q" placeholder="1" value="${esc(amt.qty)}"></label>
+        <label class="f"><span>Unit</span><input type="text" id="lb-u" placeholder="15 oz can, cups..." value="${esc(amt.unit)}"></label></div>
+      <small class="muted">Saved to the food list, so this recipe's calories (and any other recipe using it) come from the label. The serving weight in grams is what makes that work.</small>
+      ${r.text ? `<details><summary class="muted">What the reader saw</summary><pre style="white-space:pre-wrap;font-size:12px">${esc(r.text)}</pre></details>` : ''}
+      <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn" id="lb-again">${icon('camera')}Another photo</button><button type="button" class="btn primary" id="lb-go">Add ingredient</button></div></div>`);
+  const el = s.el, v = (id) => $('#' + id, el).value.trim();
+  if (!pre.name) $('#lb-n', el).focus();
+  $('#lb-again', el).onclick = () => { s.close(); labelFood({ ...pre, name: v('lb-n') || pre.name }, onAdd); };
+  $('#lb-go', el).onclick = async () => {
+    const name = v('lb-n');
+    if (!name) { toast('Give the food a name'); $('#lb-n', el).focus(); return; }
+    const body = { name, brand: v('lb-b'), serving: v('lb-s'), serving_g: v('lb-g') || null, package: v('lb-p') };
+    $$('[data-k]', el).forEach((i) => { body[i.dataset.k] = i.value === '' ? null : Number(i.value); });
+    try { await POST('/api/foods/label', body); } catch (e) { return fail(e); }
+    s.close();
+    onAdd({ qty: v('lb-q'), unit: v('lb-u'), item: name });
+    toast(`Saved ${name} to the food list`);
+  };
 }
 function scanGrocerySheet(items, blob, opts) {
   const row = (it, i) => `<li class="scanrow" data-i="${i}"><input type="checkbox" class="sc-on" checked aria-label="Add ${esc(it.name)}">

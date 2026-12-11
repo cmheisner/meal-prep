@@ -2721,6 +2721,53 @@ async def scan_photo(request: Request, file: UploadFile = File(...), mode: str =
     return {"kind": kind, "items": items, "meal": meal}
 
 
+# Nutrition read from a package label on the device (web/label.js), per serving
+LABEL_KEYS = ("kcal", "protein_g", "carbs_g", "fat_g", "fiber_g", "sugar_g", "sat_fat_g", "sodium_mg",
+              "cholesterol_mg", "potassium_mg")
+
+
+def _num_or_none(v) -> Optional[float]:
+    try:
+        x = float(v)
+        return x if x >= 0 else None
+    except (TypeError, ValueError):
+        return None
+
+
+@app.post("/api/foods/label", dependencies=auth,
+          summary="Save a food read from a label (per serving) to the catalog, so recipe estimates use it")
+def add_label_food(body: dict):
+    """Stored like a USDA food (per100 + portions) so `_grams`/`estimate_nutrition` can weigh it. A label
+    food with the same name and brand is updated instead of added twice."""
+    name = str(body.get("name") or "").strip()[:120]
+    if not name:
+        raise HTTPException(400, "The food needs a name.")
+    brand = str(body.get("brand") or "").strip()[:60]
+    serving = str(body.get("serving") or "").strip()[:60]
+    g = _num_or_none(body.get("serving_g")) or None
+    nut = {k: _num_or_none(body.get(k)) for k in LABEL_KEYS}
+    row = {
+        # (source, source_id) is unique: one label food per name + brand
+        "name": name, "food_group": brand or "From a label", "source": "label", "source_id": f"{name.lower()}|{brand.lower()}",
+        "serving": f"{serving} ({fmt_g(g)} g)" if serving and g else serving or (f"{fmt_g(g)} g" if g else ""),
+        "serving_g": g, "package": str(body.get("package") or "").strip()[:60],
+        "per100": json.dumps({k: round(v * 100 / g, 3) for k, v in nut.items() if v is not None}) if g else "",
+        "portions": json.dumps(([{"label": serving, "g": g}] if serving and g else []) + ([{"label": "100 g", "g": 100}] if g else [])),
+        **nut,
+    }
+    with db(True) as con:
+        old = one(con.execute("SELECT id FROM foods WHERE source='label' AND source_id=?", (row["source_id"],)))
+        if old:
+            sets = ", ".join(f"{k}=?" for k in row)
+            con.execute(f"UPDATE foods SET {sets} WHERE id=?", (*row.values(), old["id"]))
+            return {"id": old["id"], "updated": True}
+        return {"id": _insert(con, "foods", row), "updated": False}
+
+
+def fmt_g(g: float) -> str:
+    return f"{g:g}"
+
+
 # ---------------------------------------------------------------- automatic food photos
 
 def _save_found_photo(rid: int, found: dict) -> int:
