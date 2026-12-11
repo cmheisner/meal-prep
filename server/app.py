@@ -131,6 +131,19 @@ CREATE TABLE IF NOT EXISTS fridge (
   frozen_at TEXT, aisle TEXT DEFAULT '', note TEXT DEFAULT '',
   recipe_id INTEGER REFERENCES recipes(id) ON DELETE SET NULL
 );
+-- How a household uses one food (key = item_key of the kitchen row's name), kept across rebuys:
+-- same_a = same_b says how much a volume of it weighs ('2 tbsp' = '1 oz' -> g_per_tsp), size = a full container.
+CREATE TABLE IF NOT EXISTS item_use (
+  household_id INTEGER NOT NULL, ikey TEXT NOT NULL, name TEXT DEFAULT '', same_a TEXT DEFAULT '',
+  same_b TEXT DEFAULT '', g_per_tsp REAL, size TEXT DEFAULT '', PRIMARY KEY (household_id, ikey)
+);
+-- A meal on the plan every day (the morning coffee): _run_repeats keeps REPEAT_DAYS of plan rows ahead
+-- (filled_to = the last day added, so a day taken off stays off) and marks past days made.
+CREATE TABLE IF NOT EXISTS plan_repeat (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, household_id INTEGER NOT NULL,  -- never reused: plan.repeat_id outlives a stopped one
+  recipe_id INTEGER NOT NULL REFERENCES recipes(id) ON DELETE CASCADE, slot TEXT DEFAULT 'Breakfast',
+  servings REAL DEFAULT 1, start TEXT NOT NULL, filled_to TEXT, created_at TEXT
+);
 CREATE TABLE IF NOT EXISTS plan_use (
   id INTEGER PRIMARY KEY, plan_id INTEGER NOT NULL REFERENCES plan(id) ON DELETE CASCADE,
   fridge_id INTEGER NOT NULL REFERENCES fridge(id) ON DELETE CASCADE, qty TEXT DEFAULT ''
@@ -293,6 +306,7 @@ def init_db() -> None:
     _add_column(con, "item_tried", "seen", "TEXT DEFAULT ''")
     _add_column(con, "plan", "made_at", "TEXT")
     _add_column(con, "plan", "shopped", "INTEGER DEFAULT 0")
+    _add_column(con, "plan", "repeat_id", "INTEGER")  # made by a plan_repeat (every day)
     _add_column(con, "diary", "photo_id", "INTEGER")
     _add_column(con, "diary", "mods", "TEXT DEFAULT ''")  # skipped / swapped / extra ingredients (JSON)
     _add_column(con, "recipes", "serving_size", "TEXT DEFAULT ''")  # what one serving is, e.g. "1 cup"
@@ -312,6 +326,8 @@ def init_db() -> None:
         con.execute("UPDATE fridge SET meal=1 WHERE kind='Leftovers'")
     # How it was bought (shelf_life.PACKAGES: bag, frozen, can...); '' = fresh / not said.
     _add_column(con, "fridge", "package", "TEXT DEFAULT ''")
+    # A full container of it ('4 oz'); qty is what's left, so qty / full is how full it is.
+    _add_column(con, "fridge", "full", "TEXT DEFAULT ''")
     # Food catalog (importer/import_usda.py): nutrition per `serving`, plus per-100 g values and
     # household measures as JSON so the app can work out any portion, and typical package sizes.
     for col, decl in FOOD_COLUMNS.items():
@@ -1236,7 +1252,7 @@ def clear_grocery(body: dict | None = None):
 
 # ---------------------------------------------------------------- fridge
 
-FRIDGE_COLS = {"name", "qty", "location", "expires_at", "note", "purchased_at", "frozen_at", "meal", "package"}
+FRIDGE_COLS = {"name", "qty", "location", "expires_at", "note", "purchased_at", "frozen_at", "meal", "package", "full"}
 LOCATIONS = ("fridge", "freezer", "pantry")
 
 
@@ -1254,6 +1270,7 @@ def _stock(con, name: str, qty: str = "", aisle: str = "", recipe_id=None, note:
         package = shelf_life.guess_package(name) or ("frozen" if aisle == "Frozen" else "")
     qty, extra = units.norm_text(qty)
     note = units.note_with(note, extra)
+    qty, full = _full_of(con, name, qty) if not meal else (qty, "")
     info = _info(name, aisle or guess_aisle(name), meal, package)
     loc = location if location in LOCATIONS else info["location"]
     when = f"{bought.isoformat()}T12:00:00" if bought and bought != date.today() else now()
@@ -1261,12 +1278,121 @@ def _stock(con, name: str, qty: str = "", aisle: str = "", recipe_id=None, note:
         "name": name, "qty": qty or "", "kind": info["kind"], "location": loc, "purchased_at": when,
         "expires_at": shelf_life.expiry(info, loc, bought), "frozen_at": when if loc == "freezer" else None,
         "aisle": "" if meal else aisle or guess_aisle(name), "recipe_id": recipe_id, "note": note,
-        "meal": 1 if meal else 0, "package": package,
+        "meal": 1 if meal else 0, "package": package, "full": full,
     })
+
+
+_COUNT = re.compile(rf"^\s*(\d+)?\s*(?:(?:{'|'.join(units.CONTAINERS)}|each|piece)(?:e?s)?)?\s*$", re.I)
+
+
+def _full_of(con, name: str, qty: str) -> tuple[str, str]:
+    """A newly stocked item: (qty, full). A known container size turns '2 jars' (or nothing) into '2 × 4 oz';
+    a measured amount ('16 oz', '1 × 15 oz can') is a full container as it is."""
+    u = _use_of(con, name)
+    m = _COUNT.match(qty or "")
+    st = _term(u["size"]) if u and u["size"] else None
+    if st and m:
+        n = int(m.group(1) or 1)
+        q = _fmt_term(st, st["amt"] * n)
+        return q, q
+    t = _terms(qty)
+    if len(t) == 1 and " + " not in qty and t[0]["key"] in ("vol", "wt"):
+        if t[0].get("inner"):  # '2 × 4 oz jar': remember one jar for next time
+            _set_use(con, name, size=_one(qty))
+        return qty, qty
+    return qty, ""
+
+
+def _one(amount: str) -> str:
+    """'2 × 4 oz jar' -> '1 × 4 oz jar' (one container); anything else as it is."""
+    t = _term(amount)
+    return _fmt_term(t, t["f"]) if t and t.get("inner") else amount
+
+
+def _use_of(con, name: str) -> Optional[dict]:
+    return one(con.execute("SELECT * FROM item_use WHERE household_id=? AND ikey=?", (kh(), item_key(name))))
+
+
+def _set_use(con, name: str, **cols) -> None:
+    """Remember how this food is used (item_use), for every later kitchen row of it."""
+    key = item_key(name)
+    if not key:
+        return
+    con.execute("INSERT OR IGNORE INTO item_use(household_id, ikey, name) VALUES(?, ?, ?)", (kh(), key, name))
+    sets = ", ".join(f"{c}=?" for c in cols)
+    con.execute(f"UPDATE item_use SET name=?, {sets} WHERE household_id=? AND ikey=?",
+                (name, *cols.values(), kh(), key))
+
+
+def _key_factor(frm: str, to: str, gpt) -> Optional[float]:
+    """Multiply an amount in key `frm` by this to get key `to` (tsp <-> g through g_per_tsp)."""
+    if frm == to:
+        return 1.0
+    if gpt and {frm, to} == {"vol", "wt"}:
+        return gpt if frm == "vol" else 1 / gpt
+    return None
+
+
+def _forecast(con, items: list[dict]) -> None:
+    """Every-day meals (plan_repeat) -> on each kitchen row they use: daily = {runout, days, uses}.
+    runout = the first day the kitchen's stock of it isn't enough (today's still to come counts first)."""
+    reps = rows(con.execute("SELECT pr.*, r.title FROM plan_repeat pr JOIN recipes r ON r.id=pr.recipe_id "
+                            "WHERE pr.household_id=?", (hh(),)))
+    if not reps:
+        return
+    today = date.today()
+    todo = {x[0] for x in con.execute("SELECT repeat_id FROM plan WHERE household_id=? AND date=? AND made_at IS NULL "
+                                      "AND repeat_id IS NOT NULL", (hh(), today.isoformat()))}  # still to have today
+    stock = [it for it in items if not it["meal"]]
+    groups: dict = {}
+    for rp in reps:
+        r = _full_recipe(con, rp["recipe_id"])
+        factor = float(rp["servings"] or 1) / float(r["servings"] or 1)
+        for need in _needs(r, factor):
+            match = [it for it in stock if same_food(it["name"], need["name"])]
+            if not need["term"] or not match:
+                continue
+            g = groups.setdefault(item_key(match[0]["name"]), {"rows": match, "needs": [], "uses": []})
+            g["needs"].append((need["term"], rp["id"] not in todo))
+            if rp["title"] not in g["uses"]:
+                g["uses"].append(rp["title"])
+    for g in groups.values():
+        base = g["needs"][0][0]["key"]
+        gpt = next((u["g_per_tsp"] for it in g["rows"] if (u := _use_of(con, it["name"])) and u["g_per_tsp"]), None)
+        per_day = pending = 0.0
+        for t, made in g["needs"]:
+            k = _key_factor(t["key"], base, gpt)
+            if k is not None:
+                per_day += t["amt"] * k
+                pending += 0 if made else t["amt"] * k
+        total, known = 0.0, False
+        for it in g["rows"]:
+            for x in _terms(it["qty"]):
+                k = _key_factor(x["key"], base, gpt)
+                if k is not None:
+                    total, known = total + x["amt"] * k, True
+        if not known or per_day <= 0:
+            continue
+        if total + 1e-9 < pending:
+            out = today
+        else:
+            out = today + timedelta(days=1 + int((total - pending) / per_day + 1e-9))
+        for it in g["rows"]:
+            it["daily"] = {"runout": out.isoformat(), "days": (out - today).days, "uses": g["uses"]}
+
+
+def _level(it: dict) -> Optional[float]:
+    """How full it is (0-1) when the full size is known and in a unit the amount left can be compared to."""
+    ft = _term(it.get("full") or "")
+    if not ft or ft["amt"] <= 0:
+        return None
+    have = [x for x in _terms(it["qty"]) if x["key"] == ft["key"]]
+    return round(min(1.0, sum(x["amt"] for x in have) / ft["amt"]), 3) if have else None
 
 
 @app.get("/api/fridge", dependencies=auth)
 def fridge_list():
+    _repeats_tick()
     with db() as con:
         items = _with_item_photos(con, rows(con.execute(
             "SELECT * FROM fridge WHERE household_id=? ORDER BY expires_at IS NULL, expires_at, name COLLATE NOCASE",
@@ -1275,11 +1401,16 @@ def fridge_list():
             "SELECT u.fridge_id, u.qty, p.date, p.slot, r.title FROM plan_use u JOIN plan p ON p.id=u.plan_id "
             "LEFT JOIN recipes r ON r.id=p.recipe_id WHERE u.fridge_id IN (SELECT id FROM fridge WHERE household_id=?) "
             "ORDER BY p.date", (kh(),)))
+        use = {r["ikey"]: r for r in rows(con.execute("SELECT * FROM item_use WHERE household_id=?", (kh(),)))}
+        _forecast(con, items)
     by = {}
     for u in uses:
         by.setdefault(u.pop("fridge_id"), []).append(u)
     for it in items:
         it["planned"] = by.get(it["id"], [])  # meals this is set aside for
+        it["level"] = _level(it)
+        u = use.get(item_key(it["name"])) or {}
+        it["same_as"] = [u["same_a"], u["same_b"]] if u.get("g_per_tsp") else []
     _kick_item_photos()
     return items
 
@@ -1314,7 +1445,7 @@ def fridge_bulk(body: dict):
 
 
 FRIDGE_RESTORE_COLS = ("id", "name", "qty", "kind", "location", "purchased_at", "expires_at", "expires_manual",
-                       "frozen_at", "aisle", "note", "recipe_id", "meal", "package")
+                       "frozen_at", "aisle", "note", "recipe_id", "meal", "package", "full")
 
 
 @app.post("/api/fridge/batch", dependencies=auth,
@@ -1361,12 +1492,12 @@ def fridge_batch(body: dict):
                 if it["location"] != to:
                     _fridge_move(con, it["id"], to)
         elif action == "grocery":  # running low: on the list, still in the fridge
-            res.update(_grocery_add(con, [{"name": it["name"], "qty": it["qty"], "aisle": it["aisle"]} for it in before]))
+            res.update(_grocery_add(con, [{"name": it["name"], "qty": it["full"] or it["qty"], "aisle": it["aisle"]} for it in before]))
             res.pop("before"); res.pop("uses")
         elif action == "delete":  # tossed / used up; with grocery=true it also goes on the list
             con.execute(f"DELETE FROM fridge WHERE household_id=? AND id IN ({','.join('?' * len(ids))})", [kh(), *ids])
             if body.get("grocery"):
-                res.update(_grocery_add(con, [{"name": it["name"], "qty": it["qty"], "aisle": it["aisle"]} for it in before]))
+                res.update(_grocery_add(con, [{"name": it["name"], "qty": it["full"] or it["qty"], "aisle": it["aisle"]} for it in before]))
         else:
             raise HTTPException(400, "bad action")
     return res
@@ -1379,8 +1510,25 @@ def fridge_update(fid: int, body: dict):
         raise HTTPException(400, "bad location")
     if "package" in data and data["package"] not in ("", *shelf_life.PACKAGES):
         raise HTTPException(400, "bad package")
+    same = body.get("same_as")
+    gpt = None
+    if same:  # ['2 tbsp', '1 oz']: what a spoonful of it weighs, so a recipe's tbsp come off a jar's oz
+        a, b = (units.norm_text(x)[0] for x in (list(same) + ["", ""])[:2])
+        ta, tb = _term(a), _term(b)
+        if not ta or not tb or {ta["key"], tb["key"]} != {"vol", "wt"} or ta["amt"] <= 0 or tb["amt"] <= 0:
+            raise HTTPException(400, "Give one amount as a volume (tsp, tbsp, cup) and the other as a weight (oz, g)")
+        vol, wt = (ta, tb) if ta["key"] == "vol" else (tb, ta)
+        same, gpt = [a, b], wt["amt"] / vol["amt"]
     with db(True) as con:
+        it = _own(con, "fridge", fid, "kitchen item")
+        if "full" in data:
+            data["full"] = units.norm_text(data["full"])[0]
         _fridge_edit(con, fid, data)
+        name = data.get("name") or it["name"]
+        if "full" in data and data["full"]:
+            _set_use(con, name, size=_one(data["full"]))
+        if same is not None:
+            _set_use(con, name, same_a=same[0] if gpt else "", same_b=same[1] if gpt else "", g_per_tsp=gpt)
     return {"ok": True}
 
 
@@ -1472,7 +1620,7 @@ def fridge_rebuy(fid: int):
         con.execute("DELETE FROM fridge WHERE id=?", (fid,))
         if not one(con.execute("SELECT id FROM grocery WHERE household_id=? AND checked=0 AND lower(name)=lower(?)",
                                (gh(), it["name"]))):
-            _insert(con, "grocery", {"name": it["name"], "qty": it["qty"], "aisle": it["aisle"] or guess_aisle(it["name"]),
+            _insert(con, "grocery", {"name": it["name"], "qty": it["full"] or it["qty"], "aisle": it["aisle"] or guess_aisle(it["name"]),
                                      "note": "", "created_at": now()})
     return {"ok": True}
 
@@ -1552,6 +1700,13 @@ def _term(text: str) -> Optional[dict]:
             n, rest = _num(r.group(1)), r.group(2).strip()
     except (ValueError, ZeroDivisionError):
         return None
+    sz = units.sized(rest, bare=False)  # '2 × 15 oz can' is 30 oz, so it compares with a recipe's ounces
+    sm = re.match(r"^(\S+) (fl oz|\S+) ", sz) if sz else None
+    if sm and sm.group(2) in CONVERT:
+        key, f0 = CONVERT[sm.group(2)]
+        size = _num(sm.group(1)) * f0
+        if size > 0:
+            return {"key": key, "amt": n * size, "f": size, "word": sz, "inner": {"f": f0, "word": sm.group(2)}}
     canon = UNIT_ALIASES.get(rest.lower(), rest.lower())
     key, f = CONVERT.get(canon, (canon, 1.0))
     return {"key": key, "amt": n * f, "f": f, "word": units.canon(rest) or units.sized(rest) or rest}
@@ -1566,8 +1721,31 @@ def _fmt_term(t: dict, amt: float) -> str:
     return units.join(q, units.unit_for(t["word"], q))
 
 
+def _near8(v: float) -> bool:
+    return abs(v * 8 - round(v * 8)) < 0.04
+
+
+def _fmt_left(t: dict, amt: float) -> str:
+    """What's left after using some: a plain fraction when it is one ('3/4 × 4 oz jar'), else exact in the
+    inner unit ('15.83 oz'), so a teaspoon a day out of a big jar isn't rounded away."""
+    if _near8(amt / t["f"]):
+        return _fmt_term(t, amt)
+    u = t.get("inner") or t
+    for word, f in _LADDER.get(t["key"], ()):  # 0.8125 gallon reads 3 1/4 quarts
+        if f <= u["f"] and 1 <= amt / f <= 32 and _near8(amt / f):
+            q = _fmt(amt / f)
+            return units.join(q, units.unit_for(word, q))
+    v = amt / u["f"]
+    q = f"{v:.2f}".rstrip("0").rstrip(".")
+    return units.join(q, units.unit_for(u["word"], q))
+
+
+_LADDER = {"vol": [(w, CONVERT[w][1]) for w in ("gallon", "quart", "cup", "tbsp", "tsp")],
+           "wt": [(w, CONVERT[w][1]) for w in ("lb", "oz")]}
+
+
 def _tiny(t: dict, amt: float) -> bool:
-    return amt / t["f"] < 0.06
+    return amt / (t.get("inner") or t)["f"] < 0.06
 
 
 def _needs(r: dict, factor: float, mods=None) -> list[dict]:
@@ -1614,20 +1792,39 @@ def _take(con, need: dict, plan_id: Optional[int] = None) -> tuple[list[tuple[di
         return [], (t["amt"] if t else 1.0)
     if not t:  # recipe says no amount ('salt and pepper'): having it is enough
         return [(stock[0], None, 0.0)], 0.0
-    left, picks = t["amt"], []
+    left, picks = t["amt"], []  # left stays in the recipe's unit; tt / k are this row's unit
     for it in stock:
+        tt, k = t, 1.0
         have = [x for x in _terms(it["qty"]) if x["key"] == t["key"]]
+        if not have:  # tbsp in the recipe, oz in the jar: convert if we know what a spoonful weighs
+            k2, tt2 = _convert(con, it, t)
+            if k2:
+                tt, k = tt2, k2
+                have = [x for x in _terms(it["qty"]) if x["key"] == tt["key"]]
         if not have:  # amount unknown or a different unit: assume there's enough
             picks.append((it, None, 0.0))
             return picks, 0.0
-        avail = sum(x["amt"] for x in have) - sum(x["amt"] for x in it["held"] if x["key"] == t["key"])
-        use = min(avail, left)
-        if use > 0 and not _tiny(t, use):
-            picks.append((it, t, use))
-            left -= use
+        avail = sum(x["amt"] for x in have) - sum(x["amt"] for x in it["held"] if x["key"] == tt["key"])
+        use = min(avail, left * k)
+        if use > 0 and not _tiny(tt, use):
+            picks.append((it, tt, use))
+            left -= use / k
         if _tiny(t, left):
             return picks, 0.0
     return picks, left
+
+
+def _convert(con, it: dict, t: dict) -> tuple[Optional[float], Optional[dict]]:
+    """A recipe amount t (volume or weight) in the unit of kitchen row `it`, through item_use.g_per_tsp.
+    Returns (factor, term in the row's unit) or (None, None)."""
+    if t["key"] not in ("vol", "wt"):
+        return None, None
+    to = next((x for x in _terms(it["qty"]) if x["key"] in ("vol", "wt") and x["key"] != t["key"]), None)
+    u = _use_of(con, it["name"]) if to else None
+    if not u or not u["g_per_tsp"]:
+        return None, None
+    k = u["g_per_tsp"] if t["key"] == "vol" else 1 / u["g_per_tsp"]
+    return k, {**to, "amt": t["amt"] * k}
 
 
 def _shop(con, rid: int, servings: Optional[float], plan_id: Optional[int] = None, mods=None) -> dict:
@@ -1686,6 +1883,24 @@ def _unshop(con, plan_id: int) -> dict:
     return {"removed": removed, "reduced": sorted(set(reduced) - set(removed))}
 
 
+def _deduct(con, cur: dict, t: dict, amt: float) -> None:
+    """Take amt (in t's unit) off kitchen row cur; the row goes when nothing is left."""
+    rest, left = [], amt
+    for part in (cur["qty"] or "").split(" + "):
+        x = _term(part)
+        if x and x["key"] == t["key"] and left > 0:
+            d = min(x["amt"], left)
+            left -= d
+            if not _tiny(x, x["amt"] - d):
+                rest.append(_fmt_left(x, x["amt"] - d))
+        elif part.strip():
+            rest.append(part.strip())
+    if rest:
+        con.execute("UPDATE fridge SET qty=? WHERE id=?", (" + ".join(rest), cur["id"]))
+    else:
+        con.execute("DELETE FROM fridge WHERE id=?", (cur["id"],))
+
+
 def _consume(con, rid: int, servings: Optional[float], plan_id: Optional[int] = None, mods=None) -> dict:
     """Made it: take what the meal used out of the fridge (skipped items stay, swapped ones are used instead).
     Returns the old rows so it can be undone."""
@@ -1705,21 +1920,8 @@ def _consume(con, rid: int, servings: Optional[float], plan_id: Optional[int] = 
                     con.execute("DELETE FROM fridge WHERE id=?", (cur["id"],))
                     used.append(cur["name"])
                 continue
-            terms, rest, left = (cur["qty"] or "").split(" + "), [], amt
-            for part in terms:
-                x = _term(part)
-                if x and x["key"] == t["key"] and left > 0:
-                    d = min(x["amt"], left)
-                    left -= d
-                    if not _tiny(x, x["amt"] - d):
-                        rest.append(_fmt_term(x, x["amt"] - d))
-                elif part.strip():
-                    rest.append(part.strip())
+            _deduct(con, cur, t, amt)
             used.append(cur["name"])
-            if rest:
-                con.execute("UPDATE fridge SET qty=? WHERE id=?", (" + ".join(rest), cur["id"]))
-            else:
-                con.execute("DELETE FROM fridge WHERE id=?", (cur["id"],))
     uses = rows(con.execute("SELECT * FROM plan_use WHERE plan_id=?", (plan_id,))) if plan_id else []
     if plan_id:
         con.execute("DELETE FROM plan_use WHERE plan_id=?", (plan_id,))
@@ -1907,8 +2109,48 @@ def delete_diary(did: int, request: Request):
 
 # ---------------------------------------------------------------- meal plan + ideas
 
+REPEAT_DAYS = 14
+
+
+def _repeats_due(con) -> bool:
+    horizon = (date.today() + timedelta(days=REPEAT_DAYS - 1)).isoformat()
+    return bool(con.execute(
+        "SELECT 1 FROM plan_repeat WHERE household_id=? AND COALESCE(filled_to,'')<? "
+        "UNION ALL SELECT 1 FROM plan WHERE household_id=? AND repeat_id IS NOT NULL AND made_at IS NULL AND date<? LIMIT 1",
+        (hh(), horizon, hh(), date.today().isoformat())).fetchone())
+
+
+def _run_repeats(con) -> None:
+    """Every-day meals: add plan rows up to REPEAT_DAYS ahead (not shopped: the week's 'Add to grocery list'
+    and the kitchen's run-out date cover that), and mark past days made, taking what they used out of the
+    kitchen. A day someone took off the plan isn't added back."""
+    today = date.today()
+    horizon = today + timedelta(days=REPEAT_DAYS - 1)
+    for rp in rows(con.execute("SELECT * FROM plan_repeat WHERE household_id=?", (hh(),))):
+        d = max(date.fromisoformat(rp["start"]), date.fromisoformat(rp["filled_to"]) + timedelta(days=1)
+                if rp["filled_to"] else today)
+        while d <= horizon:
+            _insert(con, "plan", {"date": d.isoformat(), "slot": rp["slot"], "recipe_id": rp["recipe_id"],
+                                  "servings": rp["servings"], "repeat_id": rp["id"]})
+            d += timedelta(days=1)
+        con.execute("UPDATE plan_repeat SET filled_to=? WHERE id=?", (horizon.isoformat(), rp["id"]))
+    for p in rows(con.execute("SELECT * FROM plan WHERE household_id=? AND repeat_id IS NOT NULL AND made_at IS NULL "
+                              "AND date<? AND recipe_id IS NOT NULL ORDER BY date, id", (hh(), today.isoformat()))):
+        _consume(con, p["recipe_id"], p["servings"], p["id"])
+
+
+def _repeats_tick() -> None:
+    """Called by the plan and kitchen GETs; writes (and bumps the version) only when there's something to do."""
+    with db() as con:
+        due = _repeats_due(con)
+    if due:
+        with db(True) as con:
+            _run_repeats(con)
+
+
 @app.get("/api/plan", dependencies=auth)
 def get_plan(start: str, end: str):
+    _repeats_tick()
     with db() as con:
         return rows(con.execute(
             "SELECT p.*, r.title AS recipe_title, COALESCE(r.kcal_per_serving, r.est_kcal) AS kcal_per_serving, "
@@ -1922,10 +2164,20 @@ def get_plan(start: str, end: str):
 def add_plan(body: dict):
     with db(True) as con:
         data = _clean(body, {"date", "slot", "recipe_id", "servings", "note"})
+        if body.get("repeat") == "daily":  # every day from this date; only the first day is shopped for
+            if not data.get("recipe_id") or not data.get("date"):
+                raise HTTPException(400, "a repeating meal needs a recipe and a date")
+            date.fromisoformat(data["date"])
+            data["repeat_id"] = _insert(con, "plan_repeat", {
+                "recipe_id": int(data["recipe_id"]), "slot": data.get("slot") or "Breakfast",
+                "servings": data.get("servings") or 1, "start": data["date"], "filled_to": data["date"],
+                "created_at": now(), "household_id": hh()})
         pid = _insert(con, "plan", data)
-        res = {"id": pid}
+        res = {"id": pid, "repeat_id": data.get("repeat_id")}
         if data.get("recipe_id") and body.get("shop", True):
             res["shop"] = _shop(con, int(data["recipe_id"]), data.get("servings"), pid)
+        if data.get("repeat_id"):
+            _run_repeats(con)
         return res
 
 
@@ -1964,13 +2216,24 @@ def update_plan(pid: int, body: dict):
 
 @app.delete("/api/plan/{pid}", dependencies=auth,
             summary="Take a meal off the plan; if it wasn't made, what it put on the grocery list comes off too")
-def delete_plan(pid: int):
+def delete_plan(pid: int, stop: bool = False):
+    """stop=true on an every-day meal: stop repeating it, taking this day and the later ones off."""
     with db(True) as con:
         p = one(con.execute("SELECT * FROM plan WHERE id=? AND household_id=?", (pid, hh())))
         if not p:
             return {"ok": True, "removed": [], "reduced": []}
-        res = {"removed": [], "reduced": []} if p["made_at"] else _unshop(con, pid)
-        con.execute("DELETE FROM plan WHERE id=?", (pid,))  # its plan_use set-asides go with it
+        gone = [p]
+        if stop and p["repeat_id"]:
+            gone += rows(con.execute("SELECT * FROM plan WHERE household_id=? AND repeat_id=? AND date>? AND made_at IS NULL",
+                                     (hh(), p["repeat_id"], p["date"])))
+            con.execute("DELETE FROM plan_repeat WHERE id=? AND household_id=?", (p["repeat_id"], hh()))
+        res: dict = {"removed": [], "reduced": []}
+        for x in gone:
+            if not x["made_at"]:
+                r = _unshop(con, x["id"])
+                res["removed"] += r["removed"]
+                res["reduced"] += r["reduced"]
+            con.execute("DELETE FROM plan WHERE id=?", (x["id"],))  # its plan_use set-asides go with it
     return {"ok": True, **res}
 
 
@@ -2609,8 +2872,13 @@ def _set_sharing(con, hid: int, body: dict) -> None:
         if k == "kitchen":
             if on:
                 con.execute("UPDATE fridge SET household_id=1 WHERE household_id=?", (hid,))
+                con.execute("INSERT OR IGNORE INTO item_use SELECT 1, ikey, name, same_a, same_b, g_per_tsp, size "
+                            "FROM item_use WHERE household_id=?", (hid,))
+                con.execute("DELETE FROM item_use WHERE household_id=?", (hid,))
             else:  # its meals no longer hold food in the owner's kitchen
                 con.execute("DELETE FROM plan_use WHERE plan_id IN (SELECT id FROM plan WHERE household_id=?)", (hid,))
+                con.execute("INSERT OR IGNORE INTO item_use SELECT ?, ikey, name, same_a, same_b, g_per_tsp, size "
+                            "FROM item_use WHERE household_id=1", (hid,))
         elif k == "grocery":
             if on:
                 open_ = rows(con.execute("SELECT * FROM grocery WHERE household_id=? AND checked=0 ORDER BY id", (hid,)))
@@ -2727,6 +2995,8 @@ def household_delete(hid: int, body: dict):
         for t in ("profiles", "plan", "fridge", "grocery", "notes"):  # diary/weights/plan_use cascade
             con.execute(f"DELETE FROM {t} WHERE household_id=?", (hid,))
         con.execute("DELETE FROM item_pref WHERE household_id=?", (hid,))
+        con.execute("DELETE FROM item_use WHERE household_id=?", (hid,))
+        con.execute("DELETE FROM plan_repeat WHERE household_id=?", (hid,))
         con.execute("DELETE FROM recipe_fav WHERE household_id=?", (hid,))
         # Its recipes stay in the shared library (others may have planned them); covers and step
         # pictures go with them. Its other photos go.
@@ -3244,6 +3514,7 @@ def export_all():
         "plan_use": ("SELECT * FROM plan_use WHERE plan_id IN (SELECT id FROM plan WHERE household_id=?)", (h,)),
         "grocery_plan": ("SELECT * FROM grocery_plan WHERE plan_id IN (SELECT id FROM plan WHERE household_id=?)", (h,)),
         "item_pref": ("SELECT vkey, variety FROM item_pref WHERE household_id=?", (gh(),)),
+        "item_use": ("SELECT ikey, name, same_a, same_b, g_per_tsp, size FROM item_use WHERE household_id=?", (kh(),)),
         "favorites": ("SELECT recipe_id FROM recipe_fav WHERE household_id=?", (rh(),)),
         "foods": ("SELECT * FROM foods", ()),
     }

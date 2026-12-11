@@ -74,6 +74,19 @@ to the grocery list. Amounts are compared only when units agree (tsp/tbsp/cup an
 otherwise having the item counts as enough. "Made it" (`_consume`) subtracts or deletes the stock
 (pantry items with no amount stay), clears the meal's set-asides and sets `plan.made_at`; it
 returns the old rows for undo. It is not tied to diary logging, where two people would deduct twice.
+Pack sizes are weights in `_term`: "2 × 15 oz can" = key wt, `f` = one can, `inner` = the oz; `_deduct` writes
+what's left with `_fmt_left` (a plain fraction, else a smaller unit that reads exactly, else 2 decimals) so small uses
+add up. `fridge.qty` is what's left and `fridge.full` a full container (`_full_of` on stocking; `_level` = qty/full for
+the bar); "buy again" paths use `full`. `item_use` (kitchen scope `kh()`, key `item_key(name)`, so it survives rebuys;
+moved/copied by `_set_sharing` like `item_pref`): `same_a`/`same_b` ("2 tbsp" = "1 oz") → `g_per_tsp`, which `_take`
+uses (`_convert`) when the recipe's unit and the row's differ (volume vs weight); `left`/`missing` stay in the recipe's
+unit, the pick's term is the row's. `size` = one container, so stocking "2 jars" becomes 2 × that.
+Every-day meals: `plan_repeat` (AUTOINCREMENT so a stopped one's id is never reused by `plan.repeat_id`).
+`_repeats_tick` (in GET plan and GET fridge; writes only when due) adds plan rows to `REPEAT_DAYS` ahead from
+`filled_to` (a removed day stays removed; these rows aren't shopped) and runs `_consume` on past unmade ones.
+`DELETE /api/plan/{id}?stop=true` deletes the repeat and its later unmade rows. `_forecast` gives each kitchen row an
+every-day meal uses `daily = {runout, days, uses}`: stock (converted through `g_per_tsp`) ÷ the repeats' daily need,
+today's unmade ones first.
 `grocery_plan` (grocery_id, plan_id, qty, added) records what each planned meal put on the list (`added` = it
 created the row rather than merging into one). `DELETE /api/plan/{id}` on a meal not yet made calls `_unshop`:
 for each unticked row it takes back that meal's amount (`unmerge_qty`), deletes the row only if the meal created

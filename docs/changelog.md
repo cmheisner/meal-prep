@@ -1,5 +1,19 @@
 ﻿# Changelog
 
+## 2026-12-11: How much is left, spoonfuls from a jar, every-day meals and run-out dates
+
+- Kitchen items remember their full container (`fridge.full`, set when stocked from a measured amount). A small bar
+  shows how full it is; the Edit sheet has Full container and How much is left? (Full / ¾ / ½ / ¼ / Almost out sets Qty).
+  Buy again and Used up + buy again add a full container, not what's left.
+- Pack sizes count as weights: "1 × 4 oz jar" compares with a recipe's ounces, and what's left is written as a
+  fraction of the jar or exactly in ounces ("15.83 oz"), so a teaspoon at a time isn't rounded away.
+- "Recipes measure it another way?": 2 tbsp = 1 oz. Kept per food (`item_use`, survives rebuying), so a recipe's
+  tablespoons come off a jar's ounces when planning and on Made it. A container size seen once is used for the next
+  "2 jars".
+- Plan a meal → Every day from this date. The plan keeps two weeks of it ahead, and past days are counted as made
+  (taken out of the kitchen). Removing one asks Just this day or Stop every day. Kitchen items an every-day meal uses
+  show when they run out ("Runs out Dec 24 (13 days)").
+
 ## 2026-12-11: Unit dropdowns sorted A-Z
 
 - Every unit dropdown (amounts, serving size, package unit, comes-in) lists its units alphabetically (`AZ` in `web/app.js`). "no unit" stays first.
