@@ -991,7 +991,6 @@ async function logSheet({ date, slot, recipe }) {
           <div class="muted" id="kc"></div>
           <div class="row end"><button class="btn" id="back">Pick another</button><button class="btn primary" id="go">Log it</button></div></div>`;
         const upd = () => { $('#sv', body).textContent = fmtNum(sv); $('#kc', body).textContent = kcal ? `${r.kcal_per_serving == null ? '~' : ''}${round(sv * kcal)} kcal` : 'This recipe has no calories set yet; you can add them in the recipe editor.'; };
-        if (sugg) sv = sugg;
         upd();
         $('#m', body).onclick = () => { sv = Math.max(0.25, sv - 0.25); upd(); };
         $('#p', body).onclick = () => { sv += 0.25; upd(); };
