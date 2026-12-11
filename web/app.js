@@ -2772,12 +2772,12 @@ async function viewDiary(main, [routeDay] = []) {
   const from = addDays(day, -29);
   const [entries, hist] = pid ? await Promise.all([GET(`/api/diary?profile_id=${pid}&start=${day}`), GET(`/api/diary?profile_id=${pid}&start=${from}&end=${day}`)]) : [[], []];
   // Planned meals for the day that this person hasn't logged yet, each with a Log button.
-  const planned = (await GET(`/api/plan?start=${day}&end=${day}`).catch(() => [])).filter((x) => x.recipe_id && !entries.some((e) => e.recipe_id === x.recipe_id && e.slot === x.slot));
+  const planned = (await GET(`/api/plan?start=${day}&end=${day}`).catch(() => [])).filter((x) => x.recipe_id && !(S.get('skipPlan', [])).includes(`${pid}:${x.id}`) && !entries.some((e) => e.recipe_id === x.recipe_id && e.slot === x.slot));
   const target = p && p.stats && p.stats.target_kcal;
   const byDay = {}; hist.forEach((e) => (byDay[e.date] = (byDay[e.date] || 0) + (+e.kcal || 0)));
   main.innerHTML = topbar('Food diary') + `${profileChips()}
     <div class="row" style="margin:12px 0"><button class="btn icon" id="dp" aria-label="Previous day">${icon('left')}</button><input type="date" id="dd" value="${day}" style="width:auto;flex:1;max-width:200px"><button class="btn icon" id="dn" aria-label="Next day">${icon('right')}</button>${day !== todayISO() ? '<button class="btn sm" id="dt">Today</button>' : ''}<span class="spacer"></span>${other ? '' : `${canScan() ? `<button class="btn" id="snapmeal" aria-label="Snap a meal">${icon('camera')}<span class="wide-only">Snap a meal</span></button>` : ''}<button class="btn primary" id="log">${icon('plus')}Log food</button>`}</div>
-    <div class="cols"><div class="stack">${calorieCard(p, entries)}${planned.length && !other ? `<div class="card"><h2>Planned</h2><ul class="list">${planned.map((x) => `<li class="pitem ${catClass(x.category)}"><div class="grow"><a href="#/recipe/${x.recipe_id}">${esc(x.recipe_title)}</a><div class="sub">${esc(x.slot)} · ${x.kcal_per_serving ? round(x.kcal_per_serving) + ' kcal a serving' : 'no kcal set'}</div></div><button class="btn sm" data-logplan="${x.id}">${icon('plus')}Log it</button></li>`).join('')}</ul></div>` : ''}<div class="card">${diaryDay(entries, p, day === todayISO(), !other)}</div></div>
+    <div class="cols"><div class="stack">${calorieCard(p, entries)}${planned.length && !other ? `<div class="card"><h2>Planned</h2><ul class="list">${planned.map((x) => `<li class="pitem ${catClass(x.category)}"><div class="grow"><a href="#/recipe/${x.recipe_id}">${esc(x.recipe_title)}</a><div class="sub">${esc(x.slot)} · ${x.kcal_per_serving ? round(x.kcal_per_serving) + ' kcal a serving' : 'no kcal set'}</div></div><button class="btn sm" data-logplan="${x.id}">${icon('plus')}Log it</button><button class="btn sm icon ghost" title="Not eating this: hide it" data-skipplan="${x.id}">${icon('x')}</button></li>`).join('')}</ul></div>` : ''}<div class="card">${diaryDay(entries, p, day === todayISO(), !other)}</div></div>
     <div class="card"><h2>Last 30 days</h2>${historyChart(byDay, from, day, target)}
       <ul class="list" style="margin-top:8px">${Object.keys(byDay).sort().reverse().slice(0, 14).map((d) => `<li data-day="${d}" style="cursor:pointer"><span class="grow">${fmtDay(d)}</span><b>${round(byDay[d])}</b><span class="muted">kcal</span></li>`).join('') || '<li class="muted">No history yet.</li>'}</ul></div></div>`;
   bindProfileChips(main); bindDiaryDelete(main);
@@ -2788,6 +2788,12 @@ async function viewDiary(main, [routeDay] = []) {
   if ($('#log')) $('#log').onclick = () => logSheet({ date: day });
   if ($('#snapmeal')) $('#snapmeal').onclick = () => snapPhoto('meal', { date: day });
   $$('[data-day]').forEach((li) => li.onclick = () => go(li.dataset.day));
+  // Skipping only hides it from this person's diary on this device; the household plan is untouched.
+  $$('[data-skipplan]').forEach((b) => b.onclick = () => {
+    const k = `${pid}:${b.dataset.skipplan}`, prev = S.get('skipPlan', []);
+    S.set('skipPlan', [...prev.slice(-199), k]); render();
+    toast('Hidden', 5000, { label: 'Undo', run: () => { S.set('skipPlan', S.get('skipPlan', []).filter((x) => x !== k)); render(); } });
+  });
   $$('[data-logplan]').forEach((b) => b.onclick = async () => {
     const x = planned.find((y) => String(y.id) === b.dataset.logplan);
     try { logSheet({ date: day, slot: x.slot, recipe: await GET(`/api/recipes/${x.recipe_id}`) }); } catch (e) { fail(e); }
