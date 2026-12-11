@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-10: "How many" field styling
+
+- The "How many" stepper in the add-food sheet now uses the same label font and layout as the other
+  fields: the `.f` field styles apply to any element, not only `<label>`, and a stepper inside a field
+  fills the column at input height. Service worker cache v33.
+
 ## 2026-12-10: package size fixes
 
 - Spaghetti squash was listed with pasta box sizes and other winter squashes (acorn, butternut,
