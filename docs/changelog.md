@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-10: search My kitchen
+
+- The add box on My kitchen also searches: typing filters the list by name, description and food kind,
+  and food suggestions still appear for adding. Empty sections hide, and "Nothing here matches" shows when no
+  item fits. Esc or adding something clears it. The filter stays through refreshes and select mode
+  ("Select all" picks only the matches; "Show all" clears it). Web only; cache v58.
+
 ## 2026-12-10: no duplicate food suggestions
 
 - Food suggestions (grocery list, My kitchen, recipe ingredients) show each short name once. Typing "marina"

@@ -308,6 +308,7 @@ div.steps ol.steps { counter-reset: none; }
 .svgchart { width: 100%; height: auto; display: block; }
 .svgchart text { fill: var(--ink-2); font-size: 11px; }
 .hide { display: none !important; }
+.fitem[hidden], [data-fsec][hidden], #fnone[hidden] { display: none !important; }
 @media print { .side, .tabbar, .fab, .topbar .btn, .noprint { display: none !important; } main { padding: 0; } }
 
 /* join screen (after an invite link) and the welcome screen's "Set up by hand" */

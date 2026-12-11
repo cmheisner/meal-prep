@@ -2082,6 +2082,19 @@ let fsel = null;
 // Press and hold (or right-click) an item to start select mode with it ticked. fskip swallows the
 // click that ends the same press, so it doesn't open or untick the item.
 let fskip = false, fhold = null;
+// The add box doubles as a search: what's typed there filters the list (name, description, kind).
+// Kept outside the view so it survives re-renders; cleared once something is added.
+let fq = '';
+const fmatch = (it, q = fq) => { const t = `${it.name} ${it.note || ''} ${it.kind || ''}`.toLowerCase(); return q.toLowerCase().split(/\s+/).filter(Boolean).every((w) => t.includes(w)); };
+// Filter the drawn rows while typing, without a re-render (which would close the suggestions).
+function fridgeFilter(main, items) {
+  const byId = new Map(items.map((i) => [i.id, i]));
+  $$('li.fitem', main).forEach((li) => { const id = Number(li.dataset.pick || li.querySelector('[data-fedit]')?.dataset.fedit); li.hidden = !fmatch(byId.get(id) || { name: '' }); });
+  let any = false;
+  $$('[data-fsec]', main).forEach((sec) => { const on = $$('li.fitem', sec).some((li) => !li.hidden); sec.hidden = !on; any ||= on; });
+  const none = $('#fnone', main);
+  if (none) { none.hidden = any || !$$('li.fitem', main).length; none.querySelector('b').textContent = fq.trim(); }
+}
 function fridgeHold(main) {
   const cancel = () => { clearTimeout(fhold); fhold = null; };
   const start = (id) => { cancel(); fsel = new Set([id]); fskip = true; navigator.vibrate?.(30); render(); };
@@ -2105,7 +2118,8 @@ function fridgeHold(main) {
 async function viewFridge(main) {
   const items = await GET('/api/fridge');
   const where = S.get('fridgeLoc', '');
-  const shown = where ? items.filter((i) => i.location === where) : items;
+  const all = where ? items.filter((i) => i.location === where) : items;
+  const shown = all.filter((i) => fmatch(i));
   const alerts = items.filter((i) => expInfo(i).cls !== 'ok').length;
   if (fsel) fsel = new Set([...fsel].filter((id) => items.some((i) => i.id === id))); // drop ones someone else removed
   const row = (it) => {
@@ -2131,15 +2145,17 @@ async function viewFridge(main) {
     return `<div class="section-title"><h2 class="row" style="gap:8px">${icon(ic)}${l}</h2>${fsel ? `<button class="btn sm ghost" data-pickall="${k}">${all ? 'Clear' : 'Select all'}</button>` : ''}</div>`;
   };
   main.innerHTML = topbar('My kitchen', right) + `
-    ${fsel ? '' : `<form id="fadd" class="row" style="margin-bottom:12px;flex-wrap:nowrap"><input type="text" id="f-name" placeholder="Add something (leftovers, a gift...)" autocomplete="off" style="flex:3">
+    ${fsel ? '' : `<form id="fadd" class="row" style="margin-bottom:12px;flex-wrap:nowrap"><input type="text" id="f-name" placeholder="Search or add something (leftovers, a gift...)" autocomplete="off" style="flex:3" value="${esc(fq)}">
       <select id="f-loc" style="flex:1;min-width:96px;width:auto"><option value="">Auto</option>${LOCS.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select>
       <button class="btn primary icon" aria-label="Add">${icon('plus')}</button></form>
-      <p class="muted hint">Cooked a batch? Type the recipe (or any dish) and pick it to add it as a meal.</p>`}
+      <p class="muted hint">Typing filters the list below. Cooked a batch? Type the recipe (or any dish) and pick it to add it as a meal.</p>`}
     <div class="chips" id="floc" style="margin-bottom:12px"><button class="chip ${!where ? 'on' : ''}" data-l="">All (${items.length})</button>${LOCS.map(([k, l]) => `<button class="chip ${where === k ? 'on' : ''}" data-l="${k}">${l} (${items.filter((i) => i.location === k).length})</button>`).join('')}</div>
     ${alerts ? `<div class="banner">${icon('fridge')}<span>${alerts} item${alerts === 1 ? '' : 's'} expired or close to it. They're at the top.</span></div>` : ''}
     ${fsel ? `<p class="muted hint">Tap items to pick them, then choose what to do below.</p>` : ''}
-    ${shown.length ? LOCS.filter(([k]) => shown.some((i) => i.location === k)).map(([k, l, ic]) => `${secHead(k, l, ic)}
-      <div class="card"><ul class="list">${shown.filter((i) => i.location === k).map(row).join('')}</ul></div>`).join('')
+    ${fsel && fq.trim() ? `<p class="muted hint">Showing items matching “${esc(fq.trim())}”. <button class="btn sm ghost" id="fqclear">Show all</button></p>` : ''}
+    <div class="card empty" id="fnone" ${shown.length || !all.length ? 'hidden' : ''}>Nothing here matches “<b>${esc(fq.trim())}</b>”. Press + to add it.</div>
+    ${all.length ? LOCS.filter(([k]) => all.some((i) => i.location === k)).map(([k, l, ic]) => `<div data-fsec="${k}" ${shown.some((i) => i.location === k) ? '' : 'hidden'}>${secHead(k, l, ic)}
+      <div class="card"><ul class="list">${all.filter((i) => i.location === k).map((i) => fmatch(i) ? row(i) : row(i).replace('<li ', '<li hidden ')).join('')}</ul></div></div>`).join('')
       : `<div class="card empty">Nothing here yet. Tick items on the <a href="#/grocery">grocery list</a> once you buy them and they show up here with a use-by date.</div>`}
     <p class="muted" style="font-size:.8rem;margin-top:14px">Use-by dates are typical home-storage times, worked out automatically. Trust your nose and the package too.${fsel ? '' : ' Press and hold an item to select several.'}</p>
     ${fsel ? `<div class="selbar" role="toolbar" aria-label="Selected items"><div class="selbar-in">
@@ -2152,15 +2168,18 @@ async function viewFridge(main) {
   main.classList.toggle('has-selbar', !!fsel);
   fridgeHold(main);
   $('#fselect')?.addEventListener('click', () => { fsel = fsel ? null : new Set(); render(); });
+  $('#fqclear')?.addEventListener('click', () => { fq = ''; render(); });
   if (fsel) { main.onclick = (e) => fridgeSelectClick(e, items, shown); return; }
   $('#fadd').onsubmit = async (e) => {
     e.preventDefault();
     const name = $('#f-name').value.trim(); if (!name) return;
-    try { await POST('/api/fridge', { name, location: $('#f-loc').value }); await render(); $('#f-name').focus(); } catch (err) { fail(err); }
+    try { await POST('/api/fridge', { name, location: $('#f-loc').value }); fq = ''; await render(); $('#f-name').focus(); } catch (err) { fail(err); }
   };
+  $('#f-name').addEventListener('input', (e) => { fq = e.target.value; fridgeFilter(main, items); });
+  $('#f-name').addEventListener('keydown', (e) => { if (e.key === 'Escape' && fq && !e.defaultPrevented) { e.target.value = fq = ''; fridgeFilter(main, items); } });
   foodSuggest($('#f-name'), (f) => foodQtySheet(f, { title: 'Add to my kitchen', withLoc: true, loc: $('#f-loc').value }, async (x) => {
-    await POST('/api/fridge', x); toast(`Added ${x.name}`); render();
-  }), { onMeal: (m) => { $('#f-name').value = ''; mealSheet({ ...m, loc: $('#f-loc').value }); } });
+    await POST('/api/fridge', x); fq = ''; toast(`Added ${x.name}`); render();
+  }), { onMeal: (m) => { $('#f-name').value = fq = ''; mealSheet({ ...m, loc: $('#f-loc').value }); } });
   if ($('#snap')) $('#snap').onclick = () => snapPhoto('auto');
   if ($('#receipt')) $('#receipt').onclick = () => receiptImport();
   $('#floc').onclick = (e) => { const b = e.target.closest('[data-l]'); if (b) { S.set('fridgeLoc', b.dataset.l); render(); } };
