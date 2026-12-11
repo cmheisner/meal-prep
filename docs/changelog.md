@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-10: a celebration at the end of cook mode
+
+- The cook mode "All done" page bursts confetti from the chef badge, then a green check stamps on and two rings
+  ripple out. Below it are tiles for the steps done, how long you cooked (when the time is between 1 min and 8 h)
+  and the servings, plus a ticked chip for each phase. The finished progress bar glows. With reduced motion on,
+  the page doesn't move. Web only; cache v61.
+
 ## 2026-12-10: type the grocery count
 
 - The "How many" box in the add-to-grocery/kitchen sheet is now a number field: tap it and type a count, or

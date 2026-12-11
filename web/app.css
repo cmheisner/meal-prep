@@ -753,9 +753,49 @@ details.card[open] > summary::after { transform: rotate(-135deg); }
 .smprev { border-radius: 14px; overflow: hidden; background: var(--surface-2); min-height: 120px; display: grid; place-items: center; margin-bottom: 10px; }
 .smprev img, .smprev video { display: block; width: 100%; max-height: 40vh; object-fit: contain; }
 .ck-done { text-align: center; display: flex; flex-direction: column; align-items: center; gap: 6px; }
-.ck-party { width: 84px; height: 84px; border-radius: 50%; display: grid; place-items: center; color: var(--accent-ink); margin-bottom: 8px;
-  background: linear-gradient(135deg, var(--accent-2), var(--accent)); box-shadow: 0 12px 30px -10px var(--accent); animation: pop .6s; }
-.ck-party svg { width: 42px; height: 42px; }
+.ck-done h2 { animation: ck-rise .5s .25s both; }
+.ck-done > p, .ck-done > .row { animation: ck-rise .5s .55s both; }
+/* the badge: glow, two rings that ripple out, a confetti burst and a check stamped on */
+.ck-badge { position: relative; width: 120px; height: 120px; display: grid; place-items: center; margin-bottom: 6px; }
+.ck-badge::before { content: ''; position: absolute; inset: -30px; border-radius: 50%; background: radial-gradient(circle, color-mix(in srgb, var(--accent) 35%, transparent), transparent 65%); animation: ck-glow 2.4s ease-in-out infinite; }
+.ck-ring { position: absolute; inset: 18px; border-radius: 50%; border: 2px solid var(--accent-2); opacity: 0; animation: ck-ring 2.4s ease-out .2s infinite; }
+.ck-ring.r2 { animation-delay: 1.4s; }
+.ck-party { position: relative; width: 96px; height: 96px; border-radius: 50%; display: grid; place-items: center; color: var(--accent-ink);
+  background: linear-gradient(135deg, var(--accent-2), var(--accent)); box-shadow: 0 14px 34px -10px var(--accent); animation: ck-pop .7s cubic-bezier(.3, 1.6, .5, 1) both; }
+.ck-party svg { width: 46px; height: 46px; }
+.ck-stamp { position: absolute; right: 8px; bottom: 8px; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--ok); color: var(--surface); border: 3px solid var(--surface); animation: ck-stamp .45s cubic-bezier(.3, 1.8, .5, 1) .45s both; }
+.ck-stamp svg { width: 20px; height: 20px; stroke-width: 3; }
+.ck-confetti { position: absolute; inset: 50%; pointer-events: none; }
+.ck-confetti i { position: absolute; width: 8px; height: 12px; margin: -6px -4px; border-radius: 2px; background: var(--c); opacity: 0;
+  animation: ck-burst var(--t) cubic-bezier(.15, .7, .35, 1) .15s forwards; }
+.ck-confetti i:nth-child(3n) { border-radius: 50%; width: 8px; height: 8px; }
+.ck-confetti i:nth-child(4n) { width: 4px; height: 14px; }
+/* what you did: steps, time, servings, and each phase ticked off */
+.ck-stats { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin: 6px 0 2px; }
+.ck-stat { min-width: 92px; padding: 10px 14px; border-radius: 14px; background: var(--surface-2); border: 1px solid var(--line); display: grid; gap: 2px; animation: ck-rise .45s both; }
+.ck-stat:nth-child(1) { animation-delay: .35s; } .ck-stat:nth-child(2) { animation-delay: .45s; } .ck-stat:nth-child(3) { animation-delay: .55s; }
+.ck-stat b { font: 700 1.35rem var(--serif); color: var(--accent); font-variant-numeric: tabular-nums; }
+.ck-stat span { font-size: .72rem; text-transform: uppercase; letter-spacing: .08em; color: var(--ink-2); }
+.ck-phases { display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; margin: 4px 0; }
+.ck-phases .tag { display: inline-flex; align-items: center; gap: 4px; animation: ck-pop .4s cubic-bezier(.3, 1.6, .5, 1) both; animation-delay: calc(.6s + var(--i) * .12s); }
+.ck-phases svg { width: 13px; height: 13px; stroke-width: 3; }
+.cook-bar i.full { background: linear-gradient(90deg, var(--accent-2), var(--accent), var(--accent-2)); background-size: 200% 100%; box-shadow: 0 0 12px var(--accent); animation: ck-shine 1.6s linear infinite; }
+@keyframes ck-pop { 0% { transform: scale(0); } 100% { transform: scale(1); } }
+@keyframes ck-stamp { 0% { transform: scale(0) rotate(-40deg); } 100% { transform: scale(1) rotate(0); } }
+@keyframes ck-rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@keyframes ck-ring { 0% { transform: scale(.9); opacity: .8; } 100% { transform: scale(1.9); opacity: 0; } }
+@keyframes ck-glow { 50% { transform: scale(1.12); opacity: .7; } }
+@keyframes ck-shine { to { background-position: -200% 0; } }
+@keyframes ck-burst {
+  0% { opacity: 1; transform: rotate(var(--a)) translateY(0) rotate(0); }
+  70% { opacity: 1; }
+  100% { opacity: 0; transform: rotate(var(--a)) translateY(calc(var(--d) * -1)) rotate(var(--r)) translateX(10px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ck-done *, .ck-done h2, .ck-done > p, .ck-done > .row, .ck-badge::before, .cook-bar i.full { animation: none !important; }
+  .ck-confetti, .ck-ring { display: none; }
+}
 .tag.ph-prep { background: color-mix(in srgb, var(--c-lunch) 20%, var(--surface)); color: color-mix(in srgb, var(--c-lunch) 75%, var(--ink)); }
 .tag.ph-cook { background: color-mix(in srgb, var(--c-dinner) 20%, var(--surface)); color: color-mix(in srgb, var(--c-dinner) 75%, var(--ink)); }
 .tag.ph-finish { background: color-mix(in srgb, var(--c-breakfast) 22%, var(--surface)); color: color-mix(in srgb, var(--c-breakfast) 75%, var(--ink)); }

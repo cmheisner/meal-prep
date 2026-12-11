@@ -1232,6 +1232,8 @@ function cookMode(r, f, want) {
   const steps = r.steps, ph = stepPhases(steps), n = steps.length;
   state.cookStep = state.cookStep || {};
   let i = Math.min(state.cookStep[r.id] || 0, n);
+  state.cookStart = state.cookStart || {};
+  if (!i || !state.cookStart[r.id]) state.cookStart[r.id] = Date.now(); // for "cooked in 35 min" at the end
   let lock = null;
   const wake = async () => { try { lock = await navigator.wakeLock.request('screen'); } catch { lock = null; } };
   const onVis = () => { if (document.visibilityState === 'visible' && $('.cookmode')) wake(); };
@@ -1246,15 +1248,26 @@ function cookMode(r, f, want) {
   const draw = () => {
     state.cookStep[r.id] = i;
     $('#ck-bar', s.el).style.width = `${(Math.min(i, n) / n) * 100}%`;
+    $('#ck-bar', s.el).classList.toggle('full', i >= n);
     $('#ck-prev', s.el).disabled = i === 0;
     $('#ck-next', s.el).style.visibility = i >= n ? 'hidden' : '';
     if (i >= n) {
-      body.innerHTML = `<div class="ck-done"><div class="ck-party">${icon('chef')}</div><h2>All done. Enjoy!</h2><p class="muted">Mark it made to take what it used out of your kitchen, or log what you ate.</p>
+      const took = state.cookStart[r.id] ? Math.round((Date.now() - state.cookStart[r.id]) / 60000) : 0;
+      const phs = PHASES.filter(([k]) => ph.includes(k));
+      const COLORS = ['var(--accent)', 'var(--accent-2)', 'var(--c-lunch)', 'var(--c-dinner)', 'var(--c-breakfast)'];
+      const bits = Array.from({ length: 36 }, (_, k) => `<i style="--a:${(k * 360) / 36 + Math.random() * 8}deg;--d:${90 + Math.random() * 120}px;--c:${COLORS[k % COLORS.length]};--r:${Math.random() * 720 - 360}deg;--t:${0.9 + Math.random() * 0.6}s"></i>`).join('');
+      const stat = (v, l) => `<div class="ck-stat"><b>${v}</b><span>${l}</span></div>`;
+      body.innerHTML = `<div class="ck-done">
+        <div class="ck-badge"><span class="ck-ring"></span><span class="ck-ring r2"></span><div class="ck-confetti" aria-hidden="true">${bits}</div><div class="ck-party">${icon('chef')}</div><span class="ck-stamp">${icon('check')}</span></div>
+        <h2>All done. Enjoy!</h2>
+        <div class="ck-stats">${stat(`${n}/${n}`, n === 1 ? 'step' : 'steps')}${took >= 1 && took <= 480 ? stat(minsLabel(took), 'cooking') : ''}${stat(fmtNum(want), want === 1 ? 'serving' : 'servings')}</div>
+        ${phs.length > 1 ? `<div class="ck-phases">${phs.map(([k, l], j) => `<span class="tag ph-${k}" style="--i:${j}">${icon('check')}${l}</span>`).join('')}</div>` : ''}
+        <p class="muted">Mark it made to take what it used out of your kitchen, or log what you ate.</p>
         <div class="row" style="justify-content:center"><button class="btn primary" id="ck-made">${icon('check')}Made it</button><button class="btn" id="ck-log">${icon('diary')}Log it</button><button class="btn" id="ck-kit">${icon('snow')}Keep some</button></div></div>`;
       $('#ck-made', s.el).onclick = () => { s.close(); madeRecipe(r, want); };
       $('#ck-log', s.el).onclick = () => { s.close(); logSheet({ date: todayISO(), recipe: r }); };
       $('#ck-kit', s.el).onclick = () => { s.close(); mealSheet({ name: r.title, recipe_id: r.id, n: want, loc: 'freezer' }); };
-      state.cookStep[r.id] = 0;
+      state.cookStep[r.id] = 0; delete state.cookStart[r.id];
       return;
     }
     const st = steps[i], uses = stepIngredients(st.text, r.ingredients);
