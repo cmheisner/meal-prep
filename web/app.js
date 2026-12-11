@@ -458,6 +458,7 @@ async function render() {
       health: viewHealth, photos: viewPhotos, notes: viewNotes, settings: viewSettings, more: viewMore,
     }[parts[0]] || viewDiary;
     if (parts[0] !== 'fridge') fsel = null; // leaving the Fridge ends select mode
+    if (parts[0] !== 'recipes' && S.get('recipeQ', '')) S.set('recipeQ', ''); // leaving Recipes clears its search
     await v(main, parts.slice(1));
     hydratePhotos(main);
   } catch (e) {
@@ -1107,7 +1108,7 @@ async function viewRecipes(main) {
   state.catNames = catNames;
   state.allTags = [...new Set(list.flatMap((r) => (r.tags || '').split(',').map((t) => t.trim().toLowerCase()).filter(Boolean)))];
   main.innerHTML = topbar('Recipes', `${list.length ? `<button class="btn" id="dice" title="Pick a recipe for me">${icon('dice')}<span class="wide-only">Surprise me</span></button>` : ''}<a class="btn primary" href="#/recipe/new">${icon('plus')}<span>New</span></a>`) + `
-    <div class="rtools"><label class="searchbox">${icon('search')}<input type="search" id="rq" placeholder="Search recipes or ingredients" value="${esc(q)}"></label>
+    <div class="rtools"><label class="searchbox">${icon('search')}<input type="search" id="rq" placeholder="Search recipes or ingredients" value="${esc(q)}"><button type="button" class="sclear" id="rqx" aria-label="Clear search" ${q ? '' : 'hidden'}>${icon('x')}</button></label>
       <label class="sortbox" title="Sort">${icon('sort')}<select id="rsort" aria-label="Sort">${RSORTS.map(([k, l]) => `<option value="${k}" ${k === sort ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
     <div class="chips" id="cats"><button class="chip ${!cat ? 'on' : ''}" data-c="">All <b>${list.length}</b></button><button class="chip ${cat === '★' ? 'on' : ''}" data-c="★">${icon('heart')}Favorites</button>
       ${catNames.map((c) => `<button class="chip ${catClass(c)} ${cat === c ? 'on' : ''}" data-c="${esc(c)}"><i class="cdot"></i>${esc(c)} <b>${(cats.find((x) => x.category === c) || {}).n || 0}</b></button>`).join('')}</div>
@@ -1134,7 +1135,8 @@ async function viewRecipes(main) {
     S.set('recipeFilt', [...fs]); b.classList.toggle('on'); b.setAttribute('aria-pressed', String(fs.has(b.dataset.f))); draw();
   };
   $('#rsort').onchange = (e) => { S.set('recipeSort', e.target.value); draw(); };
-  let t; $('#rq').oninput = (e) => { S.set('recipeQ', e.target.value); clearTimeout(t); t = setTimeout(draw, 250); };
+  let t; $('#rq').oninput = (e) => { S.set('recipeQ', e.target.value); $('#rqx').hidden = !e.target.value; clearTimeout(t); t = setTimeout(draw, 250); };
+  $('#rqx').onclick = () => { $('#rq').value = ''; S.set('recipeQ', ''); $('#rqx').hidden = true; $('#rq').focus(); clearTimeout(t); draw(); };
   // Surprise me: the cards light up one after another, then it lands on one and opens it.
   if ($('#dice')) $('#dice').onclick = () => {
     const pool = shown.length ? shown : list; if (!pool.length) return;
@@ -1832,7 +1834,7 @@ async function shrinkImage(file) {
 const UNITS = ['tsp', 'tbsp', 'cup', 'fl oz', 'oz', 'lb', 'g', 'kg', 'ml', 'l', 'quart', 'pint', 'gallon',
   'can', 'jar', 'bottle', 'package', 'packet', 'bag', 'box', 'container', 'envelope',
   'bunch', 'head', 'clove', 'slice', 'piece', 'stick', 'sprig', 'stalk', 'ear', 'fillet', 'leaf', 'loaf',
-  'strip', 'cube', 'scoop', 'pinch', 'dash', 'handful', 'small', 'medium', 'large', 'whole', 'each', 'to taste'];
+  'strip', 'cube', 'scoop', 'serving', 'bowl', 'plate', 'pinch', 'dash', 'handful', 'small', 'medium', 'large', 'whole', 'each', 'to taste'];
 const NO_PLURAL = new Set(['tsp', 'tbsp', 'fl oz', 'oz', 'lb', 'g', 'kg', 'ml', 'l', 'small', 'medium', 'large', 'whole', 'each', 'to taste']);
 const IRREGULAR = { leaf: 'leaves', loaf: 'loaves', box: 'boxes', bunch: 'bunches', pinch: 'pinches', dash: 'dashes' };
 const pluralUnit = (u) => IRREGULAR[u] || u + 's';
@@ -2121,7 +2123,7 @@ function recipeEditor(main, r, opts = {}) {
         <div class="grid3">
           <label class="f"><span>Category</span>${pickOrType(cats, r.category, { name: 'category', placeholder: 'New category' })}</label>
           <div class="f"><span>Servings</span><div class="stepper wide"><button type="button" data-sv="-1" aria-label="Fewer">−</button><input type="number" name="servings" step="0.5" min="0.5" value="${esc(r.servings)}" aria-label="Servings"><button type="button" data-sv="1" aria-label="More">+</button></div></div>
-          <label class="f"><span>Serving size</span><input type="text" name="serving_size" placeholder="1 cup, 1 bowl..." value="${esc(r.serving_size)}"></label>
+          <label class="f"><span>Serving size</span>${amtField(r.serving_size, { id: 'r-ss' })}</label>
           <label class="f"><span>Prep time</span>${pickOrType(timeOpts, r.prep_min, { cls: 'tm', name: 'prep_min', blank: '–', type: 'number', placeholder: 'minutes' })}</label>
           <label class="f"><span>Cook time</span>${pickOrType(timeOpts, r.cook_min, { cls: 'tm', name: 'cook_min', blank: '–', type: 'number', placeholder: 'minutes' })}</label>
           <div class="f"><span>Total</span><div class="total" id="tot"></div></div>
@@ -2289,7 +2291,7 @@ function recipeEditor(main, r, opts = {}) {
     }
     return {
       title: f.title.value.trim(), category: potValue($('.pot:has([name=category])', form)) || 'Dinner', servings: num(f.servings.value) || 1,
-      serving_size: f.serving_size.value.trim(),
+      serving_size: amtValue($('#r-ss', form)),
       kcal_per_serving: num(f.kcal_per_serving.value), protein_g: num(f.protein_g.value), carbs_g: num(f.carbs_g.value), fat_g: num(f.fat_g.value),
       prep_min: num(potValue($('.pot:has([name=prep_min])', form))), cook_min: num(potValue($('.pot:has([name=cook_min])', form))),
       tags: curTags().join(', '), notes: f.notes.value, source: f.source.value, meal_prep: f.meal_prep.checked ? 1 : 0,
@@ -3052,7 +3054,7 @@ async function labelFood(pre, onAdd) {
     <div class="stack">
       <div class="grid2"><label class="f"><span>Food</span><input type="text" id="lb-n" placeholder="e.g. Black beans" value="${esc(pre.name || '')}"></label>
         <label class="f"><span>Brand (optional)</span><input type="text" id="lb-b" value=""></label></div>
-      <div class="grid2"><label class="f"><span>Serving size</span><input type="text" id="lb-s" placeholder="2/3 cup" value="${esc(r.serving)}"></label>
+      <div class="grid2"><label class="f"><span>Serving size</span>${amtField(r.serving, { id: 'lb-s' })}</label>
         <label class="f"><span>Serving weight g</span><input type="number" inputmode="decimal" step="any" min="0" id="lb-g" placeholder="55" value="${r.serving_g ?? ''}"></label></div>
       <label class="f"><span>Package</span><input type="text" id="lb-p" placeholder="e.g. 15 oz can" value="${esc(r.package)}"></label>
       <b>Per serving</b>
@@ -3069,7 +3071,7 @@ async function labelFood(pre, onAdd) {
   $('#lb-go', el).onclick = async () => {
     const name = v('lb-n');
     if (!name) { toast('Give the food a name'); $('#lb-n', el).focus(); return; }
-    const body = { name, brand: v('lb-b'), serving: v('lb-s'), serving_g: v('lb-g') || null, package: v('lb-p') };
+    const body = { name, brand: v('lb-b'), serving: amtValue($('#lb-s', el)), serving_g: v('lb-g') || null, package: v('lb-p') };
     $$('[data-k]', el).forEach((i) => { body[i.dataset.k] = i.value === '' ? null : Number(i.value); });
     try { await POST('/api/foods/label', body); } catch (e) { return fail(e); }
     s.close();

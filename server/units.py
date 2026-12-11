@@ -12,7 +12,7 @@ import re
 UNITS = ["tsp", "tbsp", "cup", "fl oz", "oz", "lb", "g", "kg", "ml", "l", "quart", "pint", "gallon",
          "can", "jar", "bottle", "package", "packet", "bag", "box", "container", "envelope",
          "bunch", "head", "clove", "slice", "piece", "stick", "sprig", "stalk", "ear", "fillet", "leaf", "loaf",
-         "strip", "cube", "scoop", "pinch", "dash", "handful", "small", "medium", "large", "whole", "each",
+         "strip", "cube", "scoop", "serving", "bowl", "plate", "pinch", "dash", "handful", "small", "medium", "large", "whole", "each",
          "to taste"]
 NO_PLURAL = {"tsp", "tbsp", "fl oz", "oz", "lb", "g", "kg", "ml", "l", "small", "medium", "large", "whole", "each",
              "to taste"}

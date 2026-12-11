@@ -1,5 +1,10 @@
 ﻿# Changelog
 
+## 2026-12-11: Serving size is a number and a unit too
+
+- The recipe's Serving size and the label sheet's Serving size are now a number box and the unit dropdown; the server cleans both (`units.norm_text`). Added serving, bowl and plate to the units, so "1 bowl" can be picked.
+- CLAUDE.md: test locally on port 8771; 8770 is the live API and the tunnel.
+
 ## 2026-12-11: One set of units everywhere, cleaned on the server
 
 - New `server/units.py`: the one list of units (the app's `UNITS` is the same list, singular in the dropdown,

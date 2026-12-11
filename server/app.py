@@ -929,6 +929,8 @@ def get_recipe(rid: int):
 @app.post("/api/recipes", dependencies=auth)
 def create_recipe(body: dict):
     data = _clean(body, RECIPE_COLS - {"favorite"})
+    if "serving_size" in data:  # '1 cup', '1 bowl': the app's units only
+        data["serving_size"] = units.norm_text(data["serving_size"])[0]
     data["created_at"] = data["updated_at"] = now()
     with db(True) as con:
         rid = _insert(con, "recipes", data)
@@ -943,6 +945,8 @@ def create_recipe(body: dict):
 def update_recipe(rid: int, body: dict):
     """Anyone can favourite a recipe (per household); only its own household can change it."""
     data = _clean(body, RECIPE_COLS - {"favorite"})
+    if "serving_size" in data:  # '1 cup', '1 bowl': the app's units only
+        data["serving_size"] = units.norm_text(data["serving_size"])[0]
     with db(True) as con:
         if "favorite" in body:
             if not one(con.execute("SELECT id FROM recipes WHERE id=?", (rid,))):
@@ -2855,7 +2859,7 @@ def add_label_food(body: dict):
     if not name:
         raise HTTPException(400, "The food needs a name.")
     brand = str(body.get("brand") or "").strip()[:60]
-    serving = str(body.get("serving") or "").strip()[:60]
+    serving = units.norm_text(str(body.get("serving") or "").strip())[0][:60]
     g = _num_or_none(body.get("serving_g")) or None
     nut = {k: _num_or_none(body.get(k)) for k in LABEL_KEYS}
     row = {
