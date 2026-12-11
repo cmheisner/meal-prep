@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-11: Recipe photo in the editor
+
+- The New/Edit recipe page has a photo tile next to the name: tap it to pick a picture (preview shows at
+  once). On Save it uploads (`POST /api/photos` with `recipe_id`) and becomes the cover; it wins over an
+  imported page's photo. Edit shows the current cover. Web only; cache v74.
+
 ## 2026-12-11: Remove a planned meal from the diary
 
 - The Food diary's Planned list has a ✕ per meal that, after a confirm, removes it from that day's plan

@@ -1800,15 +1800,20 @@ function recipeEditor(main, r, opts = {}) {
   const tags = (r.tags || '').split(',').map((t) => t.trim()).filter(Boolean);
   const typedNut = ['kcal_per_serving', 'protein_g', 'carbs_g', 'fat_g'].some((k) => r[k] != null && r[k] !== '');
   const nutField = (name, label, ck) => `<label class="f"><span>${label}</span><input type="number" inputmode="decimal" name="${name}" value="${esc(r[name])}" placeholder="${calc[ck] != null ? '~' + round(calc[ck]) + ' est.' : ''}"></label>`;
+  // The cover: a photo picked here (uploaded on Save), else the recipe's own cover, else the imported page's picture.
+  const curCover = (r.photos || []).find((x) => x.id === r.cover_photo_id) || (r.photos || [])[0];
+  const coverSrc = r._file ? `<img src="${URL.createObjectURL(r._file)}" alt="">` : curCover ? `<img data-photo="${curCover.id}" alt="">`
+    : r._image ? `<img src="${esc(r._image)}" alt="" referrerpolicy="no-referrer">` : '';
   const importCard = `<details class="card import" ${isNew && !opts.imported ? 'open' : ''}><summary><span class="imp-ic">${icon('spark')}</span><span><b>${isNew ? 'Start from a link' : 'Fill in from a link or text'}</b><small class="muted">Paste a recipe page and it fills everything in</small></span></summary>
       <div class="stack" style="margin-top:12px"><div class="row imp-row"><input type="url" id="imp-url" placeholder="https://… a recipe page" inputmode="url" enterkeyhint="go"><button type="button" class="btn primary" id="imp-go">Import</button></div>
       <div class="row"><button type="button" class="btn sm" id="imp-text">${icon('copy')}Paste the recipe text</button><small class="muted">for sites that block it, a message or a cookbook</small></div></div></details>`;
   main.innerHTML = topbar(isNew ? 'New recipe' : 'Edit recipe') + `
     <form id="ed" class="stack editor" autocomplete="off">
-      ${opts.imported ? `<div class="banner imp-done">${r._image ? `<img src="${esc(r._image)}" alt="" referrerpolicy="no-referrer">` : icon('spark')}<div class="grow"><b>Imported${r._site ? ' from ' + esc(r._site) : ''}.</b> Check it over, then Save.${r._image ? ' The photo comes too.' : ''}</div></div>` : ''}
+      ${opts.imported ? `<div class="banner imp-done">${r._image ? `<img src="${esc(r._image)}" alt="" referrerpolicy="no-referrer">` : icon('spark')}<div class="grow"><b>Imported${r._site ? ' from ' + esc(r._site) : ''}.</b> Check it over, then Save.${r._image && !r._file ? '<span class="ph-note"> The photo comes too.</span>' : ''}</div></div>` : ''}
       ${importCard}
       <div class="card stack">
-        <input type="text" name="title" class="title-in" required placeholder="Recipe name" value="${esc(r.title)}" aria-label="Title">
+        <div class="ed-head"><label class="ed-photo" title="${coverSrc ? 'Change photo' : 'Add a photo'}">${coverSrc}<span class="ed-photo-l">${icon('image')}<small>${coverSrc ? 'Change' : 'Add photo'}</small></span><input type="file" id="ed-file" accept="image/*" hidden></label>
+        <input type="text" name="title" class="title-in" required placeholder="Recipe name" value="${esc(r.title)}" aria-label="Title"></div>
         <div class="grid3">
           <label class="f"><span>Category</span>${pickOrType(cats, r.category, { name: 'category', placeholder: 'New category' })}</label>
           <div class="f"><span>Servings</span><div class="stepper wide"><button type="button" data-sv="-1" aria-label="Fewer">−</button><input type="number" name="servings" step="0.5" min="0.5" value="${esc(r.servings)}" aria-label="Servings"><button type="button" data-sv="1" aria-label="More">+</button></div></div>
@@ -1841,6 +1846,17 @@ function recipeEditor(main, r, opts = {}) {
     </form>`;
   const form = $('#ed'), ings = $('#ings'), steps = $('#steps');
   bindPickOrType(form);
+  hydratePhotos($('.ed-photo', form));
+  $('#ed-file').onchange = (e) => {
+    const file = e.target.files[0]; if (!file) return;
+    if (!file.type.startsWith('image/')) { toast('That isn’t a picture'); return; }
+    r._file = file;
+    const box = $('.ed-photo', form);
+    $('img', box)?.remove();
+    box.insertAdjacentHTML('afterbegin', `<img src="${URL.createObjectURL(file)}" alt="">`);
+    $('small', box).textContent = 'Change'; box.title = 'Change photo';
+    $('.imp-done .ph-note')?.remove();
+  };
 
   // ---- basics: servings stepper, total time, tags
   form.addEventListener('click', (e) => {
@@ -1973,7 +1989,7 @@ function recipeEditor(main, r, opts = {}) {
     const merged = { ...r, ...cur };
     for (const [k, v] of Object.entries(d)) if (v != null && v !== '' && !(Array.isArray(v) && !v.length) && (isNew || k === 'ingredients' || k === 'steps' || merged[k] == null || merged[k] === '')) merged[k] = v;
     if (d.tags) merged.tags = [...new Set([...(cur.tags ? cur.tags.split(', ') : []), ...d.tags.split(', ')])].join(', ');
-    merged.calc = r.calc; merged.photos = r.photos;
+    merged.calc = r.calc; merged.photos = r.photos; merged._file = r._file;
     recipeEditor(main, merged, { imported: true });
     scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -2004,8 +2020,16 @@ function recipeEditor(main, r, opts = {}) {
     try {
       const id = r.id || (await POST('/api/recipes', body)).id;
       if (r.id) await PUT(`/api/recipes/${r.id}`, body);
-      // the imported page's photo becomes the cover, unless the recipe already has one of your own
-      if (r._image && !(r.photos || []).some((p) => p.kind === 'personal')) {
+      // a photo picked in the editor becomes the cover
+      if (r._file) {
+        try {
+          const fd = new FormData();
+          fd.append('file', await shrinkImage(r._file)); fd.append('kind', 'personal'); fd.append('caption', ''); fd.append('recipe_id', id);
+          const up = await api('/api/photos', { method: 'POST', body: fd, timeout: 60000 });
+          await PUT(`/api/recipes/${id}`, { cover_photo_id: up.id });
+        } catch (err) { toast('Saved, but the photo didn’t upload: ' + err.message, 4000); }
+      // else the imported page's photo becomes the cover, unless the recipe already has one of your own
+      } else if (r._image && !(r.photos || []).some((p) => p.kind === 'personal')) {
         try { await api(`/api/recipes/${id}/photo-url`, { method: 'POST', body: { url: r._image, page: body.source }, timeout: 60000 }); } catch (err) { toast('Saved, but the photo didn’t come: ' + err.message, 4000); }
       }
       // the page's step pictures download on the PC in the background; the live refresh shows them as they land
