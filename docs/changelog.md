@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-10: tap a note bullet for its foods
+
+- In Ideas & notes, each bullet opens a sheet for the foods in it: "Whey Protein: ..." is whey
+  protein, "Cacao/Cacao Nibs" and "Nut Milk or Coconut Water" are both, and "Berry Blast: Berries,
+  banana, spinach..." is the listed foods. Each food shows its picture (found online on the spot if
+  it never had one; tap to change it), a calorie line from the catalog, what's in My kitchen (exact
+  or "similar": oats / rolled oats, with use-by), whether it's already on the grocery list, and Add
+  to grocery (size chooser when the catalog knows the food).
+- Bullets show a small picture of their first food once one exists.
+- New `POST /api/items/lookup` (names -> picture, kitchen rows, open grocery rows; queues pictures).
+  Service worker cache v35.
+
 ## 2026-12-10: package sizes audit
 
 - Checked every food's typical package against its USDA food group and fixed the matcher so a rule

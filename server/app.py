@@ -1733,6 +1733,36 @@ def find_item_photo(body: dict):
     return {"id": pid, "caption": found["credit"]}
 
 
+def _like_food(a: str, b: str) -> str:
+    """'exact' (same_food), 'similar' (one name's words all in the other: oats / rolled oats), or ''."""
+    if same_food(a, b):
+        return "exact"
+    ka, kb = set(item_key(a).split()), set(item_key(b).split())
+    if ka and kb and (ka <= kb or kb <= ka):
+        return "similar"
+    return ""
+
+
+@app.post("/api/items/lookup", dependencies=auth,
+          summary="For food names (from a note): picture, matching kitchen stock and open grocery rows")
+def items_lookup(body: dict):
+    names = [n.strip() for n in (body.get("names") or []) if isinstance(n, str) and n.strip()][:200]
+    with db() as con:
+        out = _with_item_photos(con, [{"name": n} for n in names])
+        fridge = rows(con.execute("SELECT id, name, qty, location, expires_at, note, meal FROM fridge"))
+        grocery = rows(con.execute("SELECT id, name, qty, note FROM grocery WHERE checked=0"))
+        tried = {r["item_key"] for r in con.execute("SELECT item_key FROM item_tried")}
+    for it in out:
+        n = it["name"]
+        it["key"] = item_key(n)
+        it["tried"] = it["key"] in tried
+        it["kitchen"] = [dict(f, match=m) for f in fridge if (m := _like_food(n, f["name"]))]
+        it["kitchen"].sort(key=lambda f: f["match"] != "exact")
+        it["on_list"] = [dict(g, match=m) for g in grocery if (m := _like_food(n, g["name"]))]
+    _kick_item_photos(names)
+    return out
+
+
 _item_fill = {"running": False}
 _item_fill_lock = threading.Lock()
 _item_extra: set[str] = set()  # ingredient names of recipes that were opened

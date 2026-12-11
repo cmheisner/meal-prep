@@ -95,6 +95,12 @@ name ending in the same word) and stores the `-Small.png`. A background thread (
 started by those GETs) fills grocery/fridge names (not Household) and the ingredients of opened
 recipes, 2 s apart. Removing a picture marks the key tried so it isn't refilled.
 
+Note bullets (Ideas & notes): `noteItems` in `web/app.js` turns a bullet into food names (the part
+before ":" split on "/" and "or"; a comma list right after the ":" replaces the head when it has 3+
+foods). `POST /api/items/lookup` returns each name's `photo_id`, kitchen rows and open grocery rows
+(`_like_food`: `same_food` = exact, or one name's item-key words inside the other's = similar) and
+queues the names for `_autofill_items`. The sheet asks `/api/items/photo` at once for names never tried.
+
 Health stats (`compute_stats`): Mifflin-St Jeor BMR × activity factor = maintenance; ± 500 kcal
 per lb/week of goal pace; floor 1200 (female) / 1500 (male). Protein 0.8 g per lb of goal weight,
 fat 30 %, carbs the rest. Per-meal split 25/30/35/10 %. Suggested portion = meal budget ÷ recipe

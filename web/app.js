@@ -1982,9 +1982,82 @@ async function viewNotes(main) {
     <div class="section-title" style="margin-top:0"><h2>Haven't had these in a while</h2></div>
     <div class="rgrid">${ideas.map(recipeCard).join('')}</div>
     <div class="section-title"><h2>Meal prep ideas, guides and notes</h2></div>
-    <div class="stack">${notes.map((n) => `<div class="card"><div class="row"><h3 class="grow" style="margin:0">${esc(n.title)}</h3><span class="tag ${n.kind === 'idea' ? 'warm' : 'green'}">${esc(n.kind)}</span><button class="btn sm icon ghost" data-en="${n.id}" aria-label="Edit">${icon('edit')}</button></div>${md(n.body)}</div>`).join('') || '<div class="empty">No notes yet.</div>'}</div>`;
+    <div class="stack" id="notes">${notes.map((n) => `<div class="card"><div class="row"><h3 class="grow" style="margin:0">${esc(n.title)}</h3><span class="tag ${n.kind === 'idea' ? 'warm' : 'green'}">${esc(n.kind)}</span><button class="btn sm icon ghost" data-en="${n.id}" aria-label="Edit">${icon('edit')}</button></div>${md(n.body)}</div>`).join('') || '<div class="empty">No notes yet.</div>'}</div>`;
   $('#nn').onclick = () => noteSheet({});
   $$('[data-en]').forEach((b) => b.onclick = () => noteSheet(notes.find((n) => n.id === Number(b.dataset.en))));
+  // Each bullet is a food (or a few): tap for its picture, what's in the kitchen, and add to grocery.
+  const lis = $$('#notes .prose li');
+  lis.forEach((li) => { li.classList.add('nitem'); li.tabIndex = 0; li.setAttribute('role', 'button'); });
+  $('#notes').onclick = (e) => { const li = e.target.closest('li.nitem'); if (li && !e.target.closest('a')) noteItemSheet(li.textContent); };
+  $('#notes').onkeydown = (e) => { const li = e.target.closest('li.nitem'); if (li && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); noteItemSheet(li.textContent); } };
+  // a small picture in front of each bullet (its first food), when there is one
+  const firsts = lis.map((li) => noteItems(li.textContent).items[0] || '');
+  const names = [...new Set(firsts.filter(Boolean))];
+  if (!names.length) return;
+  try {
+    const found = await api('/api/items/lookup', { method: 'POST', body: { names }, nocache: true });
+    const pic = Object.fromEntries(found.filter((x) => x.photo_id).map((x) => [x.name, x.photo_id]));
+    lis.forEach((li, i) => { if (pic[firsts[i]] && li.isConnected) li.insertAdjacentHTML('afterbegin', ithumb(firsts[i], pic[firsts[i]], false, 'sm')); });
+    hydratePhotos($('#notes'));
+  } catch { /* server without /api/items/lookup yet: plain bullets */ }
+}
+
+// The foods in one note bullet. 'Whey Protein: A complete protein source' -> Whey protein;
+// 'Nut Milk or Coconut Water: ...' and 'Cacao/Cacao Nibs: ...' -> both; 'Berry Blast: Berries,
+// banana, spinach, and whey protein.' -> the listed foods (3+ means the head is just a name for the
+// mix). A list only counts when it starts right after the colon, so 'Supports skin, hair' isn't one.
+const NOTE_STOP = /^(a|an|the|can|may|might|add|adds|has|have|help|helps|for|known|popular|also|good|great|rich|high|low|contains|provides|gives|makes|supports|boosts|is|are|etc|which|that|with|to|in|of)$/i;
+function noteItems(text) {
+  const line = String(text || '').trim().replace(/\.$/, '');
+  const c = line.indexOf(':');
+  const head = (c > 0 ? line.slice(0, c) : line).replace(/\s*\(.*?\)\s*/g, ' ').trim();
+  const rest = c > 0 ? line.slice(c + 1).trim() : '';
+  const heads = head.split(/\s*\/\s*|\s+or\s+|\s*&\s*/i).map((s) => s.trim()).filter(Boolean);
+  let list = [];
+  if (rest) {
+    const parts = rest.split(/\s*,\s*(?:and\s+|or\s+)?|\s+and\s+/i).map((s) => s.trim().replace(/\.$/, ''));
+    const food = (p) => p && p.split(/\s+/).length <= 3 && !NOTE_STOP.test(p.split(/\s+/)[0]);
+    if (food(parts[0])) list = parts.filter(food);
+  }
+  const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+  const items = (list.length >= 3 ? list : list.length === 2 ? [...heads, ...list] : heads).map(cap);
+  return { items: [...new Set(items)], about: rest, head };
+}
+async function noteItemSheet(text) {
+  const { items, about, head } = noteItems(text);
+  const s = sheet(`<h2>${esc(head || text)}</h2><div class="stack">
+    ${about ? `<p class="muted" style="margin:0">${esc(about)}</p>` : ''}
+    <div class="stack" id="ni">${items.map((n, i) => `<div class="card ni" data-i="${i}"><div class="row"><span class="ithumb none" aria-hidden="true"><span>${esc(n[0])}</span></span><h3 class="grow" style="margin:0">${esc(n)}</h3></div><div class="muted">Checking your kitchen...</div></div>`).join('')}</div>
+    <div class="row end"><button class="btn" data-close>Close</button></div></div>`, { wide: true });
+  let info = [];
+  try { info = await api('/api/items/lookup', { method: 'POST', body: { names: items }, nocache: true }); } catch { /* old server: names only */ }
+  const foods = await Promise.all(items.map((n) => api('/api/foods?q=' + encodeURIComponent(n) + '&limit=1', { nocache: true }).then((r) => r[0] || null).catch(() => null)));
+  const card = (n, i) => {
+    const x = info.find((y) => y.name === n) || { kitchen: [], on_list: [] }, f = foods[i];
+    const pic = `<button type="button" class="ni-pic ${x.photo_id ? '' : 'ni-none'}" data-ipic="${esc(n)}" data-pid="${x.photo_id || ''}" title="Change picture" aria-label="Picture of ${esc(n)}">${x.photo_id ? `<img data-photo="${x.photo_id}" alt="">` : `<span>${esc(n[0])}</span>`}</button>`;
+    const where = (k) => (LOCS.find(([l]) => l === k.location) || [, 'Kitchen'])[1];
+    const have = x.kitchen.map((k) => { const e = expInfo(k); return `<li><span class="grow">${esc(k.name)}${k.qty ? ` <span class="muted">· ${esc(k.qty)}</span>` : ''}${k.match === 'similar' ? ' <span class="tag">similar</span>' : ''}</span><span class="muted">${where(k)}</span>${e.text ? `<span class="exp exp-${e.cls}">${e.text}</span>` : ''}</li>`; }).join('');
+    const nut = f && f.kcal != null ? `${esc(f.name)}: ${Math.round(f.kcal)} kcal${f.serving ? ' per ' + esc(f.serving) : ''}${f.protein_g != null ? ` · ${Math.round(f.protein_g)} g protein` : ''}` : '';
+    const listed = x.on_list.length ? `<div class="sub">On your grocery list: ${x.on_list.map((g) => esc(g.name + (g.qty ? ' · ' + g.qty : ''))).join(', ')}</div>` : '';
+    return `<div class="ni-grid">${pic}<div class="stack" style="gap:6px"><h3 style="margin:0">${esc(n)}</h3>${nut ? `<div class="muted">${nut}</div>` : ''}
+      <div><strong>In my kitchen</strong>${have ? `<ul class="list ni-have">${have}</ul>` : '<div class="muted">None</div>'}</div>${listed}
+      <div class="row"><button class="btn sm primary" data-add="${i}">${icon('cart')}Add to grocery</button></div></div></div>`;
+  };
+  const paint = () => { const box = $('#ni', s.el); if (!box) return; box.innerHTML = items.map((n, i) => `<div class="card ni">${card(n, i)}</div>`).join(''); hydratePhotos(box); };
+  paint();
+  // no picture and never looked for one: look now, then show it
+  info.forEach((x) => {
+    if (x.photo_id || x.tried) return;
+    api('/api/items/photo', { method: 'POST', body: { name: x.name }, timeout: 60000 }).then((r) => { x.photo_id = r.id; paint(); }).catch(() => { x.tried = true; });
+  });
+  $('#ni', s.el).onclick = async (e) => {
+    if (ipicClick(e)) return s.close(true);
+    const b = e.target.closest('[data-add]'); if (!b) return;
+    const i = Number(b.dataset.add), n = items[i], f = foods[i];
+    const add = async (x) => { await POST('/api/grocery', { name: x.name, qty: x.qty, note: x.note }); toast(`Added ${x.name}`); const y = info.find((z) => z.name === n); if (y) y.on_list = [...y.on_list, { name: x.name, qty: x.qty }]; paint(); };
+    if (f) foodQtySheet({ ...f, name: n, source: 'note' }, { title: 'Add to the grocery list' }, add);
+    else try { await add({ name: n, qty: '' }); } catch (err) { fail(err); }
+  };
 }
 function noteSheet(n) {
   const s = sheet(`<h2>${n.id ? 'Edit note' : 'New note'}</h2><div class="stack">
