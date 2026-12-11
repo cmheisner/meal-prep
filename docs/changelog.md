@@ -13,7 +13,8 @@
   ranks plain matches first; `limit=0` returns all (the sheet importer's duplicate check, which
   the old 100-row cap broke).
 - Diary → Food list: tap a food to pick the measure and how many; shows package sizes and the
-  full nutrition table, and logs the scaled numbers.
+  full nutrition table, and logs the scaled numbers. Food searches aren't kept in the offline
+  cache (one copy per search would fill localStorage). Service worker cache v27.
 
 ## 2026-12-10: recommended weight-loss pace
 

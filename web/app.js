@@ -710,7 +710,7 @@ async function logSheet({ date, slot, recipe }) {
       body.innerHTML = `<input type="search" id="q" placeholder="Search foods: black beans, 2% milk, banana" value="${esc(foodQ)}"><ul class="list" id="res" style="max-height:46vh;overflow:auto"></ul>`;
       const show = async (q) => {
         foodQ = q;
-        const fs = await GET('/api/foods?q=' + encodeURIComponent(q) + '&limit=60');
+        const fs = await api('/api/foods?q=' + encodeURIComponent(q) + '&limit=60', { nocache: true }); // not kept offline: one copy per search would fill localStorage
         $('#res', body).innerHTML = fs.map((f) => `<li data-f="${f.id}" style="cursor:pointer"><div class="grow">${esc(f.name)}<div class="sub">${esc(f.serving || '1 serving')} · ${round(f.kcal)} kcal${f.protein_g != null ? ' · ' + round(f.protein_g) + ' g protein' : ''}${f.food_group ? ' · ' + esc(f.food_group) : ''}</div>${f.package ? `<div class="sub muted">Package: ${esc(f.package)}</div>` : ''}</div>${icon('right')}</li>`).join('') || '<li class="muted">No match. Try fewer words, or use Custom.</li>';
         $$('[data-f]', body).forEach((li) => li.onclick = () => { food = fs.find((x) => x.id === Number(li.dataset.f)); draw(); });
       };
