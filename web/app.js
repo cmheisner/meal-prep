@@ -813,11 +813,15 @@ function foodSuggest(input, onPick, { onMeal } = {}) {
     const words = q.toLowerCase().split(/\s+/);
     let fs, rs = [];
     try {
-      [fs, rs] = await Promise.all([api('/api/foods?q=' + encodeURIComponent(q) + '&limit=8', { nocache: true }),
+      [fs, rs] = await Promise.all([api('/api/foods?q=' + encodeURIComponent(q) + '&limit=20', { nocache: true }),
         onMeal ? api('/api/recipes?q=' + encodeURIComponent(words[0]), { nocache: true }).catch(() => []) : []]);
     } catch { return; }
     if (my !== seq || document.activeElement !== input) return;
     rs = rs.filter((r) => words.every((w) => r.title.toLowerCase().includes(w))).slice(0, 3);
+    // Variants that shorten to the same name ('Pasta sauce' and 'Pasta sauce, low sodium') show
+    // once: the best-ranked one. The full USDA name is still shown on the picked food.
+    const seen = new Set();
+    fs = fs.filter((f) => { const k = shortFood(f).toLowerCase(); return !seen.has(k) && seen.add(k); }).slice(0, 8);
     foods = [...rs.map((r) => ({ recipe: r })), ...fs, ...(onMeal ? [{ meal: q }] : [])]; hi = -1;
     if (!foods.length) return hide();
     ul.innerHTML = foods.map((f, i) => f.recipe ? `<li role="option" data-i="${i}"><div class="row" style="gap:8px"><span class="grow">${esc(f.recipe.title)}</span><span class="ftype meal">Recipe</span></div><div class="sub">Homemade meal${f.recipe.category ? ' · ' + esc(f.recipe.category) : ''}</div></li>`

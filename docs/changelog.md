@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-10: no duplicate food suggestions
+
+- Food suggestions (grocery list, My kitchen, recipe ingredients) show each short name once. Typing "marina"
+  used to list "Pasta sauce" twice (regular and low sodium). Now only the best match shows. The search asks
+  for 20 foods and keeps up to 8 after removing repeats. Web only; cache v57.
+
 ## 2026-12-10: no sex picker when joining
 
 - New user on the join screen asks only for a name and password. Sex is set with the other details on Health
