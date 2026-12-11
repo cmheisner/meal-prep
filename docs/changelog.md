@@ -22,6 +22,9 @@
   or "similar": oats / rolled oats, with use-by), whether it's already on the grocery list, and Add
   to grocery (size chooser when the catalog knows the food).
 - Bullets show a small picture of their first food once one exists.
+- Real-note fixes: "(e.g., strawberries, blueberries)" adds those foods, and descriptions like
+  "Source of omega-3s, fiber" are no longer read as a food list. The calorie line and add sizes only
+  use a catalog food that really is the item (not "Collards" for collagen or "Oat bran" for oats).
 - New `POST /api/items/lookup` (names -> picture, kitchen rows, open grocery rows; queues pictures).
   Service worker cache v35.
 

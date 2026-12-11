@@ -2037,6 +2037,20 @@ function noteItems(text) {
   const seen = new Set();
   return { items: items.filter((x) => !seen.has(x.toLowerCase()) && seen.add(x.toLowerCase())), about: c > 0 ? line.slice(c + 1).trim() : '', head };
 }
+// Is catalog food f really this item? The search also finds 'Collards' for collagen and 'Ice cream
+// sandwich' for sandwich: every word must be in the name's first two parts, and the part with the
+// item's last word must start with one of its words, end with that word and add at most two more.
+function catalogFits(item, f) {
+  const words = (t) => (t.toLowerCase().match(/[a-z]+/g) || []).map((x) => x.replace(/ies$/, 'y').replace(/s$/, ''));
+  const iw = words(item); if (!iw.length) return false;
+  const parts = f.name.split(',').slice(0, 2).map(words);
+  if (!iw.every((x) => parts.some((p) => p.includes(x)))) return false;
+  const at = parts.findIndex((q) => q.includes(iw[iw.length - 1])), p = parts[at];
+  // 'Seeds, chia seeds' and 'Spices, nutmeg' are fine; 'Bread, cinnamon' is bread
+  if (at === 1 && !parts[0].every((x) => iw.includes(x) || /^(seed|nut|beverage|spice|seaweed|fish|vegetable|fruit|cereal)$/.test(x))) return false;
+  const q = p.filter((x) => !/^(root|raw|fresh|whole|plain)$/.test(x)); // 'Ginger root' is ginger, 'Oat bran' isn't oats
+  return iw.includes(p[0]) && q[q.length - 1] === iw[iw.length - 1] && p.filter((x) => !iw.includes(x)).length <= 2;
+}
 async function noteItemSheet(text) {
   const { items, about, head } = noteItems(text);
   const s = sheet(`<h2>${esc(head || text)}</h2><div class="stack">
@@ -2045,7 +2059,7 @@ async function noteItemSheet(text) {
     <div class="row end"><button class="btn" data-close>Close</button></div></div>`, { wide: true });
   let info = [];
   try { info = await api('/api/items/lookup', { method: 'POST', body: { names: items }, nocache: true }); } catch { /* old server: names only */ }
-  const foods = await Promise.all(items.map((n) => api('/api/foods?q=' + encodeURIComponent(n) + '&limit=1', { nocache: true }).then((r) => r[0] || null).catch(() => null)));
+  const foods = await Promise.all(items.map((n) => api('/api/foods?q=' + encodeURIComponent(n) + '&limit=5', { nocache: true }).then((r) => r.find((f) => catalogFits(n, f)) || null).catch(() => null)));
   const card = (n, i) => {
     const x = info.find((y) => y.name === n) || { kitchen: [], on_list: [] }, f = foods[i];
     const pic = `<button type="button" class="ni-pic ${x.photo_id ? '' : 'ni-none'}" data-ipic="${esc(n)}" data-pid="${x.photo_id || ''}" title="Change picture" aria-label="Picture of ${esc(n)}">${x.photo_id ? `<img data-photo="${x.photo_id}" alt="">` : `<span>${esc(n[0])}</span>`}</button>`;
