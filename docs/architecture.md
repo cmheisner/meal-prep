@@ -86,7 +86,9 @@ Every-day meals: `plan_repeat` (AUTOINCREMENT so a stopped one's id is never reu
 `filled_to` (a removed day stays removed; these rows aren't shopped) and runs `_consume` on past unmade ones.
 `DELETE /api/plan/{id}?stop=true` deletes the repeat and its later unmade rows. `_forecast` gives each kitchen row an
 every-day meal uses `daily = {runout, days, uses}`: stock (converted through `g_per_tsp`) ÷ the repeats' daily need,
-today's unmade ones first.
+today's unmade ones first. Running low (`_low_items`: `days <= LOW_DAYS`, checked in `_repeats_due` so the tick runs)
+or used up (`_consume` → `_list_used_up`, when no row of it is left) → `_list_low` adds one container to the grocery
+list unless it's already there, and sets `item_use.listed`; `_stock` clears it, so it's listed once per purchase.
 `grocery_plan` (grocery_id, plan_id, qty, added) records what each planned meal put on the list (`added` = it
 created the row rather than merging into one). `DELETE /api/plan/{id}` on a meal not yet made calls `_unshop`:
 for each unticked row it takes back that meal's amount (`unmerge_qty`), deletes the row only if the meal created

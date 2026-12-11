@@ -1,5 +1,11 @@
 ﻿# Changelog
 
+## 2026-12-11: Every-day meals put running-low food on the grocery list
+
+- A kitchen item an every-day meal uses goes on the grocery list (one full container, note "running low") when it
+  runs out within 7 days (`LOW_DAYS`), or when a meal uses up the last of it. Once per purchase: taking it off the list
+  keeps it off; stocking it again (`_stock`) clears `item_use.listed`.
+
 ## 2026-12-11: Same clean look for Change ingredients, food portions and pick lists
 
 - Change ingredients (recipe page, cook mode) keeps its calorie line in the footer next to Done.
