@@ -173,7 +173,7 @@ pages; Node-testable). After Save, `POST /api/recipes/{id}/photo-url` downloads 
 (every redirect hop is checked, so a link can't reach the home network), no gzip, 4 MB page cap. Sites
 that block bots (403) get a message pointing to "Paste the recipe text". The manifest's `share_target`
 opens `./?url=` (or a link inside `text`), which boot turns into `#/recipe/new` with the import running.
-Amounts: `amtField`/`amtValue`/`amtParts` (number box + `UNITS` dropdown; `amtParse` reads saved text, unknown saved units stay as an option) are used wherever a quantity is entered; no free-typed units.
+Amounts: `amtField`/`amtValue`/`amtParts` (number box + `UNITS` dropdown; `amtParse` reads saved text, unknown saved units stay as an option) are used wherever a quantity is entered; no free-typed units. `fixIng`/`canonUnit` normalise loose qty/unit text (known unit kept, a sized pack like "15 oz can" kept, anything else moved to prep) wherever text becomes ingredient rows or grocery lines.
 Recipe editor: ingredient rows collapse to one line; section headings are rows, and on save each
 ingredient takes the heading above it (an empty heading = no section, so any order round-trips).
 `sortable()` reorders rows with pointer events on a handle (touch-action:none), `pickOrType()` is a

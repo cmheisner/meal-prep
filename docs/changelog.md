@@ -3,6 +3,7 @@
 ## 2026-12-11: Amounts are a number plus a unit dropdown
 
 - Everywhere you typed an amount (grocery add/edit, My kitchen edit, scanned items, label food, meal changes, leftovers, the recipe ingredient sheet and rows) is now a number box and a unit dropdown, so units are always ones the app can convert. Recipe rows no longer have Other. Saved odd amounts (such as 15 oz can) stay selectable. Added container and each.
+- Loose amounts are cleaned up (`fixIng` in `web/app.js`): "2 tsp" in the amount box with a "12 ounce cup" unit now shows 2 / tsp with "12 ounce cup" moved to the prep note. This runs on recipes opened in the editor, the quick-add box, pasted recipes/lists, the ingredient sheet, label food and the grocery Add a list box (extra words go to the note). The unit dropdown no longer lists other recipes' odd units.
 
 ## 2026-12-11: Camera or photos when adding a picture on a phone
 

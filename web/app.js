@@ -1642,7 +1642,7 @@ function itemPhotoSheet(name, pid) {
 // Tap an ingredient's picture slot on a recipe page: change the food's picture (saved at once, shown in
 // place) and, on your own recipe, edit the amount, unit, name and prep (saved with Save).
 function ingSheet(r, k) {
-  const i = r.ingredients[k]; if (!i) return;
+  const i = r.ingredients[k] && fixIng(r.ingredients[k]); if (!i) return;
   let pid = i.photo_id || null, changed = false;
   const name = i.item;
   const s = sheet(`<h2>${esc(name)}</h2><div class="stack">
@@ -1828,7 +1828,8 @@ async function shrinkImage(file) {
 
 const UNITS = ['cup', 'cups', 'tbsp', 'tsp', 'oz', 'fl oz', 'lb', 'g', 'kg', 'ml', 'l', 'can', 'cans', 'jar', 'bottle',
   'package', 'bag', 'box', 'container', 'bunch', 'head', 'clove', 'cloves', 'slice', 'slices', 'piece', 'pieces', 'stick', 'sprig',
-  'pinch', 'dash', 'handful', 'quart', 'pint', 'gallon', 'small', 'medium', 'large', 'whole', 'each', 'to taste'];
+  'pinch', 'dash', 'handful', 'quart', 'pint', 'gallon', 'small', 'medium', 'large', 'whole', 'each', 'stalk', 'stalks', 'ear', 'ears',
+  'fillet', 'fillets', 'packet', 'packets', 'envelope', 'scoop', 'loaf', 'strip', 'strips', 'cube', 'to taste'];
 // An amount is a number box + a unit dropdown, so units are always ones the app can add up and convert.
 // A saved amount the list doesn't know ("15 oz can", "half a bag") stays selectable so nothing is lost.
 const UNIT_LOWER = new Map(UNITS.map((u) => [u.toLowerCase(), u]));
@@ -1836,7 +1837,7 @@ function amtParse(t) {
   t = String(t || '').trim();
   const m = t.match(/^((?:\d+\s+)?\d+(?:[./]\d+)?)\s*(?:×\s*)?(.*)$/);
   if (!m) return { qty: '', unit: t };
-  const rest = m[2].trim(), known = UNIT_LOWER.get(rest.toLowerCase());
+  const rest = m[2].trim(), known = canonUnit(rest);
   if (!rest) return { qty: m[1], unit: '' };
   if (known) return { qty: m[1], unit: known };
   return /×/.test(t) ? { qty: m[1], unit: rest } : { qty: '', unit: t };
@@ -1855,10 +1856,37 @@ const amtField = (text, { id = '', cls = '' } = {}) => {
   const a = amtParse(text);
   return `<span class="amt ${cls}" ${id ? `id="${id}"` : ''}><input type="text" class="amt-n" inputmode="decimal" placeholder="Qty" aria-label="Amount" value="${esc(a.qty)}">${unitSelect(a.unit, { cls: 'amt-u' })}</span>`;
 };
+// Clean up an amount that was typed or saved loosely ("2 tsp" in the amount box, "12 ounce cup" as the unit):
+// the number stays in qty, a unit the app knows goes in unit, anything else moves to the prep note so nothing is lost.
+const SIZED = /^\d+(?:\.\d+)?\s*(?:fl oz|oz|lb|g|kg|ml|l)\s+(?:can|jar|bottle|package|bag|box|container)s?$/i;
+const NUMRE = String.raw`(?:\d+\s+\d+/\d+|\d+/\d+|\d*\.\d+|\d+)(?:\s*-\s*(?:\d+\s+\d+/\d+|\d+/\d+|\d*\.\d+|\d+))?`;
+function canonUnit(w) {
+  w = String(w || '').trim().replace(/\.$/, '');
+  if (!w) return '';
+  if (UNIT_LOWER.has(w.toLowerCase())) return UNIT_LOWER.get(w.toLowerCase());
+  for (const n of [2, 1]) { // the recipe reader knows tablespoon, ounces, pkg...
+    const p = RecipeParse.parseIngLine(`${n} ${w} x`);
+    if (p.item === 'X' && UNIT_LOWER.has(p.unit.toLowerCase())) return UNIT_LOWER.get(p.unit.toLowerCase());
+  }
+  return '';
+}
+function fixIng(i) {
+  const extra = [];
+  let qty = String(i.qty ?? '').trim(), unit = String(i.unit ?? '').trim(), u1 = '';
+  if (SIZED.test(qty) && !unit) { unit = qty; qty = ''; }
+  const m = qty.match(new RegExp(`^(${NUMRE})\\s*(.*)$`));
+  if (m) { qty = m[1]; if (m[2]) { u1 = canonUnit(m[2]); if (!u1) extra.push(m[2]); } }
+  else if (qty) { u1 = canonUnit(qty); if (!u1) extra.push(qty); qty = ''; }
+  const u2 = SIZED.test(unit) ? unit : canonUnit(unit);
+  if (unit && !u2) extra.push(unit);
+  if (u1 && u2 && u1 !== u2) extra.push(u1);
+  const prep = [i.prep, ...extra].filter(Boolean).filter((x, n, a) => a.indexOf(x) === n).join(', ');
+  return { ...i, qty, unit: u2 || u1, ...(prep || 'prep' in i ? { prep } : {}) };
+}
 const amtParts = (w) => ({ qty: $('.amt-n', w).value.trim(), unit: $('.amt-u', w).value });
 const amtValue = (w) => amtJoin($('.amt-n', w).value, $('.amt-u', w).value);
 // numbers, fractions and decimals only in an amount box
-document.addEventListener('input', (e) => { const i = e.target.closest?.('.amt-n'); if (i) { const v = i.value.replace(/[^\d./\s]/g, ''); if (v !== i.value) i.value = v; } });
+document.addEventListener('input', (e) => { const i = e.target.closest?.('.amt-n'); if (i) { const v = i.value.replace(/[^\d./\s-]/g, ''); if (v !== i.value) i.value = v; } });
 const TIME_OPTS = [5, 10, 15, 20, 25, 30, 40, 45, 60, 75, 90, 120, 180, 240, 360, 480];
 const TAG_IDEAS = ['quick', 'high protein', 'healthy', 'vegetarian', 'vegan', 'gluten free', 'dairy free', 'low carb', 'kid friendly',
   'spicy', 'one pot', 'sheet pan', 'slow cooker', 'freezer friendly', 'comfort food', 'budget', 'date night', 'crowd pleaser'];
@@ -1984,7 +2012,7 @@ function stepMediaSheet(row) {
 // Server import (strings) or pasted text -> the editor's recipe shape. Steps' sections from the
 // page (HowToSection) aren't stored; ingredient groups become section headings.
 function draftRecipe(d) {
-  const ings = (d.ingredients || []).map((x) => (typeof x === 'string' ? RecipeParse.parseIngLine(x) : x)).filter((i) => i.item);
+  const ings = (d.ingredients || []).map((x) => fixIng(typeof x === 'string' ? RecipeParse.parseIngLine(x) : x)).filter((i) => i.item);
   return { ...d, category: d.category || 'Dinner', servings: d.servings || 4, ingredients: ings, video_url: d.video || '',
     // _img: the page's step picture, downloaded onto the step after Save
     steps: (d.steps || []).map((s) => (typeof s === 'string' ? { text: s, phase: '' } : { text: s.text, phase: '', _img: s.image || '', video_url: s.video || '' })).filter((s) => s.text) };
@@ -1997,7 +2025,8 @@ function recipeEditor(main, r, opts = {}) {
   const isNew = !r || !r.id;
   r = r || { title: opts.title || '', category: 'Dinner', servings: 4, ingredients: [], steps: [], notes: '', tags: '', source: '' };
   const calc = r.calc || {};
-  const unitOpts = [...new Set([...UNITS, ...r.ingredients.map((i) => (i.unit || '').trim())].filter(Boolean))];
+  r = { ...r, ingredients: r.ingredients.map(fixIng) };
+  const unitOpts = UNITS;
   const ingSum = (i) => `${ithumb(i.item, i.photo_id, false, 'sm')}<span class="isum-t">${i.is_alt ? '<i class="or">or</i> ' : ''}${i.qty || i.unit ? `<b>${esc([i.qty, i.unit].filter(Boolean).join(' '))}</b> ` : ''}${esc(i.item || 'New ingredient')}${i.prep ? `<span class="muted">, ${esc(i.prep)}</span>` : ''}${i.variety ? ` <span class="tag kind">${esc(i.variety)}</span>` : ''}</span>`;
   const kindList = (item) => { const v = Varieties.find(item || ''); return v ? 'vk-' + v.group.key.replace(/ /g, '-') : ''; };
   const ingRow = (i = {}, open = false) => `<div class="irow${open ? ' open' : ''}" data-pid="${i.photo_id || ''}">${HANDLE}
@@ -2145,13 +2174,14 @@ function recipeEditor(main, r, opts = {}) {
     let section = null;
     for (const l of lines) {
       if (/:$/.test(l) && !/\d/.test(l)) { ings.insertAdjacentHTML('beforeend', secRow(l.replace(/:$/, '').replace(/^for the\s+/i, '').replace(/^./, (c) => c.toUpperCase()))); section = true; continue; }
-      const p = RecipeParse.parseIngLine(l); if (p.item) ings.insertAdjacentHTML('beforeend', ingRow(p));
+      const p = fixIng(RecipeParse.parseIngLine(l)); if (p.item) ings.insertAdjacentHTML('beforeend', ingRow(p));
     }
     hydratePhotos(ings); counts();
     return section;
   };
   const qadd = $('#qadd');
   const addIng = (p) => {
+    p = fixIng(p);
     ings.insertAdjacentHTML('beforeend', ingRow(p, !p.qty && !p.unit));
     const row = $('.irow:last-child', ings); hydratePhotos(row); counts();
     if (row.classList.contains('open')) $('.q', row).focus(); else qadd.focus();
@@ -2161,7 +2191,7 @@ function recipeEditor(main, r, opts = {}) {
     { query: (t) => RecipeParse.parseIngLine(t).item || t });
   $('#lblscan').onclick = () => {
     const p = qadd.value.trim() ? RecipeParse.parseIngLine(qadd.value) : {};
-    labelFood({ name: p.item || '', qty: p.qty || '', unit: p.unit || '' }, (ing) => { qadd.value = ''; addIng(ing); });
+    labelFood({ name: p.item || '', ...(({ qty, unit }) => ({ qty, unit }))(fixIng(p)) }, (ing) => { qadd.value = ''; addIng(ing); });
   };
   const quickAdd = () => { if (!qadd.value.trim()) return; addLines(qadd.value); qadd.value = ''; qadd.focus(); };
   qadd.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); quickAdd(); } });
@@ -2352,7 +2382,9 @@ async function viewGrocery(main) {
   async function addPasted(text, s) {
     const list = text.split('\n').map((l) => l.replace(/^[-•*\s\u200b]+/, '').trim()).filter(Boolean).map((l) => {
       const k = l.lastIndexOf(',');
-      return k > 0 ? { name: l.slice(0, k).trim(), qty: l.slice(k + 1).trim() } : { name: l, qty: '' };
+      if (k <= 0) return { name: l, qty: '' };
+      const f = fixIng({ qty: l.slice(k + 1), prep: '' });
+      return { name: l.slice(0, k).trim(), qty: amtJoin(f.qty, f.unit), ...(f.prep ? { note: f.prep } : {}) };
     });
     if (!list.length) return;
     try {
@@ -2961,8 +2993,9 @@ async function labelFood(pre, onAdd) {
   } catch (e) { busy.close(); return fail(e); }
   busy.close();
   const sv = (r.serving || '').match(/^([\d\s/.½¼¾⅓⅔]+)\s*(.*)$/), pk = (r.package || '').match(/^([\d.]+)\s*(fl oz|oz|lb|kg|g|ml|l)$/i);
-  const amt = pre.qty || pre.unit ? { qty: pre.qty || '', unit: pre.unit || '' } : pk ? { qty: pk[1], unit: pk[2] } : r.package ? { qty: '1', unit: r.package }
+  const amt0 = pre.qty || pre.unit ? { qty: pre.qty || '', unit: pre.unit || '' } : pk ? { qty: pk[1], unit: pk[2] } : r.package ? { qty: '1', unit: r.package }
     : sv ? { qty: sv[1].trim(), unit: sv[2] } : { qty: '', unit: '' };
+  const amt = (({ qty, unit }) => ({ qty, unit }))(fixIng(amt0));
   const nf = ([k, l, u]) => `<label class="f"><span>${l}${u ? ' ' + u : ''}</span><input type="number" inputmode="decimal" step="any" min="0" data-k="${k}" value="${r[k] ?? ''}"></label>`;
   const s = sheet(`<h2>Food from a label</h2>
     <p class="muted">${r.found ? 'Check the numbers against the label: the reader can misread one.' : 'Couldn’t read a Nutrition Facts panel there. Type the numbers in, or try a closer, straighter photo of just the panel.'}</p>
