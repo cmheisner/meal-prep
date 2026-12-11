@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-10: "Meal or item/recipe?" heading in Edit (My kitchen)
+
+- The My kitchen Edit sheet's "What is it?" heading now reads "Meal or item/recipe?". The two choices
+  (Item (bought), Meal (homemade)) are unchanged. Web only, no server change. Service worker cache v43.
+
 ## 2026-12-10: kinds of an item (apples, pasta sauce...) instead of a row per variety
 
 - The grocery list keeps one "Apples" row; Edit item has a **Kind** picker (Gala, Honeycrisp, Fuji...,

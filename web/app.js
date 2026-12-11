@@ -1657,7 +1657,7 @@ async function mealUsed(it, all = false) {
 function fridgeEdit(it) {
   const s = sheet(`<h2>${esc(it.name)}</h2><div class="stack">
     <div class="grid2"><label class="f"><span>Item</span><input type="text" id="fe-n" value="${esc(it.name)}"></label><label class="f"><span>Qty</span><input type="text" id="fe-q" value="${esc(it.qty)}"></label></div>
-    <div class="f"><span style="font-size:.85rem;color:var(--ink-2);font-weight:500">What is it?</span><div class="seg" id="fe-t"><button type="button" data-t="0" class="${it.meal ? '' : 'on'}">Item (bought)</button><button type="button" data-t="1" class="${it.meal ? 'on' : ''}">Meal (homemade)</button></div></div>
+    <div class="f"><span style="font-size:.85rem;color:var(--ink-2);font-weight:500">Meal or item/recipe?</span><div class="seg" id="fe-t"><button type="button" data-t="0" class="${it.meal ? '' : 'on'}">Item (bought)</button><button type="button" data-t="1" class="${it.meal ? 'on' : ''}">Meal (homemade)</button></div></div>
     <div class="f"><span style="font-size:.85rem;color:var(--ink-2);font-weight:500">Where is it?</span><div class="seg" id="fe-l">${LOCS.map(([k, l]) => `<button type="button" data-l="${k}" class="${it.location === k ? 'on' : ''}">${l}</button>`).join('')}</div>
       <small class="muted">Moving it works out a new use-by date (frozen keeps for months).</small></div>
     <div class="grid2"><label class="f"><span>Bought</span><input type="date" id="fe-b" value="${esc((it.purchased_at || '').slice(0, 10))}"></label>${it.location === 'freezer' ? `<label class="f"><span>Frozen</span><input type="date" id="fe-fz" value="${esc((it.frozen_at || '').slice(0, 10))}"></label>` : ''}</div>
