@@ -57,6 +57,13 @@ const ICONS = {
   box: '<path d="M21 8 12 3 3 8v8l9 5 9-5zM3 8l9 5 9-5M12 13v8"/>',
   camera: '<path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/>',
   image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  flame: '<path d="M12 22c4 0 7-2.7 7-7 0-3.5-2.2-6-4-8 0 2.5-1.3 4-3 4 .7-3.4-.8-6.5-3-9C9 6 5 9.2 5 15c0 4.3 3 7 7 7z"/>',
+  bolt: '<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>',
+  dice: '<rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8.5" cy="8.5" r="1.2" fill="currentColor"/><circle cx="15.5" cy="15.5" r="1.2" fill="currentColor"/><circle cx="15.5" cy="8.5" r="1.2" fill="currentColor"/><circle cx="8.5" cy="15.5" r="1.2" fill="currentColor"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  sort: '<path d="M3 6h18M6 12h12M10 18h4"/>',
+  chef: '<path d="M6 13.9A4 4 0 0 1 7.5 6a5 5 0 0 1 9 0A4 4 0 0 1 18 13.9V20H6z"/><path d="M6 17h12"/>',
 };
 const icon = (n) => `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 
@@ -898,30 +905,90 @@ async function logSheet({ date, slot, recipe }) {
 }
 
 // ------------------------------------------------------------------ RECIPES
+const totalMin = (r) => (Number(r.prep_min) || 0) + (Number(r.cook_min) || 0);
 function recipeCard(r) {
-  const photo = r.cover_photo_id || r.first_photo_id;
-  return `<a class="rcard ${catClass(r.category)}" href="#/recipe/${r.id}"><div class="ph">${photo ? `<img data-photo="${photo}" alt="" loading="lazy">` : `<span class="mono">${esc((r.title || '?').trim()[0])}</span>`}${catPill(r.category)}</div>
-    <div class="body"><span class="t">${r.favorite ? '★ ' : ''}${esc(r.title)}</span><span class="m">${r.kcal_per_serving ? `${r.kcal_est ? '~' : ''}${round(r.kcal_per_serving)} kcal` : ''}${r.meal_prep ? `${r.kcal_per_serving ? ' · ' : ''}prep-friendly` : ''}</span></div></a>`;
+  const photo = r.cover_photo_id || r.first_photo_id, t = totalMin(r);
+  const meta = [r.kcal_per_serving ? `<span>${icon('flame')}${r.kcal_est ? '~' : ''}${round(r.kcal_per_serving)} kcal</span>` : '',
+    r.protein_g ? `<span>${icon('bolt')}${round(r.protein_g)} g protein</span>` : '',
+    r.meal_prep ? `<span>${icon('box')}prep</span>` : ''].filter(Boolean).join('');
+  return `<a class="rcard ${catClass(r.category)}" href="#/recipe/${r.id}" data-rid="${r.id}"><div class="ph">${photo ? `<img data-photo="${photo}" alt="" loading="lazy">` : `<span class="mono">${esc((r.title || '?').trim()[0])}</span>`}${catPill(r.category)}
+    <button type="button" class="favbtn ${r.favorite ? 'on' : ''}" data-fav="${r.id}" aria-pressed="${!!r.favorite}" aria-label="Favorite" title="Favorite">${icon('heart')}</button>
+    ${t ? `<span class="tbadge">${icon('clock')}${minsLabel(t)}</span>` : ''}</div>
+    <div class="body"><span class="t">${esc(r.title)}</span>${meta ? `<span class="m">${meta}</span>` : ''}</div></a>`;
+}
+// The heart on a recipe card (Recipes, Today's ideas) or page: toggles without opening the recipe.
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-fav]'); if (!b) return;
+  e.preventDefault(); e.stopPropagation();
+  const on = !b.classList.contains('on');
+  b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); b.classList.add('pop'); setTimeout(() => b.classList.remove('pop'), 350);
+  try { await PUT(`/api/recipes/${b.dataset.fav}`, { favorite: on ? 1 : 0 }); toast(on ? 'Added to favorites' : 'Removed from favorites'); } catch (err) { b.classList.toggle('on', !on); fail(err); }
+}, true);
+
+const RSORTS = [['fav', 'Favorites first'], ['az', 'A to Z'], ['new', 'Newest'], ['quick', 'Quickest'], ['kcal', 'Fewest calories'], ['protein', 'Most protein']];
+const RFILTERS = [['quick', 'clock', 'Under 30 min', (r) => totalMin(r) > 0 && totalMin(r) <= 30], ['prep', 'box', 'Meal prep', (r) => !!r.meal_prep],
+  ['protein', 'bolt', 'High protein', (r) => Number(r.protein_g) >= 25], ['light', 'flame', 'Under 500 kcal', (r) => r.kcal_per_serving && Number(r.kcal_per_serving) < 500]];
+function sortRecipes(xs, how) {
+  const by = {
+    az: (a, b) => a.title.localeCompare(b.title),
+    new: (a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')) || b.id - a.id,
+    quick: (a, b) => (totalMin(a) || 1e9) - (totalMin(b) || 1e9),
+    kcal: (a, b) => (Number(a.kcal_per_serving) || 1e9) - (Number(b.kcal_per_serving) || 1e9),
+    protein: (a, b) => (Number(b.protein_g) || -1) - (Number(a.protein_g) || -1),
+    fav: (a, b) => (b.favorite || 0) - (a.favorite || 0) || a.title.localeCompare(b.title),
+  }[how] || (() => 0);
+  return [...xs].sort(by);
 }
 async function viewRecipes(main) {
-  const cat = S.get('recipeCat', '');
-  const q = S.get('recipeQ', '');
+  const cat = S.get('recipeCat', ''), q = S.get('recipeQ', ''), sort = S.get('recipeSort', 'fav');
   const [list, cats] = await Promise.all([GET('/api/recipes'), GET('/api/categories')]);
   const catNames = [...new Set([...cats.map((c) => c.category), ...CATEGORIES.filter((c) => cats.some((x) => x.category === c))])];
-  main.innerHTML = topbar('Recipes', `<a class="btn primary" href="#/recipe/new">${icon('plus')}<span>New</span></a>`) + `
-    <input type="search" id="rq" placeholder="Search recipes or ingredients" value="${esc(q)}" style="margin-bottom:10px">
-    <div class="chips" id="cats"><button class="chip ${!cat ? 'on' : ''}" data-c="">All (${list.length})</button><button class="chip ${cat === '★' ? 'on' : ''}" data-c="★">★ Favorites</button>
-      ${catNames.map((c) => `<button class="chip ${catClass(c)} ${cat === c ? 'on' : ''}" data-c="${esc(c)}"><i class="cdot"></i>${esc(c)} (${(cats.find((x) => x.category === c) || {}).n || 0})</button>`).join('')}</div>
-    <div class="rgrid" id="grid" style="margin-top:12px"></div>`;
+  state.catNames = catNames;
+  state.allTags = [...new Set(list.flatMap((r) => (r.tags || '').split(',').map((t) => t.trim().toLowerCase()).filter(Boolean)))];
+  main.innerHTML = topbar('Recipes', `${list.length ? `<button class="btn" id="dice" title="Pick a recipe for me">${icon('dice')}<span class="wide-only">Surprise me</span></button>` : ''}<a class="btn primary" href="#/recipe/new">${icon('plus')}<span>New</span></a>`) + `
+    <div class="rtools"><label class="searchbox">${icon('search')}<input type="search" id="rq" placeholder="Search recipes or ingredients" value="${esc(q)}"></label>
+      <label class="sortbox" title="Sort">${icon('sort')}<select id="rsort" aria-label="Sort">${RSORTS.map(([k, l]) => `<option value="${k}" ${k === sort ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
+    <div class="chips" id="cats"><button class="chip ${!cat ? 'on' : ''}" data-c="">All <b>${list.length}</b></button><button class="chip ${cat === '★' ? 'on' : ''}" data-c="★">${icon('heart')}Favorites</button>
+      ${catNames.map((c) => `<button class="chip ${catClass(c)} ${cat === c ? 'on' : ''}" data-c="${esc(c)}"><i class="cdot"></i>${esc(c)} <b>${(cats.find((x) => x.category === c) || {}).n || 0}</b></button>`).join('')}</div>
+    <div class="chips filt" id="filt">${RFILTERS.map(([k, ic, l]) => `<button class="chip ${(S.get('recipeFilt', []) || []).includes(k) ? 'on' : ''}" data-f="${k}" aria-pressed="${(S.get('recipeFilt', []) || []).includes(k)}">${icon(ic)}${l}</button>`).join('')}</div>
+    <div class="muted rcount" id="rcount"></div>
+    <div class="rgrid" id="grid"></div>`;
+  let shown = [];
   const draw = async () => {
-    const qq = $('#rq').value.trim(); const c = S.get('recipeCat', '');
+    const qq = $('#rq').value.trim(), c = S.get('recipeCat', ''), fs = S.get('recipeFilt', []) || [];
     let xs = qq ? await GET('/api/recipes?q=' + encodeURIComponent(qq)) : list;
     if (c === '★') xs = xs.filter((r) => r.favorite); else if (c) xs = xs.filter((r) => r.category === c);
-    $('#grid').innerHTML = xs.map(recipeCard).join('') || '<div class="empty">No recipes here yet.</div>';
+    for (const [k, , , test] of RFILTERS) if (fs.includes(k)) xs = xs.filter(test);
+    shown = sortRecipes(xs, S.get('recipeSort', 'fav'));
+    $('#rcount').textContent = qq || c || fs.length ? `${shown.length} recipe${shown.length === 1 ? '' : 's'}` : '';
+    $('#grid').innerHTML = shown.map(recipeCard).join('') || (list.length
+      ? '<div class="empty">Nothing matches. Try fewer filters.</div>'
+      : `<div class="empty rempty">${icon('book')}<h2>Your cookbook is empty</h2><p>Paste a link to any recipe page and it fills itself in.</p><a class="btn primary" href="#/recipe/new">${icon('spark')}Import a recipe</a></div>`);
     hydratePhotos($('#grid'));
   };
   $('#cats').onclick = (e) => { const b = e.target.closest('[data-c]'); if (!b) return; S.set('recipeCat', b.dataset.c); $$('#cats .chip').forEach((x) => x.classList.toggle('on', x === b)); draw(); };
+  $('#filt').onclick = (e) => {
+    const b = e.target.closest('[data-f]'); if (!b) return;
+    const fs = new Set(S.get('recipeFilt', []) || []); fs.has(b.dataset.f) ? fs.delete(b.dataset.f) : fs.add(b.dataset.f);
+    S.set('recipeFilt', [...fs]); b.classList.toggle('on'); b.setAttribute('aria-pressed', String(fs.has(b.dataset.f))); draw();
+  };
+  $('#rsort').onchange = (e) => { S.set('recipeSort', e.target.value); draw(); };
   let t; $('#rq').oninput = (e) => { S.set('recipeQ', e.target.value); clearTimeout(t); t = setTimeout(draw, 250); };
+  // Surprise me: the cards light up one after another, then it lands on one and opens it.
+  if ($('#dice')) $('#dice').onclick = () => {
+    const pool = shown.length ? shown : list; if (!pool.length) return;
+    const pick = pool[Math.floor(Math.random() * pool.length)];
+    const cards = $$('#grid .rcard');
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches || cards.length < 2) { location.hash = `#/recipe/${pick.id}`; return; }
+    let n = 0; const hops = Math.min(14, 6 + cards.length);
+    const hop = () => {
+      cards.forEach((c) => c.classList.remove('lit'));
+      const c = n < hops ? cards[Math.floor(Math.random() * cards.length)] : $(`#grid .rcard[data-rid="${pick.id}"]`);
+      if (c) { c.classList.add('lit'); c.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
+      if (n++ < hops) setTimeout(hop, 60 + n * 12); else setTimeout(() => { location.hash = `#/recipe/${pick.id}`; }, 650);
+    };
+    hop();
+  };
   draw();
 }
 
@@ -948,57 +1015,154 @@ async function viewRecipe(main, [id, sub]) {
   // a deleted cover photo leaves a stale cover_photo_id: fall back to the first photo
   const cover = (r.photos.find((x) => x.id === r.cover_photo_id) || r.photos[0] || {}).id;
   const coverPh = r.photos.find((x) => x.id === cover);
+  // Ticked-off ingredients ("got it") and the cook-mode step survive the 5 s live refresh.
+  state.ingGot = state.ingGot || {};
+  const got = state.ingGot[r.id] || (state.ingGot[r.id] = new Set());
   let section = null;
   const ingPics = r.ingredients.some((i) => i.photo_id);
-  const ingHTML = r.ingredients.map((i) => {
+  const ingHTML = r.ingredients.map((i, k) => {
     let h = '';
     if ((i.section || '') !== (section || '')) { section = i.section; if (section) h += `<li class="sec">${esc(section)}</li>`; }
-    return h + `<li class="${i.is_alt ? 'alt' : ''}">${i.photo_id ? ithumb(i.item, i.photo_id, true, 'sm') : ingPics ? '<span class="ithumb sm blank"></span>' : ''}<span class="q">${i.is_alt ? 'or ' : ''}${esc(scaleQty(i.qty, f))} ${esc(i.unit)}</span><span>${esc(i.item)}${i.prep ? `<span class="muted">, ${esc(i.prep)}</span>` : ''}${i.variety ? ` <span class="tag kind" title="Recommended kind">${esc(i.variety)}</span>` : ''}</span></li>`;
+    return h + `<li class="${i.is_alt ? 'alt' : ''} ${got.has(k) ? 'got' : ''}" data-k="${k}"><span class="tick" aria-hidden="true">${icon('check')}</span>${i.photo_id ? ithumb(i.item, i.photo_id, true, 'sm') : ingPics ? '<span class="ithumb sm blank"></span>' : ''}<span class="q">${i.is_alt ? 'or ' : ''}${esc(scaleQty(i.qty, f))} ${esc(i.unit)}</span><span class="grow">${esc(i.item)}${i.prep ? `<span class="muted">, ${esc(i.prep)}</span>` : ''}${i.variety ? ` <span class="tag kind" title="Recommended kind">${esc(i.variety)}</span>` : ''}</span></li>`;
   }).join('');
+  const t = totalMin(r);
+  const tags = (r.tags || '').split(',').map((x) => x.trim()).filter(Boolean);
   main.innerHTML = topbar(esc(r.title), `<a class="btn sm" href="#/recipe/${r.id}/edit">${icon('edit')}Edit</a>`) + `
-    <div class="row" style="margin:-6px 0 12px">
-      ${catPill(r.category)}${r.meal_prep ? '<span class="tag warm">meal-prep friendly</span>' : ''}
-      ${(r.tags || '').split(',').filter((x) => x.trim()).map((x) => `<span class="tag">${esc(x.trim())}</span>`).join('')}
-      <span class="spacer"></span><button class="btn sm ghost" id="fav" title="Favorite" style="color:${r.favorite ? 'var(--warm)' : 'inherit'}">${icon('star')}${r.favorite ? 'Favorite' : 'Add to favorites'}</button>
+    <div class="rhead">
+      ${catPill(r.category)}${r.meal_prep ? `<span class="tag warm">${icon('box')}meal-prep friendly</span>` : ''}
+      ${tags.map((x) => `<span class="tag">${esc(x)}</span>`).join('')}
     </div>
     <div class="cols">
       <div class="stack">
+        <div class="herowrap">
         ${cover ? `<figure class="hero ${catClass(r.category)}" id="hero" title="Change photo"><img data-photo="${cover}" alt="${esc(r.title)}">${coverPh && coverPh.source_url ? `<figcaption><a href="${esc(coverPh.source_url)}" target="_blank" rel="noopener">${esc(coverPh.caption || 'Photo source')}</a></figcaption>` : ''}</figure>`
     : `<figure class="hero empty ${catClass(r.category)}" id="hero"><span>${icon('image')}Add a photo</span></figure>`}
-        <div class="card"><div class="kv">
-          <div><b>${nv('kcal')}</b><span>kcal ${want === 1 ? '/ serving' : `· ${fmtNum(want)} serv.`}</span></div>
-          <div><b>${nv('protein_g')}</b><span>protein g</span></div><div><b>${nv('carbs_g')}</b><span>carbs g</span></div><div><b>${nv('fat_g')}</b><span>fat g</span></div>
-          ${r.prep_min || r.cook_min ? `<div><b>${(r.prep_min || 0) + (r.cook_min || 0)}</b><span>minutes total</span></div>` : ''}
+          <button type="button" class="favbtn big ${r.favorite ? 'on' : ''}" data-fav="${r.id}" aria-pressed="${!!r.favorite}" aria-label="Favorite" title="Favorite">${icon('heart')}</button>
         </div>
-        ${r.serving_size ? `<p style="margin:12px 0 0">One serving is <b>${esc(r.serving_size)}</b>. Makes ${fmtNum(base)}.</p>` : ''}
-        ${est ? `<p class="muted" style="margin:10px 0 0;font-size:.85rem" title="${esc((calc.used || []).map((u) => `${u.item}: ${u.g} g of ${u.food}`).join('\n'))}">Estimated from the ingredients${calc.missed && calc.missed.length ? `; not counted: ${esc(calc.missed.join(', '))}` : ''}.</p>` : ''}
-        ${portion ? `<p style="margin:12px 0 0">For <b>${esc(p.name)}</b>: about <b>${fmtNum(portion)} serving${portion === 1 ? '' : 's'}</b> (~${round(portion * kcalPer)} kcal) fits a ${per[slot]} kcal ${slot.toLowerCase()}.</p>` : (!kcalPer ? '<p class="muted" style="margin:10px 0 0">Add calories per serving (Edit) to get portion sizes.</p>' : '')}
+        <div class="statstrip">
+          ${t ? `<div>${icon('clock')}<b>${minsLabel(t)}</b><span>${r.prep_min && r.cook_min ? `${r.prep_min} prep · ${r.cook_min} cook` : 'total'}</span></div>` : ''}
+          <div>${icon('flame')}<b>${est && nut.kcal != null ? '~' : ''}${nv('kcal')}</b><span>kcal ${want === 1 ? 'a serving' : `· ${fmtNum(want)} serv.`}</span></div>
+          <div>${icon('bolt')}<b>${nv('protein_g')} g</b><span>protein</span></div>
+          <div class="sm2"><b>${nv('carbs_g')} g</b><span>carbs</span></div>
+          <div class="sm2"><b>${nv('fat_g')} g</b><span>fat</span></div>
         </div>
+        ${r.serving_size || portion || est || !kcalPer ? `<div class="card slim">
+        ${r.serving_size ? `<p style="margin:0">One serving is <b>${esc(r.serving_size)}</b>. Makes ${fmtNum(base)}.</p>` : ''}
+        ${portion ? `<p style="margin:8px 0 0">For <b>${esc(p.name)}</b>: about <b>${fmtNum(portion)} serving${portion === 1 ? '' : 's'}</b> (~${round(portion * kcalPer)} kcal) fits a ${per[slot]} kcal ${slot.toLowerCase()}.</p>` : (!kcalPer ? '<p class="muted" style="margin:8px 0 0">Add calories per serving (Edit) to get portion sizes.</p>' : '')}
+        ${est ? `<p class="muted" style="margin:8px 0 0;font-size:.85rem" title="${esc((calc.used || []).map((u) => `${u.item}: ${u.g} g of ${u.food}`).join('\n'))}">Nutrition estimated from the ingredients${calc.missed && calc.missed.length ? `; not counted: ${esc(calc.missed.join(', '))}` : ''}.</p>` : ''}
+        </div>` : ''}
         <div class="card"><div class="section-title" style="margin-top:0"><h2>Ingredients</h2>
-          <div class="stepper" title="Servings"><button id="sm">−</button><span>${fmtNum(want)} serv.</span><button id="sp">+</button></div></div>
+          <div class="stepper" title="Servings"><button id="sm" aria-label="Fewer servings">−</button><span>${fmtNum(want)} serv.</span><button id="sp" aria-label="More servings">+</button></div></div>
+          ${r.ingredients.length ? `<p class="muted hint">Tap an item to tick it off as you gather it.${got.size ? ` <button class="linkbtn" id="ungot">Clear ticks</button>` : ''}</p>` : ''}
           <ul class="ing">${ingHTML || '<li class="muted">No ingredients yet.</li>'}</ul>
-          <div class="row" style="margin-top:12px"><button class="btn primary" id="togroc">${icon('cart')}Add to grocery list</button><button class="btn" id="made" title="Take what it used out of the kitchen">${icon('check')}Made it</button><button class="btn" id="tolog">Log it</button><button class="btn" id="toplan">${icon('cal')}Plan it</button><button class="btn" id="tokit" title="Made a batch: put the portions in my kitchen">${icon('snow')}Keep some</button></div>
+          <div class="actions">
+            <button class="btn primary" id="togroc">${icon('cart')}Add to grocery list</button><button class="btn" id="toplan">${icon('cal')}Plan it</button><button class="btn" id="made" title="Take what it used out of the kitchen">${icon('check')}Made it</button><button class="btn" id="tolog">${icon('diary')}Log it</button><button class="btn" id="tokit" title="Made a batch: put the portions in my kitchen">${icon('snow')}Keep some</button></div>
         </div>
       </div>
       <div class="stack">
+        ${r.steps.length ? `<button class="cookbtn" id="cook"><span class="cb-ic">${icon('chef')}</span><span><b>Start cooking</b><small>Big step-by-step view · screen stays on · timers</small></span>${icon('right')}</button>` : ''}
+        <div class="card"><h2>Steps</h2>${stepsHTML(r.steps)}${r.steps.length ? '<small class="muted">Tap a step to cross it off while you cook.</small>' : `<p class="muted"><a href="#/recipe/${r.id}/edit">Add the steps</a> or import them from a link.</p>`}</div>
         ${equipmentCard(r)}
-        <div class="card"><h2>Steps</h2>${stepsHTML(r.steps)}<small class="muted">Tap a step to cross it off while you cook.</small></div>
         ${r.notes ? `<div class="card"><h2>Notes</h2>${md(r.notes)}</div>` : ''}
-        ${r.source ? `<div class="card"><h2>Source</h2>${/^https?:/.test(r.source) ? `<a href="${esc(r.source)}" target="_blank" rel="noopener">${esc(r.source)}</a>` : esc(r.source)}</div>` : ''}
+        ${r.source ? `<div class="card"><h2>Source</h2>${/^https?:/.test(r.source) ? `<a href="${esc(r.source)}" target="_blank" rel="noopener" class="srclink">${esc(r.source.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, ''))}</a>` : esc(r.source)}</div>` : ''}
       </div>
     </div>`;
   const setScale = (v) => { state.recipeScale[r.id] = Math.max(0.5, v); render(); };
   $('#sm').onclick = () => setScale(want - (want > 2 ? 1 : 0.5));
   $('#sp').onclick = () => setScale(want + (want >= 2 ? 1 : 0.5));
-  $('.ing').onclick = (e) => ipicClick(e);
+  $('.ing').onclick = (e) => {
+    if (ipicClick(e)) return;
+    const li = e.target.closest('li[data-k]'); if (!li) return;
+    const k = Number(li.dataset.k); got.has(k) ? got.delete(k) : got.add(k); li.classList.toggle('got', got.has(k));
+    if (got.size === r.ingredients.length) toast('Got everything. Time to cook!');
+  };
+  if ($('#ungot')) $('#ungot').onclick = () => { got.clear(); render(); };
   $('#steps').onclick = (e) => { const li = e.target.closest('li'); if (li && !li.classList.contains('muted')) li.classList.toggle('done'); };
-  $('#fav').onclick = async () => { try { await PUT(`/api/recipes/${r.id}`, { favorite: r.favorite ? 0 : 1 }); render(); } catch (e) { fail(e); } };
   $('#togroc').onclick = () => addRecipeToGrocery(r, want);
   $('#made').onclick = () => madeRecipe(r, want);
   $('#tolog').onclick = () => logSheet({ date: todayISO(), recipe: r });
   $('#toplan').onclick = () => planSheet({ date: todayISO(), recipe: r });
   $('#tokit').onclick = () => mealSheet({ name: r.title, recipe_id: r.id, n: want, loc: 'freezer' });
+  if ($('#cook')) $('#cook').onclick = () => cookMode(r, f, want);
   if ($('#hero')) $('#hero').onclick = (e) => { if (!e.target.closest('a')) coverSheet(r, coverPh); };
+}
+
+// Cook mode: one step at a time in big type, the ingredients that step uses, a timer when the step
+// says "20 minutes", swipe or arrow keys to move, and the screen kept awake. The last page offers
+// Made it / Log it. A running timer keeps going if the sheet is closed.
+const cookTimer = { end: 0, label: '', id: 0 };
+function beep() {
+  try {
+    const a = new (window.AudioContext || window.webkitAudioContext)();
+    [0, .35, .7].forEach((d) => { const o = a.createOscillator(), g = a.createGain(); o.frequency.value = 880; g.gain.setValueAtTime(.25, a.currentTime + d); g.gain.exponentialRampToValueAtTime(.001, a.currentTime + d + .3); o.connect(g).connect(a.destination); o.start(a.currentTime + d); o.stop(a.currentTime + d + .3); });
+  } catch { /* no audio */ }
+  if (navigator.vibrate) navigator.vibrate([300, 150, 300, 150, 300]);
+}
+function startTimer(min, label) {
+  clearInterval(cookTimer.id);
+  Object.assign(cookTimer, { end: Date.now() + min * 60000, label });
+  const tick = () => {
+    const left = Math.max(0, cookTimer.end - Date.now());
+    $$('.cooktimer').forEach((el) => { el.hidden = false; el.querySelector('b').textContent = `${Math.floor(left / 60000)}:${String(Math.floor(left / 1000) % 60).padStart(2, '0')}`; });
+    if (!left) { clearInterval(cookTimer.id); cookTimer.end = 0; $$('.cooktimer').forEach((el) => { el.hidden = true; }); beep(); toast(`⏰ Time's up: ${label}`, 8000); }
+  };
+  tick(); cookTimer.id = setInterval(tick, 500);
+}
+const STOP = new Set('fresh large small medium chopped diced sliced minced ground boneless skinless whole extra virgin plus more taste divided optional cups pound ounces'.split(' '));
+function stepIngredients(text, ings) {
+  const t = ` ${text.toLowerCase().replace(/[^a-z ]/g, ' ')} `;
+  return ings.filter((i) => (i.item || '').toLowerCase().replace(/\(.*?\)/g, '').split(/[^a-z]+/)
+    .filter((w) => w.length > 2 && !STOP.has(w)).some((w) => t.includes(' ' + w.replace(/(es|s)$/, '')) ));
+}
+function cookMode(r, f, want) {
+  const steps = r.steps, ph = stepPhases(steps), n = steps.length;
+  state.cookStep = state.cookStep || {};
+  let i = Math.min(state.cookStep[r.id] || 0, n);
+  let lock = null;
+  const wake = async () => { try { lock = await navigator.wakeLock.request('screen'); } catch { lock = null; } };
+  const onVis = () => { if (document.visibilityState === 'visible' && $('.cookmode')) wake(); };
+  const s = sheet(`<div class="cook" id="ck">
+      <div class="cook-top"><b class="ck-title">${esc(r.title)}</b><span class="spacer"></span><span class="cooktimer" hidden>${icon('clock')}<b></b><button type="button" class="linkbtn" id="ck-stop">stop</button></span></div>
+      <div class="cook-bar"><i id="ck-bar"></i></div>
+      <div id="ck-body" class="ck-body"></div></div>
+    <div class="row"><button class="btn" id="ck-prev">${icon('left')}Back</button><span class="spacer"></span><button class="btn" data-close>Close</button><button class="btn primary" id="ck-next">Next${icon('right')}</button></div>`,
+  { wide: true, cls: 'cookmode', onClose: () => { if (lock) lock.release().catch(() => {}); document.removeEventListener('visibilitychange', onVis); document.removeEventListener('keydown', onKey); } });
+  if ('wakeLock' in navigator) { wake(); document.addEventListener('visibilitychange', onVis); }
+  const body = $('#ck-body', s.el);
+  const draw = () => {
+    state.cookStep[r.id] = i;
+    $('#ck-bar', s.el).style.width = `${(Math.min(i, n) / n) * 100}%`;
+    $('#ck-prev', s.el).disabled = i === 0;
+    $('#ck-next', s.el).style.visibility = i >= n ? 'hidden' : '';
+    if (i >= n) {
+      body.innerHTML = `<div class="ck-done"><div class="ck-party">${icon('chef')}</div><h2>All done. Enjoy!</h2><p class="muted">Mark it made to take what it used out of your kitchen, or log what you ate.</p>
+        <div class="row" style="justify-content:center"><button class="btn primary" id="ck-made">${icon('check')}Made it</button><button class="btn" id="ck-log">${icon('diary')}Log it</button><button class="btn" id="ck-kit">${icon('snow')}Keep some</button></div></div>`;
+      $('#ck-made', s.el).onclick = () => { s.close(); madeRecipe(r, want); };
+      $('#ck-log', s.el).onclick = () => { s.close(); logSheet({ date: todayISO(), recipe: r }); };
+      $('#ck-kit', s.el).onclick = () => { s.close(); mealSheet({ name: r.title, recipe_id: r.id, n: want, loc: 'freezer' }); };
+      state.cookStep[r.id] = 0;
+      return;
+    }
+    const st = steps[i], uses = stepIngredients(st.text, r.ingredients);
+    const tm = st.text.match(/(\d+)(?:\s*(?:-|–|to)\s*(\d+))?\s*(minutes?|mins?|hours?|hrs?)\b/i);
+    const mins = tm ? Number(tm[2] || tm[1]) * (/^h/i.test(tm[3]) ? 60 : 1) : 0;
+    body.innerHTML = `<div class="ck-step"><span class="ck-n">Step ${i + 1} of ${n}</span><span class="tag ph-${ph[i]}">${PHASES.find(([k]) => k === ph[i])[1]}</span></div>
+      <p class="ck-text">${esc(st.text)}</p>
+      ${mins && mins <= 600 ? `<button class="btn warm" id="ck-timer">${icon('clock')}Start ${minsLabel(mins)} timer</button>` : ''}
+      ${uses.length ? `<div class="ck-uses"><div class="muted">You'll need</div><ul>${uses.map((x) => `<li><b>${esc(scaleQty(x.qty, f))} ${esc(x.unit)}</b> ${esc(x.item)}${x.prep ? `<span class="muted">, ${esc(x.prep)}</span>` : ''}</li>`).join('')}</ul></div>` : ''}`;
+    if ($('#ck-timer', s.el)) $('#ck-timer', s.el).onclick = () => { startTimer(mins, `step ${i + 1}`); toast(`Timer set: ${minsLabel(mins)}`); };
+  };
+  const go = (d) => { i = Math.max(0, Math.min(n, i + d)); draw(); body.animate?.([{ opacity: 0, transform: `translateX(${d * 24}px)` }, { opacity: 1, transform: 'none' }], { duration: 200, easing: 'ease-out' }); };
+  $('#ck-prev', s.el).onclick = () => go(-1);
+  $('#ck-next', s.el).onclick = () => go(1);
+  $('#ck-stop', s.el).onclick = () => { clearInterval(cookTimer.id); cookTimer.end = 0; $$('.cooktimer').forEach((el) => { el.hidden = true; }); };
+  const onKey = (e) => { if (!s.el.isConnected) return; if (e.key === 'ArrowRight') go(1); if (e.key === 'ArrowLeft') go(-1); };
+  document.addEventListener('keydown', onKey);
+  let x0 = null;
+  body.addEventListener('pointerdown', (e) => { x0 = e.clientX; });
+  body.addEventListener('pointerup', (e) => { if (x0 != null && Math.abs(e.clientX - x0) > 60) go(e.clientX < x0 ? 1 : -1); x0 = null; });
+  if (cookTimer.end > Date.now()) startTimer((cookTimer.end - Date.now()) / 60000, cookTimer.label);
+  draw();
 }
 
 // Step phases: each step is Prep, Cook or Serve & store. A step's saved `phase` wins; blank means

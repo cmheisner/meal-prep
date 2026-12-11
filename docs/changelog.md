@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-10: livelier recipe list and recipe page, cook mode
+
+- **Recipes list:** a Sort dropdown (favorites first, A to Z, newest, quickest, fewest calories, most protein),
+  quick filters (Under 30 min, Meal prep, High protein, Under 500 kcal), a heart on every card to favorite
+  without opening it, total time on the photo, kcal/protein on the card, and **Surprise me** (the cards
+  light up in turn and it lands on one). An empty cookbook offers "Import a recipe".
+- **Recipe page:** heart on the photo, a strip of time/kcal/protein/carbs/fat, tap an ingredient to tick it
+  off while gathering (kept through the live refresh), action buttons scroll sideways on a phone.
+- **Start cooking:** full-screen cook mode, one big step at a time, the ingredients that step uses,
+  a one-tap timer when the step says "20 minutes" (beeps and buzzes, keeps running if closed), swipe or
+  arrow keys, the screen stays on, and the last page offers Made it / Log it / Keep some.
+- Importing ignores a serving size that only says "Serves 4". Web + that one server line; cache v49.
+
 ## 2026-12-10: recipe editor overhaul + import from a link
 
 - **Import a recipe from a link.** New recipe opens with "Start from a link": paste a recipe page and the

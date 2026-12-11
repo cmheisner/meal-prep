@@ -247,11 +247,12 @@ def parse(page: str, url: str) -> dict:
     keywords = _list(r.get("keywords"))[:4] + _list(r.get("recipeCuisine"))[:1]
     cats = " ".join(_list(r.get("recipeCategory")))
     host = urllib.parse.urlsplit(url).hostname or ""
+    size = _text(nut.get("servingSize")) if nut else ""
     return {
         "title": title,
         "category": _category(cats, title) if cats else _category(title),
         "servings": servings,
-        "serving_size": _text(nut.get("servingSize")) if nut else "",
+        "serving_size": "" if re.search(r"^(serves|makes)\b|\bservings?\b", size, re.I) else size,
         "prep_min": prep, "cook_min": cook,
         "kcal_per_serving": _number(nut.get("calories")) if nut else None,
         "protein_g": _number(nut.get("proteinContent")) if nut else None,

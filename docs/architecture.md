@@ -164,6 +164,12 @@ kind; a row without one merges into any row of that name. `_shop` carries the in
 `to-fridge` takes the shown kind (body `variety`) and puts it in the fridge note.
 Node test: `require('./web/varieties.js').find('Granny smith apples')`.
 
+Recipe list sorting/filters are in the browser (`RSORTS`, `RFILTERS`, saved in `mp.recipeSort`/`mp.recipeFilt`). A card's
+heart (`[data-fav]`) is handled by one document-level capture listener so it never opens the card. Cook mode
+(`cookMode`) is a sheet, so the 5 s refresh doesn't reset it; `state.cookStep` and `state.ingGot` (ticked
+ingredients) live in memory per recipe. `stepIngredients` matches a step's words to ingredient names; the
+timer (`cookTimer`) is module-level and uses the Wake Lock API while the sheet is open.
+
 Recipe equipment (`recipeEquipment` in `web/app.js`): browser-only keyword rules (`EQUIPMENT`) over the
 title, steps and ingredient prep notes; specialty entries carry `alt` cooking methods. Nothing is stored.
 
