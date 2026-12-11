@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-10: package size fixes
+
+- Spaghetti squash was listed with pasta box sizes and other winter squashes (acorn, butternut,
+  hubbard) as "~½ lb each"; they're now "sold each (~2-3 lb)". Soups that no soup rule caught
+  (chunky chicken noodle, beef barley) get can sizes instead of pasta boxes or meat packs;
+  restaurant soups get none. The catalog was re-imported (`python -m importer.import_usda`).
+
 ## 2026-12-10: description when adding a food
 
 - The "Add to my kitchen" / "Add to the grocery list" sheet has a Description field

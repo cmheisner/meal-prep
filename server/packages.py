@@ -116,6 +116,10 @@ RULES: list[tuple[str, str]] = [
     ("rice+white rice+brown rice+wild rice+raw rice", "2 lb bag · 5 lb bag · 32 lb bag"),
     ("quinoa", "12 oz bag · 2 lb bag"),
     ("couscous", "10 oz box"),
+    # Before pasta: "Squash, winter, spaghetti" is a vegetable, and noodle soup is a can.
+    ("squash+winter squash+spaghetti squash+butternut squash+acorn squash+hubbard", "sold each (~2-3 lb)"),
+    ("soup+restaurant soup+restaurant-prepared", ""),  # not sold packaged
+    ("soup", "18.6 oz can · 15 oz can"),
     ("pasta spaghetti macaroni noodle", "16 oz box · 12 oz bag (egg noodles)"),
     ("oat+rolled oatmeal oat+quick oat", "18 oz canister · 42 oz canister · 1.5 oz packets ×10"),
     ("cereal ready-to-eat granola", "12-18 oz box · 12 oz bag (granola)"),
