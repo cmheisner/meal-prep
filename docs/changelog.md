@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-10: package sizes audit
+
+- Checked every food's typical package against its USDA food group and fixed the matcher so a rule
+  only fires on what the food is, not on ingredients or details later in the name. About 690 foods
+  changed, for example: mashed potatoes "prepared with whole milk" no longer show milk gallons,
+  ham "with natural juices" no longer shows juice bottles, oyster mushrooms and oyster-blade beef
+  no longer show seafood, Ocean Spray drinks are no longer cooking spray, puffed-rice cereals are
+  cereal boxes, specialty oils are bottles, drink powders are canisters, instant mashed potatoes,
+  rice/pasta mixes, frozen entrées and gravies have their own sizes.
+- About 200 foods that only had a wrong size (frostings, fish oil, industrial fats, pies) now have
+  none, or USDA's own container measure. The catalog was re-imported.
+
 ## 2026-12-10: homemade meals in My kitchen
 
 - Kitchen items can be a **Meal** (something cooked, like chili frozen in containers) or an **Item**

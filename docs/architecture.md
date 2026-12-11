@@ -52,7 +52,10 @@ hand-entered rows are never touched. `kcal`/macros/`fiber_g`/`sugar_g`/`sat_fat_
 `cholesterol_mg`/`potassium_mg` are for `serving` (USDA's first household measure; "1 medium" for
 fruit and vegetables); `per100` (JSON per 100 g) and `portions` (JSON `[{label, g}]`) let the app
 work out any measure. `package` is typical US shelf sizes from `server/packages.py` (keyword
-rules, first match wins, labelled "typical", not product data), else USDA's own can/container
+rules, first match wins, labelled "typical", not product data). A rule only looks at what the food is: words after
+"with"/"prepared with"/"made with"/"in" are ingredients and are ignored, at least one rule word must be in the
+name's first part (or the first three after a category or brand: "Fish, salmon", "OSCAR MAYER, Salami"), and
+'!word' excludes ("oyster+!sauce"); sales forms (canned, frozen, deli, pickled...) count anywhere, else USDA's own can/container
 measures. `GET /api/foods` ANDs the query words, ranks own foods first, then whole-word hits
 (double weight before the first comma, so "Milk, reduced fat, 2%" is milk and "Eggplant" isn't
 eggs), raw/fresh, shorter names; `limit=0` returns all. When no food has every word (a typo like "spagettit"), each word that matches nothing is
