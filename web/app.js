@@ -1922,9 +1922,10 @@ function amtParse(t) {
   return { qty: f.qty, unit: f.unit, extra: f.prep };
 }
 const amtJoin = (qty, unit) => { const q = String(qty || '').trim(), u = unitFor(unit || '', qty); return q && /^\d/.test(u) ? `${q} × ${u}` : [q, u].filter(Boolean).join(' '); };
+const AZ = (a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' });
 function unitSelect(cur, { cls = '', id = '', label = 'Unit', blank = 'no unit' } = {}) {
   const k = unitKey(cur || '');
-  const list = isSized(k) ? [...UNITS, k] : UNITS;
+  const list = [...(isSized(k) ? [...UNITS, k] : UNITS)].sort(AZ);
   return `<select class="${cls}" ${id ? `id="${id}"` : ''} aria-label="${esc(label)}"><option value="">${esc(blank)}</option>${list.map((u) => `<option value="${esc(u)}" ${u === k ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select>`;
 }
 // Left untouched, the field sends back what was saved (a merged "1/2 tsp + 2 cups" stays whole).
@@ -1943,7 +1944,7 @@ const PKG_UNITS = ['oz', 'fl oz', 'lb', 'g', 'kg', 'ml', 'l'];
 const pkgField = (text, { id = '' } = {}) => {
   const m = (sizedUnit(text) || '').match(/^(\S+) (fl oz|\S+) (\S+)$/) || [];
   const [n, u, c] = [m[1] || '', m[2] || 'oz', m[3] && m[3] !== 'each' ? m[3] : ''];
-  return `<span class="amt pkg" ${id ? `id="${id}"` : ''}><input type="text" class="amt-n" placeholder="Size" aria-label="Package size" value="${esc(n)}"><select class="pk-u" aria-label="Package unit">${PKG_UNITS.map((x) => `<option ${x === u ? 'selected' : ''}>${x}</option>`).join('')}</select><select class="pk-c" aria-label="Comes in"><option value="">–</option>${CONTAINERS.map((x) => `<option ${x === c ? 'selected' : ''}>${x}</option>`).join('')}</select>${text && !m[1] ? `<small class="muted amt-x">Was "${esc(text)}"</small>` : ''}</span>`;
+  return `<span class="amt pkg" ${id ? `id="${id}"` : ''}><input type="text" class="amt-n" placeholder="Size" aria-label="Package size" value="${esc(n)}"><select class="pk-u" aria-label="Package unit">${[...PKG_UNITS].sort(AZ).map((x) => `<option ${x === u ? 'selected' : ''}>${x}</option>`).join('')}</select><select class="pk-c" aria-label="Comes in"><option value="">–</option>${[...CONTAINERS].sort(AZ).map((x) => `<option ${x === c ? 'selected' : ''}>${x}</option>`).join('')}</select>${text && !m[1] ? `<small class="muted amt-x">Was "${esc(text)}"</small>` : ''}</span>`;
 };
 const pkgValue = (w) => { const n = $('.amt-n', w).value.trim(); return n ? [n, $('.pk-u', w).value, $('.pk-c', w).value].filter(Boolean).join(' ') : ''; };
 // numbers, fractions, decimals and ranges only in an amount box

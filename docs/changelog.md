@@ -1,5 +1,9 @@
 ﻿# Changelog
 
+## 2026-12-11: Unit dropdowns sorted A-Z
+
+- Every unit dropdown (amounts, serving size, package unit, comes-in) lists its units alphabetically (`AZ` in `web/app.js`). "no unit" stays first.
+
 ## 2026-12-11: Label package is a size, a unit and a container
 
 - Scan a label → Package is now a size box, a weight/volume dropdown (oz, fl oz, lb, g, kg, ml, l) and what it comes in (can, jar, bag...). The server stores it as "15 oz can" (`_label_package`), the form the estimate reads for a bare "1 can".
