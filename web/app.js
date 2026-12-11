@@ -90,6 +90,7 @@ async function rawFetch(base, path, opts = {}) {
   const t = setTimeout(() => ctl.abort(), opts.timeout || 15000);
   const headers = { 'X-API-Key': S.get('apiKey', '') };
   if (S.get('scanToken')) headers['X-Scan-Token'] = S.get('scanToken');
+  if (S.get('personToken')) headers['X-Person-Token'] = S.get('personToken');
   let body = opts.body;
   if (body && !(body instanceof FormData)) { headers['Content-Type'] = 'application/json'; body = JSON.stringify(body); }
   let res;
@@ -103,6 +104,7 @@ async function rawFetch(base, path, opts = {}) {
   if (!res.ok) {
     let msg = res.statusText;
     try { msg = (await res.json()).detail || msg; } catch { /* not json */ }
+    if (res.status === 428) { signOut(); setTimeout(() => { location.hash = '#/join'; }, 0); } // signed out (password reset, moved)
     throw new ApiError(res.status === 403 ? 'Wrong API key (check Settings)' : msg, res.status, false);
   }
   if (opts.blob) return res.blob();
@@ -332,6 +334,7 @@ function confirmSheet(msg, okLabel = 'Delete') {
 // Who uses this device (mp.profileId). Never a guess: if that person is gone, the router sends the
 // device to #/join to pick again, so food is never logged into someone else's diary.
 function profileId() {
+  if (!S.get('personToken')) return null; // not signed in on this device
   const id = S.get('profileId');
   return state.profiles.some((p) => p.id === id) ? id : null;
 }
@@ -347,16 +350,11 @@ function profileChips() {
   const chips = `<div class="chips" role="tablist">${state.profiles.map((p) => `<button class="chip ${p.id === viewedId() ? 'on' : ''}" data-profile="${p.id}">${esc(p.name)}${p.id === profileId() ? ' (you)' : ''}</button>`).join('')}</div>`;
   const v = viewingOther() && viewedProfile();
   return chips + (v ? `<p class="banner row" style="margin-top:10px;gap:8px"><span class="grow">Viewing <b>${esc(v.name)}</b> (view only). Anything you log goes in your own diary.</span>
-    <button class="btn sm" data-viewme>Back to me</button><button class="btn sm ghost" data-become>I'm ${esc(v.name)}</button></p>` : '');
+    <button class="btn sm" data-viewme>Back to me</button></p>` : '');
 }
 function bindProfileChips(root) {
   $$('[data-profile]', root).forEach((b) => b.onclick = () => { const id = Number(b.dataset.profile); viewPid = id === profileId() ? null : id; render(); });
   $$('[data-viewme]', root).forEach((b) => b.onclick = () => { viewPid = null; render(); });
-  $$('[data-become]', root).forEach((b) => b.onclick = async () => {
-    const v = viewedProfile(); if (!v) return;
-    if (!(await confirmSheet(`Use this device as ${v.name}? Food logged here will go in ${v.name}'s diary.`, 'Switch'))) return;
-    S.set('profileId', v.id); viewPid = null; toast(`This device is now ${v.name}'s`); render();
-  });
 }
 async function loadProfiles() { state.profiles = await GET('/api/profiles'); return state.profiles; }
 function md(text) {
@@ -493,30 +491,46 @@ async function viewJoin(main) {
     $('#j-retry', main).onclick = () => render();
     return;
   }
-  const done = (id, name) => { S.set('profileId', id); toast(`Welcome, ${name}!`); location.hash = '#/today'; };
+  // Everyone signs in with their name and their own password: nobody can pick someone else from a list.
+  const done = (r, msg) => { signIn(r.id, r.token); toast(msg, 3500); location.hash = '#/today'; };
+  const has = state.profiles.length > 0;
   main.innerHTML = `<div class="join stack"><h1>Welcome to Meal Prep</h1>
-    <p class="muted">You're connected. Make your profile so your food diary and calorie targets are your own.</p>
-    ${state.profiles.length ? `<div class="card stack"><h2>Is this you?</h2><div class="chips">${state.profiles.map((p) => `<button class="chip" data-pick="${p.id}">${esc(p.name)}</button>`).join('')}</div></div>` : ''}
-    <form class="card stack" id="j-new"><h2>${state.profiles.length ? 'Someone new' : "I'm new here"}</h2>
+    <p class="muted">You're connected. Sign in with your name and password, so your food diary and calorie targets are your own.</p>
+    ${has ? `<form class="card stack" id="j-in"><h2>Sign in</h2>
+      <label class="f"><span>Your name</span><input type="text" name="name" autocomplete="username" required></label>
+      <label class="f"><span>Password</span><input type="password" name="password" autocomplete="current-password" required>
+        <small class="muted">First time since passwords were added? Type the one you want to use from now on. Forgot it? Ask the owner to reset it.</small></label>
+      <button class="btn primary">Sign in</button></form>` : ''}
+    <form class="card stack" id="j-new"><h2>${has ? 'New here' : "I'm new here"}</h2>
       <label class="f"><span>Your name</span><input type="text" name="name" autocomplete="given-name" required></label>
+      <label class="f"><span>Pick a password</span><input type="password" name="password" autocomplete="new-password" minlength="4" required><small class="muted">At least 4 characters. You'll need it on any new device.</small></label>
       <div class="f"><span style="font-size:.85rem;color:var(--ink-2);font-weight:500">Sex (used for the calorie formula)</span>
         <div class="seg" id="j-sex"><button type="button" data-sex="female" class="on">Female</button><button type="button" data-sex="male">Male</button></div></div>
-      <button class="btn primary">Create my profile</button></form>
+      <button class="btn ${has ? '' : 'primary'}">Create my profile</button></form>
   </div>`;
   let sex = 'female';
   $('#j-sex', main).onclick = (e) => { const b = e.target.closest('[data-sex]'); if (!b) return; sex = b.dataset.sex; $$('#j-sex button', main).forEach((x) => x.classList.toggle('on', x === b)); };
   $('#j-new', main).onsubmit = async (e) => {
     e.preventDefault();
-    const name = new FormData(e.target).get('name').trim();
+    const fd = new FormData(e.target), name = fd.get('name').trim();
     if (!name) return;
     try {
-      const { id } = await POST('/api/profiles', { name, sex }); // 409 if the name is taken: pick it above instead
-      await loadProfiles();
-      done(id, name);
+      const r = await POST('/api/profiles', { name, sex, password: fd.get('password') }); // 409 if the name is taken
+      await loadProfiles(); done(r, `Welcome, ${name}!`);
     } catch (err) { fail(err); }
   };
-  $$('[data-pick]', main).forEach((b) => b.onclick = () => done(Number(b.dataset.pick), b.textContent));
+  if ($('#j-in', main)) $('#j-in', main).onsubmit = async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    try {
+      const r = await POST('/api/login', { name: fd.get('name').trim(), password: fd.get('password') });
+      await loadProfiles(); done(r, r.password_set ? `Welcome, ${r.name}! Your password is set; use it on other devices too.` : `Welcome back, ${r.name}!`);
+    } catch (err) { fail(err); }
+  };
 }
+// This device's person and their sign-in token; signOut forgets both (the router then asks again).
+function signIn(id, token) { S.set('profileId', id); S.set('personToken', token); viewPid = null; }
+function signOut() { S.set('profileId', null); S.set('personToken', null); viewPid = null; }
 function settingsForm() {
   return `<label class="f"><span>Gist with the server address</span><input type="url" id="s-gist" placeholder="https://gist.github.com/you/abc123" value="${esc(S.get('gistUrl', ''))}">
     <small>The PC writes its current tunnel address here whenever it changes.</small></label>
@@ -530,7 +544,7 @@ function bindSettingsForm(root) {
     S.set('apiBase', $('#s-base', root).value.trim().replace(/\/+$/, ''));
     const key = $('#s-key', root).value.trim();
     if (key !== S.get('apiKey', '')) { // another key can be another household: forget the old one's people and copies
-      S.set('profileId', null); viewPid = null; state.profiles = [];
+      signOut(); state.profiles = [];
       for (const k of Object.keys(localStorage)) if (k.startsWith('mp.cache.')) localStorage.removeItem(k);
     }
     S.set('apiKey', key);
@@ -549,6 +563,8 @@ function bindSettingsForm(root) {
 function viewSettings(main) {
   main.innerHTML = topbar('Settings') + `<div class="stack" style="max-width:640px">
     <div class="card stack"><h2>Connection</h2>${settingsForm()}<small class="muted">Now using: <code>${esc(apiBase() || 'not set')}</code></small></div>
+    ${currentProfile() ? `<div class="card stack"><h2>You</h2><p class="muted" style="margin:0">Signed in as <b>${esc(currentProfile().name)}</b> on this device.</p>
+      <div class="row"><button class="btn" id="pw-ch">Change password</button><button class="btn" id="sign-out">Sign out</button></div></div>` : ''}
     <div class="card stack"><h2>Invite someone<span class="muted" id="hh-name" style="font-weight:400;font-size:.9rem"></span></h2><p class="muted">Send this link to someone who lives with you, or to your own other device. They share your kitchen, grocery list and plan, and make their own profile for their diary. It contains your household's key, so send it privately (a direct text, not a group chat).</p>
       <label class="row" style="gap:8px"><input type="checkbox" id="inv-scan"> Let them use photo scanning (needs the owner PIN)</label>
       <div class="row"><button class="btn primary" id="share">${icon('upload')}Share invite link</button><button class="btn" id="copy-inv">${icon('copy')}Copy</button></div></div>
@@ -575,6 +591,16 @@ function viewSettings(main) {
   };
   if ($('#scan-off')) $('#scan-off').onclick = () => { S.set('scanToken', null); toast('Photo scanning is off here'); render(); };
   $('#scan-man').onclick = manageScanDevices;
+  if ($('#sign-out')) $('#sign-out').onclick = async () => { try { await POST('/api/logout', {}); } catch { /* offline: forget it here anyway */ } signOut(); toast('Signed out'); location.hash = '#/join'; };
+  if ($('#pw-ch')) $('#pw-ch').onclick = () => {
+    const s = sheet(`<h2>Change password</h2><div class="stack">
+      <label class="f"><span>Current password</span><input type="password" id="pw-o" autocomplete="current-password"></label>
+      <label class="f"><span>New password</span><input type="password" id="pw-n" autocomplete="new-password" minlength="4"><small class="muted">Your other devices will need to sign in again.</small></label>
+      <div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary" id="pw-ok">Save</button></div></div>`);
+    $('#pw-ok', s.el).onclick = async () => {
+      try { await POST('/api/password', { old: $('#pw-o', s.el).value, new: $('#pw-n', s.el).value }); s.close(); toast('Password changed'); } catch (e) { fail(e); }
+    };
+  };
   api('/api/household', { nocache: true }).then((h) => {
     if ($('#hh-name')) $('#hh-name').textContent = h.name ? ` · ${h.name}` : '';
     if (h.owner && $('#hh-card')) { $('#hh-card').hidden = false; $('#hh-add').onclick = addHousehold; $('#hh-man').onclick = manageHouseholds; }
@@ -2334,13 +2360,19 @@ async function manageHouseholds() {
   try { list = await POST('/api/households/list', { pin: a.pin }); } catch (e) { if (e.status === 401) adminPin = ''; return fail(e); }
   const others = list.filter((h) => h.id !== 1);
   const mine = state.profiles;
-  const s = sheet(`<h2>Households</h2>${others.length ? `<ul class="list">${others.map((h) => `<li style="flex-wrap:wrap"><div class="grow">${esc(h.name)}<div class="sub">${h.people} ${h.people === 1 ? 'person' : 'people'}</div></div>
-      <button class="btn sm" data-hkey="${h.id}">New invite link</button>${mine.length ? `<button class="btn sm" data-hmove="${h.id}">Move a person here</button>` : ''}<button class="btn sm danger" data-hdel="${h.id}">Remove</button></li>`).join('')}</ul>` : '<p class="muted">No other households yet.</p>'}
+  const people = (h) => (h.members || []).map((m) => `<span class="tag">${esc(m.name)}${m.has_password ? '' : ' (no password yet)'} <button class="linkbtn" data-hreset="${m.id}" data-hname="${esc(m.name)}">reset password</button></span>`).join(' ');
+  const s = sheet(`<h2>Households</h2><ul class="list">${list.map((h) => `<li style="flex-wrap:wrap"><div class="grow">${esc(h.name)}${h.id === 1 ? ' (yours)' : ''}<div class="sub">${people(h) || 'No people yet'}</div></div>
+      ${h.id === 1 ? '' : `<button class="btn sm" data-hkey="${h.id}">New invite link</button>${mine.length ? `<button class="btn sm" data-hmove="${h.id}">Move a person here</button>` : ''}<button class="btn sm danger" data-hdel="${h.id}">Remove</button>`}</li>`).join('')}</ul>
+    ${others.length ? '' : '<p class="muted">No other households yet.</p>'}
     <div class="row end" style="margin-top:12px"><button class="btn" data-close>Close</button></div>`);
   const byId = (id) => others.find((h) => h.id === Number(id));
   s.el.onclick = async (e) => {
-    const k = e.target.closest('[data-hkey]'), m = e.target.closest('[data-hmove]'), d = e.target.closest('[data-hdel]');
-    if (k) {
+    const k = e.target.closest('[data-hkey]'), m = e.target.closest('[data-hmove]'), d = e.target.closest('[data-hdel]'), r = e.target.closest('[data-hreset]');
+    if (r) {
+      // Clears it and signs them out everywhere; their next sign-in sets a new one, so tell them to sign in right away.
+      if (!(await confirmSheet(`Reset ${r.dataset.hname}'s password? They're signed out, and the next sign-in with their name sets a new one, so ask them to sign in right away.`, 'Reset'))) return;
+      try { await POST(`/api/profiles/${r.dataset.hreset}/reset-password`, { pin: a.pin }); toast(`Reset. ${r.dataset.hname} can sign in with a new password now.`, 3500); r.closest('.tag').firstChild.textContent = `${r.dataset.hname} (no password yet) `; } catch (err) { fail(err); }
+    } else if (k) {
       const h = byId(k.dataset.hkey);
       if (!(await confirmSheet(`Make a new invite link for ${h.name}? Their devices keep working only after they open the new link.`, 'New link'))) return;
       try { const r = await POST(`/api/households/${h.id}/key`, { pin: a.pin }); s.close(); householdInvite(h.name, r.key); } catch (err) { fail(err); }
@@ -2353,7 +2385,7 @@ async function manageHouseholds() {
         const pid = Number($('#mv-p', ps.el).value);
         try {
           await POST(`/api/profiles/${pid}/move`, { pin: a.pin, household_id: h.id }); ps.close(); s.close();
-          await loadProfiles(); if (pid === S.get('profileId')) S.set('profileId', null);
+          await loadProfiles(); if (pid === S.get('profileId')) signOut();
           toast(`Moved to ${h.name}. Send them ${h.name}'s invite link.`, 3500); render();
         } catch (err) { fail(err); }
       };
@@ -2665,11 +2697,11 @@ function recommendPace(v) {
 async function viewHealth(main) {
   await loadProfiles();
   const p = viewedProfile(), other = viewingOther();
-  if (!p) { main.innerHTML = topbar('Health') + '<div class="empty">No people yet.</div><button class="btn primary" id="np">Add a person</button>'; $('#np').onclick = newProfile; return; }
+  if (!p) { main.innerHTML = topbar('Health') + '<div class="empty">Sign in first.</div>'; return; }
   const st = p.stats || {};
   const weights = await GET(`/api/profiles/${p.id}/weights`);
   const ft = p.height_in ? Math.floor(p.height_in / 12) : '', inch = p.height_in ? Math.round((p.height_in % 12) * 10) / 10 : '';
-  main.innerHTML = topbar('Health', `<button class="btn sm" id="np">${icon('plus')}Person</button>`) + `${profileChips()}
+  main.innerHTML = topbar('Health') + `${profileChips()}
     <div class="cols" style="margin-top:12px">
       <form class="card stack" id="hf"><fieldset ${other ? 'disabled' : ''} style="border:0;padding:0;margin:0;min-width:0" class="stack">
         <h2>${esc(p.name)}'s details</h2>
@@ -2683,7 +2715,7 @@ async function viewHealth(main) {
           <label class="f"><span>Activity</span><select name="activity">${[['sedentary', 'Mostly sitting'], ['light', 'Light (1-3 workouts/wk)'], ['moderate', 'Moderate (3-5/wk)'], ['active', 'Active (6-7/wk)'], ['very_active', 'Very active / physical job']].map(([v, l]) => `<option value="${v}" ${p.activity === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         </div>
         </fieldset>
-        <div class="row"><button type="button" class="btn ghost danger" id="dp">Remove person</button><span class="spacer"></span>${other ? '' : '<button class="btn primary">Save</button>'}</div>
+        ${other ? '' : '<div class="row"><button type="button" class="btn ghost danger" id="dp">Delete my profile</button><span class="spacer"></span><button class="btn primary">Save</button></div>'}
       </form>
       <div class="stack">
         <div class="card">${st.complete ? `<h2>Daily targets</h2>
@@ -2703,7 +2735,6 @@ async function viewHealth(main) {
       </div>
     </div>`;
   bindProfileChips(main);
-  $('#np').onclick = newProfile;
   // Pace follows the recommendation while the other fields change, until a pace is picked by hand.
   // A saved pace slower than recommended is kept; a faster one is moved down to the safe pace.
   {
@@ -2743,13 +2774,8 @@ async function viewHealth(main) {
     if (!fd.get('w')) return;
     try { await POST(`/api/profiles/${p.id}/weights`, { date: fd.get('date'), weight_lb: Number(fd.get('w')) }); toast('Logged'); render(); } catch (err) { fail(err); }
   };
-  // Removing this device's own person sends it to "who are you?", never to someone else's diary.
-  $('#dp').onclick = async () => { if (await confirmSheet(`Remove ${p.name} and their diary?`)) { try { await DEL(`/api/profiles/${p.id}`); await loadProfiles(); viewPid = null; if (p.id === S.get('profileId')) S.set('profileId', null); toast(`Removed ${p.name}`); render(); } catch (e) { fail(e); } } };
-}
-async function newProfile() {
-  const s = sheet(`<h2>Add a person</h2><label class="f"><span>Name</span><input type="text" id="pn"></label><div class="row end" style="margin-top:12px"><button class="btn" data-close>Cancel</button><button class="btn primary" id="ok">Add</button></div>`);
-  // Adds someone to the household without making this device theirs ("I'm ..." on their page does that).
-  $('#ok', s.el).onclick = async () => { const name = $('#pn', s.el).value.trim(); if (!name) return; try { const { id } = await POST('/api/profiles', { name }); await loadProfiles(); viewPid = id; s.close(); toast(`Added ${name}. On their own phone, send them an invite (Settings).`, 3500); render(); } catch (e) { fail(e); } };
+  // Only your own profile (the server checks): afterwards this device signs in again.
+  if ($('#dp')) $('#dp').onclick = async () => { if (await confirmSheet(`Delete your profile, ${p.name}, with your food diary and weights?`)) { try { await DEL(`/api/profiles/${p.id}`); signOut(); state.profiles = []; toast('Profile deleted'); location.hash = '#/join'; } catch (e) { fail(e); } } };
 }
 function weightChart(ws, goal) {
   if (ws.length < 2) return `<p class="muted">${ws.length ? `Logged ${ws[0].weight_lb} lb on ${fmtDay(ws[0].date)}. ` : ''}Log your weight now and then to see a trend.</p>`;
@@ -2930,7 +2956,7 @@ function applyInvite(text) {
     S.set('apiKey', cfg.key);
     S.set('gistUrl', cfg.gist || '');
     S.set('apiBase', (cfg.base || '').replace(/\/+$/, '')); // the gist corrects it if the tunnel moved
-    S.set('profileId', null); // whoever opened the link picks who they are
+    signOut(); // whoever opened the link signs in as themselves
     S.set('scanToken', cfg.scan || null); // photo scanning only if the owner allowed it in this invite
     for (const k of Object.keys(localStorage)) if (k.startsWith('mp.cache.')) localStorage.removeItem(k);
     state.profiles = [];

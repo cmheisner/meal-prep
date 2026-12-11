@@ -34,8 +34,13 @@ own, shared, step and item pictures, and every recipe cover (`PHOTO_VISIBLE`); t
 shared ones. `kind='meal'` = a diary photo (private, not in the gallery, deleted with the entry). Household admin
 endpoints need household 1 plus `ADMIN_PIN`. The startup migration (meta `households`) gave everything to
 household 1. Item pictures, the food catalog, scan devices and `autophoto` stay global.
-In the app, `mp.profileId` is who uses the device; `profileId()` returns null (→ `#/join`) if that person is gone.
-The name chips set `viewPid` (memory only): `viewedId()` is shown, logging always uses `profileId()`.
+People sign in with name + password (`profiles.pass_hash`, PBKDF2; '' = not set, the first `/api/login` sets it;
+the owner's reset clears it). A sign-in creates a `sessions` row (token hash); the app sends `X-Person-Token`.
+`_require_me(request, pid)` lets only that person write their diary, weights and profile (428 = sign in, which the
+app answers by forgetting the token and opening `#/join`; 409 = someone else's). Reading another person's diary in
+the household is allowed (view only). In the app, `mp.profileId` + `mp.personToken` are the device's person;
+`profileId()` is null (→ `#/join`) without a token or if that person is gone. The name chips set `viewPid` (memory
+only): `viewedId()` is shown, logging always uses `profileId()`.
 
 Tables: `profiles`, `weight_log`, `recipes`, `ingredients` (qty text, unit, item, prep, section,
 `is_alt` for "OR" substitutes), `steps`, `photos`, `grocery`, `diary`, `plan`, `foods` (calorie

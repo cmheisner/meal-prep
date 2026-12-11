@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-12-10: sign in with your name and password
+
+- The join screen no longer lists people to pick from. You **sign in** with your name and your own password,
+  or make a new profile with a password (4+ characters). A device whose sign-in ends (password changed or reset,
+  moved to another household) goes back to sign in.
+- **People who existed before** have no password yet: the first sign-in with their name sets it, so everyone
+  should sign in soon. The owner can **reset** a forgotten password (Settings → Other households → Manage, with
+  the PIN); the next sign-in then sets a new one.
+- The server enforces it: only the signed-in person can log to their diary, edit or delete its entries, log
+  weight, or change or delete their profile. Others in the household can still look (view only).
+- Settings → You: change password (signs your other devices out), sign out. Health: no more "+ Person" (people
+  join through an invite), and "Delete my profile" only for yourself. The view-only bar lost "I'm ...".
+- Server: `profiles.pass_hash` (PBKDF2-SHA256), `sessions` (token hashes), `POST /api/login`, `/api/logout`,
+  `/api/password`, `GET /api/me`, `POST /api/profiles/{id}/reset-password`; header `X-Person-Token`; 428 = sign in.
+  5 wrong passwords per name lock it for 10 minutes. Restart MealPrepAPI; cache v53.
+
 ## 2026-12-10: households, and people's data kept apart
 
 - **Households.** Each household has its own key, so its people, food diaries, weights, kitchen, grocery list,

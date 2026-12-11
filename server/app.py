@@ -143,6 +143,10 @@ CREATE TABLE IF NOT EXISTS autophoto (
   recipe_id INTEGER PRIMARY KEY REFERENCES recipes(id) ON DELETE CASCADE, tried_at TEXT, found INTEGER
 );
 CREATE TABLE IF NOT EXISTS item_tried (item_key TEXT PRIMARY KEY, tried_at TEXT, found INTEGER, seen TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash TEXT PRIMARY KEY, profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  created_at TEXT, last_used TEXT
+);
 CREATE TABLE IF NOT EXISTS recipe_fav (
   household_id INTEGER NOT NULL, recipe_id INTEGER NOT NULL REFERENCES recipes(id) ON DELETE CASCADE,
   PRIMARY KEY (household_id, recipe_id)
@@ -238,6 +242,8 @@ def _households_migrate(con) -> None:
         con.execute("INSERT INTO meta(key, value) VALUES('households', '1')")
     for t in ("profiles", "grocery", "fridge", "plan", "notes"):
         con.execute(f"CREATE INDEX IF NOT EXISTS ix_{t}_hh ON {t}(household_id)")
+    # Each person signs in with their own password ('' = not set yet: the first sign-in sets it).
+    _add_column(con, "profiles", "pass_hash", "TEXT DEFAULT ''")
 
 
 def init_db() -> None:
@@ -339,7 +345,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
     allow_methods=["*"],
-    allow_headers=["X-API-Key", "X-Scan-Token", "Content-Type"],
+    allow_headers=["X-API-Key", "X-Scan-Token", "X-Person-Token", "Content-Type"],
 )
 auth = [Depends(require_key)]
 
@@ -491,36 +497,159 @@ def compute_stats(p: dict) -> dict:
     return out
 
 
+# ---------------------------------------------------------------- people: sign-in
+# A person signs in with their name and their own password; the device gets a token (X-Person-Token,
+# only its hash is stored). Only that person can log to their diary, log weight or change their
+# profile; the household key alone can't act as anyone. 428 = "sign in" (401/403 mean other things
+# to the app). A person with no password yet (from before sign-in existed) sets it at first sign-in.
+
+MIN_PASSWORD = 4
+_login_fails: dict[str, list[float]] = {}
+
+
+def _hash_password(pw: str) -> str:
+    salt = secrets.token_bytes(16)
+    n = 200_000
+    return f"pbkdf2${n}${salt.hex()}${hashlib.pbkdf2_hmac('sha256', pw.encode(), salt, n).hex()}"
+
+
+def _password_ok(pw: str, stored: str) -> bool:
+    try:
+        _, n, salt, want = stored.split("$")
+        got = hashlib.pbkdf2_hmac("sha256", pw.encode(), bytes.fromhex(salt), int(n)).hex()
+    except ValueError:
+        return False
+    return secrets.compare_digest(got, want)
+
+
+def _check_new_password(pw) -> str:
+    pw = str(pw or "")
+    if len(pw) < MIN_PASSWORD:
+        raise HTTPException(400, f"Pick a password of at least {MIN_PASSWORD} characters.")
+    return pw
+
+
+def _new_session(con, pid: int) -> str:
+    token = secrets.token_urlsafe(24)
+    con.execute("INSERT INTO sessions(token_hash, profile_id, created_at, last_used) VALUES(?,?,?,?)",
+                (_token_hash(token), pid, now(), now()))
+    return token
+
+
+def _me(request: Request) -> Optional[int]:
+    """The signed-in person on this device (in this household), or None."""
+    t = request.headers.get("X-Person-Token")
+    if not t:
+        return None
+    with db() as con:
+        r = one(con.execute("SELECT s.profile_id FROM sessions s JOIN profiles p ON p.id=s.profile_id "
+                            "WHERE s.token_hash=? AND p.household_id=?", (_token_hash(t), hh())))
+    return r["profile_id"] if r else None
+
+
+def _require_me(request: Request, pid=None) -> int:
+    """The signed-in person; with pid, it must be them (you can only act as yourself)."""
+    me = _me(request)
+    if me is None:
+        raise HTTPException(428, "Sign in again (your name and password).")
+    if pid is not None and int(pid) != me:
+        raise HTTPException(409, "You can only change your own diary and details.")
+    return me
+
+
+def _public(p: dict) -> dict:
+    p = {k: v for k, v in p.items() if k != "pass_hash"}
+    p["stats"] = compute_stats(p)
+    return p
+
+
 @app.get("/api/profiles", dependencies=auth)
 def list_profiles():
     with db() as con:
         ps = rows(con.execute("SELECT * FROM profiles WHERE household_id=? ORDER BY id", (hh(),)))
-    for p in ps:
-        p["stats"] = compute_stats(p)
-    return ps
+    return [_public(p) for p in ps]
 
 
-@app.post("/api/profiles", dependencies=auth)
+@app.get("/api/me", dependencies=auth, summary="Who is signed in on this device (404 if nobody)")
+def who_am_i(request: Request):
+    me = _me(request)
+    if me is None:
+        raise HTTPException(428, "Not signed in")
+    return {"id": me}
+
+
+@app.post("/api/profiles", dependencies=auth, summary="New person: name + password; signs them in")
 def create_profile(body: dict):
     data = _clean(body, PROFILE_COLS)
     data["name"] = (data.get("name") or "").strip()
     if not data["name"]:
         raise HTTPException(400, "name required")
+    pw = _check_new_password(body.get("password"))
     with db(True) as con:
-        # Never sign someone in as another person just because the name matches: they pick
-        # their own name from the list, or use a different name.
         if one(con.execute("SELECT id FROM profiles WHERE household_id=? AND lower(trim(name))=lower(?)",
                            (hh(), data["name"]))):
-            raise HTTPException(409, f"There's already a {data['name']} here. If that's you, tap your name "
-                                     "instead; if not, add a last initial.")
-        return {"id": _insert(con, "profiles", data)}
+            raise HTTPException(409, f"There's already a {data['name']} here. If that's you, sign in instead; "
+                                     "if not, add a last initial.")
+        data["pass_hash"] = _hash_password(pw)
+        pid = _insert(con, "profiles", data)
+        return {"id": pid, "token": _new_session(con, pid)}
+
+
+@app.post("/api/login", dependencies=auth, summary="Sign in: name + password (a person with none sets it)")
+def login(body: dict):
+    name = str(body.get("name") or "").strip()
+    pw = str(body.get("password") or "")
+    key = f"{hh()}:{name.lower()}"
+    t = time.time()
+    fails = _login_fails[key] = [x for x in _login_fails.get(key, []) if t - x < 600]
+    if len(fails) >= 5:
+        raise HTTPException(429, "Too many wrong passwords. Wait 10 minutes.")
+    with db(True) as con:
+        p = one(con.execute("SELECT id, name, pass_hash FROM profiles WHERE household_id=? AND lower(trim(name))=lower(?)",
+                            (hh(), name)))
+        if p and not p["pass_hash"]:  # first sign-in since passwords: this sets it
+            con.execute("UPDATE profiles SET pass_hash=? WHERE id=?", (_hash_password(_check_new_password(pw)), p["id"]))
+            return {"id": p["id"], "name": p["name"], "token": _new_session(con, p["id"]), "password_set": True}
+        if p and _password_ok(pw, p["pass_hash"]):
+            _login_fails.pop(key, None)
+            return {"id": p["id"], "name": p["name"], "token": _new_session(con, p["id"])}
+    fails.append(t)
+    time.sleep(1)
+    raise HTTPException(401, "That name and password don't match.")
+
+
+@app.post("/api/logout", dependencies=auth)
+def logout(request: Request):
+    t = request.headers.get("X-Person-Token")
+    if t:
+        with db(True) as con:
+            con.execute("DELETE FROM sessions WHERE token_hash=?", (_token_hash(t),))
+    return {"ok": True}
+
+
+@app.post("/api/password", dependencies=auth, summary="Change your own password (other devices are signed out)")
+def change_password(request: Request, body: dict):
+    me = _require_me(request)
+    new = _check_new_password(body.get("new"))
+    with db(True) as con:
+        p = _own(con, "profiles", me, "person")
+        if p["pass_hash"] and not _password_ok(str(body.get("old") or ""), p["pass_hash"]):
+            raise HTTPException(401, "Your current password is wrong.")
+        con.execute("UPDATE profiles SET pass_hash=? WHERE id=?", (_hash_password(new), me))
+        con.execute("DELETE FROM sessions WHERE profile_id=? AND token_hash<>?",
+                    (me, _token_hash(request.headers.get("X-Person-Token") or "")))
+    return {"ok": True}
 
 
 @app.put("/api/profiles/{pid}", dependencies=auth)
-def update_profile(pid: int, body: dict):
+def update_profile(pid: int, body: dict, request: Request):
+    _require_me(request, pid)
     data = _clean(body, PROFILE_COLS)
     with db(True) as con:
         old = _own(con, "profiles", pid, "person")
+        if data.get("name") and one(con.execute("SELECT id FROM profiles WHERE household_id=? AND id<>? AND "
+                                                "lower(trim(name))=lower(trim(?))", (hh(), pid, data["name"]))):
+            raise HTTPException(409, f"Someone here is already called {data['name']}.")
         _update(con, "profiles", pid, data)
         if old and data.get("weight_lb") and float(data["weight_lb"]) != (old["weight_lb"] or 0):
             con.execute("INSERT INTO weight_log(profile_id,date,weight_lb) VALUES(?,?,?)",
@@ -529,7 +658,8 @@ def update_profile(pid: int, body: dict):
 
 
 @app.delete("/api/profiles/{pid}", dependencies=auth)
-def delete_profile(pid: int):
+def delete_profile(pid: int, request: Request):
+    _require_me(request, pid)  # only yourself (the owner can remove a whole household)
     with db(True) as con:
         _own(con, "profiles", pid, "person")
         gone = _diary_photos(con, "SELECT photo_id FROM diary WHERE profile_id=?", (pid,))
@@ -555,7 +685,8 @@ def weights(pid: int):
 
 
 @app.post("/api/profiles/{pid}/weights", dependencies=auth)
-def add_weight(pid: int, body: dict):
+def add_weight(pid: int, body: dict, request: Request):
+    _require_me(request, pid)
     d = body.get("date") or date.today().isoformat()
     w = float(body["weight_lb"])
     with db(True) as con:
@@ -1458,10 +1589,9 @@ def _own_diary(con, did: int) -> dict:
 
 
 @app.post("/api/diary", dependencies=auth)
-def add_diary(body: dict):
+def add_diary(body: dict, request: Request):
     data = _clean(body, DIARY_COLS)
-    if not data.get("profile_id"):
-        raise HTTPException(400, "profile_id required")
+    data["profile_id"] = _require_me(request, data.get("profile_id") or None)
     if data.get("recipe_id") and data.get("kcal") in (None, ""):
         with db() as con:
             r = one(con.execute("SELECT * FROM recipes WHERE id=?", (data["recipe_id"],)))
@@ -1480,19 +1610,21 @@ def add_diary(body: dict):
 
 
 @app.put("/api/diary/{did}", dependencies=auth)
-def update_diary(did: int, body: dict):
+def update_diary(did: int, body: dict, request: Request):
     data = _clean(body, DIARY_COLS)
     with db(True) as con:
-        _own_diary(con, did)
+        _require_me(request, _own_diary(con, did)["profile_id"])
+        if "profile_id" in data:
+            _require_me(request, data["profile_id"])
         _diary_checks(con, data)
         _update(con, "diary", did, data)
     return {"ok": True}
 
 
 @app.delete("/api/diary/{did}", dependencies=auth)
-def delete_diary(did: int):
+def delete_diary(did: int, request: Request):
     with db(True) as con:
-        _own_diary(con, did)
+        _require_me(request, _own_diary(con, did)["profile_id"])
         gone = _diary_photos(con, "SELECT photo_id FROM diary WHERE id=?", (did,))
         con.execute("DELETE FROM diary WHERE id=?", (did,))
     _unlink_photos(gone)
@@ -2063,8 +2195,24 @@ def _other_household(con, hid: int) -> dict:
 def households_list(body: dict):
     _owner(body)
     with db() as con:
-        return rows(con.execute("SELECT h.id, h.name, h.created_at, (SELECT COUNT(*) FROM profiles p "
-                                "WHERE p.household_id=h.id) AS people FROM households h ORDER BY h.id"))
+        hs = rows(con.execute("SELECT h.id, h.name, h.created_at, (SELECT COUNT(*) FROM profiles p "
+                              "WHERE p.household_id=h.id) AS people FROM households h ORDER BY h.id"))
+        ps = rows(con.execute("SELECT id, name, household_id, pass_hash<>'' AS has_password FROM profiles ORDER BY id"))
+    for h in hs:
+        h["members"] = [{k: p[k] for k in ("id", "name", "has_password")} for p in ps if p["household_id"] == h["id"]]
+    return hs
+
+
+@app.post("/api/profiles/{pid}/reset-password", dependencies=auth,
+          summary="Owner (with ADMIN_PIN): forgotten password: clear it and sign them out; their next sign-in sets a new one")
+def reset_password(pid: int, body: dict):
+    _owner(body)
+    with db(True) as con:
+        if not one(con.execute("SELECT id FROM profiles WHERE id=?", (pid,))):
+            raise HTTPException(404, "person not found")
+        con.execute("UPDATE profiles SET pass_hash='' WHERE id=?", (pid,))
+        con.execute("DELETE FROM sessions WHERE profile_id=?", (pid,))
+    return {"ok": True}
 
 
 @app.post("/api/households", dependencies=auth, summary="Owner (with ADMIN_PIN): add a household; returns its key")
@@ -2139,6 +2287,7 @@ def profile_move(pid: int, body: dict):
                            (to, p["name"]))):
             raise HTTPException(409, f"That household already has a {p['name']}.")
         con.execute("UPDATE profiles SET household_id=? WHERE id=?", (to, pid))
+        con.execute("DELETE FROM sessions WHERE profile_id=?", (pid,))  # they sign in again with the new link
         con.execute("UPDATE photos SET household_id=? WHERE kind='meal' AND id IN "
                     "(SELECT photo_id FROM diary WHERE profile_id=?)", (to, pid))
     return {"ok": True}
@@ -2574,7 +2723,10 @@ def export_all():
         "foods": ("SELECT * FROM foods", ()),
     }
     with db() as con:
-        return {t: rows(con.execute(q, a)) for t, (q, a) in queries.items()}
+        out = {t: rows(con.execute(q, a)) for t, (q, a) in queries.items()}
+    for p in out["profiles"]:
+        p.pop("pass_hash", None)
+    return out
 
 
 # The same web UI is also served locally, e.g. http://<pc>:8770/app/ on the home Wi-Fi.
