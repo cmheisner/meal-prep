@@ -101,6 +101,14 @@ foods). `POST /api/items/lookup` returns each name's `photo_id`, kitchen rows an
 (`_like_food`: `same_food` = exact, or one name's item-key words inside the other's = similar) and
 queues the names for `_autofill_items`. The sheet asks `/api/items/photo` at once for names never tried.
 
+Recipe nutrition estimate (`estimate_nutrition`): `GET /api/recipes/{id}` adds `calc` (per-serving
+kcal/macros, `used` matches with grams, `missed` items). Each ingredient is matched with `_match_foods`
+(cut/shape words like filet/crown dropped, a few aliases such as flour → all-purpose, then fewer words;
+USDA group prefixes like "Fish," skipped; plain/raw beats prepared) and weighed by `_grams`: weights
+directly, cups/tbsp/tsp and counts (large, cloves, stalks) through the food's `portions`, a size in the
+unit ("24oz Can") or the food's typical `package` for a bare can. Nothing is guessed when no measure fits;
+items with no amount and water are skipped. The app prefers typed-in values and scales by the stepper.
+
 Health stats (`compute_stats`): Mifflin-St Jeor BMR × activity factor = maintenance; ± 500 kcal
 per lb/week of goal pace; floor 1200 (female) / 1500 (male). Protein 0.8 g per lb of goal weight,
 fat 30 %, carbs the rest. Per-meal split 25/30/35/10 %. Suggested portion = meal budget ÷ recipe

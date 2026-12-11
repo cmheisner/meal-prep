@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 import re
 import hashlib
+import json
 import secrets
 import sqlite3
 import threading
@@ -494,6 +495,7 @@ def list_recipes(q: str = "", category: str = ""):
 def get_recipe(rid: int):
     with db() as con:
         r = _full_recipe(con, rid)
+    r["calc"] = estimate_nutrition(r)
     _kick_item_photos([i["item"] for i in r["ingredients"] if not i["photo_id"]])  # opened: fill its ingredients
     return r
 
@@ -1332,6 +1334,184 @@ def add_food(body: dict):
     with db(True) as con:
         return {"id": _insert(con, "foods", _clean(body, {"name", "food_group", "serving", "kcal", "carbs_g",
                                                            "protein_g", "fat_g", *FOOD_COLUMNS}))}
+
+
+# Recipe nutrition estimate: when a recipe has no kcal/macros typed in, each ingredient is matched to
+# the food catalog and its amount turned into grams with the food's measures (per100 × g / 100).
+# Words that make a catalog food a prepared or partial version of the plain one (not counted when the
+# ingredient itself says them: 'egg yolks', 'canned' for a can)
+_PROCESSED = re.compile(r"\b(gravy|frozen|breaded|prepared|salisbury|roll|fat-free|yolk|dried|powder|"
+                        r"canned|baby|fast|sandwich|soup|mix|dehydrated|imitation|nuggets|deli|rotisserie|"
+                        r"prepackaged|sliced|peel|juice|leaves|tops|greens|substitute|dietetic|low-sodium|yogurt|"
+                        r"buttermilk|roasted|cooked|stewed|buns?|topping)\b")
+# The usual form of a food: 'Egg, whole, raw', 'Wheat flour, white, all-purpose', 'Sugars, granulated'
+_PLAIN = re.compile(r"\b(raw|fresh|whole|granulated|all-purpose|ripe)\b")
+# Words for the shape or cut, not the food: 'salmon filets' is salmon, 'broccoli crown' is broccoli
+_FORM_WORDS = set("filet fillet crown floret head bunch stalk stick sprig piece chunk cube can bag package jar "
+                  "box and or of".split())
+_CONTAINERS = {"can": "can", "jar": "jar", "bag": "bag", "pkg": "pkg", "package": "pkg", "box": "box",
+               "bottle": "bottle", "packet": "pkg"}
+_WEIGHT = re.compile(r"(\d+(?:\.\d+)?|\d+/\d+)\s*-?\s*(oz|ounces?|lbs?|pounds?|g|grams?)\b", re.I)
+_NUTRI = ("kcal", "protein_g", "carbs_g", "fat_g")
+# USDA group names put first: 'Fish, salmon, raw' is salmon
+_CATEGORIES = {"fish", "spices", "nuts", "seeds", "beverages", "leavening agents", "game meat", "crustaceans",
+               "mollusks", "sweeteners", "candies", "cereals", "snacks", "alcoholic beverage", "fast foods"}
+# Bare names that mean the everyday kind
+_ALIAS = {"flour": "all purpose flour", "milk": "whole milk", "bread": "white bread", "steak": "beef steak",
+          "unsalted butter": "butter without salt"}
+
+
+def parseJSON(s):
+    try:
+        return json.loads(s) if s else None
+    except (ValueError, TypeError):
+        return None
+
+
+def _food_nutrition(f: dict) -> Optional[dict]:
+    """per100 for a catalog food: USDA rows have it; own foods only if their serving weight is known."""
+    p = parseJSON(f.get("per100"))
+    if isinstance(p, dict) and p.get("kcal") is not None:
+        return p
+    g = f.get("serving_g")
+    if g and f.get("kcal") is not None:
+        return {k: (f.get(k) or 0) * 100 / g for k in _NUTRI}
+    return None
+
+
+def _all_words(name: str) -> set:
+    """_words of every comma part: 'Beef, strip steaks, raw' -> {beef, strip, steak, raw}."""
+    return set().union(*(_words(part) for part in name.split(",")))
+
+
+def _match_foods(item: str, prep: str = "", unit: str = "") -> list[dict]:
+    """Catalog foods for an ingredient, best first: all its words (then fewer: 'truffle marinara sauce' ->
+    'marinara sauce'), the food named first ('Sugars', not 'Sugar-apples'), plain and raw before prepared
+    foods, and the prep words and 'canned' for a can as tie-breaks."""
+    words = [w for w in _words(item) if w not in _FORM_WORDS] or list(_words(item))
+    words = [_ALIAS.get(" ".join(words), " ".join(words))] if words else []
+    words = words[0].split() if words else []
+    if not words:
+        return []
+    extra = set(_words(prep)) | ({"canned"} if _container(unit) == "can" else set())
+    n = len(words)
+    tries = [words[i:] for i in range(n)] + [words[:j] for j in range(n - 1, 0, -1)] + [[w] for w in reversed(words)]
+    seen = set()
+    for ws in tries:
+        # LIKE-friendly: 'strawberry' -> 'strawberr' so 'Strawberries' is found too
+        q = " ".join(w[:-1] if len(w) > 4 and w.endswith("y") else w for w in ws)
+        if q in seen or len(q) < 3:
+            continue
+        seen.add(q)
+        qs = set(ws)
+        found = [f for f in foods(q, 0) if qs <= _all_words(f["name"]) and _food_nutrition(f)]  # no typo guesses
+        if not found:
+            continue
+
+        def score(f):
+            n = f["name"].lower()
+            parts = n.split(",")
+            if parts[0].strip() in _CATEGORIES and len(parts) > 1:  # 'Fish, salmon', 'Spices, pepper'
+                parts = parts[1:]
+            head = set(_words(parts[0]))
+            near = set(_words(parts[1])) if len(parts) > 1 else set()  # 'Oil, olive'
+            bad = set(_PROCESSED.findall(n)) - extra - qs
+            return (-(2 * len(qs & head) + 4 * (head == qs) + len(qs & near) + len(set(_PLAIN.findall(n)))
+                      + 2 * len(extra & _all_words(n)) - 3 * len(bad)), len(n))
+        return sorted(found, key=score)[:5]
+    return []
+
+
+def _container(unit: str) -> str:
+    for w in re.findall(r"[a-z]+", (unit or "").lower()):
+        w = w[:-1] if w.endswith("s") and w[:-1] in _CONTAINERS else w
+        if w in _CONTAINERS:
+            return _CONTAINERS[w]
+    return ""
+
+
+def _lead(label: str):
+    """'1 cup chopped' -> (1.0, {cup, chopped}); no number -> 1."""
+    m = _NUM.match(label or "")
+    try:
+        n, rest = (_num(m.group(1)), m.group(2)) if m else (1.0, label or "")
+    except (ValueError, ZeroDivisionError):
+        return None
+    return (n, _all_words(rest), rest.lower()) if n else None
+
+
+def _grams(qty: str, unit: str, f: dict) -> Optional[float]:
+    """Amount → grams using the food's measures. None if it can't be worked out (nothing is guessed
+    for a can or bag with no size)."""
+    unit = unit or ""
+    try:
+        m = _NUM.match(str(qty or ""))
+        n = _num(m.group(1)) if m else None
+    except (ValueError, ZeroDivisionError):
+        n = None
+    # a weight in the unit: '24oz Can', '(1/4-ounce) package', '4-ounce' each; 'cups (6 ounces)' in all
+    w = _WEIGHT.search(unit)
+    if w and n:
+        g = _num(w.group(1)) * CONVERT[UNIT_ALIASES.get(w.group(2).lower(), w.group(2).lower().rstrip("s"))][1]
+        return g if re.search(r"\w", unit[:w.start()].replace("(", "")) else n * g
+    t = _term(" ".join(x for x in (str(qty or ""), unit) if x))
+    if not t:
+        return None
+    if t["key"] == "wt":
+        return t["amt"]
+    portions = [(p, l) for p in (parseJSON(f.get("portions")) or [])
+                if p.get("g") and p.get("label") != "100 g" and (l := _lead(p["label"]))]
+    if t["key"] == "vol":
+        for u, tsp in (("cup", 48.0), ("tbsp", 3.0), ("tablespoon", 3.0), ("tsp", 1.0), ("teaspoon", 1.0)):
+            for p, l in portions:
+                if re.match(rf"{u}s?\b", l[2]):
+                    return t["amt"] * p["g"] / (l[0] * tsp)
+        return None
+    c = _container(unit)
+    if c:  # 'Can': the food's typical shelf size ('15 oz can')
+        for opt in re.split(r"\s*[·•\u00b7\ufffd]\s*", f.get("package") or ""):
+            pw = _WEIGHT.search(opt)
+            if pw and _container(opt) == c:
+                return t["amt"] * _num(pw.group(1)) * CONVERT[UNIT_ALIASES.get(pw.group(2).lower(), "oz")][1]
+        return None
+    uw = set(_words(unit))
+    if uw:  # '3 cloves', '6 large stalks'
+        for p, l in portions:
+            if uw <= l[1]:
+                return t["amt"] * p["g"] / l[0]
+        if uw - {"large", "medium", "small"}:
+            return None
+    for size in (*(uw or ()), "medium", "large", "small", "nlea serving", "serving", ""):
+        for p, l in portions:
+            if l[2].startswith(size) and not re.match(r"(cups?|tbsp|tsp|oz|lb|fl)\b", l[2]):
+                return t["amt"] * p["g"] / l[0]
+    return f.get("serving_g") and t["amt"] * f["serving_g"]
+
+
+def estimate_nutrition(r: dict) -> dict:
+    """Per-serving kcal/macros from the ingredients; 'used' and 'missed' say what was counted.
+    Ingredients with no amount ('salt to taste') are left out without counting as missed."""
+    tot = dict.fromkeys(_NUTRI, 0.0)
+    used, missed = [], []
+    for i in r.get("ingredients") or []:
+        if i.get("is_alt") or not (i.get("item") or "").strip() or not _NUM.match(str(i.get("qty") or "")):
+            continue
+        if set(_words(i["item"])) - _all_words("lukewarm warm cold hot boiling") <= {"water", "ice"}:
+            continue  # no calories
+        # the best match the amount can be weighed for ('1 crown' needs a count measure)
+        f, g = next(((f, g) for f in _match_foods(i["item"], i.get("prep", ""), i.get("unit", ""))
+                     if (g := _grams(i.get("qty"), i.get("unit", ""), f))), (None, None))
+        if not g:
+            missed.append(i["item"])
+            continue
+        p = _food_nutrition(f)
+        for k in _NUTRI:
+            tot[k] += (p.get(k) or 0) * g / 100
+        used.append({"item": i["item"], "food": f["name"], "g": round(g)})
+    if not used:
+        return {"used": [], "missed": missed}
+    n = float(r.get("servings") or 1) or 1
+    return {**{k: round(v / n, 1) for k, v in tot.items()}, "used": used, "missed": missed}
 
 
 @app.get("/api/notes", dependencies=auth)

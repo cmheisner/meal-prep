@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-10: recipe nutrition from the ingredients
+
+- A recipe with no calories/macros typed in now shows an estimate worked out from its ingredients
+  (each matched to the food catalog, amount turned into grams). Typed-in numbers still win.
+- The kcal/protein/carbs/fat tiles follow the servings stepper (totals for the servings chosen).
+  A note says it's an estimate and lists ingredients that couldn't be counted; hover for the matches.
+- Portion advice uses the estimate too. Service worker cache v36.
+
 ## 2026-12-10: Cancel button on every sheet
 
 - Log food, Plan a meal, Paste ingredients, Paste a list and Add a person now have a Cancel button

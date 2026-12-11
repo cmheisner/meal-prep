@@ -930,7 +930,16 @@ async function viewRecipe(main, [id, sub]) {
   const p = currentProfile();
   const per = p && p.stats && p.stats.per_meal;
   const slot = ['Breakfast', 'Lunch', 'Snacks'].includes(r.category) ? (r.category === 'Snacks' ? 'Snack' : r.category) : 'Dinner';
-  const portion = per && r.kcal_per_serving ? Math.max(0.25, Math.floor((per[slot] / r.kcal_per_serving) * 4) / 4) : null;
+  // Typed-in numbers win; the server's estimate from the ingredients (r.calc) fills any that are missing.
+  const calc = r.calc || {};
+  const nut = {}; let est = false;
+  for (const k of ['kcal', 'protein_g', 'carbs_g', 'fat_g']) {
+    const v = r[k === 'kcal' ? 'kcal_per_serving' : k];
+    if (v != null && v !== '') nut[k] = Number(v); else if (calc[k] != null) { nut[k] = calc[k]; est = true; }
+  }
+  const nv = (k) => (nut[k] == null ? '–' : round(nut[k] * want));
+  const kcalPer = nut.kcal || 0;
+  const portion = per && kcalPer ? Math.max(0.25, Math.floor((per[slot] / kcalPer) * 4) / 4) : null;
   // a deleted cover photo leaves a stale cover_photo_id: fall back to the first photo
   const cover = (r.photos.find((x) => x.id === r.cover_photo_id) || r.photos[0] || {}).id;
   const coverPh = r.photos.find((x) => x.id === cover);
@@ -952,12 +961,13 @@ async function viewRecipe(main, [id, sub]) {
         ${cover ? `<figure class="hero ${catClass(r.category)}" id="hero" title="Change photo"><img data-photo="${cover}" alt="${esc(r.title)}">${coverPh && coverPh.source_url ? `<figcaption><a href="${esc(coverPh.source_url)}" target="_blank" rel="noopener">${esc(coverPh.caption || 'Photo source')}</a></figcaption>` : ''}</figure>`
     : `<figure class="hero empty ${catClass(r.category)}" id="hero"><span>${icon('image')}Add a photo</span></figure>`}
         <div class="card"><div class="kv">
-          <div><b>${r.kcal_per_serving ? round(r.kcal_per_serving) : '–'}</b><span>kcal / serving</span></div>
-          <div><b>${r.protein_g ?? '–'}</b><span>protein g</span></div><div><b>${r.carbs_g ?? '–'}</b><span>carbs g</span></div><div><b>${r.fat_g ?? '–'}</b><span>fat g</span></div>
+          <div><b>${nv('kcal')}</b><span>kcal ${want === 1 ? '/ serving' : `· ${fmtNum(want)} serv.`}</span></div>
+          <div><b>${nv('protein_g')}</b><span>protein g</span></div><div><b>${nv('carbs_g')}</b><span>carbs g</span></div><div><b>${nv('fat_g')}</b><span>fat g</span></div>
           ${r.prep_min || r.cook_min ? `<div><b>${(r.prep_min || 0) + (r.cook_min || 0)}</b><span>minutes total</span></div>` : ''}
         </div>
         ${r.serving_size ? `<p style="margin:12px 0 0">One serving is <b>${esc(r.serving_size)}</b>. Makes ${fmtNum(base)}.</p>` : ''}
-        ${portion ? `<p style="margin:12px 0 0">For <b>${esc(p.name)}</b>: about <b>${fmtNum(portion)} serving${portion === 1 ? '' : 's'}</b> (~${round(portion * r.kcal_per_serving)} kcal) fits a ${per[slot]} kcal ${slot.toLowerCase()}.</p>` : (!r.kcal_per_serving ? '<p class="muted" style="margin:10px 0 0">Add calories per serving (Edit) to get portion sizes.</p>' : '')}
+        ${est ? `<p class="muted" style="margin:10px 0 0;font-size:.85rem" title="${esc((calc.used || []).map((u) => `${u.item}: ${u.g} g of ${u.food}`).join('\n'))}">Estimated from the ingredients${calc.missed && calc.missed.length ? `; not counted: ${esc(calc.missed.join(', '))}` : ''}.</p>` : ''}
+        ${portion ? `<p style="margin:12px 0 0">For <b>${esc(p.name)}</b>: about <b>${fmtNum(portion)} serving${portion === 1 ? '' : 's'}</b> (~${round(portion * kcalPer)} kcal) fits a ${per[slot]} kcal ${slot.toLowerCase()}.</p>` : (!kcalPer ? '<p class="muted" style="margin:10px 0 0">Add calories per serving (Edit) to get portion sizes.</p>' : '')}
         </div>
         <div class="card"><div class="section-title" style="margin-top:0"><h2>Ingredients</h2>
           <div class="stepper" title="Servings"><button id="sm">−</button><span>${fmtNum(want)} serv.</span><button id="sp">+</button></div></div>
@@ -2006,23 +2016,26 @@ async function viewNotes(main) {
 // The foods in one note bullet. 'Whey Protein: A complete protein source' -> Whey protein;
 // 'Nut Milk or Coconut Water: ...' and 'Cacao/Cacao Nibs: ...' -> both; 'Berry Blast: Berries,
 // banana, spinach, and whey protein.' -> the listed foods (3+ means the head is just a name for the
-// mix). A list only counts when it starts right after the colon, so 'Supports skin, hair' isn't one.
-const NOTE_STOP = /^(a|an|the|can|may|might|add|adds|has|have|help|helps|for|known|popular|also|good|great|rich|high|low|contains|provides|gives|makes|supports|boosts|is|are|etc|which|that|with|to|in|of)$/i;
+// mix); '(e.g., strawberries, blueberries)' adds the examples. A list only counts when it starts right
+// after the colon and every piece is a short name, so 'Source of omega-3s, fiber' isn't one.
+const NOTE_STOP = /^(a|an|the|of|for|to|in|on|with|and|or|is|are|be|can|may|might|add|adds|has|have|help|helps|known|popular|also|good|great|rich|high|low|contains|provide|provides|offer|offers|give|gives|make|makes|support|supports|boost|boosts|source|etc|which|that|best|more|less|very|it|its)$/i;
 function noteItems(text) {
   const line = String(text || '').trim().replace(/\.$/, '');
   const c = line.indexOf(':');
   const head = (c > 0 ? line.slice(0, c) : line).replace(/\s*\(.*?\)\s*/g, ' ').trim();
-  const rest = c > 0 ? line.slice(c + 1).trim() : '';
+  let rest = c > 0 ? line.slice(c + 1).trim() : '';
+  const split = (t) => t.split(/\s*,\s*(?:and\s+|or\s+)?|\s+and\s+|\s+or\s+/i).map((p) => p.trim().replace(/\.$/, ''));
+  const food = (p) => p && p.split(/\s+/).length <= 3 && !p.split(/\s+/).some((w) => NOTE_STOP.test(w));
+  const eg = [];
+  rest = rest.replace(/\((?:e\.?g\.?|i\.?e\.?|like|such as)[,:]?\s*([^)]*)\)/gi, (m, x) => { eg.push(...split(x).filter(food)); return ' '; })
+    .replace(/\s*\(.*?\)\s*/g, ' ').trim();
   const heads = head.split(/\s*\/\s*|\s+or\s+|\s*&\s*/i).map((s) => s.trim()).filter(Boolean);
   let list = [];
-  if (rest) {
-    const parts = rest.split(/\s*,\s*(?:and\s+|or\s+)?|\s+and\s+/i).map((s) => s.trim().replace(/\.$/, ''));
-    const food = (p) => p && p.split(/\s+/).length <= 3 && !NOTE_STOP.test(p.split(/\s+/)[0]);
-    if (food(parts[0])) list = parts.filter(food);
-  }
+  if (rest) { const parts = split(rest); if (food(parts[0])) list = parts.filter(food); }
   const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
-  const items = (list.length >= 3 ? list : list.length === 2 ? [...heads, ...list] : heads).map(cap);
-  return { items: [...new Set(items)], about: rest, head };
+  const items = [...(list.length >= 3 ? list : list.length === 2 ? [...heads, ...list] : heads), ...eg].map(cap);
+  const seen = new Set();
+  return { items: items.filter((x) => !seen.has(x.toLowerCase()) && seen.add(x.toLowerCase())), about: c > 0 ? line.slice(c + 1).trim() : '', head };
 }
 async function noteItemSheet(text) {
   const { items, about, head } = noteItems(text);
