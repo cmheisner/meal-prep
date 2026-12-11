@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-10: new dark mode
+
+- Dark mode is now a deep slate-green night instead of mocha brown with pink. Accent is warm amber
+  orange, with sage and honey glows; category colours retuned to suit. The phone's status bar
+  matches it (a second `theme-color` for dark). Shell cache v23.
+
 ## 2026-12-10: warmer, shaped look on every page
 
 - New palette: cream and honey page with soft sage/honey glows, coral accent (less pink than
