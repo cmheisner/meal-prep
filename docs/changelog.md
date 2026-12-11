@@ -12,7 +12,8 @@
   turning it off leaves the list with the owner and the household starts an empty one. Recipes stay a library
   everyone reads; sharing households (and the owner) may change each other's and keep one set of favourites
   (`rgroup()`/`rh()`). New `POST /api/households/{id}/sharing`; `POST /api/households` takes `share`;
-  `GET /api/household` returns `shared`/`shared_with`, shown in Settings → Invite someone. Cache v82.
+  `GET /api/household` returns `shared`/`shared_with`, shown in Settings → Invite someone. A shared list is one pool: every household sharing it (and the owner) sees
+  the same rows, and the copy says so. Cache v83.
 
 ## 2026-12-11: Health timeline, clearer weigh-in, details in a sheet
 

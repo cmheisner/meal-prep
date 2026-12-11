@@ -2692,10 +2692,11 @@ function householdInvite(name, key) {
     <label class="row" style="gap:8px"><input type="checkbox" id="hi-scan"> Let them use photo scanning</label>
     <input type="text" readonly value="${esc(link)}" id="hi-l">
     <div class="row end"><button class="btn" data-close>Close</button><button class="btn" id="hi-c">${icon('copy')}Copy</button>${navigator.share ? `<button class="btn primary" id="hi-s">${icon('upload')}Share</button>` : ''}</div></div>`);
-  let url = link;
+  let url = link, scanUrl = null; // one scan device per sheet, however often the box is ticked
   $('#hi-scan', s.el).onchange = async (e) => {
     if (!e.target.checked) { url = link; $('#hi-l', s.el).value = url; return; }
-    try { const r = await POST('/api/scan/devices', { pin: adminPin, label: `${name} invite` }); url = baseInviteLink({ key, scan: r.token }); $('#hi-l', s.el).value = url; }
+    if (scanUrl) { url = scanUrl; $('#hi-l', s.el).value = url; return; }
+    try { const r = await POST('/api/scan/devices', { pin: adminPin, label: `${name} invite` }); url = scanUrl = baseInviteLink({ key, scan: r.token }); $('#hi-l', s.el).value = url; }
     catch (err) { e.target.checked = false; if (err.status === 401) adminPin = ''; fail(err); }
   };
   $('#hi-c', s.el).onclick = async () => { try { await navigator.clipboard.writeText(url); toast('Invite link copied'); } catch { $('#hi-l', s.el).select(); } };
@@ -2708,7 +2709,7 @@ async function addHousehold() {
   try { home = (await api('/api/household', { nocache: true })).name || home; } catch { /* keep the generic name */ }
   const s = sheet(`<h2>Add a household</h2><div class="stack">
     <label class="f"><span>Name</span><input type="text" id="hn" placeholder="The Smiths"></label>
-    <div class="stack" style="gap:6px"><b>Share with ${esc(home)}</b><small class="muted" style="margin-top:-4px">Ticked lists are one list for both households. Unticked ones are its own. Everyone always sees every recipe. You can change this later under Manage households.</small>${shareBoxes()}</div>
+    <div class="stack" style="gap:6px"><b>Share with ${esc(home)}</b><small class="muted" style="margin-top:-4px">Ticked lists are one list for you and every household that shares it. Unticked ones are its own. Everyone always sees every recipe. You can change this later under Manage households.</small>${shareBoxes()}</div>
     ${mine.length ? `<div class="stack" style="gap:6px"><b>Move people there</b><small class="muted" style="margin-top:-4px">Optional. Their diary and weights go with them. They open the new invite link to sign in there.</small>
       ${mine.map((p) => `<label class="row" style="gap:8px"><input type="checkbox" data-mv="${p.id}"> ${esc(p.name)}</label>`).join('')}</div>` : ''}
     <label class="f"><span>Owner PIN</span><input type="password" id="hn-pin" inputmode="numeric" autocomplete="off" value="${esc(adminPin)}"><small class="muted">ADMIN_PIN from the PC's .env.</small></label>
@@ -2732,7 +2733,7 @@ async function addHousehold() {
 }
 function householdSharing(h, pin, done) {
   const s = sheet(`<h2>What ${esc(h.name)} shares</h2><div class="stack">
-    <p class="muted" style="margin:0">Turning a list on adds ${esc(h.name)}'s items to yours. Turning it off keeps the list with you, and ${esc(h.name)} starts an empty one.</p>
+    <p class="muted" style="margin:0">A shared list is one list for you and every household that shares it. Turning a list on adds ${esc(h.name)}'s items to yours. Turning it off keeps the list with you, and ${esc(h.name)} starts an empty one.</p>
     ${shareBoxes(h)}
     <div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary" id="sh-ok">Save</button></div></div>`);
   $('#sh-ok', s.el).onclick = async () => {
