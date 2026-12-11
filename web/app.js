@@ -1686,7 +1686,7 @@ function ingSheet(r, k) {
     const item = $('#ii', s.el).value.trim();
     if (!item) { toast('Give the ingredient a name'); $('#ii', s.el).focus(); return; }
     const ings = r.ingredients.map((x, n) => (n === k
-      ? { ...x, qty: $('#iq', s.el).value.trim(), unit: $('#iun', s.el).value.trim(), item, prep: $('#ipr', s.el).value.trim() } : x));
+      ? { ...x, qty: $('#iq', s.el).value.trim(), unit: unitFor($('#iun', s.el).value, $('#iq', s.el).value.trim()), item, prep: $('#ipr', s.el).value.trim() } : x));
     const b = e.currentTarget; b.disabled = true;
     try { await PUT(`/api/recipes/${r.id}`, { ingredients: ings }); changed = true; toast('Ingredient saved'); s.close(); }
     catch (err) { b.disabled = false; fail(err); }
@@ -1826,66 +1826,117 @@ async function shrinkImage(file) {
   } catch { return file; }
 }
 
-const UNITS = ['cup', 'cups', 'tbsp', 'tsp', 'oz', 'fl oz', 'lb', 'g', 'kg', 'ml', 'l', 'can', 'cans', 'jar', 'bottle',
-  'package', 'bag', 'box', 'container', 'bunch', 'head', 'clove', 'cloves', 'slice', 'slices', 'piece', 'pieces', 'stick', 'sprig',
-  'pinch', 'dash', 'handful', 'quart', 'pint', 'gallon', 'small', 'medium', 'large', 'whole', 'each', 'stalk', 'stalks', 'ear', 'ears',
-  'fillet', 'fillets', 'packet', 'packets', 'envelope', 'scoop', 'loaf', 'strip', 'strips', 'cube', 'to taste'];
-// An amount is a number box + a unit dropdown, so units are always ones the app can add up and convert.
-// A saved amount the list doesn't know ("15 oz can", "half a bag") stays selectable so nothing is lost.
-const UNIT_LOWER = new Map(UNITS.map((u) => [u.toLowerCase(), u]));
-function amtParse(t) {
-  t = String(t || '').trim();
-  const m = t.match(/^((?:\d+\s+)?\d+(?:[./]\d+)?)\s*(?:×\s*)?(.*)$/);
-  if (!m) return { qty: '', unit: t };
-  const rest = m[2].trim(), known = canonUnit(rest);
-  if (!rest) return { qty: m[1], unit: '' };
-  if (known) return { qty: m[1], unit: known };
-  return /×/.test(t) ? { qty: m[1], unit: rest } : { qty: '', unit: t };
+// Units of measure: the same list as server/units.py, which cleans every amount the server stores.
+// An amount is a number box + a unit dropdown (amtField), so only these units can be picked. A pack or piece
+// size ("15 oz can", "4 oz each") is also a unit: the calorie estimate reads the weight in it.
+const UNITS = ['tsp', 'tbsp', 'cup', 'fl oz', 'oz', 'lb', 'g', 'kg', 'ml', 'l', 'quart', 'pint', 'gallon',
+  'can', 'jar', 'bottle', 'package', 'packet', 'bag', 'box', 'container', 'envelope',
+  'bunch', 'head', 'clove', 'slice', 'piece', 'stick', 'sprig', 'stalk', 'ear', 'fillet', 'leaf', 'loaf',
+  'strip', 'cube', 'scoop', 'pinch', 'dash', 'handful', 'small', 'medium', 'large', 'whole', 'each', 'to taste'];
+const NO_PLURAL = new Set(['tsp', 'tbsp', 'fl oz', 'oz', 'lb', 'g', 'kg', 'ml', 'l', 'small', 'medium', 'large', 'whole', 'each', 'to taste']);
+const IRREGULAR = { leaf: 'leaves', loaf: 'loaves', box: 'boxes', bunch: 'bunches', pinch: 'pinches', dash: 'dashes' };
+const pluralUnit = (u) => IRREGULAR[u] || u + 's';
+const UNIT_ALIAS = new Map();
+UNITS.forEach((u) => { UNIT_ALIAS.set(u, u); if (!NO_PLURAL.has(u)) UNIT_ALIAS.set(pluralUnit(u), u); });
+Object.entries({
+  tsp: 'teaspoon teaspoons tsps ts', tbsp: 'tablespoon tablespoons tbsps tbs tbl tbls tblsp', cup: 'c',
+  'fl oz': 'floz fluid_ounce fluid_ounces fl_ounce fl_ounces', oz: 'ounce ounces ozs', lb: 'lbs pound pounds',
+  g: 'gram grams gr grs gm gms', kg: 'kgs kilo kilos kilogram kilograms', ml: 'mls milliliter milliliters millilitre millilitres',
+  l: 'liter liters litre litres ltr', quart: 'qt qts', pint: 'pt pts', gallon: 'gal gals', package: 'pkg pkgs pk pack packs',
+  piece: 'pc pcs', each: 'ea ct count', small: 'sm', medium: 'med md', large: 'lg lrg', clove: 'garlic_clove garlic_cloves', 'to taste': 'to_taste',
+}).forEach(([u, ws]) => ws.split(' ').forEach((w) => UNIT_ALIAS.set(w.replace(/_/g, ' '), u)));
+const CONTAINERS = ['can', 'jar', 'bottle', 'package', 'packet', 'bag', 'box', 'container', 'carton', 'tub', 'pouch'];
+const UFRAC = { '½': '1/2', '⅓': '1/3', '⅔': '2/3', '¼': '1/4', '¾': '3/4', '⅕': '1/5', '⅛': '1/8', '⅜': '3/8', '⅝': '5/8', '⅞': '7/8', '⅙': '1/6', '⅚': '5/6' };
+const NUMRE = String.raw`(?:\d+\s+\d+/\d+|\d+/\d+|\d*\.\d+|\d+)`;
+const QTYRE = String.raw`${NUMRE}(?:\s*(?:-|–|to)\s*${NUMRE})?`;
+const WT = String.raw`fl\.?\s*oz|oz|ounces?|lbs?|pounds?|g|grams?|kg|ml|l`;
+const SIZED_RE = new RegExp(String.raw`^(\d+(?:\.\d+)?|\d+/\d+)\s*-?\s*(${WT})\.?(?:\s+(${CONTAINERS.join('|')}|each)(?:e?s)?)?$`, 'i');
+const HAS_WT = new RegExp(String.raw`\d\s*-?\s*(?:${WT})\b`, 'i');
+const fixFracs = (t) => String(t ?? '').replace(/(\d)\s*([½⅓⅔¼¾⅕⅛⅜⅝⅞⅙⅚])/g, (_, d, f) => `${d} ${UFRAC[f]}`).replace(/[½⅓⅔¼¾⅕⅛⅜⅝⅞⅙⅚]/g, (f) => UFRAC[f]).replace(/⁄/g, '/');
+// 'half a bag' -> '1/2 bag', 'two cans' -> '2 cans' (only at the start, followed by more words)
+const WORD_NUMS = [[String.raw`a\s+dozen|dozen`, '12'], [String.raw`half\s+(?:of\s+)?an?`, '1/2'], ['half', '1/2'], [String.raw`(?:a\s+)?quarter\s+(?:of\s+)?an?`, '1/4'], ['an?', 'a'], ['one', '1'], ['two', '2'],
+  ['three', '3'], ['four', '4'], ['five', '5'], ['six', '6'], ['seven', '7'], ['eight', '8'], ['nine', '9'], ['ten', '10']];
+function wordNum(t) { for (const [p, n] of WORD_NUMS) { const m = t.match(new RegExp(`^(?:${p})\\s+(?=\\S)`, 'i')); if (m) { const rest = t.slice(m[0].length); if (n === 'a' && !(canonUnit(rest.split(/\s+/)[0]) || sizedUnit(rest.split(/\s+/)[0]))) return t; return (n === 'a' ? '1' : n) + ' ' + rest; } } return t; }
+// 'Tablespoons' -> 'tbsp', 'cans' -> 'can'; '' if it isn't a unit the app knows
+function canonUnit(w) { return UNIT_ALIAS.get(String(w || '').toLowerCase().replace(/\./g, '').replace(/\s+/g, ' ').trim()) || ''; }
+// '15-ounce can' -> '15 oz can', '4-ounce' -> '4 oz each'; '' if it isn't a size. bare=false: '16 oz' alone is an amount.
+function sizedUnit(t, bare = true) {
+  const m = String(t || '').replace(/[()]/g, '').trim().match(SIZED_RE);
+  if (!m || (!bare && !m[3])) return '';
+  return `${m[1]} ${canonUnit(m[2]) || m[2].toLowerCase()} ${(m[3] || 'each').toLowerCase()}`;
 }
-function amtJoin(qty, unit) {
-  qty = (qty || '').trim(); unit = (unit || '').trim();
-  if (!qty || !unit) return qty || unit;
-  return /^\d/.test(unit) ? `${qty} × ${unit}` : `${qty} ${unit}`;
+const isSized = (u) => !!u && !UNITS.includes(u) && sizedUnit(u) === u;
+const lastNum = (q) => { const m = String(q || '').match(new RegExp(`(${NUMRE})\\s*$`)); if (!m) return null; const t = m[1].trim().split(/\s+/); return t.reduce((s, x) => s + (x.includes('/') ? x.split('/')[0] / x.split('/')[1] : +x), 0); };
+// the unit as written after this amount: 2 cups, 1 cup, 2 tsp
+function unitFor(u, qty) { if (!u || NO_PLURAL.has(u) || !UNITS.includes(u)) return u; const n = lastNum(qty); return n != null && n > 1 ? pluralUnit(u) : u; }
+// the dropdown's value for a stored unit ('cups' -> 'cup')
+const unitKey = (u) => canonUnit(u) || (isSized(u) ? u : '');
+function unitWords(rest, extra) {
+  rest = rest.trim(); if (!rest) return '';
+  const s = sizedUnit(rest); if (s) return s;
+  const c = canonUnit(rest); if (c) return c;
+  const w = rest.split(/\s+/);
+  for (const n of [2, 1]) if (w.length > n) { const k = canonUnit(w.slice(0, n).join(' ')); if (k) { extra.push(w.slice(n).join(' ')); return k; } }
+  if (w.length > 1 && canonUnit(w[w.length - 1]) && !HAS_WT.test(rest)) { extra.push(w.slice(0, -1).join(' ')); return canonUnit(w[w.length - 1]); }
+  extra.push(rest); return '';
 }
-function unitSelect(cur, { cls = '', id = '', label = 'Unit', blank = 'no unit' } = {}) {
-  cur = cur || '';
-  const list = cur && !UNITS.includes(cur) ? [...UNITS, cur] : UNITS;
-  return `<select class="${cls}" ${id ? `id="${id}"` : ''} aria-label="${esc(label)}"><option value="">${esc(blank)}</option>${list.map((u) => `<option value="${esc(u)}" ${u === cur ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select>`;
-}
-const amtField = (text, { id = '', cls = '' } = {}) => {
-  const a = amtParse(text);
-  return `<span class="amt ${cls}" ${id ? `id="${id}"` : ''}><input type="text" class="amt-n" inputmode="decimal" placeholder="Qty" aria-label="Amount" value="${esc(a.qty)}">${unitSelect(a.unit, { cls: 'amt-u' })}</span>`;
-};
-// Clean up an amount that was typed or saved loosely ("2 tsp" in the amount box, "12 ounce cup" as the unit):
-// the number stays in qty, a unit the app knows goes in unit, anything else moves to the prep note so nothing is lost.
-const SIZED = /^\d+(?:\.\d+)?\s*(?:fl oz|oz|lb|g|kg|ml|l)\s+(?:can|jar|bottle|package|bag|box|container)s?$/i;
-const NUMRE = String.raw`(?:\d+\s+\d+/\d+|\d+/\d+|\d*\.\d+|\d+)(?:\s*-\s*(?:\d+\s+\d+/\d+|\d+/\d+|\d*\.\d+|\d+))?`;
-function canonUnit(w) {
-  w = String(w || '').trim().replace(/\.$/, '');
-  if (!w) return '';
-  if (UNIT_LOWER.has(w.toLowerCase())) return UNIT_LOWER.get(w.toLowerCase());
-  for (const n of [2, 1]) { // the recipe reader knows tablespoon, ounces, pkg...
-    const p = RecipeParse.parseIngLine(`${n} ${w} x`);
-    if (p.item === 'X' && UNIT_LOWER.has(p.unit.toLowerCase())) return UNIT_LOWER.get(p.unit.toLowerCase());
-  }
-  return '';
-}
+const fmtFrac = (x) => { const whole = Math.floor(x), fr = x - whole; const [, s] = [[0, ''], [0.125, '1/8'], [0.25, '1/4'], [1 / 3, '1/3'], [0.375, '3/8'], [0.5, '1/2'], [0.625, '5/8'], [2 / 3, '2/3'], [0.75, '3/4'], [0.875, '7/8'], [1, '+1']].reduce((b, v) => (Math.abs(fr - v[0]) < Math.abs(fr - b[0]) ? v : b)); return s === '+1' ? String(whole + 1) : [whole || '', s].filter(Boolean).join(' ') || '0'; };
+// Clean up a loosely typed or saved amount ("2 tsp" in the amount box, "12 ounce cup" as the unit): the number
+// stays in qty, a known unit goes in unit, anything else is returned in prep so nothing is lost. Same as units.norm_ing.
 function fixIng(i) {
   const extra = [];
-  let qty = String(i.qty ?? '').trim(), unit = String(i.unit ?? '').trim(), u1 = '';
-  if (SIZED.test(qty) && !unit) { unit = qty; qty = ''; }
-  const m = qty.match(new RegExp(`^(${NUMRE})\\s*(.*)$`));
-  if (m) { qty = m[1]; if (m[2]) { u1 = canonUnit(m[2]); if (!u1) extra.push(m[2]); } }
-  else if (qty) { u1 = canonUnit(qty); if (!u1) extra.push(qty); qty = ''; }
-  const u2 = SIZED.test(unit) ? unit : canonUnit(unit);
-  if (unit && !u2) extra.push(unit);
+  let q = wordNum(fixFracs(i.qty).trim()), u = fixFracs(i.unit).trim(), u1 = '';
+  for (const part of [q, u]) if (!sizedUnit(part)) for (const m of part.matchAll(/\(([^)]*)\)/g)) if (m[1].trim()) extra.push(m[1].trim());
+  if (!sizedUnit(q)) q = q.replace(/\([^)]*\)/g, ' ');
+  if (!sizedUnit(u)) u = u.replace(/\([^)]*\)/g, ' ');
+  if (q.includes(',')) { const k = q.indexOf(','); if (q.slice(k + 1).trim()) extra.push(q.slice(k + 1).trim()); q = q.slice(0, k); }
+  if (u.includes(',')) { const k = u.indexOf(','); if (u.slice(k + 1).trim()) extra.push(u.slice(k + 1).trim()); u = u.slice(0, k); }
+  q = q.trim(); u = u.replace(/\s+/g, ' ').trim();
+  if (q && !u && sizedUnit(q, false)) { u = q; q = ''; }
+  const m = q.match(new RegExp(`^(${QTYRE})\\s*(.*)$`, 'i'));
+  if (m) {
+    q = m[1].replace(/\s+/g, ' ').trim().replace(/\s*(?:–|to|-)\s*/gi, '-');
+    let rest = m[2].trim();
+    const mx = rest.match(new RegExp(`^[×x*]\\s*(${QTYRE})\\s*(.*)$`));
+    const after = rest.replace(/^[×x*]\s*/, '');
+    if (mx && sizedUnit(after)) rest = after;
+    else if (mx && !/[-–]|to/.test(q + mx[1])) {
+      const inner = [], ui = unitWords(mx[2], inner), a = lastNum(q), b = lastNum(mx[1]);
+      if (a != null && b != null) { q = fmtFrac(a * b); rest = ''; u1 = ui; extra.push(...inner); } else rest = after;
+    } else if (/^[×x*]\s*\d/.test(rest)) rest = after;
+    if (rest) u1 = unitWords(rest, extra);
+  } else if (q) { u1 = unitWords(q, extra); q = ''; }
+  const u2 = u ? unitWords(u, extra) : '';
   if (u1 && u2 && u1 !== u2) extra.push(u1);
-  const prep = [i.prep, ...extra].filter(Boolean).filter((x, n, a) => a.indexOf(x) === n).join(', ');
-  return { ...i, qty, unit: u2 || u1, ...(prep || 'prep' in i ? { prep } : {}) };
+  const notes = [...(i.prep ? [i.prep] : []), ...extra.map((x) => x.replace(/^[\s,;]+|[\s,;]+$/g, '')).filter((x) => x && !String(i.prep || '').toLowerCase().includes(x.toLowerCase()))];
+  const prep = notes.filter((x, n, a) => a.findIndex((y) => y.toLowerCase() === x.toLowerCase()) === n).join(', ');
+  return { ...i, qty: q, unit: unitFor(u2 || u1, q), ...(prep || 'prep' in i ? { prep } : {}) };
 }
-const amtParts = (w) => ({ qty: $('.amt-n', w).value.trim(), unit: $('.amt-u', w).value });
-const amtValue = (w) => amtJoin($('.amt-n', w).value, $('.amt-u', w).value);
-// numbers, fractions and decimals only in an amount box
+// A grocery / kitchen amount: one qty + unit; extra words come back separately (the server puts them in the note).
+function amtParse(t) {
+  t = String(t || '').trim();
+  if (t.includes(' + ')) return { qty: '', unit: '', extra: '', compound: t };
+  const f = fixIng({ qty: t, unit: '', prep: '' });
+  return { qty: f.qty, unit: f.unit, extra: f.prep };
+}
+const amtJoin = (qty, unit) => { const q = String(qty || '').trim(), u = unitFor(unit || '', qty); return q && /^\d/.test(u) ? `${q} × ${u}` : [q, u].filter(Boolean).join(' '); };
+function unitSelect(cur, { cls = '', id = '', label = 'Unit', blank = 'no unit' } = {}) {
+  const k = unitKey(cur || '');
+  const list = isSized(k) ? [...UNITS, k] : UNITS;
+  return `<select class="${cls}" ${id ? `id="${id}"` : ''} aria-label="${esc(label)}"><option value="">${esc(blank)}</option>${list.map((u) => `<option value="${esc(u)}" ${u === k ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select>`;
+}
+// Left untouched, the field sends back what was saved (a merged "1/2 tsp + 2 cups" stays whole).
+const amtField = (text, { id = '', cls = '' } = {}) => {
+  const a = amtParse(text);
+  const hint = a.compound ? `Now ${a.compound}. Fill in to replace it.` : a.extra ? `Also: ${a.extra} (kept as a note)` : '';
+  return `<span class="amt ${cls}" ${id ? `id="${id}"` : ''} data-o="${esc(text || '')}" data-p="${esc(a.qty + '|' + unitKey(a.unit))}"><input type="text" class="amt-n" inputmode="decimal" placeholder="Qty" aria-label="Amount" value="${esc(a.qty)}">${unitSelect(a.unit, { cls: 'amt-u' })}${hint ? `<small class="muted amt-x">${esc(hint)}</small>` : ''}</span>`;
+};
+const amtParts = (w) => { const qty = $('.amt-n', w).value.trim(); return { qty, unit: unitFor($('.amt-u', w).value, qty) }; };
+const amtValue = (w) => {
+  const qty = $('.amt-n', w).value.trim(), u = $('.amt-u', w).value;
+  return w.dataset.o != null && `${qty}|${u}` === w.dataset.p ? w.dataset.o : amtJoin(qty, u);
+};
+// numbers, fractions, decimals and ranges only in an amount box
 document.addEventListener('input', (e) => { const i = e.target.closest?.('.amt-n'); if (i) { const v = i.value.replace(/[^\d./\s-]/g, ''); if (v !== i.value) i.value = v; } });
 const TIME_OPTS = [5, 10, 15, 20, 25, 30, 40, 45, 60, 75, 90, 120, 180, 240, 360, 480];
 const TAG_IDEAS = ['quick', 'high protein', 'healthy', 'vegetarian', 'vegan', 'gluten free', 'dairy free', 'low carb', 'kid friendly',
@@ -2026,15 +2077,14 @@ function recipeEditor(main, r, opts = {}) {
   r = r || { title: opts.title || '', category: 'Dinner', servings: 4, ingredients: [], steps: [], notes: '', tags: '', source: '' };
   const calc = r.calc || {};
   r = { ...r, ingredients: r.ingredients.map(fixIng) };
-  const unitOpts = UNITS;
-  const ingSum = (i) => `${ithumb(i.item, i.photo_id, false, 'sm')}<span class="isum-t">${i.is_alt ? '<i class="or">or</i> ' : ''}${i.qty || i.unit ? `<b>${esc([i.qty, i.unit].filter(Boolean).join(' '))}</b> ` : ''}${esc(i.item || 'New ingredient')}${i.prep ? `<span class="muted">, ${esc(i.prep)}</span>` : ''}${i.variety ? ` <span class="tag kind">${esc(i.variety)}</span>` : ''}</span>`;
+  const ingSum = (i) => `${ithumb(i.item, i.photo_id, false, 'sm')}<span class="isum-t">${i.is_alt ? '<i class="or">or</i> ' : ''}${i.qty || i.unit ? `<b>${esc(amtJoin(i.qty, i.unit))}</b> ` : ''}${esc(i.item || 'New ingredient')}${i.prep ? `<span class="muted">, ${esc(i.prep)}</span>` : ''}${i.variety ? ` <span class="tag kind">${esc(i.variety)}</span>` : ''}</span>`;
   const kindList = (item) => { const v = Varieties.find(item || ''); return v ? 'vk-' + v.group.key.replace(/ /g, '-') : ''; };
   const ingRow = (i = {}, open = false) => `<div class="irow${open ? ' open' : ''}" data-pid="${i.photo_id || ''}">${HANDLE}
     <div class="isum" role="button" tabindex="0" aria-expanded="${open}" title="Tap to change">${ingSum(i)}</div>
     <button type="button" class="btn sm icon ghost" data-rm title="Remove" aria-label="Remove">${icon('x')}</button>
     <div class="iedit">
       <label class="f a"><span>Amount</span><input type="text" class="q amt-n" inputmode="decimal" placeholder="1 1/2" value="${esc(i.qty)}"></label>
-      <label class="f b"><span>Unit</span>${pickOrType(unitOpts, i.unit, { cls: 'u', blank: 'no unit', label: 'Unit', other: false })}</label>
+      <label class="f b"><span>Unit</span>${unitSelect(i.unit, { cls: 'u-sel' })}</label>
       <label class="f c"><span>Ingredient</span><input type="text" class="i" placeholder="e.g. Chicken breast" value="${esc(i.item)}"></label>
       <label class="f d" ${kindList(i.item) || i.variety ? '' : 'hidden'}><span>Kind (recommended)</span><input type="text" class="v" placeholder="any" value="${esc(i.variety)}" ${kindList(i.item) ? `list="${kindList(i.item)}"` : ''}></label>
       <label class="f e"><span>Prep</span><input type="text" class="p" placeholder="chopped, drained..." value="${esc(i.prep)}"></label>
@@ -2145,7 +2195,7 @@ function recipeEditor(main, r, opts = {}) {
     $$('.srow', steps).forEach((row, k) => { $('.snum', row).textContent = k + 1; });
     const firstIng = $('.irow', ings); $$('.irow .alt', ings).forEach((c) => { c.disabled = c.closest('.irow') === firstIng; });
   };
-  const rowData = (row) => ({ qty: $('.q', row).value.trim(), unit: potValue($('.pot', row)), item: $('.i', row).value.trim(), prep: $('.p', row).value.trim(), variety: $('.v', row).value.trim(), is_alt: $('.alt', row).checked, photo_id: Number(row.dataset.pid) || null });
+  const rowData = (row) => ({ qty: $('.q', row).value.trim(), unit: unitFor($('.u-sel', row).value, $('.q', row).value.trim()), item: $('.i', row).value.trim(), prep: $('.p', row).value.trim(), variety: $('.v', row).value.trim(), is_alt: $('.alt', row).checked, photo_id: Number(row.dataset.pid) || null });
   const refresh = (row) => { $('.isum', row).innerHTML = ingSum(rowData(row)); hydratePhotos($('.isum', row)); };
   const openRow = (row, on = !row.classList.contains('open')) => {
     $$('.irow.open', ings).forEach((x) => { if (x !== row) { x.classList.remove('open'); $('.isum', x).setAttribute('aria-expanded', 'false'); } });
@@ -3009,7 +3059,7 @@ async function labelFood(pre, onAdd) {
       <div class="grid2 g4">${LABEL_FIELDS.map(nf).join('')}</div>
       <b>In this recipe</b>
       <div class="grid2"><label class="f"><span>Amount</span><input type="text" class="amt-n" inputmode="decimal" id="lb-q" placeholder="1" value="${esc(amt.qty)}"></label>
-        <label class="f"><span>Unit</span>${unitSelect(UNIT_LOWER.get(String(amt.unit).toLowerCase()) || amt.unit, { id: 'lb-u' })}</label></div>
+        <label class="f"><span>Unit</span>${unitSelect(amt.unit, { id: 'lb-u' })}</label></div>
       <small class="muted">Saved to the food list, so this recipe's calories (and any other recipe using it) come from the label. The serving weight in grams is what makes that work.</small>
       ${r.text ? `<details><summary class="muted">What the reader saw</summary><pre style="white-space:pre-wrap;font-size:12px">${esc(r.text)}</pre></details>` : ''}
       <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn" id="lb-again">${icon('camera')}Another photo</button><button type="button" class="btn primary" id="lb-go">Add ingredient</button></div></div>`);
@@ -3023,7 +3073,7 @@ async function labelFood(pre, onAdd) {
     $$('[data-k]', el).forEach((i) => { body[i.dataset.k] = i.value === '' ? null : Number(i.value); });
     try { await POST('/api/foods/label', body); } catch (e) { return fail(e); }
     s.close();
-    onAdd({ qty: v('lb-q'), unit: v('lb-u'), item: name });
+    onAdd({ qty: v('lb-q'), unit: unitFor(v('lb-u'), v('lb-q')), item: name });
     toast(`Saved ${name} to the food list`);
   };
 }

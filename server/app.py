@@ -33,7 +33,7 @@ from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.security.api_key import APIKeyHeader
 from fastapi.staticfiles import StaticFiles
 
-from server import images, recipe_import, shelf_life, vision
+from server import images, recipe_import, shelf_life, units, vision
 
 try:
     from dotenv import load_dotenv
@@ -260,6 +260,31 @@ def _households_migrate(con) -> None:
         _add_column(con, "households", col, "INTEGER DEFAULT 0")
 
 
+def _units_migrate(con) -> None:
+    """Once: every saved amount in the app's units (server/units.py). Words that weren't a unit ('12 ounce
+    cup', 'half a bag') move to the prep / note. grocery_plan and plan_use change with the grocery and
+    kitchen rows so taking a meal off the plan still finds its amounts."""
+    if con.execute("SELECT 1 FROM meta WHERE key='units_v1'").fetchone():
+        return
+    for r in con.execute("SELECT id, qty, unit, prep FROM ingredients").fetchall():
+        q, u, ex = units.norm_ing(r["qty"], r["unit"])
+        p = units.note_with(r["prep"], ex)
+        if (q, u, p) != (r["qty"] or "", r["unit"] or "", r["prep"] or ""):
+            con.execute("UPDATE ingredients SET qty=?, unit=?, prep=? WHERE id=?", (q, u, p, r["id"]))
+    for t in ("grocery", "fridge"):
+        for r in con.execute(f"SELECT id, qty, note FROM {t}").fetchall():
+            q, ex = units.norm_text(r["qty"])
+            n = units.note_with(r["note"], ex)
+            if (q, n) != (r["qty"] or "", r["note"] or ""):
+                con.execute(f"UPDATE {t} SET qty=?, note=? WHERE id=?", (q, n, r["id"]))
+    for t in ("grocery_plan", "plan_use"):
+        for r in con.execute(f"SELECT id, qty FROM {t}").fetchall():
+            q = units.norm_text(r["qty"])[0]
+            if q != (r["qty"] or ""):
+                con.execute(f"UPDATE {t} SET qty=? WHERE id=?", (q, r["id"]))
+    con.execute("INSERT INTO meta(key, value) VALUES('units_v1', '1')")
+
+
 def init_db() -> None:
     con = connect()
     con.executescript(SCHEMA)
@@ -296,6 +321,7 @@ def init_db() -> None:
     for col in EST_COLS.values():
         _add_column(con, "recipes", col, "REAL")
     _households_migrate(con)
+    _units_migrate(con)
     if not con.execute("SELECT 1 FROM profiles LIMIT 1").fetchone():
         # First run: people from DEFAULT_PROFILES in .env, e.g. "Alex:female,Jordan:male"
         for entry in os.environ.get("DEFAULT_PROFILES", "Me:female").split(","):
@@ -814,10 +840,11 @@ def _recipe_children(con, rid: int, body: dict) -> None:
         for i, ing in enumerate(body["ingredients"] or []):
             if not (ing.get("item") or "").strip():
                 continue
+            qty, unit, extra = units.norm_ing(ing.get("qty"), ing.get("unit"))  # words that aren't a unit -> prep
             con.execute(
                 "INSERT INTO ingredients(recipe_id,pos,section,qty,unit,item,prep,is_alt,variety) VALUES(?,?,?,?,?,?,?,?,?)",
-                (rid, i, ing.get("section", ""), str(ing.get("qty", "") or ""), ing.get("unit", ""),
-                 ing["item"].strip(), ing.get("prep", ""), 1 if ing.get("is_alt") else 0,
+                (rid, i, ing.get("section", ""), qty, unit,
+                 ing["item"].strip(), units.note_with(ing.get("prep", ""), extra), 1 if ing.get("is_alt") else 0,
                  (ing.get("variety") or "").strip()),
             )
     if "steps" in body:
@@ -1006,15 +1033,8 @@ def guess_aisle(name: str) -> str:
     return "Other"
 
 
-UNIT_ALIASES = {
-    "tsp": "tsp", "tsp.": "tsp", "teaspoon": "tsp", "teaspoons": "tsp",
-    "tbsp": "tbsp", "tbsp.": "tbsp", "tablespoon": "tbsp", "tablespoons": "tbsp",
-    "cup": "cup", "cups": "cup", "oz": "oz", "ounce": "oz", "ounces": "oz",
-    "lb": "lb", "lbs": "lb", "pound": "lb", "pounds": "lb", "g": "g", "gram": "g", "grams": "g",
-    "clove": "clove", "cloves": "clove", "can": "can", "cans": "can", "": "",
-    "large": "large", "medium": "medium", "small": "small", "slice": "slice", "slices": "slice",
-    "stalk": "stalk", "stalks": "stalk", "leaves": "leaf", "leaf": "leaf", "package": "pkg", "packages": "pkg",
-}
+# Every spelling of a unit -> the one the app stores (server/units.py has the list).
+UNIT_ALIASES = {**units.ALIAS, "": "", "tsp.": "tsp", "tbsp.": "tbsp", "oz.": "oz", "lb.": "lb", "lbs.": "lb"}
 _NUM = re.compile(r"^\s*(\d+\s+\d+/\d+|\d+/\d+|\d+(?:\.\d+)?)\s*(.*)$")
 
 
@@ -1050,8 +1070,8 @@ def merge_qty(old: str, new: str) -> str:
         for i, t in enumerate(terms):
             mt = _NUM.match(t)
             if mt and UNIT_ALIASES.get(mt.group(2).lower(), None) == unit:
-                total = _num(mt.group(1)) + _num(m.group(1))
-                terms[i] = f"{_fmt(total)} {mt.group(2)}".strip()
+                total = _fmt(_num(mt.group(1)) + _num(m.group(1)))
+                terms[i] = units.join(total, units.unit_for(unit, total) if unit in units.UNITS else mt.group(2))
                 return " + ".join(terms)
     terms.append(new)
     return " + ".join(terms)
@@ -1072,7 +1092,8 @@ def unmerge_qty(total: str, part: str) -> tuple[str, bool]:
             if mt and UNIT_ALIASES.get(mt.group(2).lower(), None) == unit:
                 left = _num(mt.group(1)) - _num(m.group(1))
                 if left > 0.06:
-                    terms[i] = f"{_fmt(left)} {mt.group(2)}".strip()
+                    q = _fmt(left)
+                    terms[i] = units.join(q, units.unit_for(unit, q) if unit in units.UNITS else mt.group(2))
                 else:
                     del terms[i]
                 return " + ".join(terms), True
@@ -1099,7 +1120,9 @@ def _grocery_add(con, items: list[dict]) -> dict:
         name = (it.get("name") or "").strip()
         if not name:
             continue
-        qty = (it.get("qty") or "").strip()
+        qty, extra = units.norm_text(it.get("qty"))
+        if extra:
+            it = {**it, "note": units.note_with(it.get("note"), extra)}
         variety = (it.get("variety") or "").strip()
         # Same item already on the list and not bought yet: combine quantities instead of a duplicate row.
         # A picked kind only joins a row of that same kind (Granny Smith for a pie doesn't turn the
@@ -1160,7 +1183,13 @@ def grocery_to_fridge(gid: int, body: dict | None = None):
 @app.put("/api/grocery/{gid}", dependencies=auth)
 def update_grocery(gid: int, body: dict):
     with db(True) as con:
-        _update(con, "grocery", gid, _clean(body, {"name", "qty", "aisle", "checked", "note", "variety"}))
+        data = _clean(body, {"name", "qty", "aisle", "checked", "note", "variety"})
+        if "qty" in data:
+            data["qty"], extra = units.norm_text(data["qty"])
+            if extra:
+                g = _own(con, "grocery", gid, "grocery item")
+                data["note"] = units.note_with(data.get("note", g["note"]), extra)
+        _update(con, "grocery", gid, data)
     return {"ok": True}
 
 
@@ -1219,6 +1248,8 @@ def _stock(con, name: str, qty: str = "", aisle: str = "", recipe_id=None, note:
         package = ""
     elif package not in shelf_life.PACKAGES:  # not said: from the name ('frozen peas'), else the Frozen aisle
         package = shelf_life.guess_package(name) or ("frozen" if aisle == "Frozen" else "")
+    qty, extra = units.norm_text(qty)
+    note = units.note_with(note, extra)
     info = _info(name, aisle or guess_aisle(name), meal, package)
     loc = location if location in LOCATIONS else info["location"]
     when = f"{bought.isoformat()}T12:00:00" if bought and bought != date.today() else now()
@@ -1363,6 +1394,10 @@ def _restore_fridge_row(con, data: dict) -> None:
 
 def _fridge_edit(con, fid: int, data: dict) -> None:
     it = _own(con, "fridge", fid, "kitchen item")
+    if "qty" in data:
+        data["qty"], extra = units.norm_text(data["qty"])
+        if extra:
+            data["note"] = units.note_with(data.get("note", it["note"]), extra)
     if "expires_at" in data:
         data["expires_manual"] = 1
     if "meal" in data:
@@ -1465,8 +1500,9 @@ def fridge_delete(fid: int):
 # "Made it" takes what the meal used out of the fridge. Quantities are only compared when the units
 # agree (tsp/tbsp/cup and oz/lb/g convert); otherwise having the item at all counts as enough.
 
-CONVERT = {"tsp": ("vol", 1.0), "tbsp": ("vol", 3.0), "cup": ("vol", 48.0),
-           "oz": ("wt", 28.35), "lb": ("wt", 453.6), "g": ("wt", 1.0)}
+CONVERT = {"tsp": ("vol", 1.0), "tbsp": ("vol", 3.0), "cup": ("vol", 48.0), "fl oz": ("vol", 6.0),
+           "pint": ("vol", 96.0), "quart": ("vol", 192.0), "gallon": ("vol", 768.0), "ml": ("vol", 0.2029),
+           "l": ("vol", 202.9), "oz": ("wt", 28.35), "lb": ("wt", 453.6), "g": ("wt", 1.0), "kg": ("wt", 1000.0)}
 # Words that don't make it a different food: "boneless skinless chicken breast" = "chicken breast".
 DESCRIPTORS = set("fresh large small medium organic boneless skinless raw whole ripe baby extra virgin lean "
                   "chopped diced sliced minced shredded grated frozen unsalted salted plain low fat free "
@@ -1506,7 +1542,7 @@ def _term(text: str) -> Optional[dict]:
     if not m:
         return None
     try:
-        n, rest = _num(m.group(1)), m.group(2).strip()
+        n, rest = _num(m.group(1)), re.sub(r"^×\s*", "", m.group(2).strip())  # '2 × 15 oz can'
         r = _RANGE.match(rest)  # '3 1/2 to 4 cups': plan for the most
         if r:
             n, rest = _num(r.group(1)), r.group(2).strip()
@@ -1514,7 +1550,7 @@ def _term(text: str) -> Optional[dict]:
         return None
     canon = UNIT_ALIASES.get(rest.lower(), rest.lower())
     key, f = CONVERT.get(canon, (canon, 1.0))
-    return {"key": key, "amt": n * f, "f": f, "word": rest}
+    return {"key": key, "amt": n * f, "f": f, "word": units.canon(rest) or units.sized(rest) or rest}
 
 
 def _terms(text: str) -> list[dict]:
@@ -1522,7 +1558,8 @@ def _terms(text: str) -> list[dict]:
 
 
 def _fmt_term(t: dict, amt: float) -> str:
-    return f"{_fmt(amt / t['f'])} {t['word']}".strip()
+    q = _fmt(amt / t["f"])
+    return units.join(q, units.unit_for(t["word"], q))
 
 
 def _tiny(t: dict, amt: float) -> bool:
@@ -2102,7 +2139,7 @@ def _lead(label: str):
     return (n, _all_words(rest), rest.lower()) if n else None
 
 
-def _grams(qty: str, unit: str, f: dict) -> Optional[float]:
+def _grams(qty: str, unit: str, f: dict, prep: str = "") -> Optional[float]:
     """Amount → grams using the food's measures. None if it can't be worked out (nothing is guessed
     for a can or bag with no size)."""
     unit = unit or ""
@@ -2116,6 +2153,10 @@ def _grams(qty: str, unit: str, f: dict) -> Optional[float]:
     if w and n:
         g = _num(w.group(1)) * CONVERT[UNIT_ALIASES.get(w.group(2).lower(), w.group(2).lower().rstrip("s"))][1]
         return g if re.search(r"\w", unit[:w.start()].replace("(", "")) else n * g
+    # '2 cups' with '6 ounces' in the prep note (units.norm_ing moves it there): the weight of it all
+    pw = _WEIGHT.search(prep or "") if unit and n and UNIT_ALIASES.get(unit.lower()) not in ("oz", "lb", "g", "kg") else None
+    if pw:
+        return _num(pw.group(1)) * CONVERT[UNIT_ALIASES.get(pw.group(2).lower(), pw.group(2).lower().rstrip("s"))][1]
     t = _term(" ".join(x for x in (str(qty or ""), unit) if x))
     if not t:
         return None
@@ -2167,7 +2208,7 @@ def _ing_nutrition(i: dict) -> Optional[tuple[dict, dict]]:
         foods = [f] if f and _food_nutrition(f) else []
     foods += _match_foods(i["item"], i.get("prep", ""), i.get("unit", ""))
     # the best match the amount can be weighed for ('1 crown' needs a count measure)
-    f, g = next(((f, g) for f in foods if (g := _grams(i.get("qty"), i.get("unit", ""), f))), (None, None))
+    f, g = next(((f, g) for f in foods if (g := _grams(i.get("qty"), i.get("unit", ""), f, i.get("prep", "")))), (None, None))
     if not g:
         return None
     p = _food_nutrition(f) or {}

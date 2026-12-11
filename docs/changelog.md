@@ -1,5 +1,20 @@
 ﻿# Changelog
 
+## 2026-12-11: One set of units everywhere, cleaned on the server
+
+- New `server/units.py`: the one list of units (the app's `UNITS` is the same list, singular in the dropdown,
+  written "2 cups" / "1 cup" after the amount). Every amount the server saves goes through it: recipe ingredients,
+  grocery adds and edits, kitchen adds and edits, and the amounts planning a meal writes. "teaspoon", "Tbsp.",
+  "Lbs" become tsp, tbsp, lb; words that aren't a unit ("12 ounce cup", ", chopped", "(8 oz)") move to the prep or
+  the note. Pack and piece sizes stay as the unit ("15 oz can", "4 oz each") so the calorie estimate still weighs
+  them, and they read "2 × 15 oz can". "half a bag" = 1/2 bag, "a pinch" = 1 pinch.
+- Once at start-up (`meta` units_v1) the saved ingredients, grocery list, kitchen, and the meal-plan links
+  (grocery_plan, plan_use) are cleaned the same way, so taking a meal off the plan still finds its amounts.
+- The unit dropdowns only offer the list (plus a size like "15 oz can"); a recipe's odd units are no longer added
+  to it. A merged grocery amount ("2 cloves + 1/2 large") stays as it is unless you fill the boxes in.
+- The estimate reads a weight in the prep note ("1 1/2 cups", "6 ounces") and converts fl oz, ml, l, pint, quart,
+  gallon and kg.
+
 ## 2026-12-11: Amounts are a number plus a unit dropdown
 
 - Everywhere you typed an amount (grocery add/edit, My kitchen edit, scanned items, label food, meal changes, leftovers, the recipe ingredient sheet and rows) is now a number box and a unit dropdown, so units are always ones the app can convert. Recipe rows no longer have Other. Saved odd amounts (such as 15 oz can) stay selectable. Added container and each.

@@ -959,7 +959,9 @@ b, strong { font-weight: 800; }
 }
 
 /* amount = number + unit dropdown */
-.amt { display: flex; gap: 6px; min-width: 0; }
+.amt { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.amt > .amt-x { flex: 1 0 100%; font-size: .8rem; }
+.irow .u-sel { width: 100%; }
 .amt > .amt-n { flex: 1 1 56px; min-width: 56px; width: 0; }
 .amt > .amt-u { flex: 1.5 1 0; min-width: 0; }
 .amt.inl { flex: 2; }
