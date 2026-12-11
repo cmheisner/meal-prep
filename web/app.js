@@ -1093,12 +1093,27 @@ function ipicClick(e) {
   itemPhotoSheet(b.dataset.ipic, Number(b.dataset.pid) || null);
   return true;
 }
+// While a photo sheet is open, Ctrl+V with a picture on the clipboard (a screenshot, a copied image)
+// uploads it like "Upload my own". The listener goes away once the sheet is closed.
+const PASTE_HINT = matchMedia('(pointer: fine)').matches ? '<p class="muted" style="margin:0;font-size:.85rem">Or paste a picture with Ctrl+V.</p>' : '';
+function onPasteImage(el, upload) {
+  const h = (e) => {
+    if (!el.isConnected) { document.removeEventListener('paste', h); return; }
+    const item = [...(e.clipboardData?.items || [])].find((i) => i.kind === 'file' && i.type.startsWith('image/'));
+    if (!item) return;
+    e.preventDefault();
+    const f = item.getAsFile();
+    if (f) { toast('Uploading pasted picture...'); upload(f); }
+  };
+  document.addEventListener('paste', h);
+}
 function itemPhotoSheet(name, pid) {
   const s = sheet(`<h2>${esc(name)}</h2><div class="stack">
     ${pid ? `<img data-photo="${pid}" alt="" class="ibig">` : '<p class="muted" style="margin:0">No picture yet.</p>'}
     <p class="muted" style="margin:0;font-size:.85rem">Every "${esc(name)}" in the grocery list, kitchen and recipes uses this picture.</p>
     <div class="row"><button class="btn" id="if">${icon('image')}${pid ? 'Find another online' : 'Find one online'}</button>
       <label class="btn">${icon('upload')}Upload my own<input type="file" accept="image/*" hidden id="iu"></label></div>
+    ${PASTE_HINT}
     <div class="row">${pid ? `<button class="btn danger" id="id">${icon('trash')}Remove</button>` : ''}<span class="spacer"></span><button class="btn" data-close>Close</button></div></div>`);
   hydratePhotos(s.el);
   const done = (msg) => { toast(msg); s.close(); render(); };
@@ -1106,12 +1121,13 @@ function itemPhotoSheet(name, pid) {
     const b = e.currentTarget, label = b.lastChild.textContent; b.disabled = true; b.lastChild.textContent = 'Looking...';
     try { await api('/api/items/photo', { method: 'POST', body: { name }, timeout: 60000 }); done('Found a picture'); } catch (err) { b.disabled = false; b.lastChild.textContent = label; fail(err); }
   };
-  $('#iu', s.el).onchange = async (e) => {
-    const file = e.target.files[0]; if (!file) return;
+  const upload = async (file) => {
     const fd = new FormData();
     fd.append('file', await shrinkImage(file)); fd.append('kind', 'personal'); fd.append('item', name);
     try { await api('/api/photos', { method: 'POST', body: fd, timeout: 60000 }); done('Picture saved'); } catch (err) { fail(err); }
   };
+  $('#iu', s.el).onchange = (e) => { const file = e.target.files[0]; if (file) upload(file); };
+  onPasteImage(s.el, upload);
   if (pid) $('#id', s.el).onclick = async () => { try { await DEL(`/api/photos/${pid}`); photoCache.delete(pid); done('Picture removed'); } catch (e) { fail(e); } };
 }
 
@@ -1125,6 +1141,7 @@ function coverSheet(r, ph) {
     ${others.length ? `<div><div class="muted" style="margin-bottom:6px">Use another photo of this recipe</div><div class="pgrid">${others.map((x) => `<figure data-use="${x.id}"><img data-photo="${x.id}" alt=""></figure>`).join('')}</div></div>` : ''}
     <div class="row"><button class="btn" id="cf">${icon('image')}${ph ? 'Find another online' : 'Find one online'}</button>
       <label class="btn">${icon('upload')}Upload my own<input type="file" accept="image/*" hidden id="cu"></label></div>
+    ${PASTE_HINT}
     <div class="row">${ph ? `<button class="btn danger" id="cd">${icon('trash')}Remove</button>` : ''}<span class="spacer"></span>
       <button class="btn" data-close>${ph ? 'Cancel' : 'Close'}</button>${ph ? '<button class="btn primary" id="ccs">Save</button>' : ''}</div></div>`, { wide: true });
   hydratePhotos(s.el);
@@ -1138,12 +1155,13 @@ function coverSheet(r, ph) {
       await setCover(res.id, 'Found a photo');
     } catch (err) { b.disabled = false; b.lastChild.textContent = label; fail(err); }
   };
-  $('#cu', s.el).onchange = async (e) => {
-    const file = e.target.files[0]; if (!file) return;
+  const upload = async (file) => {
     const fd = new FormData();
     fd.append('file', await shrinkImage(file)); fd.append('kind', 'personal'); fd.append('caption', ''); fd.append('recipe_id', r.id);
     try { const up = await api('/api/photos', { method: 'POST', body: fd, timeout: 60000 }); await setCover(up.id, 'Photo uploaded'); } catch (err) { fail(err); }
   };
+  $('#cu', s.el).onchange = (e) => { const file = e.target.files[0]; if (file) upload(file); };
+  onPasteImage(s.el, upload);
   if (ph) $('#cd', s.el).onclick = async () => {
     try { await DEL(`/api/photos/${ph.id}`); photoCache.delete(ph.id); toast('Photo removed'); s.close(); render(); } catch (e) { fail(e); }
   };

@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-10: paste a picture with Ctrl+V in the photo sheets
+
+- With the Recipe photo sheet or an item's picture sheet open, Ctrl+V with an image on the clipboard
+  (a screenshot, a copied image) uploads it just like "Upload my own". A hint shows on
+  mouse/keyboard devices only. Web only, no server change. Service worker cache v46.
+
 ## 2026-12-10: Size "Other…" is typed in place, no separate Amount field
 
 - In the add/quantity sheet, picking **Other…** under Size turns that box into a text box; what you
