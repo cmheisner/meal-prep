@@ -448,7 +448,9 @@ main.has-selbar { padding-bottom: calc(var(--tabbar-h) + 90px); }
    page without touching layout.
    ====================================================================== */
 html, body { background: var(--bg); }
-body { background: var(--page-bg); background-attachment: fixed; }
+body { background: transparent; }
+/* the page gradient sits on one fixed layer, so scrolling and page switches don't repaint it */
+body::before { content: ""; position: fixed; inset: 0; z-index: -1; background: var(--page-bg); pointer-events: none; }
 h1 { font-size: 2rem; font-weight: 600; letter-spacing: -.015em; }
 h2 { font-family: var(--serif); font-weight: 600; font-size: 1.25rem; }
 .topbar { margin-bottom: 18px; }
@@ -457,7 +459,7 @@ h2 { font-family: var(--serif); font-weight: 600; font-size: 1.25rem; }
 /* surfaces */
 .card, .day, .rcard, details.card {
   background: var(--glass); border: 1px solid var(--glass-line); border-radius: var(--radius);
-  box-shadow: var(--shadow); -webkit-backdrop-filter: blur(14px) saturate(1.2); backdrop-filter: blur(14px) saturate(1.2);
+  box-shadow: var(--shadow); /* no backdrop-filter here: dozens of blurred cards made every page switch spike the GPU */
 }
 .card { padding: 18px; }
 .day { border-radius: 16px; }

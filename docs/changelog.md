@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-11: Lighter on the GPU when switching pages
+
+- Switching pages made other apps on the PC (a Discord call or stream) stutter. Every card, day and recipe
+  tile had `backdrop-filter: blur()`, so a page switch had the GPU blur dozens of new layers at once. Those
+  surfaces are mostly opaque, so the blur barely showed: removed. It stays on the few fixed bars and sheets.
+- The page gradient moved from `background-attachment: fixed` (repaints the whole page on scroll) to a fixed
+  `body::before` layer. Same look. Cache v79.
+
 ## 2026-12-11: Diary servings you can see and change
 
 - Food diary: a recipe entry always shows its servings ("1 serving (1/4 of the recipe) · 1039 kcal"); tapping
