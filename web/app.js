@@ -962,7 +962,11 @@ async function logSheet({ date, slot, recipe }) {
   const pid = profileId();
   if (!pid) return toast('Add a person in Health first');
   const hour = new Date().getHours();
-  slot = slot || (hour < 10.5 ? 'Breakfast' : hour < 15 ? 'Lunch' : hour < 21 ? 'Dinner' : 'Snack');
+  // An explicit slot (a planned meal) or one the person picks wins; otherwise a recipe's own category
+  // (Lunch, Dinner...) decides, and only then the time of day.
+  let slotFixed = !!slot;
+  const slotOf = (r) => (r && SLOTS.includes(r.category) ? r.category : null);
+  slot = slot || slotOf(recipe) || (hour < 10.5 ? 'Breakfast' : hour < 15 ? 'Lunch' : hour < 21 ? 'Dinner' : 'Snack');
   const s = sheet(`<h2>Log food for ${esc(currentProfile().name)}</h2>
     <div class="grid2" style="margin:4px 0 10px"><label class="f"><span>Meal</span><select id="l-slot">${SLOTS.map((x) => `<option ${x === slot ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
       <label class="f"><span>Date</span><input type="date" id="l-date" value="${date}"></label></div>
@@ -1008,7 +1012,7 @@ async function logSheet({ date, slot, recipe }) {
       show('');
       $('#q', body).oninput = (e) => show(e.target.value);
       $('#l-new', body).onclick = newRecipe;
-      $('#res', body).onclick = (e) => { if (e.target.closest('#l-new2')) { e.preventDefault(); return newRecipe(); } const li = e.target.closest('[data-r]'); if (li) { chosen = all.find((r) => r.id === Number(li.dataset.r)); draw(); } };
+      $('#res', body).onclick = (e) => { if (e.target.closest('#l-new2')) { e.preventDefault(); return newRecipe(); } const li = e.target.closest('[data-r]'); if (li) { chosen = all.find((r) => r.id === Number(li.dataset.r)); if (!slotFixed && slotOf(chosen)) $('#l-slot', s.el).value = slotOf(chosen); draw(); } };
     } else if (mode === 'food') {
       if (food) return foodPortion(body, food, save, () => { food = null; draw(); }, foot);
       body.innerHTML = `<input type="search" id="q" placeholder="Search foods: black beans, 2% milk, banana" value="${esc(foodQ)}"><ul class="list" id="res" style="max-height:46vh;overflow:auto"></ul>`;
@@ -1030,7 +1034,7 @@ async function logSheet({ date, slot, recipe }) {
     }
   };
   $('#l-tabs', s.el).onclick = (e) => { const b = e.target.closest('[data-t]'); if (b) { mode = b.dataset.t; draw(); } };
-  $('#l-slot', s.el).onchange = () => { if (chosen) draw(); };
+  $('#l-slot', s.el).onchange = () => { slotFixed = true; if (chosen) draw(); };
   draw();
 }
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-10: Log food picks the recipe's meal
+
+- Logging a recipe now sets the Meal to the recipe's category (Breakfast/Lunch/Dinner/Snack) instead of
+  guessing from the time of day, which picked Snack late in the evening. A planned meal's slot, or a meal you
+  pick yourself, still wins; the time of day is only the fallback. Web only; cache v69.
+
 ## 2026-12-10: Log food buttons in the footer
 
 - The Log food sheet's Pick another / Log it buttons now sit in the pinned footer row under the line, with
