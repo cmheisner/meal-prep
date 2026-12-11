@@ -76,6 +76,8 @@ Health stats (`compute_stats`): Mifflin-St Jeor BMR × activity factor = mainten
 per lb/week of goal pace; floor 1200 (female) / 1500 (male). Protein 0.8 g per lb of goal weight,
 fat 30 %, carbs the rest. Per-meal split 25/30/35/10 %. Suggested portion = meal budget ÷ recipe
 kcal per serving, rounded down to ¼ so it stays within the budget.
+The Health form's recommended pace (`recommendPace` in `web/app.js`) repeats this math in the
+browser to pick the fastest of 0.5/1/1.5/2 lb/wk that stays within the safety limits.
 
 ## Backup (`server/backup.py`)
 

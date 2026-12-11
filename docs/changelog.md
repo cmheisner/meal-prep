@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-10: recommended weight-loss pace
+
+- Health: the Pace dropdown picks a safe pace from the other fields, updating as they change, and
+  marks it "(recommended)" with a line saying why. Losing: about 0.75 % of body weight a week, a
+  cut of about a quarter of maintenance, never below the 1200/1500 kcal floor, at most 1 lb/wk for
+  the last 10 lb. Gaining: 0.5 lb/wk. Picking a pace by hand stops it following; a saved pace
+  faster than recommended is moved down (applies on Save). Shell cache v26.
+
 ## 2026-12-10: birthday is optional for daily targets
 
 - Daily targets now need only height and weight. Without a birthday the formula assumes age 30

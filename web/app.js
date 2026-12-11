@@ -1564,6 +1564,31 @@ function historyChart(byDay, from, to, target) {
 }
 
 // ------------------------------------------------------------------ HEALTH
+const PACES = [0.5, 1, 1.5, 2];
+// Safe weekly pace from the form. Mirrors the server's Mifflin-St Jeor math. Losing: at most ~0.75% of
+// body weight a week, a deficit of at most 25% of maintenance, never below the 1200/1500 kcal floor,
+// and no faster than 1 lb/wk for the last 10 lb. Gaining: 0.5 lb/wk keeps it mostly lean.
+function recommendPace(v) {
+  const w = v.weight_lb, g = v.goal_weight_lb;
+  if (!w || !g || Math.abs(g - w) < 1) return null;
+  if (g > w) return { rate: 0.5, why: 'a slow gain keeps it mostly muscle, not fat' };
+  // Soft limits round to the nearest half pound; the calorie floor is a hard limit.
+  const half = (x) => Math.round(x * 2) / 2;
+  let cap = Math.min(2, half(w * 0.0075)), why = `about 0.75% of your body weight a week`;
+  if (w - g < 10 && cap > 1) { cap = 1; why = 'you are within 10 lb of your goal'; }
+  if (v.height_in) {
+    let age = 30;
+    if (v.birthdate) { const b = new Date(v.birthdate), t = new Date(); age = t.getFullYear() - b.getFullYear() - ((t.getMonth() < b.getMonth() || (t.getMonth() === b.getMonth() && t.getDate() < b.getDate())) ? 1 : 0); }
+    const male = v.sex === 'male';
+    const bmr = 10 * w * 0.453592 + 6.25 * v.height_in * 2.54 - 5 * age + (male ? 5 : -161);
+    const tdee = bmr * ({ sedentary: 1.2, light: 1.375, moderate: 1.55, active: 1.725, very_active: 1.9 }[v.activity] || 1.375);
+    const byFloor = (tdee - (male ? 1500 : 1200)) / 500, byPct = tdee * 0.25 / 500;
+    if (half(byPct) < cap) { cap = half(byPct); why = 'it keeps the daily cut to about a quarter of your maintenance calories'; }
+    if (byFloor < cap) { cap = byFloor; why = `it keeps you above ${male ? 1500 : 1200} kcal a day`; }
+  }
+  return { rate: PACES.filter((x) => x <= cap + 1e-9).pop() || 0.5, why };
+}
+
 async function viewHealth(main) {
   await loadProfiles();
   const p = currentProfile();
@@ -1581,7 +1606,7 @@ async function viewHealth(main) {
           <div class="f"><span style="font-size:.85rem;color:var(--ink-2);font-weight:500">Height</span><div class="row" style="flex-wrap:nowrap"><input type="number" name="ft" placeholder="ft" value="${ft}"><input type="number" step="0.5" name="in" placeholder="in" value="${inch}"></div></div>
           <label class="f"><span>Current weight (lb)</span><input type="number" step="0.1" inputmode="decimal" name="weight_lb" value="${esc(p.weight_lb)}"></label>
           <label class="f"><span>Goal weight (lb)</span><input type="number" step="0.1" inputmode="decimal" name="goal_weight_lb" value="${esc(p.goal_weight_lb)}"></label>
-          <label class="f"><span>Pace</span><select name="goal_rate_lb_week">${[0.5, 1, 1.5, 2].map((v) => `<option value="${v}" ${Number(p.goal_rate_lb_week) === v ? 'selected' : ''}>${v} lb / week</option>`).join('')}</select></label>
+          <label class="f"><span>Pace</span><select name="goal_rate_lb_week">${PACES.map((v) => `<option value="${v}" ${Number(p.goal_rate_lb_week) === v ? 'selected' : ''}>${v} lb / week</option>`).join('')}</select><small class="muted" id="pace-hint"></small></label>
           <label class="f"><span>Activity</span><select name="activity">${[['sedentary', 'Mostly sitting'], ['light', 'Light (1-3 workouts/wk)'], ['moderate', 'Moderate (3-5/wk)'], ['active', 'Active (6-7/wk)'], ['very_active', 'Very active / physical job']].map(([v, l]) => `<option value="${v}" ${p.activity === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         </div>
         <div class="row"><button type="button" class="btn ghost danger" id="dp">Remove person</button><span class="spacer"></span><button class="btn primary">Save</button></div>
@@ -1605,6 +1630,27 @@ async function viewHealth(main) {
     </div>`;
   bindProfileChips(main);
   $('#np').onclick = newProfile;
+  // Pace follows the recommendation while the other fields change, until a pace is picked by hand.
+  // A saved pace slower than recommended is kept; a faster one is moved down to the safe pace.
+  {
+    const hf = $('#hf'), sel = hf.elements.goal_rate_lb_week, hint = $('#pace-hint');
+    const read = () => {
+      const fd = new FormData(hf), n = (k) => (fd.get(k) === '' ? null : Number(fd.get(k)));
+      const h = fd.get('ft') === '' && fd.get('in') === '' ? null : (n('ft') || 0) * 12 + (n('in') || 0);
+      return { sex: fd.get('sex'), birthdate: fd.get('birthdate'), height_in: h, weight_lb: n('weight_lb'), goal_weight_lb: n('goal_weight_lb'), activity: fd.get('activity') };
+    };
+    const first = recommendPace(read());
+    let follow = !first || Number(sel.value) >= first.rate;
+    const upd = () => {
+      const r = recommendPace(read());
+      [...sel.options].forEach((o) => o.textContent = `${o.value} lb / week${r && Number(o.value) === r.rate ? ' (recommended)' : ''}`);
+      if (r && follow) sel.value = String(r.rate);
+      hint.textContent = r ? `Recommended ${r.rate} lb / week: ${r.why}.${Number(sel.value) > r.rate ? ' Your pick is faster than that.' : ''}` : '';
+    };
+    upd();
+    hf.addEventListener('input', (e) => { if (e.target === sel) follow = false; upd(); });
+    hf.addEventListener('change', (e) => { if (e.target === sel) follow = false; upd(); });
+  }
   $('#hf').onsubmit = async (e) => {
     e.preventDefault();
     const bdIn = e.target.elements.birthdate;
