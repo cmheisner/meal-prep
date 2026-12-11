@@ -1653,8 +1653,8 @@ function recipeEditor(main, r, opts = {}) {
 
   // ---- steps
   const grow = (ta) => { ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 2 + 'px'; };
-  // "Auto" shows what the guess is right now, updated as steps are typed or moved.
-  const autoLabels = () => { let prev = ''; $$('.srow', steps).forEach((row) => { const sel = $('.ph', row), g = guessPhase($('textarea', row).value, prev); prev = sel.value || g; sel.options[0].textContent = `Auto: ${PHASES.find(([k]) => k === g)[1]}`; }); };
+  // The first option shows what the guess is right now, updated as steps are typed or moved.
+  const autoLabels = () => { let prev = ''; $$('.srow', steps).forEach((row) => { const sel = $('.ph', row), g = guessPhase($('textarea', row).value, prev); prev = sel.value || g; sel.options[0].textContent = PHASES.find(([k]) => k === g)[1]; }); };
   steps.addEventListener('input', (e) => { if (e.target.matches('textarea')) grow(e.target); autoLabels(); });
   steps.addEventListener('change', autoLabels);
   sortable(steps, '.srow', () => { counts(); autoLabels(); });

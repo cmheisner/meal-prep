@@ -151,7 +151,7 @@ Step phases: `steps.phase` is `prep`/`cook`/`finish` or '' (guess). `guessPhase`
 first verb, then any cooking/prep/serving word; a step with no clue keeps the previous step's phase, and
 draining after cooking (pasta, not a can of beans) stays Cook. The recipe page groups steps under Prep / Cook /
 Serve & store (numbered straight through) when more than one phase is used; the editor's per-step picker
-shows "Auto (guess)" and saves a fixed phase only when one is chosen.
+shows the guessed phase name as its first option (no "Auto:" prefix) and saves a fixed phase only when one is chosen.
 
 Item kinds (`web/varieties.js`): browser-only groups (apple, pasta sauce, ground beef...), each with
 `match` phrases the name must END with (so "Apple juice" and "Pineapple" aren't apples), `not` phrases

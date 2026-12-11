@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-10: step phase picker shows just the guess
+
+- The recipe editor's step phase dropdown no longer prefixes the guess with "Auto:" (it shows e.g. "Prep").
+  The first option still means "guessed from the step text", so choosing a phase is still optional. Web only; cache v50.
+
 ## 2026-12-10: livelier recipe list and recipe page, cook mode
 
 - **Recipes list:** a Sort dropdown (favorites first, A to Z, newest, quickest, fewest calories, most protein),
