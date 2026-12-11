@@ -40,35 +40,39 @@
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme=light]) {
-    --bg: #1e1917; --surface: #28211e; --surface-2: #322925; --ink: #f4e9e0; --ink-2: #bba69a;
-    --line: #40342e; --accent: #e5a294; --accent-ink: #2b1713; --accent-soft: #48302a; --accent-2: #f0b3a3; --sage: #4c5232; --honey: #5a4330;
-    --glass: rgba(44, 35, 31, .78); --glass-line: rgba(255, 255, 255, .06);
-    --page-bg: radial-gradient(1000px 600px at 100% -10%, rgba(120, 72, 45, .35), transparent 60%),
-      radial-gradient(900px 600px at -10% 110%, rgba(80, 90, 50, .28), transparent 60%), linear-gradient(180deg, #221c19, #1b1614);
-    --shadow-lg: 0 2px 4px rgba(0,0,0,.35), 0 18px 40px -10px rgba(0,0,0,.5);
-
-    --warm: #e9b56c; --warm-soft: #3f2f1d; --danger: #f29a90; --ok: #a3c4a2; --ok-soft: #2c3a2c;
-    --shadow: 0 1px 2px rgba(0, 0, 0, .35), 0 6px 18px rgba(0, 0, 0, .18);
-    --c-breakfast: #ebb54f; --c-lunch: #7cc2ae; --c-dinner: #e38470; --c-snack: #eba17d; --c-side: #b4b670;
-    --c-dessert: #e891b0; --c-baking: #cf9a66; --c-juice: #b3d15a; --c-drink: #74b6c9; --c-cocktail: #b48ad0;
-    --c-prep: #9aa8cc; --c-other: #b5a294;
+    --bg: #121719; --surface: #1b2225; --surface-2: #242d30; --ink: #eef1ec; --ink-2: #a2aca6;
+    --line: #2f393c; --accent: #f0915e; --accent-2: #f6b26b; --accent-ink: #1d1209; --accent-soft: #3a2c22;
+    --warm: #eab55a; --warm-soft: #352d1c; --danger: #f08a80; --ok: #9fcb8a; --ok-soft: #24342a;
+    --sage: #31402f; --honey: #3e3522;
+    --glass: rgba(30, 38, 41, .72); --glass-line: rgba(255, 255, 255, .07);
+    --page-bg: radial-gradient(1000px 600px at 100% -10%, rgba(240, 145, 94, .14), transparent 60%),
+      radial-gradient(900px 650px at -10% 110%, rgba(120, 170, 130, .16), transparent 60%),
+      radial-gradient(800px 500px at 55% 45%, rgba(80, 120, 130, .10), transparent 70%),
+      linear-gradient(180deg, #151b1e, #0f1416);
+    --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 10px 28px -6px rgba(0, 0, 0, .55);
+    --shadow-lg: 0 2px 4px rgba(0,0,0,.4), 0 18px 40px -10px rgba(0,0,0,.7);
+    --c-breakfast: #ebb54f; --c-lunch: #6fc6ae; --c-dinner: #ee8a63; --c-snack: #f0a873; --c-side: #b4bd6a;
+    --c-dessert: #d99ac8; --c-baking: #d3a56e; --c-juice: #b3d15a; --c-drink: #6fbfd6; --c-cocktail: #b49ae0;
+    --c-prep: #93a9dc; --c-other: #a8b0ab;
     color-scheme: dark;
   }
 }
 :root[data-theme=dark] {
-  --bg: #1e1917; --surface: #28211e; --surface-2: #322925; --ink: #f4e9e0; --ink-2: #bba69a;
-  --line: #40342e; --accent: #e5a294; --accent-ink: #2b1713; --accent-soft: #48302a; --accent-2: #f0b3a3; --sage: #4c5232; --honey: #5a4330;
-    --glass: rgba(44, 35, 31, .78); --glass-line: rgba(255, 255, 255, .06);
-    --page-bg: radial-gradient(1000px 600px at 100% -10%, rgba(120, 72, 45, .35), transparent 60%),
-      radial-gradient(900px 600px at -10% 110%, rgba(80, 90, 50, .28), transparent 60%), linear-gradient(180deg, #221c19, #1b1614);
-    --shadow-lg: 0 2px 4px rgba(0,0,0,.35), 0 18px 40px -10px rgba(0,0,0,.5);
-
-  --warm: #e9b56c; --warm-soft: #3f2f1d; --danger: #f29a90; --ok: #a3c4a2; --ok-soft: #2c3a2c;
-  --shadow: 0 1px 2px rgba(0, 0, 0, .35), 0 6px 18px rgba(0, 0, 0, .18);
-  --c-breakfast: #ebb54f; --c-lunch: #7cc2ae; --c-dinner: #e38470; --c-snack: #eba17d; --c-side: #b4b670;
-  --c-dessert: #e891b0; --c-baking: #cf9a66; --c-juice: #b3d15a; --c-drink: #74b6c9; --c-cocktail: #b48ad0;
-  --c-prep: #9aa8cc; --c-other: #b5a294;
-  color-scheme: dark;
+  --bg: #121719; --surface: #1b2225; --surface-2: #242d30; --ink: #eef1ec; --ink-2: #a2aca6;
+    --line: #2f393c; --accent: #f0915e; --accent-2: #f6b26b; --accent-ink: #1d1209; --accent-soft: #3a2c22;
+    --warm: #eab55a; --warm-soft: #352d1c; --danger: #f08a80; --ok: #9fcb8a; --ok-soft: #24342a;
+    --sage: #31402f; --honey: #3e3522;
+    --glass: rgba(30, 38, 41, .72); --glass-line: rgba(255, 255, 255, .07);
+    --page-bg: radial-gradient(1000px 600px at 100% -10%, rgba(240, 145, 94, .14), transparent 60%),
+      radial-gradient(900px 650px at -10% 110%, rgba(120, 170, 130, .16), transparent 60%),
+      radial-gradient(800px 500px at 55% 45%, rgba(80, 120, 130, .10), transparent 70%),
+      linear-gradient(180deg, #151b1e, #0f1416);
+    --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 10px 28px -6px rgba(0, 0, 0, .55);
+    --shadow-lg: 0 2px 4px rgba(0,0,0,.4), 0 18px 40px -10px rgba(0,0,0,.7);
+    --c-breakfast: #ebb54f; --c-lunch: #6fc6ae; --c-dinner: #ee8a63; --c-snack: #f0a873; --c-side: #b4bd6a;
+    --c-dessert: #d99ac8; --c-baking: #d3a56e; --c-juice: #b3d15a; --c-drink: #6fbfd6; --c-cocktail: #b49ae0;
+    --c-prep: #93a9dc; --c-other: #a8b0ab;
+    color-scheme: dark;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.45 var(--font); }
