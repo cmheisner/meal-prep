@@ -1635,7 +1635,7 @@ async function viewPlan(main) {
       const xs = plan.filter((p) => p.date === d);
       const kc = xs.reduce((s, x) => s + (x.kcal_per_serving || 0), 0);
       return `<div class="day ${d === today ? 'today' : ''}"><h3><span>${fmtDay(d)}</span>${kc ? `<span>${round(kc)} kcal/pp</span>` : ''}</h3>
-        ${xs.map((x) => `<div class="pitem ${catClass(x.category)} ${x.made_at ? 'made' : ''}"><div class="grow"><a href="#/recipe/${x.recipe_id}">${esc(x.recipe_title || x.note)}</a><div class="muted" style="font-size:.75rem">${esc(x.slot)} · ${x.servings} serv.${x.made_at ? ' · made' : ''}</div></div>${x.made_at ? '' : `<button class="btn sm icon ghost" data-made="${x.id}" aria-label="Made it" title="Made it: take what it used out of the fridge">${icon('check')}</button>`}<button class="btn sm icon ghost" data-delplan="${x.id}" aria-label="Remove">${icon('x')}</button></div>`).join('')}
+        ${xs.map((x) => `<div class="pitem ${catClass(x.category)} ${x.made_at ? 'made' : ''}"><a class="grow plink" href="#/diary/${d}" title="Open the food diary for this day (${fmtNum(x.servings)} servings planned)"><span class="ptitle">${esc(x.recipe_title || x.note)}</span><div class="muted" style="font-size:.75rem">${esc(x.slot)} · ${x.kcal_per_serving ? round(x.kcal_per_serving) + ' kcal' : 'no kcal set'}${x.made_at ? ' · made' : ''}</div></a>${x.made_at ? '' : `<button class="btn sm icon ghost" data-made="${x.id}" aria-label="Made it" title="Made it: take what it used out of the fridge">${icon('check')}</button>`}<button class="btn sm icon ghost" data-delplan="${x.id}" aria-label="Remove">${icon('x')}</button></div>`).join('')}
         <button class="btn sm ghost" data-addplan="${d}">${icon('plus')}Add</button></div>`;
     }).join('')}</div>`;
   const go = (iso) => { S.set('planWeek', iso); render(); };
@@ -1866,8 +1866,16 @@ async function photoLightbox(p) {
     <label class="f"><span>Caption</span><input type="text" id="pc" value="${esc(p.caption)}"></label>
     <div class="grid2"><label class="f"><span>Type</span><select id="pk2"><option value="personal" ${p.kind === 'personal' ? 'selected' : ''}>Personal</option><option value="professional" ${p.kind === 'professional' ? 'selected' : ''}>Professional</option></select></label>
     <label class="f"><span>Recipe</span><select id="pr"><option value="">None</option>${recipes.map((r) => `<option value="${r.id}" ${r.id === p.recipe_id ? 'selected' : ''}>${esc(r.title)}</option>`).join('')}</select></label></div>
+    <div class="row" id="prl"><button class="btn sm" id="pgo">${icon('book')}View recipe</button><button class="btn sm" id="ped">${icon('edit')}Edit recipe</button></div>
     <div class="row"><button class="btn danger" id="pd">${icon('trash')}Delete</button>${p.recipe_id ? `<button class="btn" id="cov">Use as recipe cover</button>` : ''}<span class="spacer"></span><button class="btn" data-close>Close</button><button class="btn primary" id="ps">Save</button></div></div>`, { wide: true });
   hydratePhotos(s.el);
+  // View/edit links follow the Recipe dropdown, so a just-picked recipe can be opened too.
+  const rsel = $('#pr', s.el), rlinks = $('#prl', s.el);
+  const syncLinks = () => { rlinks.style.display = rsel.value ? '' : 'none'; };
+  rsel.onchange = syncLinks; syncLinks();
+  const go = (suffix) => { const id = rsel.value; if (!id) return; s.close(); location.hash = `#/recipe/${id}${suffix}`; };
+  $('#pgo', s.el).onclick = () => go('');
+  $('#ped', s.el).onclick = () => go('/edit');
   $('#ps', s.el).onclick = async () => { try { await PUT(`/api/photos/${p.id}`, { caption: $('#pc', s.el).value, kind: $('#pk2', s.el).value, recipe_id: $('#pr', s.el).value ? Number($('#pr', s.el).value) : null }); s.close(); render(); } catch (e) { fail(e); } };
   $('#pd', s.el).onclick = async () => { try { await DEL(`/api/photos/${p.id}`); photoCache.delete(p.id); s.close(); render(); } catch (e) { fail(e); } };
   if ($('#cov', s.el)) $('#cov', s.el).onclick = async () => { try { await PUT(`/api/recipes/${p.recipe_id}`, { cover_photo_id: p.id }); toast('Cover set'); s.close(); render(); } catch (e) { fail(e); } };
