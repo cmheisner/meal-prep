@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-10: "kitchen" wording in grocery and kitchen
+
+- Grocery and My kitchen said "fridge" where they meant the My kitchen tab (move to, moved to, Add to,
+  Take out of, Made it hints, the grocery hint link, the Move to button). They now say "kitchen".
+  The Fridge location (fridge / freezer / pantry), "thaw in the fridge" and the use-by hints are
+  unchanged. Service worker cache v42.
+
 ## 2026-12-10: grocery list from a screenshot
 
 - Grocery: the Paste button is now Add, and its "Add a list" sheet has a "From a screenshot" button.

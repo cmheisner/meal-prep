@@ -561,7 +561,7 @@ async function viewToday(main) {
           <ul class="list">${useSoon.map((i) => { const x = expInfo(i); return `<li class="fitem exp-${x.cls}"><span class="grow">${esc(i.name)}</span><span class="exp exp-${x.cls}">${x.text}</span></li>`; }).join('')}</ul></div>` : ''}
         <div class="card"><div class="section-title" style="margin-top:0"><h2>On the menu today</h2><a class="btn sm" href="#/plan">Plan</a></div>
           ${plan.length ? `<ul class="list">${plan.map((x) => `<li class="pitem ${catClass(x.category)}"><div class="grow"><a href="#/recipe/${x.recipe_id}">${esc(x.recipe_title || x.note)}</a><div class="sub">${esc(x.slot)} · ${x.servings} servings${x.kcal_per_serving ? ` · ${round(x.kcal_per_serving)} kcal each` : ''}</div></div>
-            ${x.made_at ? '<span class="tag">made</span>' : `<button class="btn sm" data-made="${x.id}" title="Take what it used out of the fridge">${icon('check')}<span class="wide-only">Made it</span></button>`}<button class="btn sm" data-logplan="${x.id}">Log it</button></li>`).join('')}</ul>` : '<p class="muted">Nothing planned. Pick something below or open the planner.</p>'}
+            ${x.made_at ? '<span class="tag">made</span>' : `<button class="btn sm" data-made="${x.id}" title="Take what it used out of the kitchen">${icon('check')}<span class="wide-only">Made it</span></button>`}<button class="btn sm" data-logplan="${x.id}">Log it</button></li>`).join('')}</ul>` : '<p class="muted">Nothing planned. Pick something below or open the planner.</p>'}
         </div>
         <div class="card"><div class="section-title" style="margin-top:0"><h2>Ideas</h2><button class="btn sm" id="moreideas">${icon('spark')}Shuffle</button></div>
           <div class="rgrid" id="ideas">${ideas.map(recipeCard).join('')}</div></div>
@@ -973,7 +973,7 @@ async function viewRecipe(main, [id, sub]) {
         <div class="card"><div class="section-title" style="margin-top:0"><h2>Ingredients</h2>
           <div class="stepper" title="Servings"><button id="sm">−</button><span>${fmtNum(want)} serv.</span><button id="sp">+</button></div></div>
           <ul class="ing">${ingHTML || '<li class="muted">No ingredients yet.</li>'}</ul>
-          <div class="row" style="margin-top:12px"><button class="btn primary" id="togroc">${icon('cart')}Add to grocery list</button><button class="btn" id="made" title="Take what it used out of the fridge">${icon('check')}Made it</button><button class="btn" id="tolog">Log it</button><button class="btn" id="toplan">${icon('cal')}Plan it</button><button class="btn" id="tokit" title="Made a batch: put the portions in my kitchen">${icon('snow')}Keep some</button></div>
+          <div class="row" style="margin-top:12px"><button class="btn primary" id="togroc">${icon('cart')}Add to grocery list</button><button class="btn" id="made" title="Take what it used out of the kitchen">${icon('check')}Made it</button><button class="btn" id="tolog">Log it</button><button class="btn" id="toplan">${icon('cal')}Plan it</button><button class="btn" id="tokit" title="Made a batch: put the portions in my kitchen">${icon('snow')}Keep some</button></div>
         </div>
       </div>
       <div class="stack">
@@ -1092,7 +1092,7 @@ function ipicClick(e) {
 function itemPhotoSheet(name, pid) {
   const s = sheet(`<h2>${esc(name)}</h2><div class="stack">
     ${pid ? `<img data-photo="${pid}" alt="" class="ibig">` : '<p class="muted" style="margin:0">No picture yet.</p>'}
-    <p class="muted" style="margin:0;font-size:.85rem">Every "${esc(name)}" in the grocery list, fridge and recipes uses this picture.</p>
+    <p class="muted" style="margin:0;font-size:.85rem">Every "${esc(name)}" in the grocery list, kitchen and recipes uses this picture.</p>
     <div class="row"><button class="btn" id="if">${icon('image')}${pid ? 'Find another online' : 'Find one online'}</button>
       <label class="btn">${icon('upload')}Upload my own<input type="file" accept="image/*" hidden id="iu"></label></div>
     <div class="row">${pid ? `<button class="btn danger" id="id">${icon('trash')}Remove</button>` : ''}<span class="spacer"></span><button class="btn" data-close>Close</button></div></div>`);
@@ -1148,7 +1148,7 @@ function coverSheet(r, ph) {
 // The server skips what the fridge already has and lists only the rest.
 function shopText(res) {
   const n = res.ids.length, k = res.from_fridge.length;
-  return [n ? `${n} item${n === 1 ? '' : 's'} to the grocery list` : 'nothing to buy', k ? `${k} from the fridge` : ''].filter(Boolean).join(', ');
+  return [n ? `${n} item${n === 1 ? '' : 's'} to the grocery list` : 'nothing to buy', k ? `${k} from the kitchen` : ''].filter(Boolean).join(', ');
 }
 const cap = (t) => t.replace(/^./, (c) => c.toUpperCase());
 async function addRecipeToGrocery(r, servings) {
@@ -1162,7 +1162,7 @@ async function addRecipeToGrocery(r, servings) {
 function madeToast(res) {
   if (res.already) return toast('Already marked as made');
   const n = res.used.length;
-  toast(n ? `Made it. Took ${n} item${n === 1 ? '' : 's'} out of the fridge` : 'Made it. Nothing to take out of the fridge', 6000,
+  toast(n ? `Made it. Took ${n} item${n === 1 ? '' : 's'} out of the kitchen` : 'Made it. Nothing to take out of the kitchen', 6000,
     res.undo ? { label: 'Undo', run: async () => { try { await POST('/api/made/undo', { undo: res.undo }); toast('Put back'); render(); } catch (e) { fail(e); } } } : null);
 }
 async function madePlan(id) {
@@ -1324,14 +1324,14 @@ async function viewGrocery(main) {
   const byAisle = {};
   open.forEach((i) => (byAisle[i.aisle || 'Other'] = byAisle[i.aisle || 'Other'] || []).push(i));
   const order = [...AISLES, ...Object.keys(byAisle).filter((a) => !AISLES.includes(a))];
-  const li = (i) => `<li data-row="${i.id}"><button class="check" data-chk="${i.id}" aria-label="Got ${esc(i.name)}: move to fridge" title="Got it: move to the fridge"></button>
+  const li = (i) => `<li data-row="${i.id}"><button class="check" data-chk="${i.id}" aria-label="Got ${esc(i.name)}: move to kitchen" title="Got it: move to the kitchen"></button>
     ${ithumb(i.name, i.photo_id)}<div class="grow" data-edit="${i.id}" style="cursor:pointer"><div>${esc(i.name)}${kinds[i.id].show ? ` <span class="tag kind" title="${kinds[i.id].isUsual ? 'Your usual kind' : 'Kind'}">${esc(kinds[i.id].show)}${kinds[i.id].isUsual ? ' ★' : ''}</span>` : ''}${i.qty ? ` <span class="muted">· ${esc(i.qty)}</span>` : ''}</div>${i.recipe_title || i.note ? `<div class="sub">${esc([i.note, i.recipe_title && 'for ' + i.recipe_title].filter(Boolean).join(' · '))}</div>` : ''}</div>
     <button class="btn sm icon ghost" data-rm="${i.id}" aria-label="Remove ${esc(i.name)}" title="Remove from list">${icon('x')}</button></li>`;
   main.innerHTML = topbar('Grocery list', `<button class="btn sm" id="pasteg" title="Add many items at once: type, paste, or read a screenshot of a list">${icon('plus')}<span>Add</span></button><button class="btn sm" id="copy" title="Copy as text">${icon('copy')}<span>Copy</span></button>`) + `
     <form id="add" class="row" style="margin-bottom:12px;flex-wrap:nowrap"><input type="text" id="g-name" placeholder="Add an item" autocomplete="off" style="flex:3"><input type="text" id="g-qty" placeholder="Qty" style="flex:1;min-width:64px"><button class="btn primary icon" aria-label="Add">${icon('plus')}</button></form>
-    ${open.length ? '<p class="muted hint">Tick an item once you have it and it moves to your <a href="#/fridge">fridge</a>. The × removes it if it was added by mistake.</p>' : ''}
+    ${open.length ? '<p class="muted hint">Tick an item once you have it and it moves to your <a href="#/fridge">kitchen</a>. The × removes it if it was added by mistake.</p>' : ''}
     <div class="card">${open.length ? order.filter((a) => byAisle[a]).map((a) => `<div class="aisle">${esc(a)}</div><ul class="list">${byAisle[a].map(li).join('')}</ul>`).join('') : '<div class="empty">List is empty. Add items above or from a recipe or the meal plan.</div>'}</div>
-    ${done.length ? `<div class="section-title"><h2>Ticked earlier (${done.length})</h2><button class="btn sm" id="stockall">${icon('fridge')}Move to fridge</button></div><div class="card"><ul class="list">${done.map(li).join('')}</ul></div>` : ''}
+    ${done.length ? `<div class="section-title"><h2>Ticked earlier (${done.length})</h2><button class="btn sm" id="stockall">${icon('fridge')}Move to kitchen</button></div><div class="card"><ul class="list">${done.map(li).join('')}</ul></div>` : ''}
     ${items.length ? `<div class="row end" style="margin-top:14px"><button class="btn sm ghost danger" id="clearall">Clear whole list</button></div>` : ''}`;
   $('#add').onsubmit = async (e) => {
     e.preventDefault();
@@ -1348,7 +1348,7 @@ async function viewGrocery(main) {
       const row = c.closest('li'); c.classList.add('on'); c.innerHTML = icon('check'); row.classList.add('leaving');
       try {
         const res = await POST(`/api/grocery/${c.dataset.chk}/to-fridge`, { variety: kinds[c.dataset.chk].kind });
-        toast(res.fridge_id ? `${res.grocery.name} moved to the fridge` : `${res.grocery.name} ticked off`, 6000, {
+        toast(res.fridge_id ? `${res.grocery.name} moved to the kitchen` : `${res.grocery.name} ticked off`, 6000, {
           label: 'Undo', run: async () => { try { await POST(`/api/fridge/${res.fridge_id || 0}/unstock`, { grocery: res.grocery }); render(); } catch (err) { fail(err); } },
         });
         render();
@@ -1368,7 +1368,7 @@ async function viewGrocery(main) {
     const ed = e.target.closest('[data-edit]');
     if (ed) groceryEdit(items.find((i) => i.id === Number(ed.dataset.edit)), prefs);
   };
-  if ($('#stockall')) $('#stockall').onclick = async () => { try { for (const i of done) await POST(`/api/grocery/${i.id}/to-fridge`, { variety: kinds[i.id].kind }); toast(`Moved ${done.length} to the fridge`); render(); } catch (e) { fail(e); } };
+  if ($('#stockall')) $('#stockall').onclick = async () => { try { for (const i of done) await POST(`/api/grocery/${i.id}/to-fridge`, { variety: kinds[i.id].kind }); toast(`Moved ${done.length} to the kitchen`); render(); } catch (e) { fail(e); } };
   if ($('#clearall')) $('#clearall').onclick = async () => { if (await confirmSheet('Clear the whole grocery list?', 'Clear')) { try { await POST('/api/grocery/clear', { all: true }); render(); } catch (e) { fail(e); } } };
   // Pasting several lines into the one-line Add box adds them as separate items (the box would join them).
   $('#g-name').addEventListener('paste', (e) => {
@@ -1424,10 +1424,10 @@ function groceryEdit(it, prefs = {}) {
   // Kind: "My usual (…)" / "Any kind" saves no kind on the row, so changing the usual one later follows.
   const sel = $('#e-k', s.el), other = $('#e-ko', s.el), box = $('#e-u', s.el);
   let k = null;
-  const chosen = () => (sel.value === '\u0000other' ? other.value.trim() : sel.value);
+  const chosen = () => (sel.value === '__other' ? other.value.trim() : sel.value);
   const syncUsual = () => {
     const c = chosen();
-    $('#e-ol', s.el).hidden = sel.value !== '\u0000other';
+    $('#e-ol', s.el).hidden = sel.value !== '__other';
     $('#e-ul', s.el).hidden = !k?.v || !c;
     if (k?.v) $('#e-ut', s.el).textContent = `My usual ${k.v.group.label.toLowerCase()}`;
     box.checked = !!c && c === k?.usual;
@@ -1438,10 +1438,10 @@ function groceryEdit(it, prefs = {}) {
     const opts = [...new Set([...(k.v ? k.v.group.kinds : []), k.usual, it.variety].filter(Boolean))];
     const cur = keep ?? (it.variety || k.implied);
     sel.innerHTML = `<option value="">${k.usual ? `My usual (${esc(k.usual)})` : 'Any kind'}</option>`
-      + opts.map((o) => `<option ${o === cur ? 'selected' : ''}>${esc(o)}</option>`).join('') + '<option value="\u0000other">Other…</option>';
+      + opts.map((o) => `<option ${o === cur ? 'selected' : ''}>${esc(o)}</option>`).join('') + '<option value="__other">Other…</option>';
     syncUsual();
   };
-  sel.onchange = () => { syncUsual(); if (sel.value === '\u0000other') other.focus(); };
+  sel.onchange = () => { syncUsual(); if (sel.value === '__other') other.focus(); };
   other.oninput = syncUsual;
   let nt; $('#e-n', s.el).addEventListener('input', () => { clearTimeout(nt); nt = setTimeout(() => fillKinds(chosen()), 250); });
   fillKinds();
@@ -1818,7 +1818,7 @@ function scanGrocerySheet(items, blob, opts) {
     <p class="muted" style="margin-top:0">Untick anything wrong, fix names or amounts, then add.</p>
     ${opts.receipt ? `<label class="f" style="margin-bottom:8px"><span>Bought on</span><input type="date" id="sc-date" value="${opts.date}" max="${todayISO()}" style="width:auto"></label>` : ''}
     <ul class="list">${items.map(row).join('')}</ul>
-    <div class="row" style="margin-top:12px">${opts.receipt ? '' : opts.prev ? backBtn('sc-meal') : `<button class="btn sm ghost" id="sc-meal">It's a meal</button>`}<span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="sc-add">Add to fridge</button></div>`, { wide: true, sticky: true, onClose: () => opts.prev && opts.prev.close() });
+    <div class="row" style="margin-top:12px">${opts.receipt ? '' : opts.prev ? backBtn('sc-meal') : `<button class="btn sm ghost" id="sc-meal">It's a meal</button>`}<span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="sc-add">Add to kitchen</button></div>`, { wide: true, sticky: true, onClose: () => opts.prev && opts.prev.close() });
   const upd = () => {
     $$('.scanrow', s.el).forEach((li) => {
       const it = items[li.dataset.i], loc = $('.sc-l', li).value;
@@ -1826,7 +1826,7 @@ function scanGrocerySheet(items, blob, opts) {
       li.classList.toggle('off', !$('.sc-on', li).checked);
     });
     const n = $$('.sc-on', s.el).filter((c) => c.checked).length;
-    $('#sc-add', s.el).textContent = n ? `Add ${n} to fridge` : 'Nothing ticked';
+    $('#sc-add', s.el).textContent = n ? `Add ${n} to kitchen` : 'Nothing ticked';
     $('#sc-add', s.el).disabled = !n;
   };
   s.el.addEventListener('change', upd); upd();
@@ -1837,7 +1837,7 @@ function scanGrocerySheet(items, blob, opts) {
     try {
       const r = await POST('/api/fridge/bulk', { items: chosen, date: opts.receipt ? $('#sc-date', s.el).value : '' });
       s.close();
-      toast(`Added ${r.ids.length} to the fridge`, 6000, { label: 'Undo', run: async () => { try { for (const id of r.ids) await DEL(`/api/fridge/${id}`); toast('Removed'); render(); } catch (e) { fail(e); } } });
+      toast(`Added ${r.ids.length} to the kitchen`, 6000, { label: 'Undo', run: async () => { try { for (const id of r.ids) await DEL(`/api/fridge/${id}`); toast('Removed'); render(); } catch (e) { fail(e); } } });
       render();
     } catch (e) { fail(e); }
   };
@@ -1861,7 +1861,7 @@ function scanMealSheet(m, blob, opts) {
       <div class="grid2">${num('sm-p', 'Protein g', m.protein_g)}${num('sm-c', 'Carbs g', m.carbs_g)}</div>
       <div class="grid2">${num('sm-f', 'Fat g', m.fat_g)}<span></span></div>
       <small class="muted">Amounts are estimates from the photo. Adjust if you know better.</small>
-      <label class="row" style="gap:8px"><input type="checkbox" id="sm-lo"> Save leftovers to the fridge</label>
+      <label class="row" style="gap:8px"><input type="checkbox" id="sm-lo"> Save leftovers to the kitchen</label>
       <div class="grid2 hide" id="sm-lob"><label class="f"><span>Leftovers</span><input type="text" id="sm-lon" value="Leftovers: ${esc(m.description)}"></label><label class="f"><span>How much</span><input type="text" id="sm-loq" placeholder="2 portions"></label></div>
       <div class="row">${opts.prev ? backBtn('sm-g') : `<button class="btn sm ghost" id="sm-g">It's groceries</button>`}<span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="sm-save">${icon('check')}Log it</button></div>
     </div>`, { wide: true, sticky: true, onClose: () => opts.prev && opts.prev.close() });
@@ -1887,7 +1887,7 @@ function scanMealSheet(m, blob, opts) {
       let msg = 'Logged with photo';
       if ($('#sm-lo', s.el).checked) {
         await POST('/api/fridge', { name: $('#sm-lon', s.el).value.trim() || 'Leftovers: ' + text, qty: $('#sm-loq', s.el).value.trim(), location: 'fridge', meal: true });
-        msg += ', leftovers in the fridge';
+        msg += ', leftovers in the kitchen';
       }
       s.close(); URL.revokeObjectURL(url); toast(msg); render();
     } catch (e) { fail(e); }
@@ -1909,7 +1909,7 @@ async function viewPlan(main) {
       const xs = plan.filter((p) => p.date === d);
       const kc = xs.reduce((s, x) => s + (x.kcal_per_serving || 0), 0);
       return `<div class="day ${d === today ? 'today' : ''}"><h3><span>${fmtDay(d)}</span>${kc ? `<span>${round(kc)} kcal/pp</span>` : ''}</h3>
-        ${xs.map((x) => `<div class="pitem ${catClass(x.category)} ${x.made_at ? 'made' : ''}"><a class="grow plink" href="#/diary/${d}" title="Open the food diary for this day (${fmtNum(x.servings)} servings planned)"><span class="ptitle">${esc(x.recipe_title || x.note)}</span><div class="muted" style="font-size:.75rem">${esc(x.slot)} · ${x.kcal_per_serving ? round(x.kcal_per_serving) + ' kcal' : 'no kcal set'}${x.made_at ? ' · made' : ''}</div></a>${x.made_at ? '' : `<button class="btn sm icon ghost" data-made="${x.id}" aria-label="Made it" title="Made it: take what it used out of the fridge">${icon('check')}</button>`}<button class="btn sm icon ghost" data-delplan="${x.id}" aria-label="Remove">${icon('x')}</button></div>`).join('')}
+        ${xs.map((x) => `<div class="pitem ${catClass(x.category)} ${x.made_at ? 'made' : ''}"><a class="grow plink" href="#/diary/${d}" title="Open the food diary for this day (${fmtNum(x.servings)} servings planned)"><span class="ptitle">${esc(x.recipe_title || x.note)}</span><div class="muted" style="font-size:.75rem">${esc(x.slot)} · ${x.kcal_per_serving ? round(x.kcal_per_serving) + ' kcal' : 'no kcal set'}${x.made_at ? ' · made' : ''}</div></a>${x.made_at ? '' : `<button class="btn sm icon ghost" data-made="${x.id}" aria-label="Made it" title="Made it: take what it used out of the kitchen">${icon('check')}</button>`}<button class="btn sm icon ghost" data-delplan="${x.id}" aria-label="Remove">${icon('x')}</button></div>`).join('')}
         <button class="btn sm ghost" data-addplan="${d}">${icon('plus')}Add</button></div>`;
     }).join('')}</div>`;
   const go = (iso) => { S.set('planWeek', iso); render(); };
