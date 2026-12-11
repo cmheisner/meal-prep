@@ -12,6 +12,9 @@
   a one-tap timer when the step says "20 minutes" (beeps and buzzes, keeps running if closed), swipe or
   arrow keys, the screen stays on, and the last page offers Made it / Log it / Keep some.
 - Importing ignores a serving size that only says "Serves 4". Web + that one server line; cache v49.
+- Fixes: dragging a row now follows the finger/mouse all the way (it stopped after one place because
+  moving the row dropped pointer capture); tapping away from an empty Other… box puts back the previous
+  choice; an imported "1. Chop. 2. Boil." text block becomes separate steps.
 
 ## 2026-12-10: recipe editor overhaul + import from a link
 

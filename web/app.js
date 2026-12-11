@@ -1431,13 +1431,17 @@ function pickOrType(opts, cur, { cls = '', name = '', blank = null, type = 'text
 }
 const potValue = (w) => { const s = $('select', w), i = $('input', w); return s.hidden ? i.value.trim() : (s.value === '__other' ? '' : s.value); };
 function bindPickOrType(root) {
+  // remember the choice before Other… so tapping away from an empty box puts it back
+  const keep = (e) => { const s = e.target.closest('.pot > select'); if (s && s.value !== '__other') s.dataset.prev = s.value; };
+  root.addEventListener('focusin', keep); root.addEventListener('pointerdown', keep);
   root.addEventListener('change', (e) => {
-    const s = e.target.closest('.pot > select'); if (!s || s.value !== '__other') return;
+    const s = e.target.closest('.pot > select'); if (!s) return;
+    if (s.value !== '__other') { s.dataset.prev = s.value; return; }
     const i = s.nextElementSibling; s.hidden = true; i.hidden = false; i.value = ''; i.focus();
   });
   root.addEventListener('focusout', (e) => {
     const i = e.target.closest('.pot > input'); if (!i || i.value.trim()) return;
-    const s = i.previousElementSibling; i.hidden = true; s.hidden = false; s.value = s.options[0].value === '__other' ? '' : s.options[0].value;
+    const s = i.previousElementSibling; i.hidden = true; s.hidden = false; s.value = s.dataset.prev ?? (s.options[0].value === '__other' ? '' : s.options[0].value);
     s.dispatchEvent(new Event('change', { bubbles: true }));
   });
 }
@@ -1451,7 +1455,8 @@ function sortable(list, rowSel, onMove) {
     const h = e.target.closest('.handle'); if (!h || !list.contains(h) || e.button > 0) return;
     const row = h.closest(rowSel); if (!row) return;
     e.preventDefault();
-    h.setPointerCapture(e.pointerId);
+    // Moving the row in the page drops pointer capture, so follow this pointer on the whole document.
+    const pid = e.pointerId;
     row.classList.add('dragging'); list.classList.add('sorting');
     let y = e.clientY, raf = 0;
     const place = () => {
@@ -1465,13 +1470,14 @@ function sortable(list, rowSel, onMove) {
       place(); raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
-    const move = (ev) => { y = ev.clientY; };
-    const up = () => {
+    const move = (ev) => { if (ev.pointerId === pid) { y = ev.clientY; ev.preventDefault(); } };
+    const up = (ev) => {
+      if (ev.pointerId !== pid) return;
       cancelAnimationFrame(raf); row.classList.remove('dragging'); list.classList.remove('sorting');
-      h.removeEventListener('pointermove', move); h.removeEventListener('pointerup', up); h.removeEventListener('pointercancel', up);
+      document.removeEventListener('pointermove', move); document.removeEventListener('pointerup', up); document.removeEventListener('pointercancel', up);
       if (onMove) onMove();
     };
-    h.addEventListener('pointermove', move); h.addEventListener('pointerup', up); h.addEventListener('pointercancel', up);
+    document.addEventListener('pointermove', move, { passive: false }); document.addEventListener('pointerup', up); document.addEventListener('pointercancel', up);
   });
   list.addEventListener('keydown', (e) => {
     const h = e.target.closest('.handle'); if (!h || !['ArrowUp', 'ArrowDown'].includes(e.key)) return;
@@ -1513,7 +1519,7 @@ function recipeEditor(main, r, opts = {}) {
       <label class="row g" style="gap:8px"><input type="checkbox" class="alt" ${i.is_alt ? 'checked' : ''}> Substitute for the one above (“or”)</label>
       <div class="row end h"><button type="button" class="btn sm" data-done>${icon('check')}Done</button></div>
     </div></div>`;
-  const secRow = (name = '') => `<div class="secrow">${HANDLE}<input type="text" class="sname" placeholder="Section heading (e.g. Sauce)" value="${esc(name)}" aria-label="Section heading"><button type="button" class="btn sm icon ghost" data-rm title="Remove heading" aria-label="Remove heading">${icon('x')}</button></div>`;
+  const secRow = (name = '') => `<div class="secrow">${HANDLE}<input type="text" class="sname" placeholder="Section heading, e.g. Sauce (blank = no section)" value="${esc(name)}" aria-label="Section heading"><button type="button" class="btn sm icon ghost" data-rm title="Remove heading" aria-label="Remove heading">${icon('x')}</button></div>`;
   let ingHTML = '', sec = '';
   for (const i of r.ingredients) {
     if ((i.section || '') !== sec) { sec = i.section || ''; ingHTML += secRow(sec); }

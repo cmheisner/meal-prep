@@ -748,3 +748,4 @@ details.card[open] > summary::after { transform: rotate(-135deg); }
 .cooktimer[hidden] { display: none; }
 .cookbtn small { color: inherit; opacity: .9; }
 @media (min-width: 700px) { .statstrip { flex-wrap: wrap; } }
+.sortlist, body:has(.sorting) { overflow-anchor: none; }

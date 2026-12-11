@@ -153,7 +153,10 @@ def _steps(v) -> list[dict]:
 
     def walk(x, section=""):
         if isinstance(x, str):
-            for ln in _text(x).split("\n"):
+            # one block of text: a step per line, and "1. Chop. 2. Boil." split at the numbers
+            lines = [p for ln in _text(x).split("\n")
+                     for p in re.split(r"(?<=[.!?])\s+(?=(?:step\s*)?\d{1,2}[.)]\s)", ln, flags=re.I)]
+            for ln in lines:
                 ln = re.sub(r"^\s*(step\s*)?\d{1,2}\s*[.):]\s*", "", ln, flags=re.I).strip()
                 if ln:
                     out.append({"text": ln, "section": section})
