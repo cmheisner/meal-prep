@@ -1784,6 +1784,22 @@ async function madeRecipe(r, servings, mods) {
   } catch (e) { fail(e); }
 }
 
+// Take a meal off the plan. If it wasn't made, the server also takes back what it put on the grocery
+// list (ticked items stay) and frees its kitchen set-asides. Asks first when items would come off,
+// or always when ask is set.
+async function unplanMeal(x, ask) {
+  if (!x) return;
+  const n = x.made_at ? 0 : x.grocery_n || 0;
+  const items = `${n} item${n === 1 ? '' : 's'}`;
+  if ((ask || n) && !(await confirmSheet(`Take ${x.recipe_title || x.note || 'this'} off ${fmtDay(x.date)}'s plan?${n ? ` The ${items} it added to the grocery list ${n === 1 ? 'comes' : 'come'} off too.` : ''}`, 'Remove'))) return;
+  try {
+    const res = await DEL(`/api/plan/${x.id}`);
+    const r = (res.removed || []).length, k = (res.reduced || []).length;
+    toast(['Taken off the plan', r ? `${r} item${r === 1 ? '' : 's'} off the grocery list` : '', k ? `${k} with less to buy` : ''].filter(Boolean).join('. '));
+    render();
+  } catch (e) { fail(e); }
+}
+
 async function undoGrocery(res) {
   try { await POST('/api/grocery/undo', { added: res.added || [], merged: res.merged || [] }); toast('Removed them again'); if (location.hash.startsWith('#/grocery')) render(); } catch (e) { fail(e); }
 }
@@ -3038,7 +3054,7 @@ async function viewPlan(main) {
   $('#pw').onclick = () => go(addDays(start, -7)); $('#nw').onclick = () => go(addDays(start, 7)); $('#tw').onclick = () => go(weekStart(today));
   $$('[data-addplan]').forEach((b) => b.onclick = () => planSheet({ date: b.dataset.addplan }));
   $$('[data-made]').forEach((b) => b.onclick = () => madePlan(b.dataset.made));
-  $$('[data-delplan]').forEach((b) => b.onclick = async () => { try { await DEL(`/api/plan/${b.dataset.delplan}`); render(); } catch (e) { fail(e); } });
+  $$('[data-delplan]').forEach((b) => b.onclick = () => unplanMeal(plan.find((y) => String(y.id) === b.dataset.delplan), false));
   // Meals are shopped for when they're planned; this catches ones planned before that.
   $('#wk2g').onclick = async () => {
     try {
@@ -3148,9 +3164,7 @@ async function viewDiary(main, [routeDay] = []) {
   $$('[data-made]', main).forEach((b) => b.onclick = () => madePlan(b.dataset.made));
   // Didn't eat it: take it off that day's plan (same as removing it on the Plan page).
   $$('[data-skipplan]', main).forEach((b) => b.onclick = async () => {
-    const x = plan.find((y) => String(y.id) === b.dataset.skipplan);
-    if (!(await confirmSheet(`Take ${x.recipe_title || 'this'} off ${fmtDay(day)}'s plan?`, 'Remove'))) return;
-    try { await DEL(`/api/plan/${x.id}`); toast('Taken off the plan'); render(); } catch (e) { fail(e); }
+    unplanMeal(plan.find((y) => String(y.id) === b.dataset.skipplan), true);
   });
   $$('[data-logplan]', main).forEach((b) => b.onclick = async () => {
     const x = plan.find((y) => String(y.id) === b.dataset.logplan);

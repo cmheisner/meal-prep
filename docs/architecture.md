@@ -74,6 +74,12 @@ to the grocery list. Amounts are compared only when units agree (tsp/tbsp/cup an
 otherwise having the item counts as enough. "Made it" (`_consume`) subtracts or deletes the stock
 (pantry items with no amount stay), clears the meal's set-asides and sets `plan.made_at`; it
 returns the old rows for undo. It is not tied to diary logging, where two people would deduct twice.
+`grocery_plan` (grocery_id, plan_id, qty, added) records what each planned meal put on the list (`added` = it
+created the row rather than merging into one). `DELETE /api/plan/{id}` on a meal not yet made calls `_unshop`:
+for each unticked row it takes back that meal's amount (`unmerge_qty`), deletes the row only if the meal created
+it and nothing else added to it since, and passes `added` to the next meal on the row. `plan_use` cascades, so
+set-aside stock is freed. `GET /api/plan` gives `grocery_n` (unticked rows linked) for the app's confirm.
+Rows re-added by `_set_sharing` lose their links (they're then plain rows).
 
 Food catalog (`foods`): the recipe sheet's 66 foods plus ~6,900 generic foods from USDA
 FoodData Central SR Legacy (public domain), loaded by `importer/import_usda.py`. The importer

@@ -135,6 +135,10 @@ CREATE TABLE IF NOT EXISTS plan_use (
   id INTEGER PRIMARY KEY, plan_id INTEGER NOT NULL REFERENCES plan(id) ON DELETE CASCADE,
   fridge_id INTEGER NOT NULL REFERENCES fridge(id) ON DELETE CASCADE, qty TEXT DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS grocery_plan (
+  id INTEGER PRIMARY KEY, grocery_id INTEGER NOT NULL REFERENCES grocery(id) ON DELETE CASCADE,
+  plan_id INTEGER NOT NULL REFERENCES plan(id) ON DELETE CASCADE, qty TEXT DEFAULT '', added INTEGER DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS scan_devices (
   id INTEGER PRIMARY KEY, label TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, created_at TEXT,
   last_used TEXT, uses INTEGER DEFAULT 0
@@ -1053,6 +1057,32 @@ def merge_qty(old: str, new: str) -> str:
     return " + ".join(terms)
 
 
+def unmerge_qty(total: str, part: str) -> tuple[str, bool]:
+    """Take back what merge_qty added: '5/8 tsp' - '1/2 teaspoon' -> ('1/8 tsp', True).
+    False = 'part' isn't in there (then the quantity is returned unchanged)."""
+    terms = [t.strip() for t in (total or "").split(" + ") if t.strip()]
+    part = (part or "").strip()
+    if not part:
+        return " + ".join(terms), False
+    m = _NUM.match(part)
+    unit = UNIT_ALIASES.get(m.group(2).lower()) if m else None
+    if unit is not None:
+        for i, t in enumerate(terms):
+            mt = _NUM.match(t)
+            if mt and UNIT_ALIASES.get(mt.group(2).lower(), None) == unit:
+                left = _num(mt.group(1)) - _num(m.group(1))
+                if left > 0.06:
+                    terms[i] = f"{_fmt(left)} {mt.group(2)}".strip()
+                else:
+                    del terms[i]
+                return " + ".join(terms), True
+    for i, t in enumerate(terms):
+        if t.lower() == part.lower():
+            del terms[i]
+            return " + ".join(terms), True
+    return " + ".join(terms), False
+
+
 @app.get("/api/grocery", dependencies=auth)
 def grocery_list():
     with db() as con:
@@ -1575,9 +1605,44 @@ def _shop(con, rid: int, servings: Optional[float], plan_id: Optional[int] = Non
             t = need["term"]
             buy.append({"name": need["name"], "recipe_id": rid, "variety": need["variety"],
                         "qty": _fmt_term(t, missing) if t else ""})
+    res = _grocery_add(con, buy)
     if plan_id:
         con.execute("UPDATE plan SET shopped=1 WHERE id=?", (plan_id,))
-    return {**_grocery_add(con, buy), "from_fridge": from_fridge}
+        # Remember what this meal put on the list, so taking it off the plan can take it back (_unshop).
+        added = set(res["added"])
+        for it, gid in zip(buy, res["ids"]):  # one id per item, in order (every name here is non-empty)
+            con.execute("INSERT INTO grocery_plan(grocery_id, plan_id, qty, added) VALUES(?, ?, ?, ?)",
+                        (gid, plan_id, it["qty"], int(gid in added)))
+    return {**res, "from_fridge": from_fridge}
+
+
+def _unshop(con, plan_id: int) -> dict:
+    """A planned meal is off: take what it put on the grocery list back off. Ticked rows (bought) stay.
+    A row other meals or a manual add also wanted only loses this meal's amount."""
+    removed, reduced = [], []
+    links = rows(con.execute(
+        "SELECT l.* FROM grocery_plan l JOIN grocery g ON g.id=l.grocery_id "
+        "WHERE l.plan_id=? AND g.checked=0 AND g.household_id=? ORDER BY l.id", (plan_id, gh())))
+    for link in links:
+        g = one(con.execute("SELECT * FROM grocery WHERE id=?", (link["grocery_id"],)))
+        if not g:  # an earlier link of this meal already removed it
+            continue
+        others = con.execute("SELECT COUNT(*) FROM grocery_plan WHERE grocery_id=? AND plan_id<>?",
+                             (g["id"], plan_id)).fetchone()[0]
+        qty, hit = unmerge_qty(g["qty"], link["qty"])
+        # Delete only a row this meal created and nothing else has added to since.
+        if not others and link["added"] and (not qty if hit else (g["qty"] or "") == (link["qty"] or "")):
+            con.execute("DELETE FROM grocery WHERE id=?", (g["id"],))
+            removed.append(g["name"])
+        else:
+            if hit:
+                con.execute("UPDATE grocery SET qty=? WHERE id=?", (qty, g["id"]))
+                reduced.append(g["name"])
+            if link["added"] and others:  # the row is now the next meal's to remove
+                con.execute("UPDATE grocery_plan SET added=1 WHERE id=(SELECT MIN(id) FROM grocery_plan "
+                            "WHERE grocery_id=? AND plan_id<>?)", (g["id"], plan_id))
+        con.execute("DELETE FROM grocery_plan WHERE id=?", (link["id"],))
+    return {"removed": removed, "reduced": sorted(set(reduced) - set(removed))}
 
 
 def _consume(con, rid: int, servings: Optional[float], plan_id: Optional[int] = None, mods=None) -> dict:
@@ -1806,9 +1871,10 @@ def get_plan(start: str, end: str):
     with db() as con:
         return rows(con.execute(
             "SELECT p.*, r.title AS recipe_title, COALESCE(r.kcal_per_serving, r.est_kcal) AS kcal_per_serving, "
-            "r.category FROM plan p "
+            "r.category, (SELECT COUNT(DISTINCT l.grocery_id) FROM grocery_plan l JOIN grocery g ON g.id=l.grocery_id "
+            "WHERE l.plan_id=p.id AND g.checked=0 AND g.household_id=?) AS grocery_n FROM plan p "
             "LEFT JOIN recipes r ON r.id=p.recipe_id WHERE p.household_id=? AND p.date BETWEEN ? AND ? "
-            "ORDER BY p.date, p.id", (hh(), start, end)))
+            "ORDER BY p.date, p.id", (gh(), hh(), start, end)))
 
 
 @app.post("/api/plan", dependencies=auth, summary="Plan a meal; unless shop=false, set fridge stock aside and list the rest")
@@ -1855,11 +1921,16 @@ def update_plan(pid: int, body: dict):
     return {"ok": True}
 
 
-@app.delete("/api/plan/{pid}", dependencies=auth)
+@app.delete("/api/plan/{pid}", dependencies=auth,
+            summary="Take a meal off the plan; if it wasn't made, what it put on the grocery list comes off too")
 def delete_plan(pid: int):
     with db(True) as con:
-        con.execute("DELETE FROM plan WHERE id=? AND household_id=?", (pid, hh()))
-    return {"ok": True}
+        p = one(con.execute("SELECT * FROM plan WHERE id=? AND household_id=?", (pid, hh())))
+        if not p:
+            return {"ok": True, "removed": [], "reduced": []}
+        res = {"removed": [], "reduced": []} if p["made_at"] else _unshop(con, pid)
+        con.execute("DELETE FROM plan WHERE id=?", (pid,))  # its plan_use set-asides go with it
+    return {"ok": True, **res}
 
 
 @app.get("/api/ideas", dependencies=auth, summary="Recipes not eaten or planned recently, favourites first")
@@ -3116,6 +3187,7 @@ def export_all():
         "notes": ("SELECT * FROM notes WHERE household_id=?", (h,)),
         "fridge": ("SELECT * FROM fridge WHERE household_id=?", (kh(),)),
         "plan_use": ("SELECT * FROM plan_use WHERE plan_id IN (SELECT id FROM plan WHERE household_id=?)", (h,)),
+        "grocery_plan": ("SELECT * FROM grocery_plan WHERE plan_id IN (SELECT id FROM plan WHERE household_id=?)", (h,)),
         "item_pref": ("SELECT vkey, variety FROM item_pref WHERE household_id=?", (gh(),)),
         "favorites": ("SELECT recipe_id FROM recipe_fav WHERE household_id=?", (rh(),)),
         "foods": ("SELECT * FROM foods", ()),

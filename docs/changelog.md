@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-11: Taking a meal off the plan takes its groceries off too
+
+- Removing a planned meal (Plan page, or "Didn't have it" in the Food diary) now also takes back what it put on
+  the grocery list. A row only that meal needed is removed; a row shared with another meal or a manual add just
+  loses this meal's amount (garlic 3 cloves → 1 clove). Ticked items stay. Its kitchen set-asides were already
+  freed. The confirm says how many items come off, and the toast says what changed.
+- Server: new `grocery_plan` table links grocery rows to the planned meals that added them (`_shop`);
+  `DELETE /api/plan/{id}` runs `_unshop` for meals not yet made; `GET /api/plan` adds `grocery_n`.
+  Meals planned before this change have no links, so their items stay on the list.
+
 ## 2026-12-11: Scan a nutrition label; search foods in the recipe quick-add
 
 - Recipe editor → Ingredients → **Scan a label**: photo of a package's Nutrition Facts. Read on the device
