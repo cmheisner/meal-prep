@@ -4,7 +4,8 @@
 
 - Logging a recipe now sets the Meal to the recipe's category (Breakfast/Lunch/Dinner/Snack) instead of
   guessing from the time of day, which picked Snack late in the evening. A planned meal's slot, or a meal you
-  pick yourself, still wins; the time of day is only the fallback. Web only; cache v69.
+  pick yourself, still wins; the time of day is only the fallback. The suggested portion is always sized to the
+  recipe's own meal budget (a Lunch recipe uses the lunch budget even if logged as a snack). Web only; cache v70.
 
 ## 2026-12-10: Log food buttons in the footer
 
