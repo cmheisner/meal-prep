@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-10: warmer, shaped look on every page
+
+- New palette: cream and honey page with soft sage/honey glows, coral accent (less pink than
+  before), sage for "done/healthy", honey for warnings.
+- Cards, sidebar and tab bar are frosted panels with rounded corners and soft depth; recipe cards
+  lift on hover. Primary buttons, the active nav item, step numbers and the FAB use a coral
+  gradient; chips, segments and steppers are pills. Calorie ring and bars run sage to honey.
+- Dark mode gets the same shapes on its mocha colours. All CSS (a layer at the end of `app.css`
+  plus new theme variables); no layout or JS changes. Shell cache v22.
+
 ## 2026-12-10: Fridge rows fit on a phone again
 
 - With the food picture added, the "Expired / Use by" badge squeezed the item name into a narrow
