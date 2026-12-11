@@ -1,5 +1,11 @@
 ﻿# Changelog
 
+## 2026-12-11: Cocktail and beer drink recipes added
+
+- About 105 classic mixed drinks and beer drinks (whiskey, vodka, gin, rum, tequila, brandy, wine and sparkling,
+  liqueur, shots, and beer drinks such as michelada, shandy, black and tan) added to the existing `Cocktails`
+  category through `POST /api/recipes`. Each has typed kcal per serving. Data only, nothing added to the repo.
+
 ## 2026-12-11: Frying oil counts only what the food soaks up
 
 - An ingredient can have an "Amount eaten" (recipe editor, shown on oil rows): calories use it, while the written
