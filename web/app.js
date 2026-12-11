@@ -493,38 +493,44 @@ async function viewJoin(main) {
   }
   // Everyone signs in with their name and their own password: nobody can pick someone else from a list.
   const done = (r, msg) => { signIn(r.id, r.token); toast(msg, 3500); location.hash = '#/today'; };
-  const has = state.profiles.length > 0;
+  // One card with a Sign in / New user toggle (new user adds the sex picker).
+  let mode = state.profiles.length ? 'in' : 'new';
   main.innerHTML = `<div class="join stack"><h1>Welcome to Meal Prep</h1>
     <p class="muted">You're connected. Sign in with your name and password, so your food diary and calorie targets are your own.</p>
-    ${has ? `<form class="card stack" id="j-in"><h2>Sign in</h2>
+    <form class="card stack" id="j-form">
+      <div class="seg" id="j-mode"><button type="button" data-mode="in">Sign in</button><button type="button" data-mode="new">New user</button></div>
       <label class="f"><span>Your name</span><input type="text" name="name" autocomplete="username" required></label>
-      <label class="f"><span>Password</span><input type="password" name="password" autocomplete="current-password" required>
-        <small class="muted">First time since passwords were added? Type the one you want to use from now on. Forgot it? Ask the owner to reset it.</small></label>
-      <button class="btn primary">Sign in</button></form>` : ''}
-    <form class="card stack" id="j-new"><h2>${has ? 'New here' : "I'm new here"}</h2>
-      <label class="f"><span>Your name</span><input type="text" name="name" autocomplete="given-name" required></label>
-      <label class="f"><span>Pick a password</span><input type="password" name="password" autocomplete="new-password" minlength="4" required><small class="muted">At least 4 characters. You'll need it on any new device.</small></label>
-      <div class="f"><span style="font-size:.85rem;color:var(--ink-2);font-weight:500">Sex (used for the calorie formula)</span>
+      <label class="f"><span>Password</span><input type="password" name="password" required><small class="muted" id="j-hint"></small></label>
+      <div class="f" id="j-new"><span style="font-size:.85rem;color:var(--ink-2);font-weight:500">Sex (used for the calorie formula)</span>
         <div class="seg" id="j-sex"><button type="button" data-sex="female" class="on">Female</button><button type="button" data-sex="male">Male</button></div></div>
-      <button class="btn ${has ? '' : 'primary'}">Create my profile</button></form>
+      <button class="btn primary" id="j-go"></button></form>
   </div>`;
+  const form = $('#j-form', main);
+  const upd = () => {
+    const isNew = mode === 'new';
+    $$('#j-mode button', main).forEach((x) => x.classList.toggle('on', x.dataset.mode === mode));
+    $('#j-new', main).hidden = !isNew;
+    $('#j-go', main).textContent = isNew ? 'Create my profile' : 'Sign in';
+    form.password.autocomplete = isNew ? 'new-password' : 'current-password';
+    $('#j-hint', main).textContent = isNew ? "At least 4 characters. You'll need it on any new device."
+      : 'First time since passwords were added? Type the one you want to use from now on. Forgot it? Ask the owner to reset it.';
+  };
+  $('#j-mode', main).onclick = (e) => { const b = e.target.closest('[data-mode]'); if (!b) return; mode = b.dataset.mode; upd(); form.name.focus(); };
+  upd();
   let sex = 'female';
   $('#j-sex', main).onclick = (e) => { const b = e.target.closest('[data-sex]'); if (!b) return; sex = b.dataset.sex; $$('#j-sex button', main).forEach((x) => x.classList.toggle('on', x === b)); };
-  $('#j-new', main).onsubmit = async (e) => {
+  form.onsubmit = async (e) => {
     e.preventDefault();
-    const fd = new FormData(e.target), name = fd.get('name').trim();
+    const name = form.name.value.trim(), password = form.password.value;
     if (!name) return;
     try {
-      const r = await POST('/api/profiles', { name, sex, password: fd.get('password') }); // 409 if the name is taken
-      await loadProfiles(); done(r, `Welcome, ${name}!`);
-    } catch (err) { fail(err); }
-  };
-  if ($('#j-in', main)) $('#j-in', main).onsubmit = async (e) => {
-    e.preventDefault();
-    const fd = new FormData(e.target);
-    try {
-      const r = await POST('/api/login', { name: fd.get('name').trim(), password: fd.get('password') });
-      await loadProfiles(); done(r, r.password_set ? `Welcome, ${r.name}! Your password is set; use it on other devices too.` : `Welcome back, ${r.name}!`);
+      if (mode === 'in') {
+        const r = await POST('/api/login', { name, password });
+        await loadProfiles(); done(r, r.password_set ? `Welcome, ${r.name}! Your password is set; use it on other devices too.` : `Welcome back, ${r.name}!`);
+      } else {
+        const r = await POST('/api/profiles', { name, sex, password }); // 409 if taken: switch to Sign in
+        await loadProfiles(); done(r, `Welcome, ${name}!`);
+      }
     } catch (err) { fail(err); }
   };
 }

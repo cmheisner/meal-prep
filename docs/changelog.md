@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-10: one sign-in card
+
+- The join screen is one card with a **Sign in / New user** toggle instead of two separate cards. New user adds
+  the sex picker and the button becomes "Create my profile". `GET /api/profiles` now says `has_password` per
+  person (never the hash). Restart MealPrepAPI; cache v54.
+
 ## 2026-12-10: sign in with your name and password
 
 - The join screen no longer lists people to pick from. You **sign in** with your name and your own password,

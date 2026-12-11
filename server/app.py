@@ -558,7 +558,7 @@ def _require_me(request: Request, pid=None) -> int:
 
 
 def _public(p: dict) -> dict:
-    p = {k: v for k, v in p.items() if k != "pass_hash"}
+    p = {k: v for k, v in p.items() if k != "pass_hash"} | {"has_password": bool(p.get("pass_hash"))}
     p["stats"] = compute_stats(p)
     return p
 
