@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-10: kinds of an item (apples, pasta sauce...) instead of a row per variety
+
+- The grocery list keeps one "Apples" row; Edit item has a **Kind** picker (Gala, Honeycrisp, Fuji...,
+  or Other…) for ~35 everyday items: apples, potatoes, onions, bell peppers, pasta sauce, pasta, rice,
+  bread, milk, eggs, ground beef, beans, broth and more. A name that already says the kind ("Red
+  onion", "Green pepper") counts as that kind.
+- "My usual ..." saves the household's favourite kind; rows with no kind of their own show it (★).
+- Recipes can recommend a kind per ingredient (Kind field in Edit, shown on the recipe page). Adding
+  the recipe to the grocery list carries it; a recipe's Granny Smith gets its own row rather than
+  changing the apples already on the list.
+- Ticking an item keeps its kind in the kitchen note; Copy includes it. New `grocery.variety`,
+  `ingredients.variety`, `item_pref` table, `GET/PUT /api/varieties/prefs`. The app part went out with the list-screenshot commit (cache v42).
+
 ## 2026-12-10: "kitchen" wording in grocery and kitchen
 
 - Grocery and My kitchen said "fridge" where they meant the My kitchen tab (move to, moved to, Add to,

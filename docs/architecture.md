@@ -26,7 +26,8 @@ Tables: `profiles`, `weight_log`, `recipes`, `ingredients` (qty text, unit, item
 `is_alt` for "OR" substitutes), `steps`, `photos`, `grocery`, `diary`, `plan`, `foods` (calorie
 reference table), `notes`, `fridge` (bought food: location fridge/freezer/pantry, purchased_at,
 expires_at, expires_manual, frozen_at, kind, `meal` = homemade meal vs bought item), `autophoto` (which recipes the photo finder tried),
-`item_tried` (which single foods the item-picture finder tried, and which pictures it has shown).
+`item_tried` (which single foods the item-picture finder tried, and which pictures it has shown),
+`item_pref` (usual kind per item group, see Item kinds).
 
 Fridge: `POST /api/grocery/{id}/to-fridge` moves a ticked item in one transaction. The use-by date
 comes from `server/shelf_life.py` (keyword rules, then the grocery aisle); `POST /api/fridge/{id}/move`
@@ -136,6 +137,17 @@ first verb, then any cooking/prep/serving word; a step with no clue keeps the pr
 draining after cooking (pasta, not a can of beans) stays Cook. The recipe page groups steps under Prep / Cook /
 Serve & store (numbered straight through) when more than one phase is used; the editor's per-step picker
 shows "Auto (guess)" and saves a fixed phase only when one is chosen.
+
+Item kinds (`web/varieties.js`): browser-only groups (apple, pasta sauce, ground beef...), each with
+`match` phrases the name must END with (so "Apple juice" and "Pineapple" aren't apples), `not` phrases
+("sweet potato", "peanut butter", "crushed red pepper") and `kinds`. `find(name)` returns the group and the
+kind the name already spells out ("Green pepper" = Green). `grocery.variety` / `ingredients.variety` hold a
+picked kind ('' = none); `item_pref` (vkey = group key) holds the household's usual kind, so a row shows
+its own kind, else the implied one, else the usual (`kindInfo` in `web/app.js`). The server never matches
+groups: it stores what the app sends. `_grocery_add` merges a row with a kind only into a row of the same
+kind; a row without one merges into any row of that name. `_shop` carries the ingredient's kind;
+`to-fridge` takes the shown kind (body `variety`) and puts it in the fridge note.
+Node test: `require('./web/varieties.js').find('Granny smith apples')`.
 
 Recipe equipment (`recipeEquipment` in `web/app.js`): browser-only keyword rules (`EQUIPMENT`) over the
 title, steps and ingredient prep notes; specialty entries carry `alt` cooking methods. Nothing is stored.

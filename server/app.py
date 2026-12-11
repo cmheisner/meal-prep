@@ -138,6 +138,7 @@ CREATE TABLE IF NOT EXISTS autophoto (
   recipe_id INTEGER PRIMARY KEY REFERENCES recipes(id) ON DELETE CASCADE, tried_at TEXT, found INTEGER
 );
 CREATE TABLE IF NOT EXISTS item_tried (item_key TEXT PRIMARY KEY, tried_at TEXT, found INTEGER, seen TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS item_pref (vkey TEXT PRIMARY KEY, variety TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS ix_diary_profile_date ON diary(profile_id, date);
 CREATE INDEX IF NOT EXISTS ix_plan_date ON plan(date);
 """
@@ -229,6 +230,10 @@ def init_db() -> None:
     _add_column(con, "diary", "photo_id", "INTEGER")
     _add_column(con, "recipes", "serving_size", "TEXT DEFAULT ''")  # what one serving is, e.g. "1 cup"
     _add_column(con, "steps", "phase", "TEXT DEFAULT ''")  # prep / cook / finish; '' = the app guesses
+    # Kind of an item (apples: 'Honeycrisp'); groups and kinds are in web/varieties.js. '' = no pick
+    # (the grocery row then shows the household's usual kind from item_pref, or none).
+    _add_column(con, "grocery", "variety", "TEXT DEFAULT ''")
+    _add_column(con, "ingredients", "variety", "TEXT DEFAULT ''")  # the recipe's recommended kind
     if "meal" not in {r["name"] for r in con.execute("PRAGMA table_info(fridge)")}:
         # A cooked meal (chili in containers) rather than something bought; leftovers already were one.
         _add_column(con, "fridge", "meal", "INTEGER DEFAULT 0")
@@ -470,9 +475,10 @@ def _recipe_children(con, rid: int, body: dict) -> None:
             if not (ing.get("item") or "").strip():
                 continue
             con.execute(
-                "INSERT INTO ingredients(recipe_id,pos,section,qty,unit,item,prep,is_alt) VALUES(?,?,?,?,?,?,?,?)",
+                "INSERT INTO ingredients(recipe_id,pos,section,qty,unit,item,prep,is_alt,variety) VALUES(?,?,?,?,?,?,?,?,?)",
                 (rid, i, ing.get("section", ""), str(ing.get("qty", "") or ""), ing.get("unit", ""),
-                 ing["item"].strip(), ing.get("prep", ""), 1 if ing.get("is_alt") else 0),
+                 ing["item"].strip(), ing.get("prep", ""), 1 if ing.get("is_alt") else 0,
+                 (ing.get("variety") or "").strip()),
             )
     if "steps" in body:
         con.execute("DELETE FROM steps WHERE recipe_id=?", (rid,))
@@ -669,8 +675,13 @@ def _grocery_add(con, items: list[dict]) -> dict:
         if not name:
             continue
         qty = (it.get("qty") or "").strip()
+        variety = (it.get("variety") or "").strip()
         # Same item already on the list and not bought yet: combine quantities instead of a duplicate row.
-        dup = one(con.execute("SELECT id, qty, note FROM grocery WHERE checked=0 AND lower(name)=lower(?)", (name,)))
+        # A picked kind only joins a row of that same kind (Granny Smith for a pie doesn't turn the
+        # snacking apples into Granny Smith); no kind joins any row of the item, a no-kind row first.
+        q = "SELECT id, qty, note FROM grocery WHERE checked=0 AND lower(name)=lower(?)"
+        dup = one(con.execute(q + " AND lower(COALESCE(variety,''))=lower(?)", (name, variety))) if variety else \
+            one(con.execute(q + " ORDER BY COALESCE(variety,'')<>'', id", (name,)))
         if dup:
             merged_qty = merge_qty(dup["qty"], qty)
             note = (it.get("note") or "").strip()
@@ -682,7 +693,7 @@ def _grocery_add(con, items: list[dict]) -> dict:
             continue
         new_id = _insert(con, "grocery", {
             "name": name, "qty": qty, "aisle": it.get("aisle") or guess_aisle(name),
-            "recipe_id": it.get("recipe_id"), "note": it.get("note", ""), "created_at": now(),
+            "recipe_id": it.get("recipe_id"), "note": it.get("note", ""), "variety": variety, "created_at": now(),
         })
         ids.append(new_id)
         added.append(new_id)
@@ -708,7 +719,8 @@ def undo_grocery(body: dict):
 
 @app.post("/api/grocery/{gid}/to-fridge", dependencies=auth,
           summary="Bought it / already have it: leaves the list and goes to the fridge with a guessed use-by date")
-def grocery_to_fridge(gid: int):
+def grocery_to_fridge(gid: int, body: dict | None = None):
+    # body.variety: the kind the app showed (the row's own, or the usual one); kept in the fridge note.
     with db(True) as con:
         g = one(con.execute("SELECT * FROM grocery WHERE id=?", (gid,)))
         if not g:
@@ -716,14 +728,36 @@ def grocery_to_fridge(gid: int):
         con.execute("DELETE FROM grocery WHERE id=?", (gid,))
         if g["aisle"] in shelf_life.NON_FOOD_AISLES or guess_aisle(g["name"]) in shelf_life.NON_FOOD_AISLES:
             return {"fridge_id": None, "grocery": g}
-        fid = _stock(con, g["name"], g["qty"], g["aisle"], g.get("recipe_id"), g.get("note") or "")
+        kind = ((body or {}).get("variety") or g.get("variety") or "").strip()
+        note = " · ".join(x for x in (kind, g.get("note") or "") if x)
+        fid = _stock(con, g["name"], g["qty"], g["aisle"], g.get("recipe_id"), note)
     return {"fridge_id": fid, "grocery": g}
 
 
 @app.put("/api/grocery/{gid}", dependencies=auth)
 def update_grocery(gid: int, body: dict):
     with db(True) as con:
-        _update(con, "grocery", gid, _clean(body, {"name", "qty", "aisle", "checked", "note"}))
+        _update(con, "grocery", gid, _clean(body, {"name", "qty", "aisle", "checked", "note", "variety"}))
+    return {"ok": True}
+
+
+@app.get("/api/varieties/prefs", dependencies=auth, summary="The household's usual kind per item group")
+def variety_prefs():
+    with db() as con:
+        return {r["vkey"]: r["variety"] for r in con.execute("SELECT vkey, variety FROM item_pref")}
+
+
+@app.put("/api/varieties/prefs", dependencies=auth, summary="Set (or with an empty variety, clear) the usual kind")
+def set_variety_pref(body: dict):
+    key, variety = (body.get("key") or "").strip().lower(), (body.get("variety") or "").strip()
+    if not key:
+        raise HTTPException(400, "key needed")
+    with db(True) as con:
+        if variety:
+            con.execute("INSERT INTO item_pref(vkey, variety) VALUES(?, ?) ON CONFLICT(vkey) DO UPDATE SET variety=excluded.variety",
+                        (key, variety))
+        else:
+            con.execute("DELETE FROM item_pref WHERE vkey=?", (key,))
     return {"ok": True}
 
 
@@ -967,7 +1001,8 @@ def fridge_unstock(fid: int, body: dict | None = None):
         if g:
             _insert(con, "grocery", {"name": g["name"], "qty": g.get("qty") or "",
                                      "aisle": g.get("aisle") or guess_aisle(g["name"]),
-                                     "recipe_id": g.get("recipe_id"), "note": g.get("note") or "", "created_at": now()})
+                                     "recipe_id": g.get("recipe_id"), "note": g.get("note") or "",
+                                     "variety": g.get("variety") or "", "created_at": now()})
     return {"ok": True}
 
 
@@ -1057,7 +1092,7 @@ def _needs(r: dict, factor: float) -> list[dict]:
         t = _term(" ".join(x for x in (str(i["qty"] or ""), i["unit"] or "") if x))
         if t:
             t["amt"] *= factor
-        out.append({"name": name, "term": t})
+        out.append({"name": name, "term": t, "variety": (i.get("variety") or "").strip()})
     return out
 
 
@@ -1115,7 +1150,7 @@ def _shop(con, rid: int, servings: Optional[float], plan_id: Optional[int] = Non
                 _insert(con, "plan_use", {"plan_id": plan_id, "fridge_id": it["id"], "qty": _fmt_term(t, amt) if t else ""})
         if missing > 0:
             t = need["term"]
-            buy.append({"name": need["name"], "recipe_id": rid,
+            buy.append({"name": need["name"], "recipe_id": rid, "variety": need["variety"],
                         "qty": _fmt_term(t, missing) if t else ""})
     if plan_id:
         con.execute("UPDATE plan SET shopped=1 WHERE id=?", (plan_id,))
