@@ -984,7 +984,7 @@ async function logSheet({ date, slot, recipe, mods }) {
       <label class="f"><span>Date</span><input type="date" id="l-date" value="${date}"></label></div>
     <div class="seg" id="l-tabs"><button data-t="recipe" class="on">Recipe</button><button data-t="food">Food list</button><button data-t="custom">Custom</button></div>
     <div id="l-body" style="margin-top:10px"></div>
-    <div class="row"><button class="btn" id="l-back">Pick another</button><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="l-go">Log it</button></div>`);
+    <div class="row"><button class="btn" id="l-back">Pick another</button><span class="m-kc" id="l-kc"></span><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="l-go">Log it</button></div>`);
   let mode = 'recipe', chosen = recipe || null, food = null, foodQ = '';
   const body = $('#l-body', s.el);
   // Each step puts its own Log it / Pick another in the pinned footer row (hidden while picking).
@@ -999,6 +999,7 @@ async function logSheet({ date, slot, recipe, mods }) {
   const draw = async () => {
     $$('#l-tabs button', s.el).forEach((b) => b.classList.toggle('on', b.dataset.t === mode));
     foot(null, null);
+    $('#l-kc', s.el).innerHTML = '';
     if (mode === 'recipe') {
       if (chosen) {
         const r = chosen; let sv = 1, total = null;
@@ -1010,17 +1011,18 @@ async function logSheet({ date, slot, recipe, mods }) {
         const bslot = slotOf(r) || $('#l-slot', s.el).value; // the recipe's own meal budget, else the picked meal's
         const budget = per ? per[bslot] : null;
         const sugg = budget && kcal ? Math.max(0.25, Math.floor((budget / kcal) * 4) / 4) : null;
-        body.innerHTML = `<div class="stack"><b>${esc(r.title)}</b>
+        body.innerHTML = `<div class="stack"><h3 style="margin:0">${esc(r.title)}</h3>
           ${sugg ? `<div class="banner" style="margin:0"><span>Suggested portion: <b>${fmtNum(sugg)} serving${sugg <= 1 ? '' : 's'}</b> (~${round(sugg * kcal)} kcal of a ${budget} kcal ${esc(bslot.toLowerCase())} budget)</span></div>` : ''}
-          <div class="row"><span class="grow">Servings eaten<div class="sub muted"><span id="kc"></span><div id="l-what"></div></div></span><div class="stepper"><button id="m">−</button><span id="sv">1</span><button id="p">+</button></div></div>
-          ${r.ingredients && r.ingredients.length ? `<details class="mods" id="l-mods" ${modsEmpty(mods) ? '' : 'open'}><summary>Change ingredients <span class="muted" id="l-msum">${esc(modsSummary(mods))}</span></summary><div id="l-mbox"></div>${usualBox(r)}</details>` : ''}</div>`;
+          <div class="modserv"><div class="grow"><b>Servings eaten</b><div class="sub muted" id="l-what"></div></div><div class="stepper"><button id="m" aria-label="Less">−</button><span id="sv">1</span><button id="p" aria-label="More">+</button></div></div>
+          ${r.ingredients && r.ingredients.length ? `<details class="mods" id="l-mods" ${modsEmpty(mods) ? '' : 'open'}><summary><span class="grow"><b>Change ingredients</b><span class="sub" id="l-msum">${esc(modsSummary(mods))}</span></span>${icon('down')}</summary><div id="l-mbox"></div>${usualBox(r)}</details>` : ''}</div>`;
         const upd = () => {
           $('#sv', body).textContent = fmtNum(sv);
           $('#l-what', body).textContent = servingNote(sv, r.serving_size, r.servings);
-          $('#kc', body).textContent = total && total.kcal != null ? `${r.kcal_per_serving == null ? '~' : ''}${round(total.kcal)} kcal with your changes`
-            : kcal ? `${r.kcal_per_serving == null ? '~' : ''}${round(sv * kcal)} kcal` : 'This recipe has no calories set yet; you can add them in the recipe editor.';
+          const t = r.kcal_per_serving == null ? '~' : '';
+          $('#l-kc', s.el).innerHTML = total && total.kcal != null ? `<b>${t}${round(total.kcal)} kcal</b> with your changes`
+            : kcal ? `<b>${t}${round(sv * kcal)} kcal</b>` : 'No calories set for this recipe yet';
         };
-        const ed = $('#l-mbox', body) ? modsEditor($('#l-mbox', body), r, mods, { getServings: () => sv,
+        const ed = $('#l-mbox', body) ? modsEditor($('#l-mbox', body), r, mods, { getServings: () => sv, kcalEl: document.createElement('span'), // the footer shows the total
           onChange: (m, t) => { total = modsEmpty(m) ? null : t; $('#l-msum', body).textContent = modsSummary(m); upd(); } }) : null;
         upd();
         $('#m', body).onclick = () => { sv = Math.max(0.25, sv - 0.25); upd(); ed?.refresh(); };
@@ -1195,8 +1197,9 @@ async function viewRecipe(main, [id, sub]) {
     let h = '';
     if ((i.section || '') !== (section || '')) { section = i.section; if (section) h += `<li class="sec">${esc(section)}</li>`; }
     const ik = ingKey(i.item), sw = !i.is_alt && cm.swap[ik], skip = !i.is_alt && cm.skip.includes(ik);
-    if (sw) i = { ...i, item: sw.item, prep: '', variety: '', ...(sw.qty ? { qty: sw.qty, unit: sw.unit } : {}), swappedFrom: ik };
-    return h + `<li class="${i.is_alt ? 'alt' : ''} ${got.has(k) ? 'got' : ''} ${skip ? 'skipped' : ''}" data-k="${k}"><span class="tick" aria-hidden="true">${icon('check')}</span><button type="button" class="ithumb sm ${i.photo_id ? '' : 'blank'}" data-ing="${k}" aria-label="Picture and details of ${esc(i.item)}" title="${r.mine ? 'Edit ingredient or picture' : 'Change picture'}">${i.photo_id ? `<img data-photo="${i.photo_id}" alt="">` : icon('image')}</button><span class="q">${i.is_alt ? 'or ' : ''}${esc(scaleQty(i.qty, f))} ${esc(i.unit)}</span><span class="grow">${esc(i.item)}${i.prep ? `<span class="muted">, ${esc(i.prep)}</span>` : ''}${i.variety ? ` <span class="tag kind" title="Recommended kind">${esc(i.variety)}</span>` : ''}${i.swappedFrom ? ` <span class="tag warm" title="Swapped this time">for ${esc(i.swappedFrom)}</span>` : ''}${skip ? ' <span class="tag">skipping</span>' : ''}</span></li>`;
+    if (sw) i = ingKey(sw.item) === ik ? { ...i, ...(sw.qty ? { qty: sw.qty, unit: sw.unit } : {}), resized: true } // just a new amount
+      : { ...i, item: sw.item, prep: '', variety: '', ...(sw.qty ? { qty: sw.qty, unit: sw.unit } : {}), swappedFrom: ik };
+    return h + `<li class="${i.is_alt ? 'alt' : ''} ${got.has(k) ? 'got' : ''} ${skip ? 'skipped' : ''}" data-k="${k}"><span class="tick" aria-hidden="true">${icon('check')}</span><button type="button" class="ithumb sm ${i.photo_id ? '' : 'blank'}" data-ing="${k}" aria-label="Picture and details of ${esc(i.item)}" title="${r.mine ? 'Edit ingredient or picture' : 'Change picture'}">${i.photo_id ? `<img data-photo="${i.photo_id}" alt="">` : icon('image')}</button><span class="q">${i.is_alt ? 'or ' : ''}${esc(scaleQty(i.qty, f))} ${esc(i.unit)}</span><span class="grow">${esc(i.item)}${i.prep ? `<span class="muted">, ${esc(i.prep)}</span>` : ''}${i.variety ? ` <span class="tag kind" title="Recommended kind">${esc(i.variety)}</span>` : ''}${i.swappedFrom ? ` <span class="tag warm" title="Swapped this time">for ${esc(i.swappedFrom)}</span>` : ''}${i.resized ? ' <span class="tag warm" title="A different amount this time">changed</span>' : ''}${skip ? ' <span class="tag">skipping</span>' : ''}</span></li>`;
   }).join('') + cm.add.map((a) => `<li class="extra"><span class="q">+ ${esc(amtText(a))}</span><span class="grow">${esc(a.item)} <span class="muted">extra</span></span></li>`).join('');
   const t = totalMin(r);
   const tags = (r.tags || '').split(',').map((x) => x.trim()).filter(Boolean);
@@ -1280,7 +1283,7 @@ function modsEmpty(m) { m = modsOf(m); return !m.skip.length && !Object.keys(m.s
 const amtText = (x) => [x.qty, x.unit].filter(Boolean).join(' ');
 function modsSummary(m) {
   m = modsOf(m);
-  return [...m.skip.map((k) => 'no ' + k), ...Object.entries(m.swap).map(([k, s]) => `${s.item} for ${k}`),
+  return [...m.skip.map((k) => 'no ' + k), ...Object.entries(m.swap).map(([k, s]) => ingKey(s.item) === k ? `${amtText(s)} ${k}` : `${s.item} for ${k}`),
     ...m.add.map((a) => '+ ' + [amtText(a), a.item].filter(Boolean).join(' '))].join(' · ');
 }
 async function getUsual(rid) {
@@ -1300,7 +1303,12 @@ const modName = (item) => { const p = String(item || '').match(/^(.*?)\s*(\(.*\)
 function modsEditor(box, r, mods, { getServings = () => 1, onChange = () => {}, kcalEl = null } = {}) {
   const m = modsOf(mods);
   const ings = r.ingredients.filter((i) => !i.is_alt && ingKey(i.item));
-  let open = null, swaps = null, t, seq = 0;
+  let open = null, amtOpen = null, swaps = null, t, seq = 0; // amtOpen: the key (or 'x3' for an extra) whose amount is being changed
+  const sameAs = (k) => m.swap[k] && ingKey(m.swap[k].item) === k; // a "swap" for itself = just a new amount
+  // The amount pill: tap to change it. Edited in place with the same qty + unit fields as everywhere else.
+  const amtPill = (id, amt, was) => amtOpen === id
+    ? `<span class="mamtedit">${amtField(amt, { cls: 'm-amt' })}<button type="button" class="btn sm primary" data-mamtok>Set</button><button type="button" class="btn sm" data-mamtx>Cancel</button></span>`
+    : `<button type="button" class="mamt mamtbtn ${was ? 'changed' : ''}" data-mamt="${esc(id)}" title="Change the amount">${esc(amt || 'amount?')}${was ? ` <s>${esc(was)}</s>` : ''}${icon('edit')}</button>`;
   state.swapCache = state.swapCache || {};
   const kitchen = (k) => ((swaps || []).find((x) => x.key === k) || {}).kitchen || [];
   const preview = () => {
@@ -1321,17 +1329,20 @@ function modsEditor(box, r, mods, { getServings = () => 1, onChange = () => {}, 
     const changed = m.skip.length + Object.keys(m.swap).length + m.add.length;
     box.innerHTML = `<div class="modsec"><span>Ingredients</span>${changed ? `<span class="modcount">${changed} change${changed === 1 ? '' : 's'}</span>` : ''}</div>
       <ul class="list modlist">${ings.map((i) => {
-      const k = ingKey(i.item), sk = m.skip.includes(k), sw = m.swap[k], amt = sw ? amtText(sw) || amtText(i) : amtText(i);
-      return `<li data-mk="${esc(k)}" class="${sk ? 'skipped' : sw ? 'swapped' : ''}"><div class="grow"><span class="mname">${sw ? `<s>${esc(k)}</s> → <b>${esc(sw.item)}</b>` : modName(i.item)}</span>${amt ? `<span class="mamt">${esc(amt)}</span>` : ''}${sk ? '<span class="mamt mout">left out</span>' : ''}</div>
+      const k = ingKey(i.item), sk = m.skip.includes(k), same = sameAs(k), sw = same ? null : m.swap[k];
+      const amt = m.swap[k] ? amtText(m.swap[k]) || amtText(i) : amtText(i);
+      return `<li data-mk="${esc(k)}" class="${sk ? 'skipped' : sw ? 'swapped' : same ? 'resized' : ''}"><div class="grow"><span class="mname">${sw ? `<s>${esc(k)}</s> → <b>${esc(sw.item)}</b>` : modName(i.item)}</span>${sk ? (amt ? `<span class="mamt">${esc(amt)}</span>` : '') + '<span class="mamt mout">left out</span>' : amtPill(k, amt, same && amt !== amtText(i) ? amtText(i) : '')}</div>
         <div class="mact">${sk ? '' : `<button type="button" class="btn sm ${open === k ? 'on' : ''}" data-mswap>${sw ? 'Undo swap' : 'Swap'}</button>`}<button type="button" class="btn sm ${sk ? 'primary' : ''}" data-mskip>${sk ? 'Put back' : 'Skip'}</button></div>
         ${open === k ? `<div class="swappick">${kitchen(k).length ? `<div class="modsec">From my kitchen</div><div class="chips">${kitchen(k).map((f) => `<button type="button" class="chip" data-mfr="${f.id}">${esc(f.name)}${f.qty ? ` <span class="muted">${esc(f.qty)}</span>` : ''}</button>`).join('')}</div>` : ''}
-          <div class="modadd"><input type="text" class="m-sw-n" placeholder="Use instead: light mayo, turkey bacon">${amtField(amtText(i), { cls: 'm-sw-a' })}<button type="button" class="btn sm primary" data-muse>Use</button></div></div>` : ''}</li>`;
-    }).join('')}${m.add.map((a, j) => `<li class="extra"><div class="grow"><span class="mname">+ ${esc(a.item)}</span>${amtText(a) ? `<span class="mamt">${esc(amtText(a))}</span>` : ''}<span class="mamt mx">extra</span></div><div class="mact"><button type="button" class="btn sm" title="Take it off" data-mxdel="${j}">Remove</button></div></li>`).join('')}</ul>
+          <div class="modadd"><input type="text" class="m-sw-n" placeholder="Use instead: light mayo, turkey bacon">${amtField(amt, { cls: 'm-sw-a' })}<button type="button" class="btn sm primary" data-muse>Use</button></div></div>` : ''}</li>`;
+    }).join('')}${m.add.map((a, j) => `<li class="extra"><div class="grow"><span class="mname">+ ${esc(a.item)}</span>${amtPill('x' + j, amtText(a), '')}<span class="mamt mx">extra</span></div><div class="mact"><button type="button" class="btn sm" title="Take it off" data-mxdel="${j}">Remove</button></div></li>`).join('')}</ul>
       <div class="modsec">Add an extra</div>
       <div class="modadd"><input type="text" class="m-x-n" placeholder="Swiss cheese, avocado…">${amtField('1', { cls: 'm-x-a' })}<button type="button" class="btn sm" data-mxadd>${icon('plus')}Add</button></div>
       ${kcalEl ? '' : '<div class="m-kc"></div>'}`;
     let swFood = null, xFood = null;
     const sn = $('.m-sw-n', box), xn = $('.m-x-n', box);
+    const ma = $('.m-amt .amt-n', box);
+    if (ma) { ma.focus(); ma.select(); ma.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('[data-mamtok]', box).click(); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); amtOpen = null; draw(); } }; }
     if (sn) { foodSuggest(sn, (f) => { sn.value = shortFood(f); swFood = f; }); sn.addEventListener('input', () => { swFood = null; }); sn.focus(); }
     foodSuggest(xn, (f) => { xn.value = shortFood(f); xFood = f; });
     xn.addEventListener('input', () => { xFood = null; });
@@ -1353,15 +1364,28 @@ function modsEditor(box, r, mods, { getServings = () => 1, onChange = () => {}, 
   box.addEventListener('click', async (e) => {
     const li = e.target.closest('[data-mk]'), k = li && li.dataset.mk;
     const xd = e.target.closest('[data-mxdel]');
-    if (xd) { m.add.splice(Number(xd.dataset.mxdel), 1); return draw(); }
+    if (xd) { m.add.splice(Number(xd.dataset.mxdel), 1); amtOpen = null; return draw(); }
+    const ab = e.target.closest('[data-mamt]');
+    if (ab) { amtOpen = ab.dataset.mamt; open = null; return draw(); }
+    if (e.target.closest('[data-mamtx]')) { amtOpen = null; return draw(); }
+    if (e.target.closest('[data-mamtok]')) {
+      const id = amtOpen, v = amtParts($('.m-amt', box));
+      amtOpen = null;
+      if (id[0] === 'x' && !ings.some((x) => ingKey(x.item) === id)) { Object.assign(m.add[Number(id.slice(1))], v); return draw(); }
+      const i = ings.find((x) => ingKey(x.item) === id), sw = m.swap[id];
+      if (sw && !sameAs(id)) m.swap[id] = { ...sw, ...v }; // a real swap keeps its item, gets the new amount
+      else if (!v.qty || amtText(v) === amtText(i)) delete m.swap[id]; // back to the recipe's amount
+      else m.swap[id] = { item: i.item, ...v };
+      return draw();
+    }
     if (!k) return;
     if (e.target.closest('[data-mskip]')) {
-      if (m.skip.includes(k)) m.skip = m.skip.filter((x) => x !== k); else { m.skip.push(k); delete m.swap[k]; if (open === k) open = null; }
+      if (m.skip.includes(k)) m.skip = m.skip.filter((x) => x !== k); else { m.skip.push(k); delete m.swap[k]; if (open === k) open = null; if (amtOpen === k) amtOpen = null; }
       return draw();
     }
     if (e.target.closest('[data-mswap]')) {
-      if (m.swap[k]) { delete m.swap[k]; return draw(); }
-      open = open === k ? null : k;
+      if (m.swap[k] && !sameAs(k)) { delete m.swap[k]; return draw(); }
+      open = open === k ? null : k; amtOpen = null;
       if (open && !swaps) swaps = state.swapCache[r.id] = state.swapCache[r.id] || await api(`/api/recipes/${r.id}/swaps`, { nocache: true }).catch(() => []);
       return draw();
     }
@@ -1486,7 +1510,7 @@ function cookMode(r, f, want) {
     // this time's changes: skipped items drop out, swaps show what's used instead
     const cm = modsOf(state.cookMods[r.id]);
     const st = steps[i], uses = stepIngredients(st.text, r.ingredients).filter((x) => !cm.skip.includes(ingKey(x.item)))
-      .map((x) => { const sw = cm.swap[ingKey(x.item)]; return sw ? { ...x, item: `${sw.item} (for ${ingKey(x.item)})`, prep: '', ...(sw.qty ? { qty: sw.qty, unit: sw.unit } : {}) } : x; });
+      .map((x) => { const sw = cm.swap[ingKey(x.item)]; return sw ? { ...x, item: ingKey(sw.item) === ingKey(x.item) ? x.item : `${sw.item} (for ${ingKey(x.item)})`, prep: '', ...(sw.qty ? { qty: sw.qty, unit: sw.unit } : {}) } : x; });
     const tm = st.text.match(/(\d+)(?:\s*(?:-|–|to)\s*(\d+))?\s*(minutes?|mins?|hours?|hrs?)\b/i);
     const mins = tm ? Number(tm[2] || tm[1]) * (/^h/i.test(tm[3]) ? 60 : 1) : 0;
     const media = mediaHTML(st);

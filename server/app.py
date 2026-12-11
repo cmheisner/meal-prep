@@ -2535,7 +2535,11 @@ def _mods_json(m) -> str:
 
 
 def _swapped(i: dict, s: dict) -> dict:
-    """The ingredient row with the swap in place; the original amount when the swap gives none."""
+    """The ingredient row with the swap in place; the original amount when the swap gives none. A swap to the
+    same ingredient is just a new amount, so the row keeps its variety, prep and food."""
+    if _ing_key(s["item"]) == _ing_key(i["item"]) and not s.get("food_id"):
+        return {**i, "qty": s["qty"] or i.get("qty"), "unit": s["unit"] if s["qty"] else i.get("unit", ""),
+                "fridge_id": s.get("fridge_id") or i.get("fridge_id")}
     return {**i, "item": s["item"], "qty": s["qty"] or i.get("qty"), "unit": s["unit"] if s["qty"] else i.get("unit", ""),
             "prep": "", "variety": "", "food_id": s.get("food_id"), "fridge_id": s.get("fridge_id")}
 

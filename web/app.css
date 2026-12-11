@@ -896,6 +896,16 @@ details.card[open] > summary::after { transform: rotate(-135deg); }
 .modlist .mnote { font-weight: 400; font-size: .8rem; color: var(--ink-2); }
 .mamt { font-size: .74rem; font-weight: 600; padding: 2px 9px; border-radius: 999px; white-space: nowrap;
   background: var(--surface-2); color: var(--ink-2); }
+button.mamtbtn { border: 1px solid transparent; cursor: pointer; font: inherit; font-size: .74rem; font-weight: 600; display: inline-flex; align-items: center; gap: 5px; }
+button.mamtbtn svg { width: 11px; height: 11px; opacity: .55; }
+button.mamtbtn:hover { border-color: var(--accent-2); color: var(--ink); }
+button.mamtbtn:hover svg { opacity: 1; }
+button.mamtbtn.changed { background: color-mix(in srgb, var(--accent) 16%, var(--surface)); color: var(--accent); }
+button.mamtbtn s { opacity: .6; font-weight: 400; }
+.mamtedit { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: 1 1 260px; }
+.mamtedit > .amt { flex: 1 1 170px; }
+.mamtedit > .amt > .amt-u { min-width: 96px; }
+.modlist li.resized { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--accent) 55%, transparent); }
 .mamt.mout { background: transparent; border: 1px dashed var(--line); }
 .mamt.mx { background: color-mix(in srgb, var(--accent-2) 20%, var(--surface)); color: var(--accent); }
 .modlist li.swapped, .modlist li.extra { box-shadow: inset 3px 0 0 var(--accent); }
@@ -923,8 +933,16 @@ details.card[open] > summary::after { transform: rotate(-135deg); }
 .sheet-foot .m-kc { margin: 0; }
 .usualchk { display: flex; gap: 8px; align-items: center; margin: 14px 4px 4px; font-size: .9rem; color: var(--ink-2); cursor: pointer; }
 .usualchk input { width: auto; accent-color: var(--accent); }
-details.mods { border-top: 1px dashed var(--line); padding-top: 8px; }
-details.mods summary { cursor: pointer; font-weight: 600; }
+details.mods { border: 1px solid var(--line); border-radius: 14px; padding: 0 12px; }
+details.mods[open] { padding-bottom: 12px; }
+details.mods summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 10px; padding: 12px 2px; }
+details.mods summary::-webkit-details-marker { display: none; }
+details.mods summary .grow { flex: 1; min-width: 0; }
+details.mods summary .sub { display: block; font-size: .8rem; color: var(--accent); margin-top: 2px; }
+details.mods summary .sub:empty { display: none; }
+details.mods summary svg { width: 18px; height: 18px; color: var(--ink-2); transition: transform .2s; flex: none; }
+details.mods[open] summary svg { transform: rotate(180deg); }
+details.mods .modsec:first-child { margin-top: 2px; }
 .sub.mods { color: var(--accent); }
 .modhint { margin-top: 0; }
 

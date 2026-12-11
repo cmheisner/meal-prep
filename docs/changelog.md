@@ -1,5 +1,13 @@
 ﻿# Changelog
 
+## 2026-12-11: Change an ingredient's amount; Log food gets the new look
+
+- Every ingredient's amount is a pill you can tap to change ("2 tbsp" → "1 tbsp"), extras too. It's stored as a swap
+  to the same ingredient (`swap[key].item` has the same key), which the server now treats as just a new amount:
+  the row keeps its variety, prep and food match. The recipe page tags it "changed"; summaries read "1 tbsp olive oil".
+- Log food (recipe): Servings card like Edit meal, "Change ingredients" as a rounded panel with a chevron and the
+  changes underneath, and the calorie count pinned in the footer next to Log it.
+
 ## 2026-12-11: Cleaner Edit meal / Change ingredients sheet
 
 - Servings eaten sits in a tinted card; ingredients are one rounded list under an "Ingredients" label (with a
