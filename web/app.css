@@ -286,8 +286,8 @@ div.steps ol.steps { counter-reset: none; }
 .sheet:has(.sheet-foot) .sheet-body { padding-bottom: 14px; }
 .lightbox .sheet-body { padding: 0; }
 /* a long page form keeps its Save / Cancel row in view above the tab bar */
-.savebar { position: sticky; bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom)); z-index: 5; background: var(--bg); padding: 10px 0; border-top: 1px solid var(--line); }
-@media (min-width: 900px) { .savebar { bottom: 0; } }
+.savebar { position: sticky; bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom)); z-index: 5; background: var(--bg); padding: 10px 12px; border: 1px solid var(--line); border-radius: 18px; margin-bottom: 8px; }
+@media (min-width: 900px) { .savebar { bottom: 8px; } }
 @media (min-width: 700px) { .sheet { border-radius: 18px; } }
 .sheet.wide { max-width: 900px; }
 .lightbox { background: transparent; max-width: 96vw; padding: 0; }
@@ -535,7 +535,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent-2); 
 .sheet { box-shadow: var(--shadow-lg); border-radius: 24px 24px 0 0; }
 @media (min-width: 700px) { .sheet { border-radius: 24px; } }
 .lightbox { box-shadow: none; }
-.savebar, .selbar { background: var(--glass); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); border-top-color: var(--glass-line); }
+.savebar, .selbar { background: var(--glass); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); border-color: var(--glass-line); }
 .toast { border-radius: 999px; padding: 10px 18px; box-shadow: var(--shadow-lg); }
 
 /* Food suggestions under a text field (foodSuggest) */

@@ -59,6 +59,11 @@
 - Server: `steps.photo_id`, `steps.video_url`, `recipes.video_url`, step clips in `/api/photos` (`kind=step`),
   `POST /api/recipes/{id}/step-photos`, unused step media cleaned up. Restart MealPrepAPI; cache v51.
 
+## 2026-12-10: recipe editor save bar no longer looks cut off
+
+- The sticky Delete / Cancel / Save recipe bar now has side padding, a full border and rounded corners, and
+  floats 8px off the bottom on desktop, so the buttons no longer sit flush against its clipped edges. Web only; cache v55.
+
 ## 2026-12-10: step phase picker shows just the guess
 
 - The recipe editor's step phase dropdown no longer prefixes the guess with "Auto:" (it shows e.g. "Prep").
