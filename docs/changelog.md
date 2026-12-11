@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-10: food suggestions when adding items
+
+- Grocery, My kitchen and the recipe editor's ingredient names show a dropdown of matching foods
+  from the catalog as you type (arrow keys + Enter, or tap). In Grocery and My kitchen, picking one
+  opens a small sheet: the name (made plain, "Pasta sauce" rather than "Sauce, pasta,
+  spaghetti/marinara, ready-to-serve"), the size (typical packages and USDA measures, each, or
+  your own amount), how many, and where it goes. Typing and pressing Enter still adds the text as is.
+- Food search forgives typos: "spagettit sauce" finds pasta sauce. Service worker cache v28.
+
 ## 2026-12-10: food catalog from USDA (~6,900 foods)
 
 - `importer/import_usda.py` fills the food catalog from USDA FoodData Central SR Legacy (public

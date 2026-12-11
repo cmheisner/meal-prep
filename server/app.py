@@ -1284,6 +1284,14 @@ def foods(q: str = "", limit: int = 100):
     where = " AND ".join("lower(name) LIKE ?" for _ in stems) or "1"
     with db() as con:
         found = rows(con.execute(f"SELECT * FROM foods WHERE {where}", [f"%{s}%" for s in stems]))
+        if not found and stems:
+            # A typo ('spagettit sauce'): shorten each word that matches nothing, down to 4 letters
+            has = lambda s: con.execute("SELECT 1 FROM foods WHERE lower(name) LIKE ? LIMIT 1", (f"%{s}%",)).fetchone()
+            for i, s in enumerate(stems):
+                while len(s) > 4 and not has(s):
+                    s = s[:-1]
+                stems[i] = s
+            found = rows(con.execute(f"SELECT * FROM foods WHERE {where}", [f"%{s}%" for s in stems]))
     pats = [re.compile(rf"(?<![\w%]){re.escape(s)}(e?s)?(?![\w%])") for s in stems]
 
     def rank(f):

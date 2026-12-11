@@ -54,8 +54,13 @@ work out any measure. `package` is typical US shelf sizes from `server/packages.
 rules, first match wins, labelled "typical", not product data), else USDA's own can/container
 measures. `GET /api/foods` ANDs the query words, ranks own foods first, then whole-word hits
 (double weight before the first comma, so "Milk, reduced fat, 2%" is milk and "Eggplant" isn't
-eggs), raw/fresh, shorter names; `limit=0` returns all. The diary's Food list opens a portion
+eggs), raw/fresh, shorter names; `limit=0` returns all. When no food has every word (a typo like "spagettit"), each word that matches nothing is
+shortened letter by letter, down to 4, and the search runs again. The diary's Food list opens a portion
 chooser (measure × how many) with the full nutrition table.
+The add fields (Grocery, My kitchen, recipe ingredients) use `foodSuggest` in `web/app.js`: a dropdown
+of catalog matches under the field. Picking one in Grocery/My kitchen opens `foodQtySheet` (name made
+plain by `shortFood`, size from the package/measures, how many, and where for the kitchen);
+in the recipe editor it only fills the name. Enter with nothing highlighted adds the text as typed.
 
 Photo scanning (`server/vision.py`): `POST /api/scan` sends the photo (shrunk to 1568 px JPEG in the
 browser) plus the recipe titles and today's plan to Claude Haiku 5.5 with a JSON-schema output

@@ -662,6 +662,108 @@ function foodPortion(body, f, save, back) {
   };
 }
 
+// A plain name for a catalog food: USDA's 'Sauce, pasta, spaghetti/marinara, ready-to-serve' ->
+// 'Pasta sauce', 'Beans, black, mature seeds, canned' -> 'Black beans', 'Bananas, raw' -> 'Bananas'.
+// Short names match recipe ingredients and the fridge better. The person can still edit it.
+const FOOD_FILLER = /^(raw|fresh|ready-to-serve|ready-to-eat|prepared|unprepared|commercial|nfs|all varieties|with salt|without salt|mature seeds|grade a|regular|plain|enriched|unenriched)$/i;
+function shortFood(f) {
+  if (f.source !== 'usda') return f.name;
+  const parts = f.name.replace(/\s*\(.*?\)/g, '').split(',').map((p) => p.trim()).filter((p) => p && !FOOD_FILLER.test(p));
+  if (!parts.length) return f.name;
+  let n = parts[0];
+  if (parts[1] && parts[1].split(/\s+/).length <= 2) n = parts[1] + ' ' + n.toLowerCase();
+  return n[0].toUpperCase() + n.slice(1);
+}
+// Sizes to offer for a food: typical packages ('24 oz jar'), then USDA's measures ('1 cup').
+function foodSizes(f) {
+  const pk = (f.package || '').split(/\s*·\s*/).filter((s) => /^[\d½¼¾]/.test(s));
+  const po = parseJSON(f.portions, []).map((p) => p.label).filter((l) => l !== '100 g');
+  return [...new Set([...pk, ...po])];
+}
+
+// Food suggestions under a text field: type to search the catalog, pick one with a tap or the
+// arrow keys + Enter. Enter with nothing highlighted leaves the field as typed (the form submits).
+function foodSuggest(input, onPick) {
+  if (input.dataset.sugg) return;
+  input.dataset.sugg = '1';
+  input.setAttribute('autocomplete', 'off');
+  const wrap = document.createElement('div');
+  wrap.className = 'sugg-wrap';
+  wrap.style.flex = input.style.flex; input.style.flex = ''; input.style.width = '100%';
+  if (input.style.gridArea) { wrap.style.gridArea = input.style.gridArea; }
+  const had = document.activeElement === input;
+  input.replaceWith(wrap); wrap.appendChild(input);
+  if (had) input.focus();
+  const ul = document.createElement('ul');
+  ul.className = 'sugg'; ul.setAttribute('role', 'listbox'); ul.hidden = true;
+  wrap.appendChild(ul);
+  let foods = [], hi = -1, seq = 0, t;
+  const hide = () => { ul.hidden = true; hi = -1; };
+  const mark = () => $$('li', ul).forEach((li, i) => li.classList.toggle('hi', i === hi));
+  const search = async () => {
+    const q = input.value.trim(), my = ++seq;
+    if (q.length < 2) return hide();
+    let fs; try { fs = await api('/api/foods?q=' + encodeURIComponent(q) + '&limit=8', { nocache: true }); } catch { return; }
+    if (my !== seq || document.activeElement !== input) return;
+    foods = fs; hi = -1;
+    if (!fs.length) return hide();
+    ul.innerHTML = fs.map((f, i) => `<li role="option" data-i="${i}"><div>${esc(shortFood(f))}</div><div class="sub">${esc(f.name !== shortFood(f) ? f.name : (f.food_group || ''))}${f.package ? ' · ' + esc(f.package) : ''}</div></li>`).join('');
+    ul.hidden = false;
+  };
+  const pick = (i) => { const f = foods[i]; hide(); seq++; if (f) onPick(f); };
+  input.addEventListener('input', () => { clearTimeout(t); t = setTimeout(search, 180); });
+  input.addEventListener('keydown', (e) => {
+    if (ul.hidden) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); hi = (hi + (e.key === 'ArrowDown' ? 1 : -1) + foods.length + 1) % (foods.length + 1); if (hi === foods.length) hi = -1; mark(); }
+    else if (e.key === 'Enter' && hi >= 0) { e.preventDefault(); pick(hi); }
+    else if (e.key === 'Escape') { e.stopPropagation(); hide(); }
+  });
+  input.addEventListener('blur', () => setTimeout(hide, 150));
+  ul.addEventListener('mousedown', (e) => e.preventDefault()); // keep focus so the tap lands
+  ul.addEventListener('click', (e) => { const li = e.target.closest('[data-i]'); if (li) pick(Number(li.dataset.i)); });
+}
+
+// After picking a food: confirm the name and choose how much. onAdd({ name, qty, location }).
+function foodQtySheet(f, { title, verb = 'Add', withLoc = false, loc = '' }, onAdd) {
+  const sizes = foodSizes(f);
+  let n = 1;
+  const s = sheet(`<h2>${esc(title)}</h2><div class="stack">
+    <label class="f"><span>Name</span><input type="text" id="fq-n" value="${esc(shortFood(f))}"></label>
+    ${f.name !== shortFood(f) ? `<div class="sub muted" style="margin-top:-6px">${esc(f.name)}</div>` : ''}
+    <div class="grid2"><label class="f"><span>Size</span><select id="fq-s">${sizes.map((z) => `<option>${esc(z)}</option>`).join('')}<option value="each">Each (count)</option><option value="">Other…</option></select></label>
+      <div class="f"><span>How many</span><div class="stepper"><button type="button" id="fq-m">−</button><span id="fq-c">1</span><button type="button" id="fq-p">+</button></div></div></div>
+    <label class="f" id="fq-ol" hidden><span>Amount</span><input type="text" id="fq-o" placeholder="e.g. 2 lb, half a bag"></label>
+    ${withLoc ? `<label class="f"><span>Where</span><select id="fq-l"><option value="">Auto</option>${LOCS.map(([k, l]) => `<option value="${k}" ${k === loc ? 'selected' : ''}>${l}</option>`).join('')}</select></label>` : ''}
+    <div class="muted" id="fq-x"></div>
+    <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" id="fq-go">${esc(verb)}</button></div></div>`);
+  const el = s.el, size = $('#fq-s', el);
+  const qty = () => {
+    const z = size.value;
+    if (!z) return $('#fq-o', el).value.trim();
+    if (z === 'each') return String(n);
+    return n === 1 ? z : `${fmtNum(n)} × ${z}`;
+  };
+  const upd = () => {
+    const other = !size.value;
+    $('#fq-ol', el).hidden = !other;
+    $('#fq-c', el).textContent = fmtNum(n);
+    $('#fq-m', el).disabled = other; $('#fq-p', el).disabled = other;
+    $('#fq-x', el).textContent = other ? '' : 'Quantity: ' + qty();
+  };
+  size.onchange = () => { upd(); if (!size.value) $('#fq-o', el).focus(); };
+  $('#fq-m', el).onclick = () => { n = Math.max(1, n - 1); upd(); };
+  $('#fq-p', el).onclick = () => { n += 1; upd(); };
+  $('#fq-go', el).onclick = async () => {
+    const name = $('#fq-n', el).value.trim(); if (!name) return toast('Give it a name');
+    $('#fq-go', el).disabled = true;
+    try { await onAdd({ name, qty: qty(), location: withLoc ? $('#fq-l', el).value : undefined }); s.close(true); }
+    catch (err) { $('#fq-go', el).disabled = false; fail(err); }
+  };
+  el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); $('#fq-go', el).click(); } });
+  upd();
+  return s;
+}
+
 async function logSheet({ date, slot, recipe }) {
   const pid = profileId();
   if (!pid) return toast('Add a person in Health first');
@@ -996,6 +1098,8 @@ function recipeEditor(main, r) {
         <a class="btn" href="${r.id ? '#/recipe/' + r.id : '#/recipes'}">Cancel</a><button class="btn primary" type="submit">Save recipe</button></div>
     </form>`;
   const ings = $('#ings'), steps = $('#steps');
+  // Ingredient names suggest catalog foods; picking one just fills the name (qty/unit have their own fields).
+  ings.addEventListener('focusin', (e) => { if (e.target.matches('input.i')) foodSuggest(e.target, (f) => { e.target.value = shortFood(f); e.target.dispatchEvent(new Event('input', { bubbles: true })); }); });
   $('#addi').onclick = () => { ings.insertAdjacentHTML('beforeend', ingRow()); $('.erow:last-child .q', ings).focus(); };
   $('#adds').onclick = () => { steps.insertAdjacentHTML('beforeend', stepRow()); $('.srow:last-child textarea', steps).focus(); };
   $('#pastei').onclick = () => {
@@ -1060,6 +1164,9 @@ async function viewGrocery(main) {
     const name = $('#g-name').value.trim(); if (!name) return;
     try { await POST('/api/grocery', { name, qty: $('#g-qty').value.trim() }); await render(); $('#g-name').focus(); } catch (err) { fail(err); }
   };
+  foodSuggest($('#g-name'), (f) => foodQtySheet(f, { title: 'Add to the grocery list' }, async (x) => {
+    await POST('/api/grocery', { name: x.name, qty: x.qty }); toast(`Added ${x.name}`); render();
+  }));
   main.onclick = async (e) => {
     if (ipicClick(e)) return;
     const c = e.target.closest('[data-chk]');
@@ -1222,6 +1329,9 @@ async function viewFridge(main) {
     const name = $('#f-name').value.trim(); if (!name) return;
     try { await POST('/api/fridge', { name, location: $('#f-loc').value }); await render(); $('#f-name').focus(); } catch (err) { fail(err); }
   };
+  foodSuggest($('#f-name'), (f) => foodQtySheet(f, { title: 'Add to my kitchen', withLoc: true, loc: $('#f-loc').value }, async (x) => {
+    await POST('/api/fridge', x); toast(`Added ${x.name}`); render();
+  }));
   if ($('#snap')) $('#snap').onclick = () => snapPhoto('auto');
   $('#floc').onclick = (e) => { const b = e.target.closest('[data-l]'); if (b) { S.set('fridgeLoc', b.dataset.l); render(); } };
   main.onclick = async (e) => {
