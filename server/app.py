@@ -197,6 +197,19 @@ def merge_duplicate_profiles(con) -> None:
             print(f"Merged duplicate profile {other['id']} into {keep['id']}", flush=True)
 
 
+EST_COLS = {"kcal": "est_kcal", "protein_g": "est_protein_g", "carbs_g": "est_carbs_g", "fat_g": "est_fat_g"}
+TYPED_COLS = {"kcal": "kcal_per_serving", "protein_g": "protein_g", "carbs_g": "carbs_g", "fat_g": "fat_g"}
+
+
+def with_estimate(r: dict) -> dict:
+    """Fill missing kcal/macros from the saved estimate; kcal_est=1 marks calories that are estimated."""
+    r["kcal_est"] = int(r.get("kcal_per_serving") is None and r.get("est_kcal") is not None)
+    for k, col in TYPED_COLS.items():
+        if r.get(col) is None and r.get(EST_COLS[k]) is not None:
+            r[col] = r[EST_COLS[k]]
+    return r
+
+
 FOOD_COLUMNS = {
     "source": "TEXT DEFAULT ''", "source_id": "TEXT DEFAULT ''", "serving_g": "REAL",
     "fiber_g": "REAL", "sugar_g": "REAL", "sat_fat_g": "REAL", "sodium_mg": "REAL",
@@ -215,6 +228,7 @@ def init_db() -> None:
     _add_column(con, "plan", "shopped", "INTEGER DEFAULT 0")
     _add_column(con, "diary", "photo_id", "INTEGER")
     _add_column(con, "recipes", "serving_size", "TEXT DEFAULT ''")  # what one serving is, e.g. "1 cup"
+    _add_column(con, "steps", "phase", "TEXT DEFAULT ''")  # prep / cook / finish; '' = the app guesses
     if "meal" not in {r["name"] for r in con.execute("PRAGMA table_info(fridge)")}:
         # A cooked meal (chili in containers) rather than something bought; leftovers already were one.
         _add_column(con, "fridge", "meal", "INTEGER DEFAULT 0")
@@ -224,6 +238,9 @@ def init_db() -> None:
     for col, decl in FOOD_COLUMNS.items():
         _add_column(con, "foods", col, decl)
     con.execute("CREATE UNIQUE INDEX IF NOT EXISTS foods_source ON foods(source, source_id) WHERE source <> ''")
+    # Nutrition estimated from the ingredients (estimate_nutrition), per serving; typed-in values win
+    for col in EST_COLS.values():
+        _add_column(con, "recipes", col, "REAL")
     merge_duplicate_profiles(con)
     if not con.execute("SELECT 1 FROM profiles LIMIT 1").fetchone():
         # First run: people from DEFAULT_PROFILES in .env, e.g. "Alex:female,Jordan:male"
@@ -443,6 +460,9 @@ RECIPE_COLS = {"title", "category", "servings", "serving_size", "kcal_per_servin
                "cover_photo_id"}
 
 
+STEP_PHASES = {"", "prep", "cook", "finish"}
+
+
 def _recipe_children(con, rid: int, body: dict) -> None:
     if "ingredients" in body:
         con.execute("DELETE FROM ingredients WHERE recipe_id=?", (rid,))
@@ -458,8 +478,11 @@ def _recipe_children(con, rid: int, body: dict) -> None:
         con.execute("DELETE FROM steps WHERE recipe_id=?", (rid,))
         for i, s in enumerate(body["steps"] or []):
             text = s.get("text") if isinstance(s, dict) else s
+            phase = (s.get("phase") or "") if isinstance(s, dict) else ""
+            if phase not in STEP_PHASES:
+                phase = ""
             if text and text.strip():
-                con.execute("INSERT INTO steps(recipe_id,pos,text) VALUES(?,?,?)", (rid, i, text.strip()))
+                con.execute("INSERT INTO steps(recipe_id,pos,text,phase) VALUES(?,?,?,?)", (rid, i, text.strip(), phase))
 
 
 def _full_recipe(con, rid: int) -> dict:
@@ -488,7 +511,7 @@ def list_recipes(q: str = "", category: str = ""):
         args += [f"%{q}%"] * 3
     sql += " ORDER BY r.favorite DESC, r.title COLLATE NOCASE"
     with db() as con:
-        return rows(con.execute(sql, args))
+        return [with_estimate(r) for r in rows(con.execute(sql, args))]
 
 
 @app.get("/api/recipes/{rid}", dependencies=auth)
@@ -496,6 +519,8 @@ def get_recipe(rid: int):
     with db() as con:
         r = _full_recipe(con, rid)
     r["calc"] = estimate_nutrition(r)
+    if any(r.get(c) != r["calc"].get(k) for k, c in EST_COLS.items()):
+        save_estimate(rid, r["calc"])
     _kick_item_photos([i["item"] for i in r["ingredients"] if not i["photo_id"]])  # opened: fill its ingredients
     return r
 
@@ -507,6 +532,7 @@ def create_recipe(body: dict):
     with db(True) as con:
         rid = _insert(con, "recipes", data)
         _recipe_children(con, rid, body)
+    save_estimate(rid)
     return {"id": rid}
 
 
@@ -517,6 +543,8 @@ def update_recipe(rid: int, body: dict):
     with db(True) as con:
         _update(con, "recipes", rid, data)
         _recipe_children(con, rid, body)
+    if "ingredients" in body or "servings" in data:
+        save_estimate(rid)
     return {"ok": True}
 
 
@@ -1188,6 +1216,7 @@ def add_diary(body: dict):
         with db() as con:
             r = one(con.execute("SELECT * FROM recipes WHERE id=?", (data["recipe_id"],)))
         if r:
+            r = with_estimate(r)
             s = float(data.get("servings") or 1)
             for k in ("kcal", "protein_g", "carbs_g", "fat_g"):
                 src = "kcal_per_serving" if k == "kcal" else k
@@ -1219,7 +1248,8 @@ def delete_diary(did: int):
 def get_plan(start: str, end: str):
     with db() as con:
         return rows(con.execute(
-            "SELECT p.*, r.title AS recipe_title, r.kcal_per_serving, r.category FROM plan p "
+            "SELECT p.*, r.title AS recipe_title, COALESCE(r.kcal_per_serving, r.est_kcal) AS kcal_per_serving, "
+            "r.category FROM plan p "
             "LEFT JOIN recipes r ON r.id=p.recipe_id WHERE p.date BETWEEN ? AND ? ORDER BY p.date, p.id",
             (start, end)))
 
@@ -1278,7 +1308,8 @@ def delete_plan(pid: int):
 
 @app.get("/api/ideas", dependencies=auth, summary="Recipes not eaten or planned recently, favourites first")
 def ideas(limit: int = 6, category: str = ""):
-    sql = ("SELECT r.id, r.title, r.category, r.kcal_per_serving, r.favorite, r.meal_prep, r.cover_photo_id, "
+    sql = ("SELECT r.id, r.title, r.category, COALESCE(r.kcal_per_serving, r.est_kcal) AS kcal_per_serving, "
+           "r.favorite, r.meal_prep, r.cover_photo_id, "
            "(SELECT id FROM photos p WHERE p.recipe_id=r.id ORDER BY p.id LIMIT 1) AS first_photo_id, "
            "(SELECT MAX(date) FROM diary d WHERE d.recipe_id=r.id) AS last_eaten, "
            "(SELECT MAX(date) FROM plan p WHERE p.recipe_id=r.id) AS last_planned "
@@ -1514,6 +1545,31 @@ def estimate_nutrition(r: dict) -> dict:
     return {**{k: round(v / n, 1) for k, v in tot.items()}, "used": used, "missed": missed}
 
 
+def save_estimate(rid: int, calc: Optional[dict] = None) -> None:
+    """Store the estimate on the recipe so lists, the plan and logging have calories too."""
+    if calc is None:
+        with db() as con:
+            calc = estimate_nutrition(_full_recipe(con, rid))
+    with db(True) as con:
+        con.execute(f"UPDATE recipes SET {', '.join(f'{c}=?' for c in EST_COLS.values())} WHERE id=?",
+                    [calc.get(k) for k in EST_COLS] + [rid])
+
+
+def _backfill_estimates() -> None:
+    """At start: estimate every recipe that has none saved yet."""
+    try:
+        with db() as con:
+            ids = [r[0] for r in con.execute("SELECT id FROM recipes WHERE est_kcal IS NULL AND EXISTS "
+                                             "(SELECT 1 FROM ingredients i WHERE i.recipe_id=recipes.id)")]
+        for rid in ids:
+            save_estimate(rid)
+    except Exception as e:  # never take the server down over an estimate
+        print(f"estimate backfill: {e}", flush=True)
+
+
+threading.Thread(target=_backfill_estimates, daemon=True).start()
+
+
 @app.get("/api/notes", dependencies=auth)
 def list_notes():
     with db() as con:
@@ -1696,7 +1752,8 @@ async def scan_photo(request: Request, file: UploadFile = File(...), mode: str =
         raise HTTPException(413, "photo too large to scan (5 MB max)")
     day = day or date.today().isoformat()
     with db() as con:
-        recipes = rows(con.execute("SELECT id, title, kcal_per_serving FROM recipes ORDER BY title COLLATE NOCASE"))
+        recipes = rows(con.execute("SELECT id, title, COALESCE(kcal_per_serving, est_kcal) AS kcal_per_serving FROM recipes "
+                                   "ORDER BY title COLLATE NOCASE"))
         planned = rows(con.execute("SELECT p.slot, p.recipe_id, r.title FROM plan p JOIN recipes r ON r.id=p.recipe_id "
                                    "WHERE p.date=?", (day,)))
     try:
@@ -1728,7 +1785,7 @@ async def scan_photo(request: Request, file: UploadFile = File(...), mode: str =
             meal["recipe_title"] = r["title"]
             s = meal.get("servings") or 1
             with db() as con:
-                full = one(con.execute("SELECT * FROM recipes WHERE id=?", (r["id"],)))
+                full = with_estimate(one(con.execute("SELECT * FROM recipes WHERE id=?", (r["id"],))))
             for k in ("kcal", "protein_g", "carbs_g", "fat_g"):
                 src = full.get("kcal_per_serving" if k == "kcal" else k)
                 meal[k] = round(src * s, 1) if src is not None else meal.get(k)

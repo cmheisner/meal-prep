@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-10: recipe steps split into Prep, Cook, Serve & store
+
+- A recipe's steps are now grouped under Prep, Cook and Serve & store headings. Each step's group
+  is guessed from its wording ("Dice", "Strain the beans" = Prep; "Cook", "Put into a crock pot" =
+  Cook; "Serve", "Refrigerate" = Serve & store); a step with no clue stays with the one before it.
+- In Edit, each step has a picker (Auto shows the guess) to put it in a group by hand. New
+  `steps.phase` column. Service worker cache v38.
+
 ## 2026-12-10: equipment list on recipes
 
 - A recipe now shows an Equipment card (above Steps) listing the gear it needs (crock pot, skillet,

@@ -230,6 +230,11 @@ li.done .grow { text-decoration: line-through; color: var(--ink-2); }
   display: grid; place-items: center; font-size: .8rem; font-weight: 700;
 }
 .steps li.done { color: var(--ink-2); text-decoration: line-through; }
+div.steps { counter-reset: s; }
+div.steps ol.steps { counter-reset: none; }
+.steps h3.phase { margin: 14px 0 2px; font-size: .78rem; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+.steps h3.phase:first-child { margin-top: 4px; }
+.srow select.ph { min-height: 32px; padding: 4px 8px; font-size: .85rem; width: auto; align-self: flex-start; }
 .stepper { display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
 .stepper button { border: 0; background: var(--surface-2); width: 38px; height: 38px; cursor: pointer; font-size: 1.1rem; }
 .stepper span { min-width: 64px; text-align: center; font-weight: 600; }

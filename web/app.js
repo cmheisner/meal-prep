@@ -977,7 +977,7 @@ async function viewRecipe(main, [id, sub]) {
       </div>
       <div class="stack">
         ${equipmentCard(r)}
-        <div class="card"><h2>Steps</h2><ol class="steps" id="steps">${r.steps.map((s) => `<li>${esc(s.text)}</li>`).join('') || '<li class="muted">No steps yet.</li>'}</ol><small class="muted">Tap a step to cross it off while you cook.</small></div>
+        <div class="card"><h2>Steps</h2>${stepsHTML(r.steps)}<small class="muted">Tap a step to cross it off while you cook.</small></div>
         ${r.notes ? `<div class="card"><h2>Notes</h2>${md(r.notes)}</div>` : ''}
         ${r.source ? `<div class="card"><h2>Source</h2>${/^https?:/.test(r.source) ? `<a href="${esc(r.source)}" target="_blank" rel="noopener">${esc(r.source)}</a>` : esc(r.source)}</div>` : ''}
       </div>
@@ -986,7 +986,7 @@ async function viewRecipe(main, [id, sub]) {
   $('#sm').onclick = () => setScale(want - (want > 2 ? 1 : 0.5));
   $('#sp').onclick = () => setScale(want + (want >= 2 ? 1 : 0.5));
   $('.ing').onclick = (e) => ipicClick(e);
-  $('#steps').onclick = (e) => { const li = e.target.closest('li'); if (li) li.classList.toggle('done'); };
+  $('#steps').onclick = (e) => { const li = e.target.closest('li'); if (li && !li.classList.contains('muted')) li.classList.toggle('done'); };
   $('#fav').onclick = async () => { try { await PUT(`/api/recipes/${r.id}`, { favorite: r.favorite ? 0 : 1 }); render(); } catch (e) { fail(e); } };
   $('#togroc').onclick = () => addRecipeToGrocery(r, want);
   $('#made').onclick = () => madeRecipe(r, want);
@@ -994,6 +994,33 @@ async function viewRecipe(main, [id, sub]) {
   $('#toplan').onclick = () => planSheet({ date: todayISO(), recipe: r });
   $('#tokit').onclick = () => mealSheet({ name: r.title, recipe_id: r.id, n: want, loc: 'freezer' });
   if ($('#hero')) $('#hero').onclick = (e) => { if (!e.target.closest('a')) coverSheet(r, coverPh); };
+}
+
+// Step phases: each step is Prep, Cook or Serve & store. A step's saved `phase` wins; blank means
+// guess from its words (the first verb first, then any cooking/prep/serving word), and a step with
+// no clue ("Season the beef") stays in the phase of the step before it.
+const PHASES = [['prep', 'Prep'], ['cook', 'Cook'], ['finish', 'Serve & store']];
+const PH_FINISH = /\b(serve|serving|garnish|plate|portion|divide|top with|sprinkle with|store|refrigerate|freeze|cool|enjoy|let (it )?(rest|cool|sit)|leftovers?)\b/i;
+const PH_COOK = /\b(?:cook|bake|fry|fried|saut[eé]|simmer|boil|roast|grill|broil|brown|sear|heat|melt|steam|poach|toast|microwave|air ?fry|stir[- ]fry|reduce|crock ?pot|slow cooker|instant pot|pressure cook|skillet|pan|oven|until (?:golden|tender|done|browned|cooked|bubbl\w*))(?:s|es|ed|d|ing)?\b/i;
+const PH_PREP = /\b(preheat|dice|chop|slice|mince|cube|julienne|peel|trim|grate|shred|zest|core|seed|wash|rinse|pat dry|drain|strain|soak|thaw|defrost|marinate|measure|whisk|beat|mix|combine|toss|line|grease|spray|set out|cut|crush|mash|press|halve|quarter)\w*/i;
+function guessPhase(text, prev) {
+  const t = String(text || '').trim();
+  const first = (t.match(/^[a-z]+(?:\s+[a-z]+)?/i) || [''])[0];
+  // Draining cooked food (pasta) is still cooking; draining a can of beans is prep.
+  if (/^(drain|strain)/i.test(t) && prev === 'cook' && !/\b(beans?|cans?|canned|corn|chickpeas?|tomatoes|olives|tofu)\b/i.test(t)) return 'cook';
+  for (const [ph, re] of [['finish', PH_FINISH], ['cook', PH_COOK], ['prep', PH_PREP]]) if (re.test(first) && first.search(re) === 0) return ph;
+  if (PH_COOK.test(t)) return 'cook';
+  if (PH_PREP.test(t)) return 'prep';
+  if (PH_FINISH.test(t)) return 'finish';
+  return prev || 'prep';
+}
+const stepPhases = (steps) => { let prev = ''; return steps.map((s) => (prev = s.phase || guessPhase(s.text, prev))); };
+function stepsHTML(steps) {
+  steps = steps || [];
+  if (!steps.length) return '<ol class="steps" id="steps"><li class="muted">No steps yet.</li></ol>';
+  const ph = stepPhases(steps), used = PHASES.filter(([k]) => ph.includes(k));
+  if (used.length < 2) return `<ol class="steps" id="steps">${steps.map((s) => `<li>${esc(s.text)}</li>`).join('')}</ol>`;
+  return `<div class="steps" id="steps">${used.map(([k, label]) => `<h3 class="phase ph-${k}">${label}</h3><ol class="steps">${steps.filter((_, i) => ph[i] === k).map((s) => `<li>${esc(s.text)}</li>`).join('')}</ol>`).join('')}</div>`;
 }
 
 // Kitchen equipment a recipe needs, read from its title, steps and ingredients. Everyday things
@@ -1189,7 +1216,7 @@ function recipeEditor(main, r) {
     <input class="q" placeholder="Qty" value="${esc(i.qty)}" style="grid-area:q"><input class="u" placeholder="Unit" list="units" value="${esc(i.unit)}" style="grid-area:u">
     <input class="i" placeholder="Ingredient" value="${esc(i.item)}" style="grid-area:i"><input class="p" placeholder="Prep (chopped...)" value="${esc(i.prep)}" style="grid-area:p">
     <input class="s" placeholder="Section" value="${esc(i.section)}" style="grid-area:s"><button type="button" class="btn sm icon ghost" data-rm style="grid-area:x" title="Remove">${icon('x')}</button></div>`;
-  const stepRow = (s = {}) => `<div class="srow"><textarea placeholder="Step">${esc(s.text)}</textarea><div class="stack" style="gap:2px"><button type="button" class="btn sm icon ghost" data-up title="Move up">${icon('up')}</button><button type="button" class="btn sm icon ghost" data-rm title="Remove">${icon('x')}</button></div></div>`;
+  const stepRow = (s = {}) => `<div class="srow"><div class="stack" style="gap:4px"><textarea placeholder="Step">${esc(s.text)}</textarea><select class="ph" title="Which part of the recipe this step is in"><option value="">Auto</option>${PHASES.map(([k, l]) => `<option value="${k}" ${s.phase === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div><div class="stack" style="gap:2px"><button type="button" class="btn sm icon ghost" data-up title="Move up">${icon('up')}</button><button type="button" class="btn sm icon ghost" data-rm title="Remove">${icon('x')}</button></div></div>`;
   const cats = [...new Set([...CATEGORIES, r.category].filter(Boolean))];
   // Unit field suggests these (filtered as you type) but any text is allowed.
   const units = [...new Set([...UNITS, ...r.ingredients.map((i) => (i.unit || '').trim())].filter(Boolean))];
@@ -1225,7 +1252,10 @@ function recipeEditor(main, r) {
   // Ingredient names suggest catalog foods; picking one just fills the name (qty/unit have their own fields).
   ings.addEventListener('focusin', (e) => { if (e.target.matches('input.i')) foodSuggest(e.target, (f) => { e.target.value = shortFood(f); e.target.dispatchEvent(new Event('input', { bubbles: true })); }); });
   $('#addi').onclick = () => { ings.insertAdjacentHTML('beforeend', ingRow()); $('.erow:last-child .q', ings).focus(); };
-  $('#adds').onclick = () => { steps.insertAdjacentHTML('beforeend', stepRow()); $('.srow:last-child textarea', steps).focus(); };
+  // "Auto" shows what the guess is right now, updated as steps are typed or moved.
+  const autoLabels = () => { let prev = ''; $$('.srow', steps).forEach((row) => { const sel = $('.ph', row), g = guessPhase($('textarea', row).value, prev); prev = sel.value || g; sel.options[0].textContent = `Auto (${PHASES.find(([k]) => k === g)[1]})`; }); };
+  steps.addEventListener('input', autoLabels); steps.addEventListener('change', autoLabels); autoLabels();
+  $('#adds').onclick = () => { steps.insertAdjacentHTML('beforeend', stepRow()); autoLabels(); $('.srow:last-child textarea', steps).focus(); };
   $('#pastei').onclick = () => {
     const s = sheet(`<h2>Paste ingredients</h2><p class="muted">One per line, like "2 cups flour, sifted".</p><textarea id="pt" style="min-height:180px"></textarea><div class="row end" style="margin-top:10px"><button class="btn" data-close>Cancel</button><button class="btn primary" id="ok">Add</button></div>`);
     $('#ok', s.el).onclick = () => {
@@ -1241,8 +1271,8 @@ function recipeEditor(main, r) {
     };
   };
   $('#ed').addEventListener('click', (e) => {
-    const rm = e.target.closest('[data-rm]'); if (rm) { rm.closest('.erow, .srow').remove(); return; }
-    const up = e.target.closest('[data-up]'); if (up) { const row = up.closest('.srow'); if (row.previousElementSibling) row.parentNode.insertBefore(row, row.previousElementSibling); }
+    const rm = e.target.closest('[data-rm]'); if (rm) { rm.closest('.erow, .srow').remove(); autoLabels(); return; }
+    const up = e.target.closest('[data-up]'); if (up) { const row = up.closest('.srow'); if (row.previousElementSibling) row.parentNode.insertBefore(row, row.previousElementSibling); autoLabels(); }
   });
   if (r.id) $('#del').onclick = async () => { if (await confirmSheet(`Delete "${r.title}"?`)) { try { await DEL(`/api/recipes/${r.id}`); toast('Deleted'); location.hash = '#/recipes'; } catch (e) { fail(e); } } };
   $('#ed').onsubmit = async (e) => {
@@ -1255,7 +1285,7 @@ function recipeEditor(main, r) {
       prep_min: num('prep_min'), cook_min: num('cook_min'), tags: fd.get('tags'), notes: fd.get('notes'), source: fd.get('source'),
       meal_prep: fd.get('meal_prep') ? 1 : 0,
       ingredients: $$('.erow', ings).map((row) => ({ qty: $('.q', row).value.trim(), unit: $('.u', row).value.trim(), item: $('.i', row).value.trim(), prep: $('.p', row).value.trim(), section: $('.s', row).value.trim(), is_alt: row.dataset.alt === '1' })),
-      steps: $$('.srow textarea', steps).map((t) => t.value.trim()),
+      steps: $$('.srow', steps).map((row) => ({ text: $('textarea', row).value.trim(), phase: $('.ph', row).value })),
     };
     try {
       if (r.id) { await PUT(`/api/recipes/${r.id}`, body); state.editing = false; location.hash = `#/recipe/${r.id}`; }

@@ -109,6 +109,12 @@ directly, cups/tbsp/tsp and counts (large, cloves, stalks) through the food's `p
 unit ("24oz Can") or the food's typical `package` for a bare can. Nothing is guessed when no measure fits;
 items with no amount and water are skipped. The app prefers typed-in values and scales by the stepper.
 
+Step phases: `steps.phase` is `prep`/`cook`/`finish` or '' (guess). `guessPhase` in `web/app.js` reads the
+first verb, then any cooking/prep/serving word; a step with no clue keeps the previous step's phase, and
+draining after cooking (pasta, not a can of beans) stays Cook. The recipe page groups steps under Prep / Cook /
+Serve & store (numbered straight through) when more than one phase is used; the editor's per-step picker
+shows "Auto (guess)" and saves a fixed phase only when one is chosen.
+
 Recipe equipment (`recipeEquipment` in `web/app.js`): browser-only keyword rules (`EQUIPMENT`) over the
 title, steps and ingredient prep notes; specialty entries carry `alt` cooking methods. Nothing is stored.
 
