@@ -834,3 +834,17 @@ details.card[open] > summary::after { transform: rotate(-135deg); }
 .cookbtn small { color: inherit; opacity: .9; }
 @media (min-width: 700px) { .statstrip { flex-wrap: wrap; } }
 .sortlist, body:has(.sorting) { overflow-anchor: none; }
+
+/* Meal changes: skip / swap / extras (modsEditor, recipe ingredients, diary) */
+.modlist li { flex-wrap: wrap; align-items: center; gap: 6px; }
+.modlist li.skipped .mname, .ing li.skipped .grow, .ing li.skipped .q { text-decoration: line-through; opacity: .55; }
+.modlist li.extra, .ing li.extra { color: var(--accent); }
+.modlist .mname s { opacity: .6; }
+.swappick { flex-basis: 100%; display: flex; flex-direction: column; gap: 6px; padding: 8px 0 4px; }
+.swappick .chips { flex-wrap: wrap; }
+.usualchk { display: flex; gap: 8px; align-items: center; margin: 10px 0 4px; font-size: .9rem; }
+.usualchk input { width: auto; }
+details.mods { border-top: 1px dashed var(--line); padding-top: 8px; }
+details.mods summary { cursor: pointer; font-weight: 600; }
+.sub.mods { color: var(--accent); }
+.modhint { margin-top: 0; }

@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-12-11: Meal changes (skip, swap, extras)
+
+- Food diary: a pencil on a recipe entry opens Edit meal (servings, Skip / Swap per ingredient, Add an extra,
+  live "2324 → 1183 kcal"). Log food has the same editor under "Change ingredients". Recipe page and cook
+  mode: "Skip or swap something" / Changes; Made it, Log it and Add to grocery list follow them.
+- Swap suggests My kitchen items first (`GET /api/recipes/{id}/swaps`: light mayo for mayonnaise), else a
+  catalog food or typed text. "Make these my usual" saves them per person and recipe (`recipe_usual`,
+  `GET/PUT /api/recipes/{id}/usual`), applied the next time (also to quick logs that send no `mods`).
+- Server: `diary.mods`, `mods_delta`/`_apply_mods`/`_recipe_nutrition`, `POST /api/recipes/{id}/mods/preview`;
+  `/made`, `/plan/{id}/made` and `/shop` take `mods` (skipped items stay in the kitchen, a swap's kitchen row
+  is used first). `estimate_nutrition` split into `_ing_nutrition`.
+- Better matching: `clean_item` also drops an unclosed "(note" and a "; ..." tail; aliases for mayo and
+  bacon, tried on every shorter word set ("applewood smoked bacon" → pork bacon, not meatless). The Turkey
+  Club estimate went from 428 to 1102 kcal a serving (bacon and mayo were missed or matched to yogurt).
+  Cache v75.
+
 ## 2026-12-11: Recipe photo in the editor
 
 - The New/Edit recipe page has a photo tile next to the name: tap it to pick a picture (preview shows at

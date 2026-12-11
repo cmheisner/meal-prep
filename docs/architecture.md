@@ -167,6 +167,17 @@ values from it for the recipe list (`kcal_est`=1 marks it) and diary logging/sca
 the scan's recipe list use `COALESCE(kcal_per_serving, est_kcal)`. GET one recipe returns the raw
 columns so the editor never mistakes an estimate for a typed-in value.
 
+Meal changes: `mods` JSON `{skip: [key], swap: {key: {item, qty, unit, food_id, fridge_id}}, add: [{item, qty,
+unit, food_id}]}`, key = the ingredient's `clean_item` lowercased (`ingKey` in the app), so reordering a recipe
+keeps them. Stored on `diary.mods` and per person per recipe in `recipe_usual` ("my usual"). Calories are a
+delta on the recipe's own numbers (`_recipe_nutrition` = typed or estimated per serving × servings +
+`mods_delta`): skips and swaps change the batch (÷ recipe servings × servings eaten), extras are on the plate
+(absolute). A swap with no amount keeps the original's; one that can't be weighed counts as no change
+(`missed`). `_apply_mods` feeds `_needs`, so Made it leaves skipped items, uses a swap's `fridge_id` row first,
+and the grocery list follows. `POST /api/diary` with a recipe and no `mods` applies the person's usual.
+App: `modsEditor` (shared by Edit meal, Log food and `changeSheet`), `state.cookMods[rid]` (seeded from the usual)
+for the recipe page and cook mode.
+
 Step phases: `steps.phase` is `prep`/`cook`/`finish` or '' (guess). `guessPhase` in `web/app.js` reads the
 first verb, then any cooking/prep/serving word; a step with no clue keeps the previous step's phase, and
 draining after cooking (pasta, not a can of beans) stays Cook. The recipe page groups steps under Prep / Cook /

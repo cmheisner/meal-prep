@@ -151,6 +151,12 @@ CREATE TABLE IF NOT EXISTS recipe_fav (
   household_id INTEGER NOT NULL, recipe_id INTEGER NOT NULL REFERENCES recipes(id) ON DELETE CASCADE,
   PRIMARY KEY (household_id, recipe_id)
 );
+-- A person's usual changes to a recipe (no bacon, light mayo): JSON like diary.mods (see _parse_mods).
+CREATE TABLE IF NOT EXISTS recipe_usual (
+  profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  recipe_id INTEGER NOT NULL REFERENCES recipes(id) ON DELETE CASCADE,
+  mods TEXT DEFAULT '', PRIMARY KEY (profile_id, recipe_id)
+);
 CREATE INDEX IF NOT EXISTS ix_diary_profile_date ON diary(profile_id, date);
 CREATE INDEX IF NOT EXISTS ix_plan_date ON plan(date);
 """
@@ -255,6 +261,7 @@ def init_db() -> None:
     _add_column(con, "plan", "made_at", "TEXT")
     _add_column(con, "plan", "shopped", "INTEGER DEFAULT 0")
     _add_column(con, "diary", "photo_id", "INTEGER")
+    _add_column(con, "diary", "mods", "TEXT DEFAULT ''")  # skipped / swapped / extra ingredients (JSON)
     _add_column(con, "recipes", "serving_size", "TEXT DEFAULT ''")  # what one serving is, e.g. "1 cup"
     _add_column(con, "steps", "phase", "TEXT DEFAULT ''")  # prep / cook / finish; '' = the app guesses
     # A step's picture or uploaded clip (photos row, kind 'step', no recipe_id so it never becomes a
@@ -1372,8 +1379,9 @@ _RANGE = re.compile(r"^(?:to|-)\s*(\d+\s+\d+/\d+|\d+/\d+|\d+(?:\.\d+)?)\s*(.*)$"
 
 
 def clean_item(name: str) -> str:
-    """'cheese (romano)' -> 'cheese', 'bread flour, plus more' -> 'bread flour' (same as the app)."""
-    return re.sub(r",.*$", "", re.sub(r"\s*\(.*?\)\s*", " ", name or "")).strip()
+    """'cheese (romano)' -> 'cheese', 'bread flour, plus more' -> 'bread flour' (same as ingKey in the app)."""
+    # also an unclosed '(note' and a '; for table salt...' tail
+    return re.sub(r"\s*\(.*$|[,;].*$", "", re.sub(r"\s*\(.*?\)\s*", " ", name or "")).strip()
 
 
 def _words(name: str) -> tuple:
@@ -1425,18 +1433,20 @@ def _tiny(t: dict, amt: float) -> bool:
     return amt / t["f"] < 0.06
 
 
-def _needs(r: dict, factor: float) -> list[dict]:
+def _needs(r: dict, factor: float, mods=None) -> list[dict]:
+    """What the meal takes, with this time's changes (_apply_mods); extras are one plate's, not scaled.
+    'prefer' = the kitchen row a swap or extra was picked from, used first."""
     out = []
-    for i in r["ingredients"]:
+    for i in _apply_mods(r, mods)["ingredients"]:
         if i.get("is_alt"):
             continue
         name = clean_item(i["item"])
         if not name:
             continue
         t = _term(" ".join(x for x in (str(i["qty"] or ""), i["unit"] or "") if x))
-        if t:
+        if t and not i.get("extra"):
             t["amt"] *= factor
-        out.append({"name": name, "term": t, "variety": (i.get("variety") or "").strip()})
+        out.append({"name": name, "term": t, "variety": (i.get("variety") or "").strip(), "prefer": i.get("fridge_id")})
     return out
 
 
@@ -1461,6 +1471,8 @@ def _take(con, need: dict, plan_id: Optional[int] = None) -> tuple[list[tuple[di
     term None = 'have some, amount unknown'. Stock set aside for plan_id counts as free (it's ours)."""
     t = need["term"]
     stock = _stock_for(con, need["name"], plan_id)
+    if need.get("prefer"):  # the kitchen row picked for a swap goes first
+        stock.sort(key=lambda it: it["id"] != need["prefer"])
     if not stock:
         return [], (t["amt"] if t else 1.0)
     if not t:  # recipe says no amount ('salt and pepper'): having it is enough
@@ -1481,12 +1493,12 @@ def _take(con, need: dict, plan_id: Optional[int] = None) -> tuple[list[tuple[di
     return picks, left
 
 
-def _shop(con, rid: int, servings: Optional[float], plan_id: Optional[int] = None) -> dict:
+def _shop(con, rid: int, servings: Optional[float], plan_id: Optional[int] = None, mods=None) -> dict:
     """Choose a meal: set aside what the fridge has (for a planned meal) and list the rest to buy."""
     r = _full_recipe(con, rid)
     factor = float(servings or r["servings"] or 1) / float(r["servings"] or 1)
     buy, from_fridge = [], []
-    for need in _needs(r, factor):
+    for need in _needs(r, factor, mods):
         picks, missing = _take(con, need)  # counts this meal's own set-asides too (same item twice)
         if picks:
             from_fridge.append(need["name"])
@@ -1502,13 +1514,14 @@ def _shop(con, rid: int, servings: Optional[float], plan_id: Optional[int] = Non
     return {**_grocery_add(con, buy), "from_fridge": from_fridge}
 
 
-def _consume(con, rid: int, servings: Optional[float], plan_id: Optional[int] = None) -> dict:
-    """Made it: take what the meal used out of the fridge. Returns the old rows so it can be undone."""
+def _consume(con, rid: int, servings: Optional[float], plan_id: Optional[int] = None, mods=None) -> dict:
+    """Made it: take what the meal used out of the fridge (skipped items stay, swapped ones are used instead).
+    Returns the old rows so it can be undone."""
     r = _full_recipe(con, rid)
     factor = float(servings or r["servings"] or 1) / float(r["servings"] or 1)
     before: dict[int, dict] = {}
     used = []
-    for need in _needs(r, factor):
+    for need in _needs(r, factor, mods):
         picks, _ = _take(con, need, plan_id)
         for it, t, amt in picks:
             cur = one(con.execute("SELECT * FROM fridge WHERE id=? AND household_id=?", (it["id"], hh())))
@@ -1546,13 +1559,72 @@ def _consume(con, rid: int, servings: Optional[float], plan_id: Optional[int] = 
           summary="Add what a recipe needs to the grocery list, skipping what the fridge has")
 def recipe_shop(rid: int, body: dict | None = None):
     with db(True) as con:
-        return _shop(con, rid, (body or {}).get("servings"))
+        return _shop(con, rid, (body or {}).get("servings"), mods=(body or {}).get("mods"))
 
 
 @app.post("/api/recipes/{rid}/made", dependencies=auth, summary="Made it (not planned): take the ingredients out of the fridge")
 def recipe_made(rid: int, body: dict | None = None):
     with db(True) as con:
-        return _consume(con, rid, (body or {}).get("servings"))
+        return _consume(con, rid, (body or {}).get("servings"), mods=(body or {}).get("mods"))
+
+
+@app.post("/api/recipes/{rid}/mods/preview", dependencies=auth,
+          summary="Calories and macros of servings of a recipe with skips, swaps and extras")
+def mods_preview(rid: int, body: dict | None = None):
+    body = body or {}
+    sv = float(body.get("servings") or 1)
+    with db() as con:
+        _full_recipe(con, rid)  # 404 if gone
+        base = _recipe_nutrition(con, rid, sv)
+        total = _recipe_nutrition(con, rid, sv, body.get("mods"))
+        missed = mods_delta(_full_recipe(con, rid), body.get("mods"), sv)["missed"] if _parse_mods(body.get("mods")) else []
+    return {"base": base, "total": total, "missed": missed, "mods": _parse_mods(body.get("mods"))}
+
+
+SWAP_ALIAS = {"mayo": "mayonnaise", "parm": "parmesan", "catsup": "ketchup", "scallion": "green onion"}
+
+
+def _swap_words(name: str) -> set:
+    return set(" ".join(SWAP_ALIAS.get(w, w) for w in item_key(name).split()).split())
+
+
+@app.get("/api/recipes/{rid}/swaps", dependencies=auth,
+         summary="Per ingredient: kitchen items that could stand in for it (light mayo for mayonnaise)")
+def recipe_swaps(rid: int):
+    with db() as con:
+        r = _full_recipe(con, rid)
+        fridge = rows(con.execute("SELECT id, name, qty, location, expires_at FROM fridge WHERE household_id=? AND meal=0 "
+                                  "ORDER BY expires_at IS NULL, expires_at, id", (hh(),)))
+    out = []
+    for i in r["ingredients"]:
+        if i.get("is_alt") or not clean_item(i["item"]):
+            continue
+        a = _swap_words(i["item"])
+        like = [f for f in fridge if not same_food(f["name"], i["item"])
+                and (b := _swap_words(f["name"])) and a and (a <= b or b <= a)]
+        out.append({"key": _ing_key(i["item"]), "item": i["item"], "kitchen": like})
+    return out
+
+
+@app.get("/api/recipes/{rid}/usual", dependencies=auth, summary="A person's usual changes to this recipe")
+def get_usual(rid: int, profile_id: int):
+    with db() as con:
+        _own(con, "profiles", profile_id, "person")
+        row = one(con.execute("SELECT mods FROM recipe_usual WHERE profile_id=? AND recipe_id=?", (profile_id, rid)))
+    return {"mods": _parse_mods(row and row["mods"])}
+
+
+@app.put("/api/recipes/{rid}/usual", dependencies=auth, summary="Save (or clear, with no changes) my usual changes")
+def put_usual(rid: int, body: dict, request: Request):
+    pid = _require_me(request, body.get("profile_id") or None)
+    m = _mods_json(body.get("mods"))
+    with db(True) as con:
+        _full_recipe(con, rid)
+        if m:
+            con.execute("INSERT OR REPLACE INTO recipe_usual(profile_id, recipe_id, mods) VALUES(?,?,?)", (pid, rid, m))
+        else:
+            con.execute("DELETE FROM recipe_usual WHERE profile_id=? AND recipe_id=?", (pid, rid))
+    return {"ok": True}
 
 
 @app.post("/api/made/undo", dependencies=auth, summary="Undo 'made it': put the fridge rows and set-asides back")
@@ -1577,7 +1649,7 @@ def made_undo(body: dict):
 # ---------------------------------------------------------------- diary
 
 DIARY_COLS = {"profile_id", "date", "slot", "recipe_id", "text", "servings", "kcal", "protein_g",
-              "carbs_g", "fat_g", "note", "photo_id"}
+              "carbs_g", "fat_g", "note", "photo_id", "mods"}
 
 
 @app.get("/api/diary", dependencies=auth)
@@ -1613,17 +1685,18 @@ def _own_diary(con, did: int) -> dict:
 def add_diary(body: dict, request: Request):
     data = _clean(body, DIARY_COLS)
     data["profile_id"] = _require_me(request, data.get("profile_id") or None)
+    if "mods" in data:
+        data["mods"] = _mods_json(data["mods"])
     if data.get("recipe_id") and data.get("kcal") in (None, ""):
         with db() as con:
-            r = one(con.execute("SELECT * FROM recipes WHERE id=?", (data["recipe_id"],)))
-        if r:
-            r = with_estimate(r)
-            s = float(data.get("servings") or 1)
-            for k in ("kcal", "protein_g", "carbs_g", "fat_g"):
-                src = "kcal_per_serving" if k == "kcal" else k
-                if r.get(src) is not None:
-                    data[k] = round(r[src] * s, 1)
-            data.setdefault("text", r["title"])
+            r = one(con.execute("SELECT title FROM recipes WHERE id=?", (data["recipe_id"],)))
+            if r and "mods" not in data:  # a quick log (planned meal): the person's usual changes
+                u = one(con.execute("SELECT mods FROM recipe_usual WHERE profile_id=? AND recipe_id=?",
+                                    (data["profile_id"], data["recipe_id"])))
+                data["mods"] = (u and u["mods"]) or ""
+            if r:
+                data.update(_recipe_nutrition(con, data["recipe_id"], float(data.get("servings") or 1), data.get("mods")))
+                data.setdefault("text", r["title"])
     data["created_at"] = now()
     with db(True) as con:
         _diary_checks(con, data)
@@ -1633,11 +1706,18 @@ def add_diary(body: dict, request: Request):
 @app.put("/api/diary/{did}", dependencies=auth)
 def update_diary(did: int, body: dict, request: Request):
     data = _clean(body, DIARY_COLS)
+    if "mods" in data:
+        data["mods"] = _mods_json(data["mods"])
     with db(True) as con:
-        _require_me(request, _own_diary(con, did)["profile_id"])
+        old = _own_diary(con, did)
+        _require_me(request, old["profile_id"])
         if "profile_id" in data:
             _require_me(request, data["profile_id"])
         _diary_checks(con, data)
+        # new changes or servings on a recipe entry: work the calories out again from the recipe
+        if old["recipe_id"] and ("mods" in data or "servings" in data) and "kcal" not in data:
+            data.update(_recipe_nutrition(con, old["recipe_id"], float(data.get("servings", old["servings"]) or 1),
+                                          data.get("mods", old.get("mods"))))
         _update(con, "diary", did, data)
     return {"ok": True}
 
@@ -1690,7 +1770,7 @@ def shop_plan(body: dict):
 
 
 @app.post("/api/plan/{pid}/made", dependencies=auth, summary="Made it: take what it used out of the fridge")
-def plan_made(pid: int):
+def plan_made(pid: int, body: dict | None = None):
     with db(True) as con:
         p = _own(con, "plan", pid, "plan")
         if p["made_at"]:
@@ -1698,7 +1778,7 @@ def plan_made(pid: int):
         if not p["recipe_id"]:
             con.execute("UPDATE plan SET made_at=? WHERE id=?", (now(), pid))
             return {"used": [], "undo": {"plan_id": pid, "fridge": [], "uses": []}}
-        return _consume(con, p["recipe_id"], p["servings"], pid)
+        return _consume(con, p["recipe_id"], p["servings"], pid, (body or {}).get("mods"))
 
 
 @app.put("/api/plan/{pid}", dependencies=auth)
@@ -1799,7 +1879,8 @@ _NUTRI = ("kcal", "protein_g", "carbs_g", "fat_g")
 _CATEGORIES = {"fish", "spices", "nuts", "seeds", "beverages", "leavening agents", "game meat", "crustaceans",
                "mollusks", "sweeteners", "candies", "cereals", "snacks", "alcoholic beverage", "fast foods"}
 # Bare names that mean the everyday kind
-_ALIAS = {"flour": "all purpose flour", "milk": "whole milk", "bread": "white bread", "steak": "beef steak",
+_ALIAS = {"flour": "all purpose flour", "mayo": "mayonnaise regular", "mayonnaise": "mayonnaise regular",
+          "light mayo": "light mayonnaise", "bacon": "pork cured bacon", "smoked bacon": "pork cured bacon", "milk": "whole milk", "bread": "white bread", "steak": "beef steak",
           "unsalted butter": "butter without salt"}
 
 
@@ -1840,6 +1921,7 @@ def _match_foods(item: str, prep: str = "", unit: str = "") -> list[dict]:
     tries = [words[i:] for i in range(n)] + [words[:j] for j in range(n - 1, 0, -1)] + [[w] for w in reversed(words)]
     seen = set()
     for ws in tries:
+        ws = _ALIAS.get(" ".join(ws), " ".join(ws)).split()  # 'applewood smoked bacon' -> ... 'bacon' -> pork bacon
         # LIKE-friendly: 'strawberry' -> 'strawberr' so 'Strawberries' is found too
         q = " ".join(w[:-1] if len(w) > 4 and w.endswith("y") else w for w in ws)
         if q in seen or len(q) < 3:
@@ -1930,30 +2012,152 @@ def _grams(qty: str, unit: str, f: dict) -> Optional[float]:
     return f.get("serving_g") and t["amt"] * f["serving_g"]
 
 
+def _ing_counts(i: dict) -> bool:
+    """An ingredient with an amount that has calories ('salt to taste' and water don't)."""
+    if i.get("is_alt") or not (i.get("item") or "").strip() or not _NUM.match(str(i.get("qty") or "")):
+        return False
+    return not set(_words(i["item"])) - _all_words("lukewarm warm cold hot boiling") <= {"water", "ice"}
+
+
+def _ing_nutrition(i: dict) -> Optional[tuple[dict, dict]]:
+    """kcal/macros of one ingredient row as written, and what it was matched to; None when no catalog food
+    can be weighed for its amount. A row with food_id (a swap or extra picked from the catalog) uses that food."""
+    foods = []
+    if i.get("food_id"):
+        with db() as con:
+            f = one(con.execute("SELECT * FROM foods WHERE id=?", (i["food_id"],)))
+        foods = [f] if f and _food_nutrition(f) else []
+    foods += _match_foods(i["item"], i.get("prep", ""), i.get("unit", ""))
+    # the best match the amount can be weighed for ('1 crown' needs a count measure)
+    f, g = next(((f, g) for f in foods if (g := _grams(i.get("qty"), i.get("unit", ""), f))), (None, None))
+    if not g:
+        return None
+    p = _food_nutrition(f) or {}
+    return {k: (p.get(k) or 0) * g / 100 for k in _NUTRI}, {"item": i["item"], "food": f["name"], "g": round(g)}
+
+
 def estimate_nutrition(r: dict) -> dict:
     """Per-serving kcal/macros from the ingredients; 'used' and 'missed' say what was counted.
     Ingredients with no amount ('salt to taste') are left out without counting as missed."""
     tot = dict.fromkeys(_NUTRI, 0.0)
     used, missed = [], []
     for i in r.get("ingredients") or []:
-        if i.get("is_alt") or not (i.get("item") or "").strip() or not _NUM.match(str(i.get("qty") or "")):
+        if not _ing_counts(i):
             continue
-        if set(_words(i["item"])) - _all_words("lukewarm warm cold hot boiling") <= {"water", "ice"}:
-            continue  # no calories
-        # the best match the amount can be weighed for ('1 crown' needs a count measure)
-        f, g = next(((f, g) for f in _match_foods(i["item"], i.get("prep", ""), i.get("unit", ""))
-                     if (g := _grams(i.get("qty"), i.get("unit", ""), f))), (None, None))
-        if not g:
+        res = _ing_nutrition(i)
+        if not res:
             missed.append(i["item"])
             continue
-        p = _food_nutrition(f)
         for k in _NUTRI:
-            tot[k] += (p.get(k) or 0) * g / 100
-        used.append({"item": i["item"], "food": f["name"], "g": round(g)})
+            tot[k] += res[0][k]
+        used.append(res[1])
     if not used:
         return {"used": [], "missed": missed}
     n = float(r.get("servings") or 1) or 1
     return {**{k: round(v / n, 1) for k, v in tot.items()}, "used": used, "missed": missed}
+
+
+# Meal changes: what one person did differently this time (no bacon, light mayo, a slice of cheese on top).
+# mods = {"skip": [key], "swap": {key: {item, qty, unit, food_id, fridge_id}}, "add": [{item, qty, unit,
+# food_id, fridge_id}]}; key = the ingredient's clean_item, lowercased, so reordering the recipe keeps them.
+# Skips and swaps change the batch (shared by its servings); extras are on that person's plate.
+
+def _ing_key(item: str) -> str:
+    return clean_item(item or "").lower()
+
+
+def _parse_mods(m) -> dict:
+    if isinstance(m, str):
+        m = parseJSON(m)
+    if not isinstance(m, dict):
+        return {}
+
+    def part(x):
+        return {k: str(x.get(k) or "").strip() for k in ("item", "qty", "unit")} | \
+            {k: int(x[k]) for k in ("food_id", "fridge_id") if str(x.get(k) or "").isdigit()}
+    skip = sorted({_ing_key(str(x)) for x in m.get("skip") or [] if _ing_key(str(x))})
+    swap = {_ing_key(str(k)): part(v) for k, v in (m.get("swap") or {}).items()
+            if isinstance(v, dict) and str(v.get("item") or "").strip() and _ing_key(str(k)) not in skip}
+    add = [part(a) for a in m.get("add") or [] if isinstance(a, dict) and str(a.get("item") or "").strip()]
+    return {k: v for k, v in (("skip", skip), ("swap", swap), ("add", add)) if v}
+
+
+def _mods_json(m) -> str:
+    m = _parse_mods(m)
+    return json.dumps(m) if m else ""
+
+
+def _swapped(i: dict, s: dict) -> dict:
+    """The ingredient row with the swap in place; the original amount when the swap gives none."""
+    return {**i, "item": s["item"], "qty": s["qty"] or i.get("qty"), "unit": s["unit"] if s["qty"] else i.get("unit", ""),
+            "prep": "", "variety": "", "food_id": s.get("food_id"), "fridge_id": s.get("fridge_id")}
+
+
+def _extra_row(a: dict) -> dict:
+    return {"item": a["item"], "qty": a["qty"] or "1", "unit": a["unit"], "prep": "", "variety": "",
+            "food_id": a.get("food_id"), "fridge_id": a.get("fridge_id")}
+
+
+def mods_delta(r: dict, mods, servings: float = 1) -> dict:
+    """How much the changes add (negative = take away) to `servings` of the recipe; 'missed' = changes that
+    couldn't be weighed (then that swap counts as no change)."""
+    m = _parse_mods(mods)
+    d, missed = dict.fromkeys(_NUTRI, 0.0), []
+    share = float(servings or 1) / (float(r.get("servings") or 1) or 1)
+    skip, swap = set(m.get("skip", [])), m.get("swap", {})
+
+    def val(i):
+        if not _ing_counts(i):
+            return dict.fromkeys(_NUTRI, 0.0)
+        res = _ing_nutrition(i)
+        if not res:
+            missed.append(i["item"])
+        return res and res[0]
+    for i in r.get("ingredients") or []:
+        if i.get("is_alt"):
+            continue
+        k = _ing_key(i["item"])
+        if k in skip:
+            old, new = val(i), dict.fromkeys(_NUTRI, 0.0)
+        elif k in swap:
+            old, new = val(i), val(_swapped(i, swap[k]))
+        else:
+            continue
+        if old is not None and new is not None:
+            for n in _NUTRI:
+                d[n] += (new[n] - old[n]) * share
+    for a in m.get("add", []):
+        v = val(_extra_row(a))
+        for n in _NUTRI:
+            d[n] += (v or {}).get(n, 0)
+    return {**{k: round(v, 1) for k, v in d.items()}, "missed": missed}
+
+
+def _apply_mods(r: dict, mods) -> dict:
+    """The recipe as made this time: skipped rows gone, swaps in place, extras at the end (extra=1)."""
+    m = _parse_mods(mods)
+    if not m:
+        return r
+    skip, swap, out = set(m.get("skip", [])), m.get("swap", {}), []
+    for i in r.get("ingredients") or []:
+        k = _ing_key(i["item"])
+        if i.get("is_alt") or k not in skip:
+            out.append(_swapped(i, swap[k]) if not i.get("is_alt") and k in swap else i)
+    out += [_extra_row(a) | {"extra": 1} for a in m.get("add", [])]
+    return {**r, "ingredients": out}
+
+
+def _recipe_nutrition(con, rid: int, servings: float, mods=None) -> dict:
+    """kcal/macros for `servings` of a recipe (typed-in values, else the estimate) with the changes applied."""
+    r = one(con.execute("SELECT * FROM recipes WHERE id=?", (rid,)))
+    if not r:
+        return {}
+    r = with_estimate(r)
+    out = {k: round(r[TYPED_COLS[k]] * servings, 1) for k in _NUTRI if r.get(TYPED_COLS[k]) is not None}
+    if _parse_mods(mods):
+        d = mods_delta(_full_recipe(con, rid), mods, servings)
+        out = {k: round(max(0.0, v + d[k]), 1) for k, v in out.items()}
+    return out
 
 
 def save_estimate(rid: int, calc: Optional[dict] = None) -> None:
@@ -2735,6 +2939,7 @@ def export_all():
         "photos": ("SELECT * FROM photos WHERE household_id=?", (h,)),
         "grocery": ("SELECT * FROM grocery WHERE household_id=?", (h,)),
         "diary": (f"SELECT * FROM diary WHERE profile_id IN ({people})", (h,)),
+        "recipe_usual": (f"SELECT * FROM recipe_usual WHERE profile_id IN ({people})", (h,)),
         "plan": ("SELECT * FROM plan WHERE household_id=?", (h,)),
         "notes": ("SELECT * FROM notes WHERE household_id=?", (h,)),
         "fridge": ("SELECT * FROM fridge WHERE household_id=?", (h,)),
