@@ -1938,6 +1938,14 @@ const amtValue = (w) => {
   const qty = $('.amt-n', w).value.trim(), u = $('.amt-u', w).value;
   return w.dataset.o != null && `${qty}|${u}` === w.dataset.p ? w.dataset.o : amtJoin(qty, u);
 };
+// A package size: number + weight/volume + what it comes in ('15 oz can'); the estimate reads the weight.
+const PKG_UNITS = ['oz', 'fl oz', 'lb', 'g', 'kg', 'ml', 'l'];
+const pkgField = (text, { id = '' } = {}) => {
+  const m = (sizedUnit(text) || '').match(/^(\S+) (fl oz|\S+) (\S+)$/) || [];
+  const [n, u, c] = [m[1] || '', m[2] || 'oz', m[3] && m[3] !== 'each' ? m[3] : ''];
+  return `<span class="amt pkg" ${id ? `id="${id}"` : ''}><input type="text" class="amt-n" placeholder="Size" aria-label="Package size" value="${esc(n)}"><select class="pk-u" aria-label="Package unit">${PKG_UNITS.map((x) => `<option ${x === u ? 'selected' : ''}>${x}</option>`).join('')}</select><select class="pk-c" aria-label="Comes in"><option value="">–</option>${CONTAINERS.map((x) => `<option ${x === c ? 'selected' : ''}>${x}</option>`).join('')}</select>${text && !m[1] ? `<small class="muted amt-x">Was "${esc(text)}"</small>` : ''}</span>`;
+};
+const pkgValue = (w) => { const n = $('.amt-n', w).value.trim(); return n ? [n, $('.pk-u', w).value, $('.pk-c', w).value].filter(Boolean).join(' ') : ''; };
 // numbers, fractions, decimals and ranges only in an amount box
 document.addEventListener('input', (e) => { const i = e.target.closest?.('.amt-n'); if (i) { const v = i.value.replace(/[^\d./\s-]/g, ''); if (v !== i.value) i.value = v; } });
 const TIME_OPTS = [5, 10, 15, 20, 25, 30, 40, 45, 60, 75, 90, 120, 180, 240, 360, 480];
@@ -3056,7 +3064,7 @@ async function labelFood(pre, onAdd) {
         <label class="f"><span>Brand (optional)</span><input type="text" id="lb-b" value=""></label></div>
       <div class="grid2"><label class="f"><span>Serving size</span>${amtField(r.serving, { id: 'lb-s' })}</label>
         <label class="f"><span>Serving weight g</span><input type="number" inputmode="decimal" step="any" min="0" id="lb-g" placeholder="55" value="${r.serving_g ?? ''}"></label></div>
-      <label class="f"><span>Package</span><input type="text" id="lb-p" placeholder="e.g. 15 oz can" value="${esc(r.package)}"></label>
+      <label class="f"><span>Package</span>${pkgField(r.package, { id: 'lb-p' })}</label>
       <b>Per serving</b>
       <div class="grid2 g4">${LABEL_FIELDS.map(nf).join('')}</div>
       <b>In this recipe</b>
@@ -3071,7 +3079,7 @@ async function labelFood(pre, onAdd) {
   $('#lb-go', el).onclick = async () => {
     const name = v('lb-n');
     if (!name) { toast('Give the food a name'); $('#lb-n', el).focus(); return; }
-    const body = { name, brand: v('lb-b'), serving: amtValue($('#lb-s', el)), serving_g: v('lb-g') || null, package: v('lb-p') };
+    const body = { name, brand: v('lb-b'), serving: amtValue($('#lb-s', el)), serving_g: v('lb-g') || null, package: pkgValue($('#lb-p', el)) };
     $$('[data-k]', el).forEach((i) => { body[i.dataset.k] = i.value === '' ? null : Number(i.value); });
     try { await POST('/api/foods/label', body); } catch (e) { return fail(e); }
     s.close();

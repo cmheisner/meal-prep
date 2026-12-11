@@ -1,5 +1,9 @@
 ﻿# Changelog
 
+## 2026-12-11: Label package is a size, a unit and a container
+
+- Scan a label → Package is now a size box, a weight/volume dropdown (oz, fl oz, lb, g, kg, ml, l) and what it comes in (can, jar, bag...). The server stores it as "15 oz can" (`_label_package`), the form the estimate reads for a bare "1 can".
+
 ## 2026-12-11: Clear button on the recipe search
 
 - The recipe search box has an X that clears it. Leaving Recipes (another tab, or opening a recipe) clears the search; the 5 s refresh doesn't, so typing isn't interrupted (`render` in `web/app.js`).

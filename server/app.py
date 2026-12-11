@@ -2842,6 +2842,16 @@ LABEL_KEYS = ("kcal", "protein_g", "carbs_g", "fat_g", "fiber_g", "sugar_g", "sa
               "cholesterol_mg", "potassium_mg")
 
 
+def _label_package(text) -> str:
+    """A label's package as a size the estimate can read: '15-ounce can' -> '15 oz can', '16 oz' -> '16 oz'."""
+    t = str(text or "").strip()
+    s = units.sized(t, bare=False)
+    if s:
+        return s[:60]
+    q, u, _ = units.norm_ing(t, "")
+    return (units.join(q, u) if q and u in ("oz", "fl oz", "lb", "g", "kg", "ml", "l") else "")[:60]
+
+
 def _num_or_none(v) -> Optional[float]:
     try:
         x = float(v)
@@ -2866,7 +2876,7 @@ def add_label_food(body: dict):
         # (source, source_id) is unique: one label food per name + brand
         "name": name, "food_group": brand or "From a label", "source": "label", "source_id": f"{name.lower()}|{brand.lower()}",
         "serving": f"{serving} ({fmt_g(g)} g)" if serving and g else serving or (f"{fmt_g(g)} g" if g else ""),
-        "serving_g": g, "package": str(body.get("package") or "").strip()[:60],
+        "serving_g": g, "package": _label_package(body.get("package")),
         "per100": json.dumps({k: round(v * 100 / g, 3) for k, v in nut.items() if v is not None}) if g else "",
         "portions": json.dumps(([{"label": serving, "g": g}] if serving and g else []) + ([{"label": "100 g", "g": 100}] if g else [])),
         **nut,

@@ -971,3 +971,4 @@ b, strong { font-weight: 800; }
 .amt > .amt-n { flex: 1 1 56px; min-width: 56px; width: 0; }
 .amt > .amt-u { flex: 1.5 1 0; min-width: 0; }
 .amt.inl { flex: 2; }
+.amt.pkg > select { flex: 1 1 0; min-width: 0; }
