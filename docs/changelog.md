@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-11: Camera or photos when adding a picture on a phone
+
+- Scan a label, receipt, list screenshot, "Upload my own", the recipe cover and step pictures now ask first on a
+  touch device: **Take a photo** (opens the camera) or **Choose from photos**. Android only showed the gallery before.
+  Desktops still open the file picker straight away. Multi-file and video inputs are unchanged.
+
 ## 2026-12-11: Taking a meal off the plan takes its groceries off too
 
 - Removing a planned meal (Plan page, or "Didn't have it" in the Food diary) now also takes back what it put on
