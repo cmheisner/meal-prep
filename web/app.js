@@ -908,7 +908,7 @@ function swipeRow(li, onSwipe) {
 }
 // Swiped-away Use soon rows, holding their place with an Undo for a few seconds. Kept outside the view
 // so the live refresh doesn't drop them.
-const TOSS_UNDO_MS = 8000;
+const TOSS_UNDO_MS = 5000;
 const tossed = new Map(); // fridge id -> { it, at (its row), r (batch result), timer }
 function forgetToss(id) {
   const t = tossed.get(id); if (!t) return;

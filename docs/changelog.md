@@ -3,7 +3,7 @@
 ## 2026-12-12: Swipe items off Use soon
 
 - On the Food diary, swipe a **Use soon** row left or right to remove it from your kitchen (spoiled, thrown out).
-  An **Undo** button takes the row's place for 8 seconds.
+  An **Undo** button takes the row's place for 5 seconds.
 
 ## 2026-12-12: Log food asks picture, screenshot or manual
 
