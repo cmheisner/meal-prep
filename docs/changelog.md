@@ -1,5 +1,11 @@
 ﻿# Changelog
 
+## 2026-12-12: Plain beers added to the drinks
+
+- Seven beers (American light and regular averages, ultra-light, light and American lagers, craft IPA, imperial
+  IPA/stout; 12 fl oz, typed kcal and carbs) added to `Cocktails` with the `beer` tag through `POST /api/recipes`.
+  Style entries use the middle of each range. Data only, nothing added to the repo.
+
 ## 2026-12-11: Edit food (package size, serving, nutrition for the item itself)
 
 - Recipe page → tap an ingredient's picture → **Edit food details** opens the catalog food that ingredient is
