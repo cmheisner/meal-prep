@@ -906,6 +906,18 @@ function swipeRow(li, onSwipe) {
     document.addEventListener('pointermove', move); document.addEventListener('pointerup', end); document.addEventListener('pointercancel', end);
   });
 }
+// Swiped-away Use soon rows, holding their place with an Undo for a few seconds. Kept outside the view
+// so the live refresh doesn't drop them.
+const TOSS_UNDO_MS = 8000;
+const tossed = new Map(); // fridge id -> { it, at (its row), r (batch result), timer }
+function forgetToss(id) {
+  const t = tossed.get(id); if (!t) return;
+  clearTimeout(t.timer); tossed.delete(id);
+  tossed.forEach((o) => { if (o.at > t.at) o.at -= 1; });
+  const li = $(`[data-tossed="${id}"]`); if (!li) return;
+  const ul = li.parentElement; li.remove();
+  if (!ul.children.length) ul.closest('.card').remove();
+}
 function bindDiary(root, canEdit) {
   hydratePhotos(root);
   diaryFoodPics(root);
@@ -3837,7 +3849,9 @@ async function viewDiary(main, [routeDay] = []) {
     isToday ? GET('/api/ideas?limit=200').catch(() => []) : [],
   ]);
   if (isToday) loadIdeas(ideas, 4);
-  const useSoon = fridge.filter((i) => expInfo(i).cls !== 'ok').slice(0, 6);
+  const useSoon = fridge.filter((i) => expInfo(i).cls !== 'ok' && !tossed.has(i.id));
+  if (isToday) [...tossed.values()].sort((x, y) => x.at - y.at).forEach((t) => useSoon.splice(t.at, 0, t.it));
+  useSoon.splice(6);
   const recipes = entries.some((e) => e.recipe_id) ? await GET('/api/recipes').catch(() => []) : [];
   const pics = Object.fromEntries(recipes.map((r) => [r.id, r.cover_photo_id || r.first_photo_id]));
   const target = p && p.stats && p.stats.target_kcal;
@@ -3860,7 +3874,7 @@ async function viewDiary(main, [routeDay] = []) {
         ${plan.length || isToday ? `<div class="card"><div class="section-title" style="margin-top:0"><h2><span aria-hidden="true">🍽️</span> On the menu</h2><a class="btn sm" href="#/plan">Plan</a></div>
           ${plan.length ? `<ul class="list">${menu}</ul>` : `<p class="muted">Nothing planned yet. Pick an idea below or open the planner.</p>`}</div>` : ''}
         ${useSoon.length ? `<div class="card"><div class="section-title" style="margin-top:0"><h2><span aria-hidden="true">⏳</span> Use soon</h2><a class="btn sm" href="#/fridge">My kitchen</a></div>
-          <ul class="list">${useSoon.map((i) => { const x = expInfo(i); return `<li class="fitem swipe exp-${x.cls}" data-toss="${i.id}"><span class="swipe-bg" aria-hidden="true">${icon('trash')}${icon('trash')}</span><div class="swipe-in"><span class="grow">${esc(i.name)}</span><span class="exp exp-${x.cls}">${x.text}</span></div></li>`; }).join('')}</ul>
+          <ul class="list">${useSoon.map((i) => { if (tossed.has(i.id)) return `<li class="fitem" data-tossed="${i.id}"><span class="grow muted">Removed ${esc(i.name)}</span><button class="btn sm" data-untoss="${i.id}">Undo</button></li>`; const x = expInfo(i); return `<li class="fitem swipe exp-${x.cls}" data-toss="${i.id}"><span class="swipe-bg" aria-hidden="true">${icon('trash')}${icon('trash')}</span><div class="swipe-in"><span class="grow">${esc(i.name)}</span><span class="exp exp-${x.cls}">${x.text}</span></div></li>`; }).join('')}</ul>
           <p class="muted hint" style="margin:10px 0 0">Threw something out? Swipe it away.</p></div>` : ''}
         ${isToday && ideas.length ? `<div class="card" id="ideabox"><div class="section-title" style="margin-top:0"><h2><span aria-hidden="true">✨</span> Ideas</h2>${ideaArrows()}</div>
           <div class="rgrid" id="ideas">${ideaCards()}</div></div>` : ''}
@@ -3879,12 +3893,22 @@ async function viewDiary(main, [routeDay] = []) {
   bindIdeas();
   $$('[data-toss]', main).forEach((li) => swipeRow(li, async () => {
     const it = useSoon.find((i) => String(i.id) === li.dataset.toss);
+    const at = [...li.parentElement.children].indexOf(li);
     try {
       const r = await POST('/api/fridge/batch', { ids: [it.id], action: 'delete' });
-      toast(`Removed ${it.name}`, 6000, undoRows(r));
+      tossed.set(it.id, { it, at, r, timer: setTimeout(() => forgetToss(it.id), TOSS_UNDO_MS) });
     } catch (err) { fail(err); }
     render(); // also puts the row back if it failed
   }));
+  $$('[data-untoss]', main).forEach((b) => b.onclick = async () => {
+    const id = Number(b.dataset.untoss), t = tossed.get(id); if (!t) return;
+    clearTimeout(t.timer); b.disabled = true; // don't let it expire mid-restore
+    try {
+      await POST('/api/fridge/batch', { action: 'restore', rows: t.r.before, uses: t.r.uses });
+      tossed.delete(id);
+    } catch (err) { fail(err); t.timer = setTimeout(() => forgetToss(id), TOSS_UNDO_MS); }
+    render();
+  });
   $$('[data-made]', main).forEach((b) => b.onclick = () => madePlan(b.dataset.made));
   // Didn't eat it: take it off that day's plan (same as removing it on the Plan page).
   $$('[data-skipplan]', main).forEach((b) => b.onclick = async () => {

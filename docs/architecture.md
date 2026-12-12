@@ -281,7 +281,8 @@ has no `per_meal` budget. `_kinds_migrate` moved the old time-named categories o
 Diary rows (`diaryRow`): picture = the entry's photo, else the recipe's cover (from `GET /api/recipes`), else the food's
 item picture (`POST /api/items/lookup`). Tap opens `editMealSheet` (recipe) or `entrySheet`; `dragRow` moves a row to
 another meal card (touch: 350 ms hold first; the live refresh waits while `state.dragging`).
-The Use soon card's rows swipe away (`swipeRow`): `fridge/batch` `delete`, with `restore` as Undo.
+The Use soon card's rows swipe away (`swipeRow`): `fridge/batch` `delete`, with `restore` as Undo on a placeholder row
+kept in `tossed` for `TOSS_UNDO_MS`, so live refreshes don't drop it.
 
 Recipe ideas (`ideaDeck` in `web/app.js`): the whole `/api/ideas` list is paged through in the browser; its order is
 kept in memory so live refreshes don't reshuffle. One timer advances it, on the diary and Ideas & notes.
