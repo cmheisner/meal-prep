@@ -84,7 +84,7 @@ minutes.
 - Give the oven rack position when it matters: "middle rack".
 - Preheat in the first Prep step.
 - Measure flour by spooning it into the cup and leveling the top. Add grams if you have them:
-  `1 cup (125 g) flour` is typed as amount `1 cup`, item `flour`, prep `125 g`.
+  `1 cup flour, 125 g`.
 - **Softened butter:** a finger leaves a dent without sinking through.
 - **Room temperature eggs:** out of the fridge 30 min.
 - For batter and dough, write "mix until no dry flour shows".
@@ -161,7 +161,7 @@ These are the standard words. Use them as they're defined here, with no other na
 | **Rinse** | Run cold water over it. |
 | **Pat dry** | Press with paper towels to take off water. |
 | **Season** | Add salt and pepper, or the spices listed. |
-| **Rest** | Leave it alone off the heat. Give the time. |
+| **Rest** | Leave it alone off the heat. Write `Let it rest 10 min.` |
 | **Marinate** | Soak in a sauce in the fridge. Give the time. |
 | **Proof** | Let dough sit somewhere warm until it gets bigger. Say how big: "doubled". |
 | **Cool** | Leave until no longer hot. Say where: "on a rack". |
@@ -216,47 +216,46 @@ Use a sign you can check, and add a thermometer number when it's meat.
 
 ## Blank template
 
-Copy this, fill in the blanks and delete what you don't use.
+Copy this, replace the blanks and delete the lines you don't use. Keep the headings and colons as they are,
+so the app can read it.
 
 ```
-TITLE: ____________________
-SERVINGS: ____    PREP: ____ min    COOK: ____ min    TOTAL: ____ min
-OVEN: ____°F, ______ rack (or none)
-PAN: ______ in, greased / lined (or none)
+Recipe name
+Servings: __
+Prep time: __ min
+Cook time: __ min
 
-INGREDIENTS
+Ingredients
 [amount] [unit] [item], [prep]
-____ ____ ________________, ____________
-____ ____ ________________, ____________
-____ ____ ________________, ____________
+[amount] [unit] [item], [prep]
+Sauce:
+[amount] [unit] [item], [prep]
 
-Sauce:   (heading for a part, if needed)
-____ ____ ________________, ____________
-
-STEPS
-Prep
+Steps
+Prep:
 1. [Verb] [what] [where/how].
-2. ____________________________________________
-
-Cook
+2. [Verb] [what] [where/how].
+Cook:
 3. [Verb] [what] [where/how] [heat] until [sign], [time].
-4. ____________________________________________
-
-Serve & store
+4. [Verb] [what] [where/how] [heat] until [sign], [time].
+Serve & store:
 5. [Verb] [what] [how].
-6. Store in [container] in the [fridge/freezer] up to [__ days].
-   Reheat [how] until [sign], [time].
+6. Store in [container] in the [fridge/freezer] up to [number] days.
+7. Reheat [how] until [sign], [time].
 
-NOTES (optional, one line each)
-- ____________________________________________
+Notes
+Oven: __°F, __ rack
+Pan: __ in, [greased/lined]
+[anything else, one line each]
 ```
+
+`Sauce:` is a heading for one part of the recipe. Delete it if there's only one part.
 
 ## Typing it into the app
 
-- **Ingredients:** paste the lines with **Paste a list**, one per line. A heading line ends with a colon: `Sauce:`.
-- **Steps:** paste the steps without the `Prep`, `Cook` and `Serve & store` headings, or the headings become
-  steps. The app sorts each step into a group. Change the group on a step if it guesses wrong.
-- **Oven, pan and notes:** put them in the steps or in Notes.
+Add a recipe, tap **Paste the recipe text** and paste the whole filled template. The app fills in the name,
+servings, times, ingredients, steps and notes. It sorts each step into a group itself, so change the group
+on a step if it guesses wrong. To type it field by field instead, leave out the group headings in the steps.
 
 ## Final check
 
