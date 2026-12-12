@@ -158,6 +158,9 @@ main { padding: 16px 16px calc(var(--tabbar-h) + 24px); max-width: 1100px; width
 .btn svg { width: 18px; height: 18px; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .row.end { justify-content: flex-end; }
+/* Checkbox labels: the box stays beside its text (first line), which wraps inside itself. */
+label.row:has(> input[type=checkbox]) { flex-wrap: nowrap; align-items: flex-start; }
+label.row > input[type=checkbox] { flex: none; width: 18px; height: 18px; margin: calc((1lh - 18px) / 2) 0 0; }
 .spacer { flex: 1; }
 input[type=text], input[type=number], input[type=date], input[type=url], input[type=password], input[type=search],
 select, textarea {

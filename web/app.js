@@ -3504,7 +3504,7 @@ async function planSheet({ date, recipe }) {
     <div class="grid3"><label class="f"><span>Date</span><input type="date" id="p-d" value="${date}"></label>
       <label class="f"><span>Meal</span><select id="p-s">${SLOTS.map((x) => `<option ${x === 'Dinner' ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
       <label class="f"><span>Servings</span><input type="number" id="p-n" step="0.5" min="0.5" value="${recipe ? recipe.servings || 2 : 2}"></label></div>
-    <label class="row" style="gap:8px"><input type="checkbox" id="p-rep"> Every day from this date <small class="muted">(like a morning coffee: shows how long the kitchen's stock lasts)</small></label>
+    <label class="row" style="gap:8px"><input type="checkbox" id="p-rep"><span>Every day from this date <small class="muted">(like a morning coffee: shows how long the kitchen's stock lasts)</small></span></label>
     ${recipe ? `<div class="modserv"><div class="grow"><span class="sub muted">Recipe</span><b style="display:block">${esc(recipe.title)}</b></div></div><div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary" id="p-go">Add to plan</button></div>`
     : `<input type="search" id="p-q" placeholder="Search recipes"><div class="muted" style="font-size:.8rem">Not made recently, listed first:</div><ul class="list picklist" id="p-res"></ul><div class="row end"><button class="btn" data-close>Cancel</button></div>`}</div>`);
   const add = async (rid) => {

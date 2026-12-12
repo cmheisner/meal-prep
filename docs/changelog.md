@@ -1,5 +1,10 @@
 ﻿# Changelog
 
+## 2026-12-12: Checkboxes sit beside their labels
+
+- A long checkbox label (e.g. Invite someone's photo scanning) no longer drops under its box; the text wraps
+  next to it.
+
 ## 2026-12-12: Recipe style guide
 
 - `docs/recipe-style-guide.md`: how to write ingredients and steps (step formula, standard cooking and baking
