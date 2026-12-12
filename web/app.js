@@ -260,6 +260,21 @@ function parseNum(t) {
   m = t.match(/^(\d+)\/(\d+)$/); if (m) return m[1] / m[2];
   return parseFloat(t);
 }
+// The number between a stepper's − and + can be typed too ("1.5" or "1 1/2").
+const stepInp = (id, label) => `<input type="text" class="stp" id="${id}" inputmode="decimal" autocomplete="off" aria-label="${label}">`;
+// Returns show(), which the − and + buttons call. on = 'change' waits until the typing is finished.
+function typedStep(input, get, set, on = 'input') {
+  const show = () => {
+    const v = get(), s = fmtNum(v);
+    input.value = Math.abs(parseNum(s) - v) < 0.005 ? s : String(Math.round(v * 100) / 100); // 1.2 stays 1.2, not 1 1/4
+  };
+  input.onfocus = () => input.select();
+  input.addEventListener(on, () => { const v = parseNum(input.value.replace(',', '.')); if (v > 0 && v < 1000) set(v); });
+  input.addEventListener('blur', show);
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); input.blur(); } });
+  show();
+  return show;
+}
 function scaleQty(q, f) {
   if (!q || f === 1) return q || '';
   return String(q).replace(/\d+\s+\d+\/\d+|\d+\/\d+|\d+(?:\.\d+)?/g, (m) => fmtNum(parseNum(m) * f));
@@ -773,11 +788,10 @@ function foodPortion(body, f, save, back, foot) {
   body.innerHTML = `<div class="stack"><div><h3 style="margin:0">${esc(f.name)}</h3>
     ${f.package ? `<div class="sub muted">Typical package: ${esc(f.package)}</div>` : ''}</div>
     ${portions.length > 1 ? `<label class="f"><span>Measure</span><select id="fp-p">${portions.map((p, i) => `<option value="${i}">${esc(p.label)}${p.label === '100 g' ? '' : ` (${Math.round(p.g)} g)`}</option>`).join('')}</select></label>` : ''}
-    <div class="modserv"><div class="grow"><b>How many</b><div class="sub muted" id="fp-l"></div></div><div class="stepper"><button id="m" aria-label="Less">−</button><span id="sv">1</span><button id="p" aria-label="More">+</button></div></div>
+    <div class="modserv"><div class="grow"><b>How many</b><div class="sub muted" id="fp-l"></div></div><div class="stepper"><button id="m" aria-label="Less">−</button>${stepInp('sv', 'How many')}<button id="p" aria-label="More">+</button></div></div>
     <div><div class="modsec">Nutrition</div><table id="fp-n" class="nutri"></table></div>
     ${f.source === 'usda' ? '<div class="sub muted">Nutrition: USDA FoodData Central (SR Legacy).</div>' : ''}</div>`;
   const upd = () => {
-    $('#sv', body).textContent = fmtNum(amt);
     $('#fp-l', body).textContent = `× ${label()}`;
     const n = nutr();
     $('#fp-n', body).innerHTML = NUTR_ROWS.filter(([k]) => n[k] != null).map(([k, name, u]) =>
@@ -787,8 +801,9 @@ function foodPortion(body, f, save, back, foot) {
   };
   upd();
   if ($('#fp-p', body)) $('#fp-p', body).onchange = (e) => { pi = Number(e.target.value); upd(); };
-  $('#m', body).onclick = () => { amt = Math.max(0.25, amt - 0.25); upd(); };
-  $('#p', body).onclick = () => { amt += 0.25; upd(); };
+  const show = typedStep($('#sv', body), () => amt, (v) => { amt = v; upd(); });
+  $('#m', body).onclick = () => { amt = Math.max(0.25, amt - 0.25); show(); upd(); };
+  $('#p', body).onclick = () => { amt += 0.25; show(); upd(); };
   foot(() => {
     const n = nutr();
     const r = (x) => x == null ? null : Math.round(x * 10) / 10;
@@ -937,14 +952,14 @@ function mealSheet({ name = '', recipe_id = null, n = 4, loc = '' }, onDone) {
   loc = loc === 'freezer' ? 'freezer' : 'fridge';
   const s = sheet(`<h2>Add a meal to my kitchen</h2><div class="stack">
     <label class="f"><span>Meal</span><input type="text" id="ml-n" value="${esc(name)}" placeholder="e.g. Chili"></label>
-    <div class="grid2"><div class="f"><span>Containers</span><div class="stepper"><button type="button" id="ml-m">−</button><span id="ml-c"></span><button type="button" id="ml-p">+</button></div></div>
+    <div class="grid2"><div class="f"><span>Containers</span><div class="stepper"><button type="button" id="ml-m">−</button>${stepInp('ml-c', 'Containers')}<button type="button" id="ml-p">+</button></div></div>
       <div class="f"><span>Where</span><div class="seg" id="ml-l">${LOCS.filter(([k]) => k !== 'pantry').map(([k, l]) => `<button type="button" data-l="${k}" class="${k === loc ? 'on' : ''}">${l}</button>`).join('')}</div></div></div>
     <label class="f"><span>Description</span><input type="text" id="ml-d" placeholder="e.g. 2 cups each, extra spicy"></label>
     <small class="muted">Use-by dates for cooked food: about 4 days in the fridge, 3 months frozen.</small>
     <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" id="ml-go">Add</button></div></div>`);
   const el = s.el;
   n = Math.max(1, Math.round(n) || 1);
-  const upd = () => { $('#ml-c', el).textContent = n; };
+  const upd = typedStep($('#ml-c', el), () => n, (v) => { n = Math.max(1, Math.round(v)); });
   $('#ml-m', el).onclick = () => { n = Math.max(1, n - 1); upd(); };
   $('#ml-p', el).onclick = () => { n += 1; upd(); };
   $('#ml-l', el).onclick = (e) => { const b = e.target.closest('[data-l]'); if (!b) return; loc = b.dataset.l; $$('[data-l]', el).forEach((x) => x.classList.toggle('on', x === b)); };
@@ -957,7 +972,6 @@ function mealSheet({ name = '', recipe_id = null, n = 4, loc = '' }, onDone) {
     } catch (err) { $('#ml-go', el).disabled = false; fail(err); }
   };
   el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); $('#ml-go', el).click(); } });
-  upd();
   return s;
 }
 // "3 containers" -> 3 (and the words after it), so a meal can be eaten one container at a time.
@@ -987,7 +1001,7 @@ async function logSheet({ date, slot, recipe, mods }) {
     <div class="seg" id="l-tabs"><button data-t="recipe" class="on">Recipe</button><button data-t="food">Food list</button><button data-t="custom">Custom</button></div>
     <div id="l-body" style="margin-top:10px"></div>
     <div class="row"><button class="btn" id="l-back">Pick another</button><span class="m-kc" id="l-kc"></span><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="l-go">Log it</button></div>`);
-  let mode = 'recipe', chosen = recipe || null, food = null, foodQ = '';
+  let mode = 'recipe', chosen = recipe || null, food = null, foodQ = '', resuggest = null;
   const body = $('#l-body', s.el);
   // Each step puts its own Log it / Pick another in the pinned footer row (hidden while picking).
   const foot = (go, back) => {
@@ -1001,6 +1015,7 @@ async function logSheet({ date, slot, recipe, mods }) {
   const draw = async () => {
     $$('#l-tabs button', s.el).forEach((b) => b.classList.toggle('on', b.dataset.t === mode));
     foot(null, null);
+    resuggest = null;
     $('#l-kc', s.el).innerHTML = '';
     if (mode === 'recipe') {
       if (chosen) {
@@ -1010,15 +1025,21 @@ async function logSheet({ date, slot, recipe, mods }) {
         if (mods === undefined) mods = await getUsual(r.id);
         if (!r.ingredients) { try { Object.assign(r, await GET(`/api/recipes/${r.id}`)); } catch { /* offline: no editor */ } }
         const per = currentProfile().stats.per_meal;
-        const bslot = slotOf(r) || $('#l-slot', s.el).value; // the recipe's own meal budget, else the picked meal's
-        const budget = per ? per[bslot] : null;
-        const sugg = budget && kcal ? Math.max(0.25, Math.floor((budget / kcal) * 4) / 4) : null;
         body.innerHTML = `<div class="stack"><h3 style="margin:0">${esc(r.title)}</h3>
-          ${sugg ? `<div class="banner" style="margin:0"><span>Suggested portion: <b>${fmtNum(sugg)} serving${sugg <= 1 ? '' : 's'}</b> (~${round(sugg * kcal)} kcal of a ${budget} kcal ${esc(bslot.toLowerCase())} budget)</span></div>` : ''}
-          <div class="modserv"><div class="grow"><b>Servings eaten</b><div class="sub muted" id="l-what"></div></div><div class="stepper"><button id="m" aria-label="Less">−</button><span id="sv">1</span><button id="p" aria-label="More">+</button></div></div>
+          <div class="banner" id="l-sugg" style="margin:0" hidden></div>
+          <div class="modserv"><div class="grow"><b>Servings eaten</b><div class="sub muted" id="l-what"></div></div><div class="stepper"><button id="m" aria-label="Less">−</button>${stepInp('sv', 'Servings eaten')}<button id="p" aria-label="More">+</button></div></div>
           ${r.ingredients && r.ingredients.length ? `<details class="mods" id="l-mods" ${modsEmpty(mods) ? '' : 'open'}><summary><span class="grow"><b>Change ingredients</b><span class="sub" id="l-msum">${esc(modsSummary(mods))}</span></span>${icon('down')}</summary><div id="l-mbox"></div>${usualBox(r)}</details>` : ''}</div>`;
+        // Only this banner depends on the Meal picker, so switching meals keeps the servings and changes.
+        resuggest = () => {
+          const bslot = slotOf(r) || $('#l-slot', s.el).value; // the recipe's own meal budget, else the picked meal's
+          const budget = per ? per[bslot] : null;
+          const sugg = budget && kcal ? Math.max(0.25, Math.floor((budget / kcal) * 4) / 4) : null;
+          const el = $('#l-sugg', body);
+          el.hidden = !sugg;
+          el.innerHTML = sugg ? `<span>Suggested portion: <b>${fmtNum(sugg)} serving${sugg <= 1 ? '' : 's'}</b> (~${round(sugg * kcal)} kcal of a ${budget} kcal ${esc(bslot.toLowerCase())} budget)</span>` : '';
+        };
+        resuggest();
         const upd = () => {
-          $('#sv', body).textContent = fmtNum(sv);
           $('#l-what', body).textContent = servingNote(sv, r.serving_size, r.servings);
           const t = r.kcal_per_serving == null ? '~' : '';
           $('#l-kc', s.el).innerHTML = total && total.kcal != null ? `<b>${t}${round(total.kcal)} kcal</b> with your changes`
@@ -1027,8 +1048,9 @@ async function logSheet({ date, slot, recipe, mods }) {
         const ed = $('#l-mbox', body) ? modsEditor($('#l-mbox', body), r, mods, { getServings: () => sv, kcalEl: document.createElement('span'), // the footer shows the total
           onChange: (m, t) => { total = modsEmpty(m) ? null : t; $('#l-msum', body).textContent = modsSummary(m); upd(); } }) : null;
         upd();
-        $('#m', body).onclick = () => { sv = Math.max(0.25, sv - 0.25); upd(); ed?.refresh(); };
-        $('#p', body).onclick = () => { sv += 0.25; upd(); ed?.refresh(); };
+        const show = typedStep($('#sv', body), () => sv, (v) => { sv = v; upd(); ed?.refresh(); });
+        $('#m', body).onclick = () => { sv = Math.max(0.25, sv - 0.25); show(); upd(); ed?.refresh(); };
+        $('#p', body).onclick = () => { sv += 0.25; show(); upd(); ed?.refresh(); };
         foot(async () => {
           const m = ed ? ed.mods : modsOf(mods);
           if (ed && $('.m-usual', body).checked) await saveUsual(r.id, m);
@@ -1066,7 +1088,7 @@ async function logSheet({ date, slot, recipe, mods }) {
     }
   };
   $('#l-tabs', s.el).onclick = (e) => { const b = e.target.closest('[data-t]'); if (b) { mode = b.dataset.t; draw(); } };
-  $('#l-slot', s.el).onchange = () => { slotFixed = true; if (chosen) draw(); };
+  $('#l-slot', s.el).onchange = () => { slotFixed = true; resuggest?.(); };
   draw();
 }
 
@@ -1231,7 +1253,7 @@ async function viewRecipe(main, [id, sub]) {
         ${est ? `<p class="muted" style="margin:8px 0 0;font-size:.85rem" title="${esc((calc.used || []).map((u) => `${u.item}: ${u.g} g of ${u.food}`).join('\n'))}">Nutrition estimated from the ingredients${calc.missed && calc.missed.length ? `; not counted: ${esc(calc.missed.join(', '))}` : ''}.${(calc.used || []).filter((u) => u.eaten).map((u) => ` ${esc(ingKey(u.item).replace(/^./, (c) => c.toUpperCase()))}: ${esc(u.eaten)} counted for the whole batch${u.fry ? ' (what frying soaks up; most stays in the pan)' : ' (as eaten)'}.`).join('')}</p>` : ''}
         </div>` : ''}
         <div class="card"><div class="section-title" style="margin-top:0"><h2>Ingredients</h2>
-          <div class="stepper" title="Servings"><button id="sm" aria-label="Fewer servings">−</button><span>${fmtNum(want)} serv.</span><button id="sp" aria-label="More servings">+</button></div></div>
+          <div class="stepper" title="Servings"><button id="sm" aria-label="Fewer servings">−</button>${stepInp('sn', 'Servings')}<span class="stp-unit">serv.</span><button id="sp" aria-label="More servings">+</button></div></div>
           ${r.ingredients.length ? `<p class="muted hint">Tap an item to tick it off as you gather it.${got.size ? ` <button class="linkbtn" id="ungot">Clear ticks</button>` : ''}</p>
           <p class="hint modhint">${modsEmpty(cm) ? '' : `This time: <b>${esc(modsSummary(cm))}</b> `}<button class="linkbtn" id="chg">${modsEmpty(cm) ? 'Skip or swap something' : 'Change'}</button></p>` : ''}
           <ul class="ing">${ingHTML || '<li class="muted">No ingredients yet.</li>'}</ul>
@@ -1251,6 +1273,7 @@ async function viewRecipe(main, [id, sub]) {
   // whole servings (… 3, 2, 1), with 1/2 as the only step below one
   $('#sm').onclick = () => setScale(want > 1 ? Math.max(1, Math.ceil(want) - 1) : 0.5);
   $('#sp').onclick = () => setScale(want < 1 ? 1 : Math.floor(want) + 1);
+  typedStep($('#sn'), () => want, setScale, 'change');
   $('.ing').onclick = (e) => {
     const ib = e.target.closest('[data-ing]');
     if (ib) { ingSheet(r, Number(ib.dataset.ing)); return; }
@@ -1422,13 +1445,14 @@ async function editMealSheet(e) {
   try { r = await GET(`/api/recipes/${e.recipe_id}`); } catch (err) { return fail(err); }
   let sv = Number(e.servings) || 1;
   const s = sheet(`<h2 style="margin-bottom:2px">${esc(r.title)}</h2><p class="muted" style="margin-top:0">What was different this time? Skip, swap or add, and the calories follow.</p>
-    <div class="modserv"><div class="grow"><b>Servings eaten</b><div class="sub muted" id="em-what"></div></div><div class="stepper"><button id="em-m" aria-label="Less">−</button><span id="em-sv">${fmtNum(sv)}</span><button id="em-p" aria-label="More">+</button></div></div>
+    <div class="modserv"><div class="grow"><b>Servings eaten</b><div class="sub muted" id="em-what"></div></div><div class="stepper"><button id="em-m" aria-label="Less">−</button>${stepInp('em-sv', 'Servings eaten')}<button id="em-p" aria-label="More">+</button></div></div>
     <div id="em-box"></div>${usualBox(r)}
     <div class="row end"><span class="m-kc" id="em-kc"></span><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="em-save">Save</button></div>`, { wide: true });
   const ed = modsEditor($('#em-box', s.el), r, e.mods, { getServings: () => sv, kcalEl: $('#em-kc', s.el) });
   const what = () => { $('#em-what', s.el).textContent = servingNote(sv, r.serving_size, r.servings); };
   what();
-  const step = (d) => { sv = Math.max(0.25, sv + d); $('#em-sv', s.el).textContent = fmtNum(sv); what(); ed.refresh(); };
+  const show = typedStep($('#em-sv', s.el), () => sv, (v) => { sv = v; what(); ed.refresh(); });
+  const step = (d) => { sv = Math.max(0.25, sv + d); show(); what(); ed.refresh(); };
   $('#em-m', s.el).onclick = () => step(-0.25);
   $('#em-p', s.el).onclick = () => step(0.25);
   $('#em-save', s.el).onclick = async () => {

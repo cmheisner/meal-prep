@@ -1,5 +1,12 @@
 ﻿# Changelog
 
+## 2026-12-12: Type the servings; switching meals keeps them
+
+- Log food: changing Meal (Lunch, Snack...) no longer resets the servings, the ingredient changes or a food's
+  amount. Only the suggested portion updates.
+- The number between − and + can be tapped and typed (1.5 or 1 1/2): Log food, Edit meal, a recipe page's
+  servings and My kitchen's containers.
+
 ## 2026-12-12: Plain beers added to the drinks
 
 - Seven beers (American light and regular averages, ultra-light, light and American lagers, craft IPA, imperial
