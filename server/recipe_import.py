@@ -205,12 +205,15 @@ def _video(v) -> str:
     return v.strip() if isinstance(v, str) and v.strip().startswith("http") else ""
 
 
-CATEGORY_WORDS = [("cocktail", "Cocktails"), ("smoothie", "Juices & Smoothies"), ("juice", "Juices & Smoothies"),
-                  ("drink", "Drinks"), ("beverage", "Drinks"), ("breakfast", "Breakfast"), ("brunch", "Breakfast"),
-                  ("dessert", "Desserts"), ("cookie", "Desserts"), ("cake", "Desserts"), ("bread", "Baking"),
-                  ("baking", "Baking"), ("side", "Sides"), ("snack", "Snacks"), ("appetizer", "Snacks"),
-                  ("lunch", "Lunch"), ("salad", "Lunch"), ("sandwich", "Lunch"), ("soup", "Dinner"),
-                  ("dinner", "Dinner"), ("main", "Dinner"), ("entree", "Dinner"), ("entrée", "Dinner")]
+# What a recipe is (first word that matches), and separately the meals it suits.
+CATEGORY_WORDS = [("cocktail", "Cocktails"), ("smoothie", "Smoothies"), ("juice", "Drinks"), ("drink", "Drinks"),
+                  ("beverage", "Drinks"), ("dessert", "Desserts"), ("cookie", "Desserts"), ("cake", "Desserts"),
+                  ("bread", "Baking"), ("baking", "Baking"), ("side", "Sides"), ("snack", "Snacks"),
+                  ("appetizer", "Snacks"), ("breakfast", "Mains"), ("brunch", "Mains"), ("lunch", "Mains"),
+                  ("salad", "Mains"), ("sandwich", "Mains"), ("soup", "Mains"), ("dinner", "Mains"),
+                  ("main", "Mains"), ("entree", "Mains"), ("entrée", "Mains")]
+MEAL_WORDS = {"Breakfast": r"breakfast|brunch", "Lunch": r"lunch|salads?|sandwich(es)?",
+              "Dinner": r"dinner|soups?|main (course|dish)|entr[ée]es?", "Snack": r"snacks?|appetizers?"}
 
 
 def _category(*texts) -> str:
@@ -219,6 +222,11 @@ def _category(*texts) -> str:
         if w in t:
             return c
     return ""
+
+
+def _meals(*texts) -> str:
+    t = " ".join(texts).lower()
+    return ",".join(m for m, words in MEAL_WORDS.items() if re.search(rf"\b({words})\b", t))
 
 
 def _list(v) -> list[str]:
@@ -272,6 +280,7 @@ def parse(page: str, url: str) -> dict:
     return {
         "title": title,
         "category": _category(cats, title) if cats else _category(title),
+        "good_for": _meals(cats, title),
         "servings": servings,
         "serving_size": "" if re.search(r"^(serves|makes)\b|\bservings?\b", size, re.I) else size,
         "prep_min": prep, "cook_min": cook,

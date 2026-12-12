@@ -20,7 +20,7 @@ FILLER = {"easy", "best", "the", "a", "an", "my", "homemade", "simple", "quick",
           "on", "for", "style", "healthy", "perfect", "ultimate", "favorite", "favourite", "classic", "recipe"}
 BAD = re.compile(r"mise|ingredient|uncooked|logo|map|festival|event|shop|store|market|book|archive|scan|page|\((1[6-8]\d\d|19[0-6]\d)\)|diagram|chart|label|packag|menu|sign|poster|icon|drawing|illustration|\.svg|\.pdf|\.tif",
                  re.I)
-CATEGORY_HINT = {"Juices & Smoothies": "juice", "Desserts": "cake", "Baking": "baked", "Breakfast": "breakfast",
+CATEGORY_HINT = {"Smoothies": "smoothie", "Desserts": "cake", "Baking": "baked", "Breakfast": "breakfast",
                  "Cocktails": "cocktail", "Drinks": "drink", "Snacks": "snack"}
 
 
@@ -106,7 +106,7 @@ def _mealdb(q: str, need: int, must: set[str] = frozenset()) -> list[dict]:
 
 def find_photo(title: str, category: str = "", exclude: set[str] = frozenset()) -> dict | None:
     """Best match not in `exclude` (pages already used): {'bytes','content_type','page','credit'}."""
-    must = DRINK_WORDS if category in ("Juices & Smoothies", "Drinks", "Cocktails") else set()
+    must = DRINK_WORDS if category in ("Smoothies", "Drinks", "Cocktails") else set()
     for q, need in _queries(title, category):
         for source in (_mealdb, _commons):
             try:

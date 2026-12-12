@@ -273,7 +273,7 @@ def parse_workbook(path: Path) -> dict:
         return next((ws for k, ws in names.items() if k.startswith(prefix)), None)
 
     if ws := tab("meal plans"):
-        recs, ideas = parse_columns_tab(ws, "Dinner", has_steps=True)
+        recs, ideas = parse_columns_tab(ws, "Mains", has_steps=True)
         for r in recs:
             if "dough" in r["title"].lower():
                 r["category"], r["tags"] = "Baking", "dough"
@@ -284,7 +284,7 @@ def parse_workbook(path: Path) -> dict:
             out["notes"].append({"title": "Quick meal ideas (from sheet)", "kind": "idea",
                                  "body": "\n".join(f"- {i}" for i in ideas)})
     if ws := tab("juicing"):
-        recs, _ = parse_columns_tab(ws, "Juices & Smoothies", has_steps=False)
+        recs, _ = parse_columns_tab(ws, "Drinks", has_steps=False)
         guide = []
         for r in recs:
             r["servings"] = 1

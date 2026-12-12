@@ -264,6 +264,13 @@ kind; a row without one merges into any row of that name. `_shop` carries the in
 `to-fridge` takes the shown kind (body `variety`) and puts it in the fridge note.
 Node test: `require('./web/varieties.js').find('Granny smith apples')`.
 
+Meals vs categories: `SLOTS` (diary and plan: Breakfast, Lunch, Dinner, Snack, Drinks) is when; `recipes.category`
+is what it is; `recipes.good_for` (comma list of Breakfast/Lunch/Dinner/Snack, cleaned by `_good_for`) is which meals
+it suits, used by the recipe list's filter and `/api/ideas?good_for=` (Dinner also takes unmarked Mains / Meal Prep).
+The offered meal (`usualSlot`): a tapped card wins, else `GET /api/diary/last-slots` (the slot of that person's newest
+diary row per recipe, so nothing extra is stored), else Drinks for Drinks / Cocktails, else the time of day. Drinks
+has no `per_meal` budget. `_kinds_migrate` moved the old time-named categories once (meta `kinds_v1`).
+
 Diary rows (`diaryRow`): picture = the entry's photo, else the recipe's cover (from `GET /api/recipes`), else the food's
 item picture (`POST /api/items/lookup`). Tap opens `editMealSheet` (recipe) or `entrySheet`; `dragRow` moves a row to
 another meal card (touch: 350 ms hold first; the live refresh waits while `state.dragging`).

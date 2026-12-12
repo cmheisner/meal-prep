@@ -1,5 +1,16 @@
 ﻿# Changelog
 
+## 2026-12-12: Meals say when, categories say what
+
+- Logging no longer goes by the recipe's category. The meal is the card you tap Add on; otherwise it's where
+  you last logged that recipe; otherwise Drinks for drinks and cocktails, or the time of day.
+- The portion suggestion follows the meal picked.
+- New **Drinks** card in the Food diary, with no calorie budget of its own (it still counts in the day's total).
+- Categories are now Mains, Sides, Snacks, Desserts, Baking, Smoothies, Drinks, Cocktails and Meal Prep.
+  Existing Breakfast, Lunch and Dinner recipes moved to Mains, and "Juices & Smoothies" split in two.
+- Recipes can be marked **Good for** breakfast, lunch, dinner and/or snack: filter the recipe list by it, and
+  "Fill empty dinners" picks from recipes good for dinner.
+
 ## 2026-12-12: Share photos and vote for the best one
 
 - Recipe pages have a **Photos from everyone** strip under the main photo. Tap **Share yours** to add how

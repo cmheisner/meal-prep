@@ -381,7 +381,7 @@ details.card > summary { cursor: pointer; font-weight: 600; }
 /* ---------- category highlight: ring + label so it never depends on colour alone */
 .cat-breakfast { --cc: var(--c-breakfast); } .cat-lunch { --cc: var(--c-lunch); } .cat-dinner { --cc: var(--c-dinner); }
 .cat-snack { --cc: var(--c-snack); } .cat-side { --cc: var(--c-side); } .cat-dessert { --cc: var(--c-dessert); }
-.cat-baking { --cc: var(--c-baking); } .cat-juice { --cc: var(--c-juice); } .cat-drink { --cc: var(--c-drink); }
+.cat-baking { --cc: var(--c-baking); } .cat-juice { --cc: var(--c-juice); } .cat-drink, .cat-drinks { --cc: var(--c-drink); }
 .cat-cocktail { --cc: var(--c-cocktail); } .cat-prep { --cc: var(--c-prep); } .cat-other { --cc: var(--c-other); }
 .rcard[class*=cat-] {
   border: 1.5px solid color-mix(in srgb, var(--cc) 55%, var(--line));
@@ -746,6 +746,7 @@ details.card[open] > summary::after { transform: rotate(-135deg); }
 .chip svg { width: 15px; height: 15px; vertical-align: -3px; margin-right: 5px; }
 .chip b { font-weight: 600; opacity: .55; margin-left: 2px; font-size: .8em; }
 .chips.filt { margin-top: 6px; }
+.chips-l { align-self: center; white-space: nowrap; font-size: .85rem; }
 .chips.filt .chip.on { background: linear-gradient(135deg, var(--accent-2), var(--accent)); color: var(--accent-ink); border-color: transparent; }
 .rcount { font-size: .85rem; margin: 8px 2px 0; min-height: 4px; }
 #grid { margin-top: 10px; }

@@ -81,7 +81,7 @@ CREATE TABLE IF NOT EXISTS weight_log (
   date TEXT NOT NULL, weight_lb REAL NOT NULL
 );
 CREATE TABLE IF NOT EXISTS recipes (
-  id INTEGER PRIMARY KEY, title TEXT NOT NULL, category TEXT DEFAULT 'Meals',
+  id INTEGER PRIMARY KEY, title TEXT NOT NULL, category TEXT DEFAULT 'Mains',
   servings REAL DEFAULT 4, kcal_per_serving REAL, protein_g REAL, carbs_g REAL, fat_g REAL,
   prep_min INTEGER, cook_min INTEGER, notes TEXT DEFAULT '', source TEXT DEFAULT '',
   tags TEXT DEFAULT '', favorite INTEGER DEFAULT 0, meal_prep INTEGER DEFAULT 0,
@@ -283,6 +283,37 @@ def _households_migrate(con) -> None:
         _add_column(con, "households", col, "INTEGER DEFAULT 0")
 
 
+GOOD_FOR = ("Breakfast", "Lunch", "Dinner", "Snack")
+_DRINK_TITLE = re.compile(r"\b(latte|coffee|cappuccino|espresso|cold brew|lemonade)\b(?!.*\bcake\b)", re.I)
+
+
+def _good_for(v) -> str:
+    """'lunch, breakfast' or a list -> 'Breakfast,Lunch' (known meals only, in day order)."""
+    have = {str(x).strip().lower() for x in (v if isinstance(v, list) else str(v or "").split(","))}
+    return ",".join(m for m in GOOD_FOR if m.lower() in have)
+
+
+def _kinds_migrate(con) -> None:
+    """Once: categories say what a recipe is, not when it's eaten. Breakfast / Lunch / Dinner become
+    Mains (drinks and smoothies by title) and the meal moves to good_for; 'Juices & Smoothies' splits
+    into Smoothies and Drinks."""
+    if con.execute("SELECT 1 FROM meta WHERE key='kinds_v1'").fetchone():
+        return
+    for r in con.execute("SELECT id, title, category, good_for FROM recipes").fetchall():
+        old, title = r["category"] or "", r["title"] or ""
+        smoothie = "smoothie" in title.lower()
+        meal = old if old in ("Breakfast", "Lunch", "Dinner") else "Snack" if old == "Snacks" else ""
+        if old == "Juices & Smoothies":
+            new = "Smoothies" if smoothie else "Drinks"
+        elif old in ("Breakfast", "Lunch", "Dinner", "Meals"):
+            new = "Smoothies" if smoothie else "Drinks" if _DRINK_TITLE.search(title) else "Mains"
+        else:
+            new = old
+        con.execute("UPDATE recipes SET category=?, good_for=? WHERE id=?",
+                    (new, _good_for([meal, r["good_for"] or ""]), r["id"]))
+    con.execute("INSERT INTO meta(key, value) VALUES('kinds_v1', '1')")
+
+
 def _units_migrate(con) -> None:
     """Once: every saved amount in the app's units (server/units.py). Words that weren't a unit ('12 ounce
     cup', 'half a bag') move to the prep / note. grocery_plan and plan_use change with the grocery and
@@ -357,8 +388,10 @@ def init_db() -> None:
     # Nutrition estimated from the ingredients (estimate_nutrition), per serving; typed-in values win
     for col in EST_COLS.values():
         _add_column(con, "recipes", col, "REAL")
+    _add_column(con, "recipes", "good_for", "TEXT DEFAULT ''")  # meals it suits: 'Breakfast,Lunch'
     _households_migrate(con)
     _units_migrate(con)
+    _kinds_migrate(con)
     if not con.execute("SELECT 1 FROM profiles LIMIT 1").fetchone():
         # First run: people from DEFAULT_PROFILES in .env, e.g. "Alex:female,Jordan:male"
         for entry in os.environ.get("DEFAULT_PROFILES", "Me:female").split(","):
@@ -847,7 +880,7 @@ def add_weight(pid: int, body: dict, request: Request):
 # ---------------------------------------------------------------- recipes
 
 RECIPE_COLS = {"title", "category", "servings", "serving_size", "kcal_per_serving", "protein_g", "carbs_g", "fat_g",
-               "prep_min", "cook_min", "notes", "source", "tags", "favorite", "meal_prep",
+               "prep_min", "cook_min", "notes", "source", "tags", "favorite", "meal_prep", "good_for",
                "cover_photo_id", "video_url"}
 
 
@@ -977,6 +1010,9 @@ def create_recipe(body: dict):
     if "serving_size" in data:  # '1 cup', '1 bowl': the app's units only
         data["serving_size"] = units.norm_text(data["serving_size"])[0]
     data["created_at"] = data["updated_at"] = now()
+    data["category"] = data.get("category") or "Mains"
+    if "good_for" in data:
+        data["good_for"] = _good_for(data["good_for"])
     with db(True) as con:
         rid = _insert(con, "recipes", data)
         _recipe_children(con, rid, body)
@@ -990,6 +1026,8 @@ def create_recipe(body: dict):
 def update_recipe(rid: int, body: dict, request: Request):
     """Anyone can favourite a recipe (per household); only its own household can change it."""
     data = _clean(body, RECIPE_COLS - {"favorite"})
+    if "good_for" in data:
+        data["good_for"] = _good_for(data["good_for"])
     if "serving_size" in data:  # '1 cup', '1 bowl': the app's units only
         data["serving_size"] = units.norm_text(data["serving_size"])[0]
     me = _me(request) if data.get("cover_photo_id") else None
@@ -2121,8 +2159,16 @@ def diary(profile_id: int, start: str, end: str = ""):
             "SELECT d.*, r.title AS recipe_title, r.servings AS recipe_servings, r.serving_size "
             "FROM diary d LEFT JOIN recipes r ON r.id=d.recipe_id "
             "WHERE d.profile_id=? AND d.date BETWEEN ? AND ? ORDER BY d.date, "
-            "CASE d.slot WHEN 'Breakfast' THEN 0 WHEN 'Lunch' THEN 1 WHEN 'Dinner' THEN 2 ELSE 3 END, d.id",
+            "CASE d.slot WHEN 'Breakfast' THEN 0 WHEN 'Lunch' THEN 1 WHEN 'Dinner' THEN 2 WHEN 'Drinks' THEN 4 ELSE 3 END, d.id",
             (profile_id, start, end)))
+
+
+@app.get("/api/diary/last-slots", dependencies=auth, summary="The meal this person last logged each recipe under")
+def last_slots(profile_id: int):
+    with db() as con:
+        _own(con, "profiles", profile_id, "person")
+        return {r["recipe_id"]: r["slot"] for r in con.execute(  # oldest first, so the newest entry wins
+            "SELECT recipe_id, slot FROM diary WHERE profile_id=? AND recipe_id IS NOT NULL ORDER BY id", (profile_id,))}
 
 
 def _diary_checks(con, data: dict) -> None:
@@ -2326,10 +2372,10 @@ def delete_plan(pid: int, stop: bool = False):
 
 
 @app.get("/api/ideas", dependencies=auth, summary="Recipes not eaten or planned recently, favourites first")
-def ideas(limit: int = 6, category: str = ""):
+def ideas(limit: int = 6, category: str = "", good_for: str = ""):
     sql = ("SELECT r.id, r.title, r.category, COALESCE(r.kcal_per_serving, r.est_kcal) AS kcal_per_serving, "
            "EXISTS (SELECT 1 FROM recipe_fav f WHERE f.recipe_id=r.id AND f.household_id=?) AS favorite, "
-           "r.meal_prep, r.cover_photo_id, "
+           "r.meal_prep, r.good_for, r.cover_photo_id, "
            f"(SELECT id FROM photos p WHERE p.recipe_id=r.id AND {PHOTO_VISIBLE} ORDER BY p.id LIMIT 1) AS first_photo_id, "
            "(SELECT MAX(d.date) FROM diary d JOIN profiles pr ON pr.id=d.profile_id "
            " WHERE d.recipe_id=r.id AND pr.household_id=?) AS last_eaten, "
@@ -2339,6 +2385,12 @@ def ideas(limit: int = 6, category: str = ""):
     if category:
         sql += " AND r.category=?"
         args.append(category)
+    if good_for in GOOD_FOR:  # marked for that meal; for dinner also the mains nobody has marked
+        sql += " AND r.category NOT IN ('Drinks', 'Cocktails') AND (instr(COALESCE(r.good_for,''), ?) > 0"
+        args.append(good_for)
+        if good_for == "Dinner":
+            sql += " OR (COALESCE(r.good_for,'')='' AND r.category IN ('Mains', 'Meal Prep'))"
+        sql += ")"
     sql += (" ORDER BY COALESCE(MAX(COALESCE(last_eaten,''), COALESCE(last_planned,'')), '') ASC, "
             "favorite DESC, RANDOM() LIMIT ?")
     args.append(limit)
