@@ -1505,7 +1505,7 @@ async function viewRecipe(main, [id, sub]) {
   $('#toplan').onclick = () => planSheet({ date: todayISO(), recipe: r });
   $('#tokit').onclick = () => mealSheet({ name: r.title, recipe_id: r.id, n: want, loc: 'freezer' });
   if ($('#cook')) $('#cook').onclick = () => cookMode(r, f, want);
-  if ($('#hero')) $('#hero').onclick = (e) => { if (!e.target.closest('a')) { if (r.mine) coverSheet(r, coverPh); else photoVoteSheet(coverPh, render); } };
+  if ($('#hero')) $('#hero').onclick = (e) => { if (!e.target.closest('a')) { if (r.mine) coverSheet(r, coverPh); else photoVoteSheet(coverPh, render, r); } };
   if ($('#rvotes')) wireVotes($('#rvotes'), r);
   if ($('#rcopy')) $('#rcopy').onclick = async () => {
     try { const { id: nid } = await POST(`/api/recipes/${r.id}/copy`, {}); toast('Copied. This one is yours to change.'); location.hash = `#/recipe/${nid}/edit`; } catch (e) { fail(e); }
@@ -1989,7 +1989,7 @@ function wireVotes(box, r) {
   box.onclick = async (e) => {
     const v = e.target.closest('[data-vote]'), f = e.target.closest('[data-vp]');
     if (v) { e.preventDefault(); if (await castVote(r.photos.find((p) => p.id === Number(v.dataset.vote)))) render(); }
-    else if (f) photoVoteSheet(r.photos.find((p) => p.id === Number(f.dataset.vp)), render);
+    else if (f) photoVoteSheet(r.photos.find((p) => p.id === Number(f.dataset.vp)), render, r);
   };
   $('input[type=file]', box).onchange = async (e) => {
     const file = e.target.files[0]; e.target.value = ''; if (!file) return;
@@ -1999,7 +1999,8 @@ function wireVotes(box, r) {
   };
 }
 // One photo: who shared it, its votes; vote, or (this household's own) share / stop sharing / delete.
-function photoVoteSheet(p, onChange) {
+// On your own recipe (r.mine) you can also take anyone's photo off it.
+function photoVoteSheet(p, onChange, r = null) {
   if (!p) return;
   const src = p.source_url ? `<a href="${esc(p.source_url)}" target="_blank" rel="noopener">${esc(p.caption || 'Photo source')}</a>` : esc(p.caption || '');
   const s = sheet(`<h2>${p.by ? `${esc(p.by)}’s photo` : p.source_url ? 'Found online' : 'Photo'}</h2><div class="stack">
@@ -2007,7 +2008,8 @@ function photoVoteSheet(p, onChange) {
     ${src ? `<p class="muted" style="margin:0">${src}</p>` : ''}
     ${p.votable ? `<p style="margin:0"><b>${voteN(p.votes)}</b>${p.my_vote ? ' · your favourite' : ''}</p>`
       : '<p class="muted" style="margin:0">Only your household can see this one. Share it so everyone can see it and vote.</p>'}
-    <div class="row">${p.own ? `<button class="btn danger" id="pv-del">${icon('trash')}Delete</button><button class="btn" id="pv-sh">${p.shared ? 'Stop sharing' : 'Share with everyone'}</button>` : ''}
+    <div class="row">${p.own ? `<button class="btn danger" id="pv-del">${icon('trash')}Delete</button><button class="btn" id="pv-sh">${p.shared ? 'Stop sharing' : 'Share with everyone'}</button>`
+      : r && r.mine ? `<button class="btn danger" id="pv-rm">${icon('trash')}Remove from recipe</button>` : ''}
       <span class="spacer"></span><button class="btn" data-close>Close</button>${p.votable ? `<button class="btn primary" id="pv-v">${icon('heart')}${p.my_vote ? 'Take back my vote' : 'Vote for this one'}</button>` : ''}</div></div>`);
   hydratePhotos(s.el);
   const done = (msg) => { toast(msg); s.close(); onChange(); };
@@ -2019,6 +2021,15 @@ function photoVoteSheet(p, onChange) {
     if (!(await confirmSheet(`Delete this photo${p.votes ? ` and its ${voteN(p.votes)}` : ''}?`, 'Delete'))) return;
     try { await DEL(`/api/photos/${p.id}`); photoCache.delete(p.id); done('Photo deleted'); } catch (e) { fail(e); }
   };
+  if ($('#pv-rm', s.el)) $('#pv-rm', s.el).onclick = async () => {
+    if (!(await confirmSheet(`Take this photo off ${r.title}${p.votes ? ` (its ${voteN(p.votes)} go too)` : ''}?${p.household_id != null ? ' It stays in the photos of whoever shared it.' : ''}`, 'Remove'))) return;
+    try { await removeRecipePhoto(r, p); done('Photo removed from the recipe'); } catch (e) { fail(e); }
+  };
+}
+// The recipe owner removing a photo: found-online ones are deleted, another household's only taken off the recipe.
+function removeRecipePhoto(r, p) {
+  photoCache.delete(p.id);
+  return p.own || p.household_id == null ? DEL(`/api/photos/${p.id}`) : POST(`/api/recipes/${r.id}/photos/${p.id}/remove`);
 }
 
 // Tap an ingredient's picture slot on a recipe page: change the food's picture (saved at once, shown in
@@ -2124,7 +2135,7 @@ function coverSheet(r, ph) {
     <div class="row"><button class="btn" id="cf">${icon('image')}${ph ? 'Find another online' : 'Find one online'}</button>
       <label class="btn">${icon('upload')}Upload my own<input type="file" accept="image/*" hidden id="cu"></label></div>
     ${PASTE_HINT}
-    <div class="row">${ph && (ph.own || ph.household_id == null) ? `<button class="btn danger" id="cd">${icon('trash')}Remove</button>` : ''}<span class="spacer"></span>
+    <div class="row">${ph ? `<button class="btn danger" id="cd">${icon('trash')}Remove</button>` : ''}<span class="spacer"></span>
       <button class="btn" data-close id="ccx">${ph ? 'Cancel' : 'Close'}</button><button class="btn primary" id="ccs" ${ph ? '' : 'style="display:none"'}>Save</button></div></div>`,
   { wide: true, onClose: () => found.filter((id) => id !== keep).forEach((id) => DEL(`/api/photos/${id}`).catch(() => {})) });
   hydratePhotos(s.el);
@@ -2166,7 +2177,7 @@ function coverSheet(r, ph) {
   $('#cu', s.el).onchange = (e) => { const file = e.target.files[0]; if (file) upload(file); };
   onPasteImage(s.el, upload);
   if ($('#cd', s.el)) $('#cd', s.el).onclick = async () => {
-    try { await DEL(`/api/photos/${ph.id}`); photoCache.delete(ph.id); toast('Photo removed'); s.close(); render(); } catch (e) { fail(e); }
+    try { await removeRecipePhoto(r, ph); toast('Photo removed'); s.close(); render(); } catch (e) { fail(e); }
   };
 }
 

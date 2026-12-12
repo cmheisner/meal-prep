@@ -196,6 +196,9 @@ uploads add a candidate (no longer replace), "Find another" replaces only found-
 cover spot), `GET /api/items/photos?name=`. GET one recipe adds `votes`, `my_vote`, `votable`, `own`, `by` to each
 photo. App: `recipeVotes`/`wireVotes` (the "Photos from everyone" strip under the hero), `photoVoteSheet`,
 `itemPics` (Item picture and ingredient sheets), `castVote`. A removed household's shared photos stay (as household 1's).
+The recipe's owner (its `rgroup`) can take another household's photo off it: `POST /api/recipes/{rid}/photos/{pid}/remove`
+detaches it (recipe_id NULL, shared 0, its votes and cover spot gone), so it is back in the sharer's own gallery and
+never deleted by someone else; own and found-online photos still go through `DELETE` (`removeRecipePhoto` in the app).
 
 Note bullets (Ideas & notes): `noteItems` in `web/app.js` turns a bullet into food names (the part
 before ":" split on "/" and "or"; a comma list right after the ":" replaces the head when it has 3+

@@ -3103,6 +3103,25 @@ def share_photo(pid: int, body: dict, request: Request):
     return {"ok": True}
 
 
+@app.post("/api/recipes/{rid}/photos/{pid}/remove", dependencies=auth,
+          summary="Recipe owner: take another household's shared photo off this recipe (it stays in their photos)")
+def remove_recipe_photo(rid: int, pid: int):
+    """Another household's photo isn't ours to delete, so it is only detached: no recipe, not shared (back in
+    the sharer's own gallery), its votes and any cover spot gone. Own and found-online photos use DELETE."""
+    with db(True) as con:
+        _own_recipe(con, rid)
+        p = one(con.execute("SELECT * FROM photos WHERE id=? AND recipe_id=?", (pid, rid)))
+        if not p:
+            raise HTTPException(404, "photo not found")
+        if p["household_id"] is None or p["household_id"] == hh():
+            raise HTTPException(400, "That's your own photo: delete it instead.")
+        con.execute("UPDATE photos SET recipe_id=NULL, shared=0 WHERE id=?", (pid,))
+        con.execute("DELETE FROM photo_votes WHERE photo_id=?", (pid,))
+        _uncover(con, pid)
+        _recompute_cover(con, rid)
+    return {"ok": True}
+
+
 @app.get("/api/items/photos", dependencies=auth, summary="Every picture of one food ('White rice'), with votes; the default first")
 def item_photos(name: str, request: Request):
     key = item_key(name)

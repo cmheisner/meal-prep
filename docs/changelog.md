@@ -1,5 +1,12 @@
 ﻿# Changelog
 
+## 2026-12-12: Recipe owners can remove shared photos
+
+- On your own recipe, tap someone else's photo in **Photos from everyone** (or use Remove on the main photo) and
+  choose **Remove from recipe**. It comes off the recipe with its votes, but isn't deleted: it stays in the photos
+  of the household that shared it.
+- Server: `POST /api/recipes/{rid}/photos/{pid}/remove`.
+
 ## 2026-12-12: Meals say when, categories say what
 
 - Logging no longer goes by the recipe's category. The meal is the card you tap Add on; otherwise it's where
