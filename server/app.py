@@ -2970,6 +2970,11 @@ def household_start(body: dict):
         raise HTTPException(400, "name required")
     pw_hash = _hash_password(_check_new_password(body.get("password")))
     with db(True) as con:
+        # someone already here on a new device, leaving "Start my own" picked: don't make a second them
+        if one(con.execute("SELECT id FROM profiles WHERE household_id=? AND lower(trim(name))=lower(?)",
+                           (hh(), name))):
+            raise HTTPException(409, f"There's already a {name} here. If that's you, tap Sign in; "
+                                     "if not, add a last initial.")
         since = (datetime.fromisoformat(now()) - timedelta(days=1)).isoformat()
         if con.execute("SELECT COUNT(*) FROM households WHERE id<>1 AND created_at>?",
                        (since,)).fetchone()[0] >= NEW_HOUSEHOLDS_PER_DAY:
