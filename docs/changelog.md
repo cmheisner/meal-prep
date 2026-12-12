@@ -1,5 +1,10 @@
 ﻿# Changelog
 
+## 2026-12-12: Swipe items off Use soon
+
+- On the Food diary, swipe a **Use soon** row left or right to remove it from your kitchen (spoiled, thrown out).
+  The message that follows has **Undo**.
+
 ## 2026-12-12: Log food asks picture, screenshot or manual
 
 - **Log food** (and **Add** on a meal card) offers **Take a picture**, **Upload a screenshot** or **Enter manually**.
