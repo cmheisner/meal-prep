@@ -1,5 +1,10 @@
 ﻿# Changelog
 
+## 2026-12-12: Add a photo to a logged food
+
+- Tap an entry on the **Food diary**: the edit sheet has **Add a photo** (or **Change photo**). It's kept when you
+  tap **Save**, and shows as the entry's picture. For a recipe you can reopen it to share the photo on the recipe.
+
 ## 2026-12-12: Swipe items off Use soon
 
 - On the Food diary, swipe a **Use soon** row left or right to remove it from your kitchen (spoiled, thrown out).

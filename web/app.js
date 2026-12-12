@@ -938,7 +938,31 @@ function bindDiary(root, canEdit) {
 }
 // The Meal picker and the meal photo, shared by the two diary edit sheets.
 const slotPick = (e) => `<label class="f"><span>Meal</span><select id="de-slot">${SLOTS.map((x) => `<option ${x === (e.slot || 'Snack') ? 'selected' : ''}>${x}</option>`).join('')}</select></label>`;
-const entryPhoto = (e) => (e.photo_id ? `<img class="bigphoto" data-photo="${e.photo_id}" alt="">` : '');
+const entryPhoto = (e) => `<div class="stack" id="de-pic">${e.photo_id ? `<img class="bigphoto" data-photo="${e.photo_id}" alt="">` : ''}
+  <label class="btn sm" style="align-self:flex-start">${icon('camera')}<span id="de-piclbl">${e.photo_id ? 'Change photo' : 'Add a photo'}</span><input type="file" accept="image/*" hidden></label>${PASTE_HINT}</div>`;
+// The picked (or pasted) picture is only previewed; save() uploads it, so Cancel leaves nothing behind.
+function entryPhotoPick(s) {
+  let file = null;
+  const box = $('#de-pic', s.el);
+  const pick = (f) => {
+    file = f;
+    const img = new Image(), url = URL.createObjectURL(f);
+    img.className = 'bigphoto'; img.alt = 'Your picture'; img.onload = () => URL.revokeObjectURL(url); img.src = url;
+    const old = $('img', box); if (old) old.replaceWith(img); else box.prepend(img);
+    $('#de-piclbl', s.el).textContent = 'Change photo';
+    $('#em-share', s.el)?.remove(); // it would share the picture being replaced
+  };
+  $('input', box).onchange = (ev) => { const f = ev.target.files[0]; if (f) pick(f); ev.target.value = ''; };
+  onPasteImage(s.el, pick);
+  return {
+    get picked() { return !!file; },
+    async upload(caption) {
+      const fd = new FormData();
+      fd.append('file', await shrinkImage(file), 'meal.jpg'); fd.append('kind', 'meal'); fd.append('caption', caption); // private: not in the gallery
+      return (await api('/api/photos', { method: 'POST', body: fd, timeout: 60000 })).id;
+    },
+  };
+}
 // Diary: change a logged food that isn't a recipe (name, meal, calories, note).
 function entrySheet(e) {
   const num = (k, label) => `<label class="f"><span>${label}</span><input type="number" inputmode="decimal" id="de-${k}" value="${e[k] ?? ''}"></label>`;
@@ -949,11 +973,17 @@ function entrySheet(e) {
     <label class="f"><span>Note</span><input type="text" id="de-note" value="${esc(e.note)}"></label>
     <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" id="de-save">Save</button></div></div>`);
   hydratePhotos(s.el);
-  $('#de-save', s.el).onclick = async () => {
+  const pic = entryPhotoPick(s);
+  $('#de-save', s.el).onclick = async (ev) => {
+    const btn = ev.currentTarget;
     const text = $('#de-text', s.el).value.trim(); if (!text) return toast('Type what you ate');
     const body = { text, slot: $('#de-slot', s.el).value, note: $('#de-note', s.el).value.trim() };
     for (const k of ['kcal', 'protein_g', 'carbs_g', 'fat_g']) { const v = $('#de-' + k, s.el).value; body[k] = v === '' ? null : Number(v); }
-    try { await PUT(`/api/diary/${e.id}`, body); s.close(); toast('Updated'); render(); } catch (err) { fail(err); }
+    btn.disabled = true;
+    try {
+      if (pic.picked) body.photo_id = await pic.upload(text);
+      await PUT(`/api/diary/${e.id}`, body); s.close(); toast('Updated'); render();
+    } catch (err) { btn.disabled = false; fail(err); }
   };
 }
 
@@ -1760,21 +1790,25 @@ async function editMealSheet(e) {
   $('#em-m', s.el).onclick = () => step(-0.25);
   $('#em-p', s.el).onclick = () => step(0.25);
   hydratePhotos(s.el);
+  const pic = entryPhotoPick(s);
   $('#em-view', s.el).onclick = () => s.close(true);
   // A diary meal photo onto its recipe, where everyone can see it and vote (it then stays when the entry goes).
   if ($('#em-share', s.el)) $('#em-share', s.el).onclick = async (ev) => {
     try { await POST(`/api/photos/${e.photo_id}/share`, { shared: true, recipe_id: r.id }); ev.currentTarget.remove(); toast('Shared on the recipe. Everyone can vote on it now.', 3500); } catch (err) { fail(err); }
   };
-  $('#em-save', s.el).onclick = async () => {
+  $('#em-save', s.el).onclick = async (ev) => {
+    const btn = ev.currentTarget;
     // Only what changed: sending servings or changes works the calories out again from today's recipe.
     const body = {}, slot = $('#de-slot', s.el).value;
     if (slot !== e.slot) body.slot = slot;
     if (sv !== (Number(e.servings) || 1) || JSON.stringify(ed.mods) !== JSON.stringify(modsOf(e.mods))) Object.assign(body, { servings: sv, mods: ed.mods });
+    btn.disabled = true;
     try {
+      if (pic.picked) body.photo_id = await pic.upload(r.title);
       if (Object.keys(body).length) await PUT(`/api/diary/${e.id}`, body);
       if ($('.m-usual', s.el).checked) await saveUsual(r.id, ed.mods);
       s.close(); toast('Updated'); render();
-    } catch (err) { fail(err); }
+    } catch (err) { btn.disabled = false; fail(err); }
   };
 }
 
