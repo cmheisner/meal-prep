@@ -1,5 +1,13 @@
 ﻿# Changelog
 
+## 2026-12-12: Log food asks picture, screenshot or manual
+
+- **Log food** (and **Add** on a meal card) offers **Take a picture**, **Upload a screenshot** or **Enter manually**.
+  The separate **Snap a meal** button is gone.
+- A picture is recognised by photo scanning where it's turned on; otherwise it's attached to a typed entry.
+- A screenshot is read on the device (no AI) and fills in calories, protein, carbs and fat to check. One with no
+  numbers goes to photo scanning where that's on.
+
 ## 2026-12-12: Nutrition audit script and skill
 
 - `tools/nutrition_audit.py` (read-only, GET only) lists recipes with no calories, missed ingredients, no serving

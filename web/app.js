@@ -388,7 +388,7 @@ function profileChips() {
   if (state.profiles.length < 2) return '';
   const pick = `<label class="whopick"><select class="chip on" data-who aria-label="Whose day to look at">${state.profiles.map((p) => `<option value="${p.id}" ${p.id === viewedId() ? 'selected' : ''}>${esc(p.name)}${p.id === profileId() ? ' (you)' : ''}</option>`).join('')}</select>${icon('down')}</label>`;
   const v = viewingOther() && viewedProfile();
-  return pick + (v ? `<p class="banner row" style="margin-top:10px;gap:8px"><span class="grow">Viewing <b>${esc(v.name)}</b> (view only). Anything you log goes in your own diary.</span>
+  return pick + (v ?`<p class="banner row" style="margin-top:10px;gap:8px"><span class="grow">Viewing <b>${esc(v.name)}</b> (view only). Anything you log goes in your own diary.</span>
     <button class="btn sm" data-viewme>Back to me</button></p>` : '');
 }
 function bindProfileChips(root) {
@@ -1132,20 +1132,52 @@ function withCount(c, n) {
   return `${n}${w ? ' ' + w : ''}`;
 }
 
-async function logSheet({ date, slot, recipe, mods }) {
+// Log food: a picture, a screenshot, or typed in. Diary only; a recipe's own "Log it" goes straight to logSheet.
+function logChooser({ date, slot }) {
+  if (!profileId()) return toast('Add a person in Health first');
+  const s = sheet(`<h2>Log food</h2><div class="row" style="flex-direction:column;align-items:stretch;gap:8px">
+      <button class="btn primary" id="lc-cam">${icon('camera')}Take a picture</button><button class="btn" id="lc-shot">${icon('upload')}Upload a screenshot</button><button class="btn" id="lc-man">${icon('edit')}Enter manually</button></div>
+    <div class="row end" style="margin-top:12px"><button class="btn" data-close>Cancel</button></div>`);
+  const from = (camera, run) => async () => { const picked = pickPhoto(camera); s.close(true); const file = await picked; if (file) run(file); };
+  // Meal photos are recognised by the scan where it's turned on; elsewhere the photo goes on a typed entry.
+  $('#lc-cam', s.el).onclick = from(true, async (file) => (canScan() ? snapPhoto('meal', { date, slot, file })
+    : logSheet({ date, slot, custom: { photo: await scanImage(file) } })));
+  $('#lc-shot', s.el).onclick = from('gallery', (file) => logScreenshot(file, { date, slot }));
+  $('#lc-man', s.el).onclick = () => { s.close(true); logSheet({ date, slot }); };
+}
+// A screenshot (a food app, a menu, a label) is read on this device and fills in the Custom tab to check.
+// One with no numbers to read goes to the photo scan where that's on.
+async function logScreenshot(file, { date, slot }) {
+  const busy = sheet(`<div class="row" style="gap:12px"><span class="spinner"></span><h2 style="margin:0" id="ls-msg">Reading the screenshot...</h2></div>
+    <p class="muted" style="margin-bottom:0">The first time takes a little longer while the text reader downloads.</p>`, { sticky: true });
+  let r;
+  try {
+    r = await Label.readShot(file, (p) => { const m = $('#ls-msg', busy.el); if (m) m.textContent = `Reading the screenshot... ${Math.round(p * 100)}%`; });
+  } catch (e) { busy.close(); return fail(e); }
+  busy.close();
+  const found = r.kcal != null || r.found >= 2;
+  if (!found && canScan()) return snapPhoto('meal', { date, slot, file });
+  if (!found) toast('Couldn’t read any numbers there. Type them in.', 4000);
+  logSheet({ date, slot, custom: found ? r : {} });
+}
+
+// custom = { kcal, protein_g, carbs_g, fat_g, photo } from logChooser: opens on Custom, filled in.
+async function logSheet({ date, slot, recipe, mods, custom }) {
   const pid = profileId();
   if (!pid) return toast('Add a person in Health first');
   // A tapped meal card (or a planned meal's slot) or one the person picks wins; otherwise usualSlot().
   let slotFixed = !!slot;
   const last = await lastSlots(pid);
   slot = slot || usualSlot(recipe, last);
+  const shot = custom?.photo ? URL.createObjectURL(custom.photo) : '';
   const s = sheet(`<h2>Log food for ${esc(currentProfile().name)}</h2>
+    ${shot ? `<img class="bigphoto" src="${shot}" alt="Your picture" style="margin-bottom:8px">` : ''}
     <div class="grid2" style="margin:4px 0 10px"><label class="f"><span>Meal</span><select id="l-slot">${SLOTS.map((x) => `<option ${x === slot ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
       <label class="f"><span>Date</span><input type="date" id="l-date" value="${date}"></label></div>
     <div class="seg" id="l-tabs"><button data-t="recipe" class="on">Recipe</button><button data-t="food">Food list</button><button data-t="custom">Custom</button></div>
     <div id="l-body" style="margin-top:10px"></div>
-    <div class="row"><button class="btn" id="l-back">Pick another</button><span class="m-kc" id="l-kc"></span><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="l-go">Log it</button></div>`);
-  let mode = 'recipe', chosen = recipe || null, food = null, foodQ = '', resuggest = null;
+    <div class="row"><button class="btn" id="l-back">Pick another</button><span class="m-kc" id="l-kc"></span><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="l-go">Log it</button></div>`, { onClose: () => shot && URL.revokeObjectURL(shot) });
+  let mode = custom ? 'custom' : 'recipe', chosen = recipe || null, food = null, foodQ = '', resuggest = null;
   const body = $('#l-body', s.el);
   // Each step puts its own Log it / Pick another in the pinned footer row (hidden while picking).
   const foot = (go, back) => {
@@ -1154,7 +1186,14 @@ async function logSheet({ date, slot, recipe, mods }) {
     b.style.display = back ? '' : 'none'; b.onclick = back;
   };
   const save = async (payload) => {
-    try { await POST('/api/diary', { profile_id: pid, date: $('#l-date', s.el).value, slot: $('#l-slot', s.el).value, ...payload }); s.close(); toast('Logged'); render(); } catch (e) { fail(e); }
+    try {
+      if (custom?.photo) {
+        const fd = new FormData();
+        fd.append('file', custom.photo, 'meal.jpg'); fd.append('kind', 'meal'); fd.append('caption', payload.text || ''); // private: not in the gallery
+        payload.photo_id = (await api('/api/photos', { method: 'POST', body: fd, timeout: 60000 })).id;
+      }
+      await POST('/api/diary', { profile_id: pid, date: $('#l-date', s.el).value, slot: $('#l-slot', s.el).value, ...payload }); s.close(); toast('Logged'); render();
+    } catch (e) { fail(e); }
   };
   const draw = async () => {
     $$('#l-tabs button', s.el).forEach((b) => b.classList.toggle('on', b.dataset.t === mode));
@@ -1227,6 +1266,8 @@ async function logSheet({ date, slot, recipe, mods }) {
         <div class="grid2"><label class="f"><span>Calories</span><input type="number" inputmode="decimal" id="c-k"></label><label class="f"><span>Protein (g)</span><input type="number" inputmode="decimal" id="c-p"></label>
         <label class="f"><span>Carbs (g)</span><input type="number" inputmode="decimal" id="c-c"></label><label class="f"><span>Fat (g)</span><input type="number" inputmode="decimal" id="c-f"></label></div>
         <label class="f"><span>Note</span><input type="text" id="c-n"></label></div>`;
+      for (const [id, k] of [['#c-k', 'kcal'], ['#c-p', 'protein_g'], ['#c-c', 'carbs_g'], ['#c-f', 'fat_g']]) if (custom?.[k] != null) $(id, body).value = custom[k];
+      if (custom?.kcal != null || custom?.found >= 2) body.insertAdjacentHTML('afterbegin', '<p class="muted" style="margin-top:0">Read from your screenshot: check the numbers. A label’s are for one serving.</p>');
       const num = (id) => { const v = $(id, body).value; return v === '' ? null : Number(v); };
       foot(() => { const t = $('#c-t', body).value.trim(); if (!t) return toast('Type what you ate'); save({ text: t, kcal: num('#c-k'), protein_g: num('#c-p'), carbs_g: num('#c-c'), fat_g: num('#c-f'), note: $('#c-n', body).value }); });
     }
@@ -3427,11 +3468,11 @@ async function manageHouseholds() {
     }
   };
 }
-// camera=false lets the phone offer the gallery too (a receipt screenshot), not only the camera.
+// camera=false lets the phone offer the gallery too (a receipt screenshot), not only the camera; 'gallery' skips the camera.
 function pickPhoto(camera = true) {
   return new Promise((resolve) => {
     const inp = document.createElement('input');
-    inp.type = 'file'; inp.accept = 'image/*'; if (camera) inp.setAttribute('capture', 'environment');
+    inp.type = 'file'; inp.accept = 'image/*'; if (camera === true) inp.setAttribute('capture', 'environment');
     inp.onchange = () => resolve(inp.files[0] || null);
     if (camera) inp.click(); else chooseImage(inp);
   });
@@ -3466,7 +3507,7 @@ async function scanImage(file, max = 1568) {
   } catch { return file; }
 }
 async function snapPhoto(mode = 'auto', opts = {}) {
-  const file = opts.blob || await pickPhoto();
+  const file = opts.blob || opts.file || await pickPhoto();
   if (!file) return;
   const blob = opts.blob || await scanImage(file);
   const busy = sheet(`<div class="row" style="gap:12px"><span class="spinner"></span><h2 style="margin:0">Looking at your photo...</h2></div>`, { sticky: true });
@@ -3484,7 +3525,8 @@ async function snapPhoto(mode = 'auto', opts = {}) {
   if (res.kind === 'groceries' && res.items.length) return scanGrocerySheet(res.items, blob, opts);
   if (opts.prev) { opts.prev.show(); return toast(mode === 'meal' ? 'No meal found in that photo' : 'No groceries found in that photo', 3500); }
   const s = sheet(`<h2>No food found</h2><p class="muted">Couldn't spot any food in that photo.</p>
-    <div class="row end" style="margin-top:12px"><button class="btn" id="as-g">It's groceries</button><button class="btn" id="as-m">It's a meal</button><button class="btn primary" data-close>OK</button></div>`);
+    <div class="row end" style="margin-top:12px"><button class="btn" id="as-g">It's groceries</button><button class="btn" id="as-m">It's a meal</button>${mode === 'meal' ? '<button class="btn" id="as-t">Enter manually</button>' : ''}<button class="btn primary" data-close>OK</button></div>`);
+  if ($('#as-t', s.el)) $('#as-t', s.el).onclick = () => { s.close(); logSheet({ date: opts.date || todayISO(), slot: opts.slot, custom: { photo: blob } }); };
   $('#as-g', s.el).onclick = () => { s.close(); snapPhoto('groceries', { ...opts, blob }); };
   $('#as-m', s.el).onclick = () => { s.close(); snapPhoto('meal', { ...opts, blob }); };
 }
@@ -3776,7 +3818,7 @@ async function viewDiary(main, [routeDay] = []) {
       ${other || !x.recipe_id ? '' : logged(x) ? '<span class="tag">logged</span>' : `<button class="btn sm" data-logplan="${x.id}">${icon('plus')}Log it</button>`}
       ${other || x.made_at || (x.recipe_id && logged(x)) ? '' : `<button class="btn sm icon ghost" title="Didn't have it: take it off this day's plan" aria-label="Take it off this day's plan" data-skipplan="${x.id}">${icon('x')}</button>`}</li>`).join('');
   main.innerHTML = topbar(title) + `<p class="hello-sub">${sub}</p>${profileChips()}
-    <div class="row daynav"><button class="btn icon" id="dp" aria-label="Previous day">${icon('left')}</button><input type="date" id="dd" value="${day}" aria-label="Day"><button class="btn icon" id="dn" aria-label="Next day">${icon('right')}</button>${isToday ? '' : '<button class="btn sm" id="dt">Back to today</button>'}<span class="spacer"></span>${other ? '' : `${canScan() ? `<button class="btn" id="snapmeal" aria-label="Snap a meal">${icon('camera')}<span class="wide-only">Snap a meal</span></button>` : ''}<button class="btn primary" id="log">${icon('plus')}Log food</button>`}</div>
+    <div class="row daynav"><button class="btn icon" id="dp" aria-label="Previous day">${icon('left')}</button><input type="date" id="dd" value="${day}" aria-label="Day"><button class="btn icon" id="dn" aria-label="Next day">${icon('right')}</button>${isToday ? '' : '<button class="btn sm" id="dt">Back to today</button>'}<span class="spacer"></span>${other ? '' : `<button class="btn primary" id="log">${icon('plus')}Log food</button>`}</div>
     <div class="cols">
       <div class="stack">${calorieCard(p, entries, { cheer: isToday && !other })}${diaryDay(entries, p, isToday, !other, pics)}</div>
       <div class="stack">
@@ -3795,9 +3837,8 @@ async function viewDiary(main, [routeDay] = []) {
   $('#dp').onclick = () => go(addDays(day, -1)); $('#dn').onclick = () => go(addDays(day, 1));
   $('#dd').onchange = (e) => e.target.value && go(e.target.value);
   if ($('#dt')) $('#dt').onclick = () => go(todayISO());
-  if ($('#log')) $('#log').onclick = () => logSheet({ date: day });
-  if ($('#snapmeal')) $('#snapmeal').onclick = () => snapPhoto('meal', { date: day });
-  $$('[data-logslot]', main).forEach((b) => b.onclick = () => logSheet({ date: day, slot: b.dataset.logslot }));
+  if ($('#log')) $('#log').onclick = () => logChooser({ date: day });
+  $$('[data-logslot]', main).forEach((b) => b.onclick = () => logChooser({ date: day, slot: b.dataset.logslot }));
   $$('[data-day]', main).forEach((li) => li.onclick = () => go(li.dataset.day));
   bindIdeas();
   $$('[data-made]', main).forEach((b) => b.onclick = () => madePlan(b.dataset.made));

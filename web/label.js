@@ -86,12 +86,34 @@
     return out;
   }
 
+  // A screenshot of a food app or menu puts things in either order ("650 cal", "40g protein", or
+  // "Protein 40 g"), often several on a line. A real Nutrition Facts panel goes to parseLabel.
+  function parseShot(text) {
+    const out = parseLabel(text);
+    if (/nutrition\s*facts|serv(ing|\.)?\s*size/i.test(text)) return out;
+    const t = String(text || '').toLowerCase().replace(/(\d),(?=\d{3}\b)/g, '$1')
+      .split(/\r?\n/).filter((l) => !/goal|remaining|budget|\bleft\b|a day|per day/.test(l)).join('\n');
+    const cal = t.match(/\b(\d{2,4})[ \t]*(?:k?cals?|calories)\b/) || t.match(/\b(?:calories|kcal)\b[^\d\n]{0,20}(\d{2,4})\b/);
+    if (cal) out.kcal = num(cal[1]);
+    // Which way round this screen writes it: whichever pattern shows up first ("40g protein 60g carbs" has both).
+    const at = (re) => { const i = t.search(re); return i < 0 ? Infinity : i; };
+    const numFirst = at(/\d[ \t]*g[ \t]+(of[ \t]+|total[ \t]+)?(protein|carb|fat)/) < at(/(protein|carb\w*|fat)\b[ \t:]*\d+(\.\d+)?[ \t]*g\b/);
+    for (const [k, word] of [['protein_g', 'protein'], ['carbs_g', 'carb\\w*'], ['fat_g', 'fat']]) {
+      const m = t.match(new RegExp(numFirst ? `\\b(\\d+(?:\\.\\d+)?)[ \\t]*g[ \\t]+(?:of[ \\t]+|total[ \\t]+)?${word}\\b`
+        : `(?<!saturated |sat |trans )\\b${word}\\b[ \\t:]*(\\d+(?:\\.\\d+)?)[ \\t]*g\\b`));
+      if (m) out[k] = num(m[1]);
+    }
+    out.found = ['kcal', 'fat_g', 'carbs_g', 'protein_g', 'sodium_mg'].filter((k) => out[k] != null).length;
+    return out;
+  }
+  async function readShot(file, onProgress) { return parseShot(await root.Receipt.readText(file, onProgress)); }
+
   async function readLabel(file, onProgress) {
     const text = await root.Receipt.readText(file, onProgress);
     return { text, ...parseLabel(text) };
   }
 
-  const api = { parseLabel, readLabel };
+  const api = { parseLabel, readLabel, parseShot, readShot };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Label = api;
 })(typeof window !== 'undefined' ? window : globalThis);

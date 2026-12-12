@@ -163,6 +163,10 @@ Weight lines (`2.31 lb @`) and multiples (`2 @ 3.99`) become the qty. Only the n
 then the same review sheet as Snap calls `POST /api/fridge/bulk` with `date` (bought on; `_stock`
 dates purchase, freezing and use-by from it). Works on every device, not only scan-enabled ones.
 To test the parser in Node: `require('./web/receipt.js').parseReceipt(text)`.
+Log food (diary button and meal-card Add) opens `logChooser`: camera → `snapPhoto('meal')` on scan-enabled
+devices, else `logSheet` with the photo attached; screenshot → `Label.readShot` (same reader, `parseShot`:
+panels go to `parseLabel`, app/menu text in either word order) pre-filling the Custom tab, falling back to
+the scan only when no numbers are read and it's enabled; manual → `logSheet`.
 List screenshots (Grocery → Add → From a screenshot) use the same reader (`readText`; `binarize` inverts
 dark-mode pictures first) and `parseList`: drops checkboxes/bullets/numbering, phone status bar, Keep's
 buttons, spreadsheet column letters, row numbers and header row; stops at Keep's "N checked items"; a
