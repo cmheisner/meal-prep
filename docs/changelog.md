@@ -1,5 +1,10 @@
 ﻿# Changelog
 
+## 2026-12-12: Recipe style guide
+
+- `docs/recipe-style-guide.md`: how to write ingredients and steps (step formula, standard cooking and baking
+  words, heat words, done signs, blank template), with formats the app's parser reads.
+
 ## 2026-12-12: Restaurant dishes in the catalog; footer buttons stay together; ingredient taps
 
 - `POST /api/foods/label` with `restaurant: true` stores a restaurant dish (`source='restaurant'`, `food_group` =

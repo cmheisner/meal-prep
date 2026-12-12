@@ -46,5 +46,5 @@ server/backup.py     nightly backup, uploaded to Google Drive with rclone
 importer/            Google Sheet (.xlsx) → recipes, foods, notes
 web/                 the site (index.html, app.js, app.css, PWA manifest + service worker)
 scripts/windows/     install.ps1 (scheduled tasks), tunnel.ps1 (cloudflared + Gist)
-docs/                setup, architecture, changelog
+docs/                setup, architecture, changelog, recipe style guide
 ```
