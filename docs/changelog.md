@@ -1,5 +1,13 @@
 ﻿# Changelog
 
+## 2026-12-12: Nutrition audit script and skill
+
+- `tools/nutrition_audit.py` (read-only, GET only) lists recipes with no calories, missed ingredients, no serving
+  size or missing macros, recipes another household owns, and catalog foods by source.
+- `.claude/skills/nutrition-audit` tells Claude how to run it and fill the gaps through the API (backup first,
+  nothing into git, weighing gotchas). Data filled in today: 175 recipes fixed, 77 catalog foods and
+  627 restaurant dishes added (data only, not in the repo).
+
 ## 2026-12-12: Recipe owners can remove shared photos
 
 - On your own recipe, tap someone else's photo in **Photos from everyone** (or use Remove on the main photo) and
