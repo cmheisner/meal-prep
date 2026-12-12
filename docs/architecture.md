@@ -244,6 +244,10 @@ kind; a row without one merges into any row of that name. `_shop` carries the in
 `to-fridge` takes the shown kind (body `variety`) and puts it in the fridge note.
 Node test: `require('./web/varieties.js').find('Granny smith apples')`.
 
+Diary rows (`diaryRow`): picture = the entry's photo, else the recipe's cover (from `GET /api/recipes`), else the food's
+item picture (`POST /api/items/lookup`). Tap opens `editMealSheet` (recipe) or `entrySheet`; `dragRow` moves a row to
+another meal card (touch: 350 ms hold first; the live refresh waits while `state.dragging`).
+
 Recipe list sorting/filters are in the browser (`RSORTS`, `RFILTERS`, saved in `mp.recipeSort`/`mp.recipeFilt`). A card's
 heart (`[data-fav]`) is handled by one document-level capture listener so it never opens the card. Cook mode
 (`cookMode`) is a sheet, so the 5 s refresh doesn't reset it; `state.cookStep` and `state.ingGot` (ticked

@@ -1,5 +1,15 @@
 ﻿# Changelog
 
+## 2026-12-12: Simpler diary rows, drag between meals
+
+- Each diary row shows a picture (the meal photo, the recipe's, or the food's item picture), the name and the
+  calories (plus servings and any ingredient changes), with ✕ beside it. The pencil and meal drop-down are gone.
+- Tap a row to edit it: recipes open Edit meal (now with Meal and View recipe), other foods open Edit food
+  (name, meal, calories, macros, note).
+- Press and hold a row (or drag it with a mouse) and drop it on another meal's card to move it.
+- Log food no longer shows an empty box when a recipe has no suggested portion.
+- My kitchen: bought items no longer carry an "Item" badge (homemade meals keep "Meal").
+
 ## 2026-12-12: Type the servings; switching meals keeps them
 
 - Log food: changing Meal (Lunch, Snack...) no longer resets the servings, the ingredient changes or a food's

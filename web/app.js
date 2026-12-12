@@ -491,7 +491,7 @@ async function poll() {
     const v = await api('/api/version', { nocache: true, timeout: 8000 });
     const { version } = v;
     updateBadges(v);
-    if (state.version !== null && version !== state.version && !state.editing && !state.modal && !document.activeElement.matches('input,textarea,select')) {
+    if (state.version !== null && version !== state.version && !state.editing && !state.modal && !state.dragging && !document.activeElement.matches('input,textarea,select')) {
       const y = window.scrollY; await render(); window.scrollTo(0, y);
     }
     state.version = version;
@@ -729,41 +729,141 @@ function servingNote(sv, size, makes) {
   if (n <= 1) return '';
   return `${fmtNum(sv)} serving${sv <= 1 ? '' : 's'} = ${batchShare(sv, n)}, which makes ${fmtNum(n)}`;
 }
-// A recipe row's servings in the diary: tap to change them (opens Edit meal).
-function diaryServings(e, canEdit) {
-  const sv = Number(e.servings) || 1, n = Number(e.recipe_servings) || 0;
-  const words = `${fmtNum(sv)} serving${sv <= 1 ? '' : 's'}`;
-  const what = e.serving_size ? `1 serving = ${esc(e.serving_size)}` : n > 1 ? batchShare(sv, n) : '';
-  return `${canEdit ? `<button class="linkbtn" title="Change how much you ate" data-editdiary="${e.id}">${words}</button>` : words}${what ? ` (${what})` : ''} · `;
-}
 // One card per meal (Breakfast, Lunch, Dinner, Snack), always shown, each with its own Add button,
 // so an empty meal reads as an invitation rather than a gap.
 const MEAL_ASK = { Breakfast: "What's for breakfast?", Lunch: 'Anything for lunch?', Dinner: "What's for dinner?", Snack: 'A little something?' };
-function diaryDay(entries, p, isToday = true, canEdit = true) {
+function diaryDay(entries, p, isToday = true, canEdit = true, pics = {}) {
   const per = p && p.stats && p.stats.complete && p.stats.per_meal;
-  state.diaryEntries = entries; // for Edit meal
+  state.diaryEntries = entries; // for the edit sheets
   return SLOTS.map((slot) => {
     const xs = entries.filter((e) => (e.slot || 'Snack') === slot);
     const sum = totals(xs).kcal, goal = per && per[slot];
     const sub = xs.length ? `${Math.round(sum).toLocaleString()} kcal${goal ? ` of about ${goal.toLocaleString()}` : ''}` : goal ? `about ${goal.toLocaleString()} kcal` : '';
     const empty = canEdit && isToday ? MEAL_ASK[slot] : `Nothing logged for ${slot.toLowerCase()}.`;
-    return `<section class="card meal cat-${slot.toLowerCase()}">
+    return `<section class="card meal cat-${slot.toLowerCase()}" data-slot="${slot}">
       <div class="meal-h"><span class="memo" aria-hidden="true">${SLOT_EMOJI[slot]}</span><div class="grow"><h3>${slot}</h3>${sub ? `<div class="sub">${sub}</div>` : ''}</div>
         ${canEdit ? `<button class="btn sm addmeal" data-logslot="${slot}" aria-label="Add to ${slot}">${icon('plus')}Add</button>` : ''}</div>
       ${goal && xs.length ? `<div class="bar mealbar"><i style="width:${Math.min(100, (sum / goal) * 100)}%"></i></div>` : ''}
-      ${xs.length ? `<ul class="list">${xs.map((e) => `<li>${e.photo_id ? `<img class="dthumb" data-photo="${e.photo_id}" data-big="${e.photo_id}" alt="">` : ''}<div class="grow">${e.recipe_id ? `<a href="#/recipe/${e.recipe_id}">${esc(e.recipe_title || e.text)}</a>` : esc(e.text)}
-        <div class="sub">${e.recipe_id ? diaryServings(e, canEdit) : e.servings && e.servings != 1 ? e.servings + ' servings · ' : ''}${e.kcal != null ? round(e.kcal) + ' kcal' : 'no calories set'}${e.note ? ' · ' + esc(e.note) : ''}</div>${modsEmpty(e.mods) ? '' : `<div class="sub mods">${esc(modsSummary(e.mods))}</div>`}</div>
-        ${canEdit && e.recipe_id ? `<button class="btn sm icon ghost" title="Change servings or what was in it: skip, swap or add" aria-label="Change servings or what was in it" data-editdiary="${e.id}">${icon('edit')}</button>` : ''}${canEdit ? `<select class="dslot" title="Move to another meal" aria-label="Move to another meal" data-dslot="${e.id}">${SLOTS.map((x) => `<option ${x === slot ? 'selected' : ''}>${x}</option>`).join('')}</select><button class="btn sm icon ghost" title="Remove" aria-label="Remove" data-deldiary="${e.id}">${icon('x')}</button>` : ''}</li>`).join('')}</ul>`
+      ${xs.length ? `<ul class="list">${xs.map((e) => diaryRow(e, canEdit, pics)).join('')}</ul>`
         : `<p class="meal-empty">${empty}</p>`}
     </section>`;
   }).join('');
 }
-function bindDiaryDelete(root) {
+// The food's plain name, for its item picture: "Bananas, raw (1 medium)" -> "Bananas".
+const entryFood = (e) => shortFood({ source: 'usda', name: (e.text || '').replace(/\s*\((?:[^()]|\([^()]*\))*\)\s*$/, '') });
+// Picture, name, calories. Tap to edit; press and hold (or drag with a mouse) to move it to another meal.
+function diaryRow(e, canEdit, pics) {
+  const name = e.recipe_id ? e.recipe_title || e.text : e.text;
+  const photo = e.photo_id || pics[e.recipe_id];
+  const sv = Number(e.servings) || 1;
+  const servings = e.recipe_id || sv !== 1 ? ` · ${fmtNum(sv)} serving${sv <= 1 ? '' : 's'}` : '';
+  const tap = canEdit || e.recipe_id;
+  return `<li class="drow" data-entry="${e.id}">
+    <span class="ithumb dpic ${photo ? 'cover' : 'none'}" aria-hidden="true" ${photo || e.recipe_id ? '' : `data-food="${esc(entryFood(e))}"`}>${photo ? `<img data-photo="${photo}" alt="" draggable="false">` : `<span>${esc((name || '?').trim()[0] || '?')}</span>`}</span>
+    <div class="grow" ${tap ? `role="button" tabindex="0" aria-label="${canEdit ? 'Edit' : 'Open'} ${esc(name)}"` : ''}><div class="dname">${esc(name)}</div>
+      <div class="sub">${e.kcal != null ? round(e.kcal) + ' kcal' : 'no calories set'}${servings}</div>${modsEmpty(e.mods) ? '' : `<div class="sub mods">${esc(modsSummary(e.mods))}</div>`}</div>
+    ${canEdit ? `<button class="btn sm icon ghost" title="Remove" aria-label="Remove ${esc(name)}" data-deldiary="${e.id}">${icon('x')}</button>` : ''}</li>`;
+}
+// Item pictures for foods logged without a photo (the lookup also queues ones not found yet).
+async function diaryFoodPics(root) {
+  const els = $$('[data-food]', root);
+  if (!els.length) return;
+  let found;
+  try { found = await POST('/api/items/lookup', { names: [...new Set(els.map((x) => x.dataset.food))] }); } catch { return; }
+  const pic = Object.fromEntries(found.map((f) => [f.name, f.photo_id]));
+  els.forEach((el) => {
+    const id = pic[el.dataset.food];
+    if (!id || !el.isConnected) return;
+    el.classList.remove('none'); el.innerHTML = `<img data-photo="${id}" alt="" draggable="false">`;
+    hydratePhotos(el);
+  });
+}
+// Drag a diary row onto another meal's card. A finger has to press and hold first, so swiping still scrolls.
+function dragRow(li, onDrop) {
+  let dragged = false, lifted = false;
+  li.addEventListener('touchmove', (e) => { if (lifted) e.preventDefault(); }, { passive: false });
+  li.addEventListener('contextmenu', (e) => e.preventDefault()); // a long press would open the menu
+  li.addEventListener('click', (e) => { if (dragged) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+  li.addEventListener('pointerdown', (e) => {
+    if (e.button || !e.isPrimary || e.target.closest('button')) return;
+    const touch = e.pointerType !== 'mouse', id = e.pointerId, sx = e.clientX, sy = e.clientY;
+    let x = sx, y = sy, dx = 0, dy = 0, ghost = null, over = null, raf = 0, timer = 0;
+    dragged = false;
+    const tick = () => {
+      const edge = 90, bottom = innerHeight - (matchMedia('(min-width: 900px)').matches ? 70 : 150);
+      if (y < edge) scrollBy(0, -Math.ceil((edge - y) / 6)); else if (y > bottom) scrollBy(0, Math.ceil((y - bottom) / 6));
+      ghost.style.transform = `translate(${x - dx}px, ${y - dy}px)`;
+      const card = document.elementFromPoint(x, y)?.closest('.meal[data-slot]') || null;
+      if (card !== over) { over?.classList.remove('dropon'); card?.classList.add('dropon'); over = card; }
+      raf = requestAnimationFrame(tick);
+    };
+    const lift = () => {
+      if (!li.isConnected) return;
+      const r = li.getBoundingClientRect(); dx = x - r.left; dy = y - r.top;
+      ghost = document.createElement('div'); ghost.className = 'drow drag-ghost'; ghost.style.width = r.width + 'px'; ghost.innerHTML = li.innerHTML;
+      document.body.appendChild(ghost); li.classList.add('lifted');
+      lifted = dragged = state.dragging = true;
+      navigator.vibrate?.(30);
+      tick();
+    };
+    const move = (ev) => {
+      if (ev.pointerId !== id) return;
+      x = ev.clientX; y = ev.clientY;
+      if (ghost) return ev.preventDefault();
+      if (Math.hypot(x - sx, y - sy) < (touch ? 10 : 6)) return;
+      if (touch) end(ev); else lift(); // a finger that moves first is scrolling
+    };
+    const end = (ev) => {
+      if (ev.pointerId !== id) return;
+      clearTimeout(timer); cancelAnimationFrame(raf);
+      document.removeEventListener('pointermove', move); document.removeEventListener('pointerup', end); document.removeEventListener('pointercancel', end);
+      if (!ghost) return;
+      ghost.remove(); li.classList.remove('lifted'); over?.classList.remove('dropon');
+      lifted = state.dragging = false;
+      setTimeout(() => { dragged = false; }, 300); // swallow the click that follows the drop
+      if (ev.type === 'pointerup' && over) onDrop(over.dataset.slot);
+    };
+    document.addEventListener('pointermove', move, { passive: false }); document.addEventListener('pointerup', end); document.addEventListener('pointercancel', end);
+    if (touch) timer = setTimeout(lift, 350);
+  });
+}
+function bindDiary(root, canEdit) {
   hydratePhotos(root);
-  $$('[data-big]', root).forEach((img) => img.onclick = () => { const s = sheet(`<img class="bigphoto" src="${img.src}" alt=""><div class="row end" style="margin-top:10px"><button class="btn" data-close>Close</button></div>`, { wide: true }); });
-  $$('[data-editdiary]', root).forEach((b) => b.onclick = () => editMealSheet((state.diaryEntries || []).find((x) => String(x.id) === b.dataset.editdiary)));
+  diaryFoodPics(root);
+  $$('[data-entry]', root).forEach((li) => {
+    const e = (state.diaryEntries || []).find((x) => String(x.id) === li.dataset.entry);
+    const open = () => {
+      if (!canEdit) { if (e.recipe_id) location.hash = `#/recipe/${e.recipe_id}`; return; }
+      if (e.recipe_id) editMealSheet(e); else entrySheet(e);
+    };
+    li.onclick = (ev) => { if (!ev.target.closest('button')) open(); };
+    li.onkeydown = (ev) => { if ((ev.key === 'Enter' || ev.key === ' ') && !ev.target.closest('button')) { ev.preventDefault(); open(); } };
+    if (canEdit) dragRow(li, async (slot) => {
+      if (slot === (e.slot || 'Snack')) return;
+      try { await PUT(`/api/diary/${e.id}`, { slot }); toast('Moved to ' + slot); render(); } catch (err) { fail(err); }
+    });
+  });
   $$('[data-deldiary]', root).forEach((b) => b.onclick = async () => { try { await DEL(`/api/diary/${b.dataset.deldiary}`); render(); } catch (e) { fail(e); } });
-  $$('[data-dslot]', root).forEach((sel) => sel.onchange = async () => { try { await PUT(`/api/diary/${sel.dataset.dslot}`, { slot: sel.value }); toast('Moved to ' + sel.value); render(); } catch (e) { fail(e); } });
+}
+// The Meal picker and the meal photo, shared by the two diary edit sheets.
+const slotPick = (e) => `<label class="f"><span>Meal</span><select id="de-slot">${SLOTS.map((x) => `<option ${x === (e.slot || 'Snack') ? 'selected' : ''}>${x}</option>`).join('')}</select></label>`;
+const entryPhoto = (e) => (e.photo_id ? `<img class="bigphoto" data-photo="${e.photo_id}" alt="">` : '');
+// Diary: change a logged food that isn't a recipe (name, meal, calories, note).
+function entrySheet(e) {
+  const num = (k, label) => `<label class="f"><span>${label}</span><input type="number" inputmode="decimal" id="de-${k}" value="${e[k] ?? ''}"></label>`;
+  const s = sheet(`<h2>Edit food</h2><div class="stack">${entryPhoto(e)}
+    <label class="f"><span>What did you eat?</span><input type="text" id="de-text" value="${esc(e.text)}"></label>
+    ${slotPick(e)}
+    <div class="grid2">${num('kcal', 'Calories')}${num('protein_g', 'Protein (g)')}${num('carbs_g', 'Carbs (g)')}${num('fat_g', 'Fat (g)')}</div>
+    <label class="f"><span>Note</span><input type="text" id="de-note" value="${esc(e.note)}"></label>
+    <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" id="de-save">Save</button></div></div>`);
+  hydratePhotos(s.el);
+  $('#de-save', s.el).onclick = async () => {
+    const text = $('#de-text', s.el).value.trim(); if (!text) return toast('Type what you ate');
+    const body = { text, slot: $('#de-slot', s.el).value, note: $('#de-note', s.el).value.trim() };
+    for (const k of ['kcal', 'protein_g', 'carbs_g', 'fat_g']) { const v = $('#de-' + k, s.el).value; body[k] = v === '' ? null : Number(v); }
+    try { await PUT(`/api/diary/${e.id}`, body); s.close(); toast('Updated'); render(); } catch (err) { fail(err); }
+  };
 }
 
 // Food catalog pick: choose a measure (1 cup, 1 container, 100 g) and how many, see the nutrition.
@@ -1442,9 +1542,10 @@ function changeSheet(r, servings, onDone) {
 // Diary: change a logged recipe (servings, skips, swaps, extras); the server works the calories out again.
 async function editMealSheet(e) {
   let r;
-  try { r = await GET(`/api/recipes/${e.recipe_id}`); } catch (err) { return fail(err); }
+  try { r = await GET(`/api/recipes/${e.recipe_id}`); } catch (err) { return err.status === 404 ? entrySheet(e) : fail(err); } // 404: the recipe was deleted
   let sv = Number(e.servings) || 1;
-  const s = sheet(`<h2 style="margin-bottom:2px">${esc(r.title)}</h2><p class="muted" style="margin-top:0">What was different this time? Skip, swap or add, and the calories follow.</p>
+  const s = sheet(`<h2 style="margin-bottom:2px">${esc(r.title)}</h2><p style="margin-top:0"><a href="#/recipe/${r.id}" id="em-view">View recipe</a></p>
+    <div class="stack" style="margin-bottom:10px">${entryPhoto(e)}${slotPick(e)}</div>
     <div class="modserv"><div class="grow"><b>Servings eaten</b><div class="sub muted" id="em-what"></div></div><div class="stepper"><button id="em-m" aria-label="Less">−</button>${stepInp('em-sv', 'Servings eaten')}<button id="em-p" aria-label="More">+</button></div></div>
     <div id="em-box"></div>${usualBox(r)}
     <div class="row end"><span class="m-kc" id="em-kc"></span><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="em-save">Save</button></div>`, { wide: true });
@@ -1455,9 +1556,15 @@ async function editMealSheet(e) {
   const step = (d) => { sv = Math.max(0.25, sv + d); show(); what(); ed.refresh(); };
   $('#em-m', s.el).onclick = () => step(-0.25);
   $('#em-p', s.el).onclick = () => step(0.25);
+  hydratePhotos(s.el);
+  $('#em-view', s.el).onclick = () => s.close(true);
   $('#em-save', s.el).onclick = async () => {
+    // Only what changed: sending servings or changes works the calories out again from today's recipe.
+    const body = {}, slot = $('#de-slot', s.el).value;
+    if (slot !== e.slot) body.slot = slot;
+    if (sv !== (Number(e.servings) || 1) || JSON.stringify(ed.mods) !== JSON.stringify(modsOf(e.mods))) Object.assign(body, { servings: sv, mods: ed.mods });
     try {
-      await PUT(`/api/diary/${e.id}`, { servings: sv, mods: ed.mods });
+      if (Object.keys(body).length) await PUT(`/api/diary/${e.id}`, body);
       if ($('.m-usual', s.el).checked) await saveUsual(r.id, ed.mods);
       s.close(); toast('Updated'); render();
     } catch (err) { fail(err); }
@@ -2865,7 +2972,7 @@ async function fridgeSelectClick(e, items, shown) {
   }
 }
 // The tag on the right of a kitchen row: something bought, or a meal someone cooked.
-const ftype = (it) => (it.meal ? '<span class="ftype meal" title="Homemade meal">Meal</span>' : '<span class="ftype" title="Bought item">Item</span>');
+const ftype = (it) => (it.meal ? '<span class="ftype meal" title="Homemade meal">Meal</span>' : ''); // bought items need no badge
 const eatOne = (it) => it.meal && (countOf(it.qty)?.n || 0) > 1;
 // Ate one container of a meal (or the last one / all of it): no "buy again", just Undo.
 async function mealUsed(it, all = false) {
@@ -3433,6 +3540,8 @@ async function viewDiary(main, [routeDay] = []) {
     isToday ? GET('/api/ideas?limit=4').catch(() => []) : [],
   ]);
   const useSoon = fridge.filter((i) => expInfo(i).cls !== 'ok').slice(0, 6);
+  const recipes = entries.some((e) => e.recipe_id) ? await GET('/api/recipes').catch(() => []) : [];
+  const pics = Object.fromEntries(recipes.map((r) => [r.id, r.cover_photo_id || r.first_photo_id]));
   const target = p && p.stats && p.stats.target_kcal;
   const byDay = {}; hist.forEach((e) => (byDay[e.date] = (byDay[e.date] || 0) + (+e.kcal || 0)));
   const logged = (x) => entries.some((e) => e.recipe_id === x.recipe_id && e.slot === x.slot);
@@ -3448,7 +3557,7 @@ async function viewDiary(main, [routeDay] = []) {
   main.innerHTML = topbar(title) + `<p class="hello-sub">${sub}</p>${profileChips()}
     <div class="row daynav"><button class="btn icon" id="dp" aria-label="Previous day">${icon('left')}</button><input type="date" id="dd" value="${day}" aria-label="Day"><button class="btn icon" id="dn" aria-label="Next day">${icon('right')}</button>${isToday ? '' : '<button class="btn sm" id="dt">Back to today</button>'}<span class="spacer"></span>${other ? '' : `${canScan() ? `<button class="btn" id="snapmeal" aria-label="Snap a meal">${icon('camera')}<span class="wide-only">Snap a meal</span></button>` : ''}<button class="btn primary" id="log">${icon('plus')}Log food</button>`}</div>
     <div class="cols">
-      <div class="stack">${calorieCard(p, entries, { cheer: isToday && !other })}${diaryDay(entries, p, isToday, !other)}</div>
+      <div class="stack">${calorieCard(p, entries, { cheer: isToday && !other })}${diaryDay(entries, p, isToday, !other, pics)}</div>
       <div class="stack">
         ${plan.length || isToday ? `<div class="card"><div class="section-title" style="margin-top:0"><h2><span aria-hidden="true">🍽️</span> On the menu</h2><a class="btn sm" href="#/plan">Plan</a></div>
           ${plan.length ? `<ul class="list">${menu}</ul>` : `<p class="muted">Nothing planned yet. Pick an idea below or open the planner.</p>`}</div>` : ''}
@@ -3460,7 +3569,7 @@ async function viewDiary(main, [routeDay] = []) {
           <ul class="list" style="margin-top:8px">${Object.keys(byDay).sort().reverse().slice(0, 14).map((d) => `<li data-day="${d}" style="cursor:pointer"><span class="grow">${fmtDay(d)}</span><b>${round(byDay[d]).toLocaleString()}</b><span class="muted">kcal</span></li>`).join('') || '<li class="muted">Nothing yet. Your days will show up here.</li>'}</ul></div>
       </div>
     </div>`;
-  bindProfileChips(main); bindDiaryDelete(main);
+  bindProfileChips(main); bindDiary(main, !other);
   const go = (d) => { location.hash = d === todayISO() ? '#/diary' : '#/diary/' + d; };
   $('#dp').onclick = () => go(addDays(day, -1)); $('#dn').onclick = () => go(addDays(day, 1));
   $('#dd').onchange = (e) => e.target.value && go(e.target.value);
