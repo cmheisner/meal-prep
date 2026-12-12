@@ -64,6 +64,7 @@ const ICONS = {
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
   sort: '<path d="M3 6h18M6 12h12M10 18h4"/>',
   play: '<path d="M7 4.5v15l12-7.5z"/>',
+  lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
   chef: '<path d="M6 13.9A4 4 0 0 1 7.5 6a5 5 0 0 1 9 0A4 4 0 0 1 18 13.9V20H6z"/><path d="M6 17h12"/>',
 };
 const icon = (n) => `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] || ''}</svg>`;
@@ -1425,10 +1426,11 @@ async function viewRecipe(main, [id, sub]) {
     <div class="cols">
       <div class="stack">
         <div class="herowrap">
-        ${cover ? `<figure class="hero ${catClass(r.category)}" ${r.mine ? 'id="hero" title="Change photo"' : ''}><img data-photo="${cover}" alt="${esc(r.title)}">${coverPh && coverPh.source_url ? `<figcaption><a href="${esc(coverPh.source_url)}" target="_blank" rel="noopener">${esc(coverPh.caption || 'Photo source')}</a></figcaption>` : ''}</figure>`
+        ${cover ? `<figure class="hero ${catClass(r.category)}" ${r.mine || (coverPh && coverPh.votable) ? `id="hero" title="${r.mine ? 'Change photo' : 'Vote on photos'}"` : ''}><img data-photo="${cover}" alt="${esc(r.title)}">${coverPh && coverPh.votes ? `<span class="hvotes" title="Most votes">${icon('star')}Top pick · ${voteN(coverPh.votes)}</span>` : ''}${coverPh && coverPh.source_url ? `<figcaption><a href="${esc(coverPh.source_url)}" target="_blank" rel="noopener">${esc(coverPh.caption || 'Photo source')}</a></figcaption>` : ''}</figure>`
     : `<figure class="hero empty ${catClass(r.category)}" ${r.mine ? `id="hero"><span>${icon('image')}Add a photo</span>` : '>'}</figure>`}
           <button type="button" class="favbtn big ${r.favorite ? 'on' : ''}" data-fav="${r.id}" aria-pressed="${!!r.favorite}" aria-label="Favorite" title="Favorite">${icon('heart')}</button>
         </div>
+        ${recipeVotes(r, cover)}
         <div class="statstrip">
           ${t ? `<div>${icon('clock')}<b>${minsLabel(t)}</b><span>${r.prep_min && r.cook_min ? `${r.prep_min} prep · ${r.cook_min} cook` : 'total'}</span></div>` : ''}
           <div>${icon('flame')}<b>${est && nut.kcal != null ? '~' : ''}${nv('kcal')}</b><span>kcal ${want === 1 ? 'a serving' : `· ${fmtNum(want)} serv.`}</span></div>
@@ -1482,7 +1484,8 @@ async function viewRecipe(main, [id, sub]) {
   $('#toplan').onclick = () => planSheet({ date: todayISO(), recipe: r });
   $('#tokit').onclick = () => mealSheet({ name: r.title, recipe_id: r.id, n: want, loc: 'freezer' });
   if ($('#cook')) $('#cook').onclick = () => cookMode(r, f, want);
-  if ($('#hero')) $('#hero').onclick = (e) => { if (!e.target.closest('a')) coverSheet(r, coverPh); };
+  if ($('#hero')) $('#hero').onclick = (e) => { if (!e.target.closest('a')) { if (r.mine) coverSheet(r, coverPh); else photoVoteSheet(coverPh, render); } };
+  if ($('#rvotes')) wireVotes($('#rvotes'), r);
   if ($('#rcopy')) $('#rcopy').onclick = async () => {
     try { const { id: nid } = await POST(`/api/recipes/${r.id}/copy`, {}); toast('Copied. This one is yours to change.'); location.hash = `#/recipe/${nid}/edit`; } catch (e) { fail(e); }
   };
@@ -1636,7 +1639,8 @@ async function editMealSheet(e) {
   try { r = await GET(`/api/recipes/${e.recipe_id}`); } catch (err) { return err.status === 404 ? entrySheet(e) : fail(err); } // 404: the recipe was deleted
   let sv = Number(e.servings) || 1;
   const s = sheet(`<h2 style="margin-bottom:2px">${esc(r.title)}</h2><p style="margin-top:0"><a href="#/recipe/${r.id}" id="em-view">View recipe</a></p>
-    <div class="stack" style="margin-bottom:10px">${entryPhoto(e)}${slotPick(e)}</div>
+    <div class="stack" style="margin-bottom:10px">${entryPhoto(e)}${e.photo_id && !(r.photos || []).some((p) => p.id === e.photo_id && p.shared)
+      ? `<button type="button" class="btn sm" id="em-share" style="align-self:flex-start">${icon('upload')}Share this photo on the recipe</button>` : ''}${slotPick(e)}</div>
     <div class="modserv"><div class="grow"><b>Servings eaten</b><div class="sub muted" id="em-what"></div></div><div class="stepper"><button id="em-m" aria-label="Less">−</button>${stepInp('em-sv', 'Servings eaten')}<button id="em-p" aria-label="More">+</button></div></div>
     <div id="em-box"></div>${usualBox(r)}
     <div class="row end"><span class="m-kc" id="em-kc"></span><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="em-save">Save</button></div>`, { wide: true });
@@ -1649,6 +1653,10 @@ async function editMealSheet(e) {
   $('#em-p', s.el).onclick = () => step(0.25);
   hydratePhotos(s.el);
   $('#em-view', s.el).onclick = () => s.close(true);
+  // A diary meal photo onto its recipe, where everyone can see it and vote (it then stays when the entry goes).
+  if ($('#em-share', s.el)) $('#em-share', s.el).onclick = async (ev) => {
+    try { await POST(`/api/photos/${e.photo_id}/share`, { shared: true, recipe_id: r.id }); ev.currentTarget.remove(); toast('Shared on the recipe. Everyone can vote on it now.', 3500); } catch (err) { fail(err); }
+  };
   $('#em-save', s.el).onclick = async () => {
     // Only what changed: sending servings or changes works the calories out again from today's recipe.
     const body = {}, slot = $('#de-slot', s.el).value;
@@ -1852,7 +1860,7 @@ function ithumb(name, pid, tap = true, size = '') {
 }
 function ipicClick(e) {
   const b = e.target.closest('[data-ipic]'); if (!b) return false;
-  itemPhotoSheet(b.dataset.ipic, Number(b.dataset.pid) || null);
+  itemPhotoSheet(b.dataset.ipic);
   return true;
 }
 // While a photo sheet is open, Ctrl+V with a picture on the clipboard (a screenshot, a copied image)
@@ -1869,39 +1877,138 @@ function onPasteImage(el, upload) {
   };
   document.addEventListener('paste', h);
 }
-function itemPhotoSheet(name, pid) {
+function itemPhotoSheet(name) {
+  let changed = false;
   const s = sheet(`<h2>${esc(name)}</h2><div class="stack">
-    ${pid ? `<img data-photo="${pid}" alt="" class="ibig">` : '<p class="muted" style="margin:0">No picture yet.</p>'}
-    <p class="muted" style="margin:0;font-size:.85rem">Every "${esc(name)}" in the grocery list, kitchen and recipes uses this picture.</p>
-    <div class="row"><button class="btn" id="if">${icon('image')}${pid ? 'Find another online' : 'Find one online'}</button>
+    <div id="ip" class="stack"></div>
+    <p class="muted" style="margin:0;font-size:.85rem">Every "${esc(name)}" in the grocery list, kitchen and recipes uses the picture with the most votes. Tap ${icon('heart')} on your favourite.</p>
+    <div class="row"><button class="btn" id="if">${icon('image')}<span></span></button>
       <label class="btn">${icon('upload')}Upload my own<input type="file" accept="image/*" hidden id="iu"></label></div>
     ${PASTE_HINT}
-    <div class="row">${pid ? `<button class="btn danger" id="id">${icon('trash')}Remove</button>` : ''}<span class="spacer"></span><button class="btn" data-close>Close</button></div></div>`);
-  hydratePhotos(s.el);
-  const done = (msg) => { toast(msg); s.close(); render(); };
+    <div class="row"><button class="btn danger" id="id">${icon('trash')}Remove</button><span class="spacer"></span><button class="btn" data-close>Close</button></div></div>`,
+  { onClose: () => { if (changed) render(); } });
+  itemPics(s, name, () => { changed = true; });
+}
+
+// Every picture of one food (GET /api/items/photos, the default first), in a sheet with #ip (the pictures),
+// #if (find online, with a <span> label), #iu (upload), #id (remove). The big one is the default or the one
+// tapped in the strip; the hearts vote. onChange runs after anything is saved.
+function itemPics(s, name, onChange) {
+  let list = [], sel = null;
+  const cur = () => list.find((x) => x.id === sel) || list[0] || null;
+  const paint = () => {
+    const box = $('#ip', s.el); if (!box) return;
+    const c = cur();
+    box.innerHTML = c ? `<img data-photo="${c.id}" alt="" class="ibig">${list.length > 1 || c.votes ? voteStrip(list, { sel: c.id, top: list[0].votes ? list[0].id : null }) : ''}`
+      : '<p class="muted" style="margin:0">No picture yet.</p>';
+    $('#if span', s.el).textContent = list.length ? 'Find another online' : 'Find one online';
+    $('#id', s.el).hidden = !(c && (c.own || c.household_id == null));
+    hydratePhotos(box);
+  };
+  const load = async (show) => {
+    try { list = await api(`/api/items/photos?name=${encodeURIComponent(name)}`, { nocache: true }); } catch (e) { fail(e); }
+    if (show !== undefined) sel = show;
+    paint();
+  };
+  const changed = async (show, msg) => {
+    onChange(); await load(show);
+    if (msg) toast(show && list[0] && list[0].id !== show ? `${msg}. Vote for it to make it the one everyone sees.` : msg, 3500);
+  };
+  $('#ip', s.el).onclick = async (e) => {
+    const v = e.target.closest('[data-vote]'), f = e.target.closest('[data-vp]');
+    if (v) { if (await castVote(list.find((x) => x.id === Number(v.dataset.vote)))) changed(); }
+    else if (f) { sel = Number(f.dataset.vp); paint(); }
+  };
   $('#if', s.el).onclick = async (e) => {
-    const b = e.currentTarget, label = b.lastChild.textContent; b.disabled = true; b.lastChild.textContent = 'Looking...';
-    try { await api('/api/items/photo', { method: 'POST', body: { name }, timeout: 60000 }); done('Found a picture'); } catch (err) { b.disabled = false; b.lastChild.textContent = label; fail(err); }
+    const b = e.currentTarget; b.disabled = true; $('#if span', s.el).textContent = 'Looking...';
+    try { const x = await api('/api/items/photo', { method: 'POST', body: { name }, timeout: 60000 }); await changed(x.id, 'Found a picture'); } catch (err) { fail(err); paint(); }
+    b.disabled = false;
   };
   const upload = async (file) => {
     const fd = new FormData();
     fd.append('file', await shrinkImage(file)); fd.append('kind', 'personal'); fd.append('item', name);
-    try { await api('/api/photos', { method: 'POST', body: fd, timeout: 60000 }); done('Picture saved'); } catch (err) { fail(err); }
+    try { const x = await api('/api/photos', { method: 'POST', body: fd, timeout: 60000 }); await changed(x.id, 'Picture shared'); } catch (err) { fail(err); }
   };
-  $('#iu', s.el).onchange = (e) => { const file = e.target.files[0]; if (file) upload(file); };
+  $('#iu', s.el).onchange = (e) => { const file = e.target.files[0]; if (file) upload(file); e.target.value = ''; };
   onPasteImage(s.el, upload);
-  if (pid) $('#id', s.el).onclick = async () => { try { await DEL(`/api/photos/${pid}`); photoCache.delete(pid); done('Picture removed'); } catch (e) { fail(e); } };
+  $('#id', s.el).onclick = async () => {
+    const c = cur(); if (!c) return;
+    try { await DEL(`/api/photos/${c.id}`); photoCache.delete(c.id); sel = null; await changed(undefined, 'Picture removed'); } catch (e) { fail(e); }
+  };
+  paint(); load();
+}
+
+// ---- Photos from everyone: people share pictures of a recipe or a food and vote for their favourite
+// (one each; voting for another moves it). The most-voted one is what everyone sees.
+const voteN = (n) => `${n} vote${n === 1 ? '' : 's'}`;
+function voteStrip(list, { sel = null, top = null, add = '' } = {}) {
+  return `<div class="vstrip">${list.map((p) => `<figure class="vph ${p.id === top ? 'top' : ''} ${p.id === sel ? 'sel' : ''}" data-vp="${p.id}">
+      <img data-photo="${p.id}" alt="${esc(p.caption || '')}" loading="lazy">${p.id === top ? `<span class="vtop" title="Most votes">${icon('star')}</span>` : ''}
+      ${p.votable ? `<button type="button" class="vote ${p.my_vote ? 'on' : ''}" data-vote="${p.id}" aria-pressed="${!!p.my_vote}" title="${p.my_vote ? 'Your favourite (tap to take back)' : 'Vote for this one'}">${icon('heart')}${p.votes || ''}</button>`
+        : `<span class="vpriv" title="Only your household sees it">${icon('lock')}</span>`}</figure>`).join('')}${add}</div>`;
+}
+async function castVote(p) {
+  if (!p) return false;
+  if (!profileId()) { toast('Sign in to vote'); return false; }
+  try {
+    if (p.my_vote) await DEL(`/api/photos/${p.id}/vote`); else await POST(`/api/photos/${p.id}/vote`);
+    toast(p.my_vote ? 'Vote taken back' : 'Voted for your favourite');
+    return true;
+  } catch (e) { fail(e); return false; }
+}
+// On a recipe page: its photos that everyone can see plus this household's own, most votes first.
+function recipeVotes(r, cover) {
+  const list = (r.photos || []).filter((p) => p.votable || p.own).sort((a, b) => b.votes - a.votes || (b.id === cover) - (a.id === cover));
+  const top = list.find((p) => p.id === cover && p.votes) ? cover : null;
+  return `<div class="card slim stack" id="rvotes"><div class="row" style="justify-content:space-between"><b>Photos from everyone</b>
+      <span class="muted" style="font-size:.8rem">${list.some((p) => p.votable) ? `Tap ${icon('heart')} on your favourite: the most votes is the main photo` : 'Made this? Share how yours turned out'}</span></div>
+    ${voteStrip(list, { top, add: `<label class="vph add" title="Share a photo of this recipe">${icon('camera')}<span>Share yours</span><input type="file" accept="image/*" hidden></label>` })}</div>`;
+}
+function wireVotes(box, r) {
+  box.onclick = async (e) => {
+    const v = e.target.closest('[data-vote]'), f = e.target.closest('[data-vp]');
+    if (v) { e.preventDefault(); if (await castVote(r.photos.find((p) => p.id === Number(v.dataset.vote)))) render(); }
+    else if (f) photoVoteSheet(r.photos.find((p) => p.id === Number(f.dataset.vp)), render);
+  };
+  $('input[type=file]', box).onchange = async (e) => {
+    const file = e.target.files[0]; e.target.value = ''; if (!file) return;
+    const fd = new FormData();
+    fd.append('file', await shrinkImage(file)); fd.append('kind', 'personal'); fd.append('recipe_id', r.id); fd.append('shared', 'true');
+    try { await api('/api/photos', { method: 'POST', body: fd, timeout: 60000 }); toast('Shared. Everyone can see it and vote now.', 3500); render(); } catch (err) { fail(err); }
+  };
+}
+// One photo: who shared it, its votes; vote, or (this household's own) share / stop sharing / delete.
+function photoVoteSheet(p, onChange) {
+  if (!p) return;
+  const src = p.source_url ? `<a href="${esc(p.source_url)}" target="_blank" rel="noopener">${esc(p.caption || 'Photo source')}</a>` : esc(p.caption || '');
+  const s = sheet(`<h2>${p.by ? `${esc(p.by)}’s photo` : p.source_url ? 'Found online' : 'Photo'}</h2><div class="stack">
+    <img data-photo="${p.id}" alt="" class="bigphoto">
+    ${src ? `<p class="muted" style="margin:0">${src}</p>` : ''}
+    ${p.votable ? `<p style="margin:0"><b>${voteN(p.votes)}</b>${p.my_vote ? ' · your favourite' : ''}</p>`
+      : '<p class="muted" style="margin:0">Only your household can see this one. Share it so everyone can see it and vote.</p>'}
+    <div class="row">${p.own ? `<button class="btn danger" id="pv-del">${icon('trash')}Delete</button><button class="btn" id="pv-sh">${p.shared ? 'Stop sharing' : 'Share with everyone'}</button>` : ''}
+      <span class="spacer"></span><button class="btn" data-close>Close</button>${p.votable ? `<button class="btn primary" id="pv-v">${icon('heart')}${p.my_vote ? 'Take back my vote' : 'Vote for this one'}</button>` : ''}</div></div>`);
+  hydratePhotos(s.el);
+  const done = (msg) => { toast(msg); s.close(); onChange(); };
+  if ($('#pv-v', s.el)) $('#pv-v', s.el).onclick = async () => { if (await castVote(p)) { s.close(); onChange(); } };
+  if ($('#pv-sh', s.el)) $('#pv-sh', s.el).onclick = async () => {
+    try { await POST(`/api/photos/${p.id}/share`, { shared: !p.shared }); done(p.shared ? 'Only your household sees it now' : 'Shared with everyone'); } catch (e) { fail(e); }
+  };
+  if ($('#pv-del', s.el)) $('#pv-del', s.el).onclick = async () => {
+    if (!(await confirmSheet(`Delete this photo${p.votes ? ` and its ${voteN(p.votes)}` : ''}?`, 'Delete'))) return;
+    try { await DEL(`/api/photos/${p.id}`); photoCache.delete(p.id); done('Photo deleted'); } catch (e) { fail(e); }
+  };
 }
 
 // Tap an ingredient's picture slot on a recipe page: change the food's picture (saved at once, shown in
 // place) and, on your own recipe, edit the amount, unit, name and prep (saved with Save).
 function ingSheet(r, k) {
   const i = r.ingredients[k] && fixIng(r.ingredients[k]); if (!i) return;
-  let pid = i.photo_id || null, changed = false;
+  let changed = false;
   const name = i.item;
   const s = sheet(`<h2>${esc(name)}</h2><div class="stack">
-    <div id="ip"></div>
-    <p class="muted" style="margin:0;font-size:.85rem">Every "${esc(name)}" in the grocery list, kitchen and recipes uses this picture.</p>
+    <div id="ip" class="stack"></div>
+    <p class="muted" style="margin:0;font-size:.85rem">Every "${esc(name)}" in the grocery list, kitchen and recipes uses the picture with the most votes. Tap ${icon('heart')} on your favourite.</p>
     <div class="row"><button class="btn" id="if">${icon('image')}<span></span></button>
       <label class="btn">${icon('upload')}Upload my own<input type="file" accept="image/*" hidden id="iu"></label>
       <button class="btn danger" id="id">${icon('trash')}Remove</button></div>
@@ -1914,30 +2021,8 @@ function ingSheet(r, k) {
     : '<p class="muted" style="margin:0;font-size:.85rem">This recipe is shared by another household. Use "Copy to edit" to change its ingredients.</p>'}
     <div class="row"><span class="spacer"></span><button class="btn" data-close>${r.mine ? 'Cancel' : 'Close'}</button>${r.mine ? `<button class="btn primary" id="is">${icon('check')}Save</button>` : ''}</div></div>`,
   { onClose: () => { if (changed) render(); } });
-  const paint = () => {
-    $('#ip', s.el).innerHTML = pid ? `<img data-photo="${pid}" alt="" class="ibig">` : '<p class="muted" style="margin:0">No picture yet.</p>';
-    $('#if span', s.el).textContent = pid ? 'Find another online' : 'Find one online';
-    $('#id', s.el).hidden = !pid;
-    hydratePhotos(s.el);
-  };
-  paint();
-  const got = (id, msg) => { if (pid && pid !== id) photoCache.delete(pid); pid = id; changed = true; paint(); toast(msg); };
-  $('#if', s.el).onclick = async (e) => {
-    const b = e.currentTarget; b.disabled = true; $('#if span', s.el).textContent = 'Looking...';
-    try { const x = await api('/api/items/photo', { method: 'POST', body: { name }, timeout: 60000 }); got(x.id, 'Found a picture'); } catch (err) { fail(err); paint(); }
-    b.disabled = false;
-  };
-  const upload = async (file) => {
-    const fd = new FormData();
-    fd.append('file', await shrinkImage(file)); fd.append('kind', 'personal'); fd.append('item', name);
-    try { const x = await api('/api/photos', { method: 'POST', body: fd, timeout: 60000 }); got(x.id, 'Picture saved'); } catch (err) { fail(err); }
-  };
-  $('#iu', s.el).onchange = (e) => { const file = e.target.files[0]; if (file) upload(file); e.target.value = ''; };
-  onPasteImage(s.el, upload);
+  itemPics(s, name, () => { changed = true; });
   $('#ifood', s.el).onclick = () => { s.close(); foodSheet(i); };
-  $('#id', s.el).onclick = async () => {
-    try { await DEL(`/api/photos/${pid}`); photoCache.delete(pid); pid = null; changed = true; paint(); toast('Picture removed'); } catch (e) { fail(e); }
-  };
   if (r.mine) $('#is', s.el).onclick = async (e) => {
     const item = $('#ii', s.el).value.trim();
     if (!item) { toast('Give the ingredient a name'); $('#ii', s.el).focus(); return; }
@@ -2018,11 +2103,15 @@ function coverSheet(r, ph) {
     <div class="row"><button class="btn" id="cf">${icon('image')}${ph ? 'Find another online' : 'Find one online'}</button>
       <label class="btn">${icon('upload')}Upload my own<input type="file" accept="image/*" hidden id="cu"></label></div>
     ${PASTE_HINT}
-    <div class="row">${ph ? `<button class="btn danger" id="cd">${icon('trash')}Remove</button>` : ''}<span class="spacer"></span>
+    <div class="row">${ph && (ph.own || ph.household_id == null) ? `<button class="btn danger" id="cd">${icon('trash')}Remove</button>` : ''}<span class="spacer"></span>
       <button class="btn" data-close id="ccx">${ph ? 'Cancel' : 'Close'}</button><button class="btn primary" id="ccs" ${ph ? '' : 'style="display:none"'}>Save</button></div></div>`,
   { wide: true, onClose: () => found.filter((id) => id !== keep).forEach((id) => DEL(`/api/photos/${id}`).catch(() => {})) });
   hydratePhotos(s.el);
-  const setCover = async (id, msg) => { await PUT(`/api/recipes/${r.id}`, { cover_photo_id: id }); toast(msg); s.close(); render(); };
+  const setCover = async (id, msg) => {
+    const res = await PUT(`/api/recipes/${r.id}`, { cover_photo_id: id });
+    toast(res.cover_photo_id && res.cover_photo_id !== id ? 'Counted as your vote, but another photo still has more votes' : msg, 3500);
+    s.close(); render();
+  };
   $('#ccs', s.el).onclick = async () => {
     try {
       const caption = $('#cc', s.el).value;
@@ -2050,12 +2139,12 @@ function coverSheet(r, ph) {
   };
   const upload = async (file) => {
     const fd = new FormData();
-    fd.append('file', await shrinkImage(file)); fd.append('kind', 'personal'); fd.append('caption', ''); fd.append('recipe_id', r.id);
+    fd.append('file', await shrinkImage(file)); fd.append('kind', 'personal'); fd.append('caption', ''); fd.append('recipe_id', r.id); fd.append('shared', 'true');
     try { const up = await api('/api/photos', { method: 'POST', body: fd, timeout: 60000 }); await setCover(up.id, 'Photo uploaded'); } catch (err) { fail(err); }
   };
   $('#cu', s.el).onchange = (e) => { const file = e.target.files[0]; if (file) upload(file); };
   onPasteImage(s.el, upload);
-  if (ph) $('#cd', s.el).onclick = async () => {
+  if ($('#cd', s.el)) $('#cd', s.el).onclick = async () => {
     try { await DEL(`/api/photos/${ph.id}`); photoCache.delete(ph.id); toast('Photo removed'); s.close(); render(); } catch (e) { fail(e); }
   };
 }

@@ -174,6 +174,15 @@ CREATE TABLE IF NOT EXISTS recipe_usual (
   recipe_id INTEGER NOT NULL REFERENCES recipes(id) ON DELETE CASCADE,
   mods TEXT DEFAULT '', PRIMARY KEY (profile_id, recipe_id)
 );
+-- Each person's favourite picture of a recipe or a food: one per subject ('r:12' or 'i:rice'), so
+-- voting for another picture of it moves the vote. The most-voted picture is the default.
+CREATE TABLE IF NOT EXISTS photo_votes (
+  profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  subject TEXT NOT NULL,
+  photo_id INTEGER NOT NULL REFERENCES photos(id) ON DELETE CASCADE,
+  created_at TEXT, PRIMARY KEY (profile_id, subject)
+);
+CREATE INDEX IF NOT EXISTS ix_photo_votes_photo ON photo_votes(photo_id);
 CREATE INDEX IF NOT EXISTS ix_diary_profile_date ON diary(profile_id, date);
 CREATE INDEX IF NOT EXISTS ix_plan_date ON plan(date);
 """
@@ -304,6 +313,13 @@ def init_db() -> None:
     con.executescript(SCHEMA)
     _add_column(con, "photos", "source_url", "TEXT DEFAULT ''")
     _add_column(con, "photos", "item_key", "TEXT DEFAULT ''")  # a picture of one food ('rice'), not a recipe
+    # Shared with everyone (every household sees it and can vote on it), and who shared it.
+    if "shared" not in {r["name"] for r in con.execute("PRAGMA table_info(photos)")}:
+        _add_column(con, "photos", "shared", "INTEGER DEFAULT 0")
+        # covers and food pictures were already shown to everyone
+        con.execute("UPDATE photos SET shared=1 WHERE COALESCE(item_key,'')<>'' "
+                    "OR id IN (SELECT cover_photo_id FROM recipes WHERE cover_photo_id IS NOT NULL)")
+    _add_column(con, "photos", "profile_id", "INTEGER")
     _add_column(con, "item_tried", "seen", "TEXT DEFAULT ''")
     _add_column(con, "plan", "made_at", "TEXT")
     _add_column(con, "plan", "shopped", "INTEGER DEFAULT 0")
@@ -529,9 +545,10 @@ def _own_recipe(con, rid: int) -> dict:
     return r
 
 
-# Photos: household_id NULL = found online (shared). A household sees its own, shared ones, step
-# pictures and food pictures (part of shared recipes/items), and any recipe's cover.
-PHOTO_VISIBLE = ("(p.household_id IS NULL OR p.household_id=? OR p.kind='step' OR COALESCE(p.item_key,'')<>'' "
+# Photos: household_id NULL = found online (shared). A household sees its own, found-online ones, ones a
+# household shared with everyone (shared=1), step pictures and food pictures (part of shared recipes/items),
+# and any recipe's cover.
+PHOTO_VISIBLE = ("(p.household_id IS NULL OR p.household_id=? OR p.shared=1 OR p.kind='step' OR COALESCE(p.item_key,'')<>'' "
                  "OR p.id IN (SELECT cover_photo_id FROM recipes WHERE cover_photo_id IS NOT NULL))")
 
 
@@ -790,7 +807,11 @@ def delete_profile(pid: int, request: Request):
     with db(True) as con:
         _own(con, "profiles", pid, "person")
         gone = _diary_photos(con, "SELECT photo_id FROM diary WHERE profile_id=?", (pid,))
-        con.execute("DELETE FROM profiles WHERE id=?", (pid,))
+        voted = [r[0] for r in con.execute("SELECT DISTINCT p.recipe_id FROM photo_votes v JOIN photos p "
+                                           "ON p.id=v.photo_id WHERE v.profile_id=?", (pid,))]
+        con.execute("DELETE FROM profiles WHERE id=?", (pid,))  # their votes go with them
+        for rid in voted:
+            _recompute_cover(con, rid)
     _unlink_photos(gone)
     return {"ok": True}
 
@@ -938,9 +959,11 @@ def list_recipes(q: str = "", category: str = ""):
 
 
 @app.get("/api/recipes/{rid}", dependencies=auth)
-def get_recipe(rid: int):
+def get_recipe(rid: int, request: Request):
+    me = _me(request)
     with db() as con:
         r = _full_recipe(con, rid)
+        _with_votes(con, r["photos"], me)
     r["calc"] = estimate_nutrition(r)
     if any(r.get(c) != r["calc"].get(k) for k, c in EST_COLS.items()):
         save_estimate(rid, r["calc"])
@@ -964,11 +987,12 @@ def create_recipe(body: dict):
 
 
 @app.put("/api/recipes/{rid}", dependencies=auth)
-def update_recipe(rid: int, body: dict):
+def update_recipe(rid: int, body: dict, request: Request):
     """Anyone can favourite a recipe (per household); only its own household can change it."""
     data = _clean(body, RECIPE_COLS - {"favorite"})
     if "serving_size" in data:  # '1 cup', '1 bowl': the app's units only
         data["serving_size"] = units.norm_text(data["serving_size"])[0]
+    me = _me(request) if data.get("cover_photo_id") else None
     with db(True) as con:
         if "favorite" in body:
             if not one(con.execute("SELECT id FROM recipes WHERE id=?", (rid,))):
@@ -979,11 +1003,15 @@ def update_recipe(rid: int, body: dict):
             data["updated_at"] = now()
             _update(con, "recipes", rid, data)
             _recipe_children(con, rid, body)
+        cover = data.get("cover_photo_id")
+        if cover:
+            _cover_picked(con, rid, int(cover), me)
+            cover = one(con.execute("SELECT cover_photo_id FROM recipes WHERE id=?", (rid,)))["cover_photo_id"]
         gone = _sweep_step_media(con) if "steps" in body else []
     _unlink_photos(gone)
     if "ingredients" in body or "servings" in data:
         save_estimate(rid)
-    return {"ok": True}
+    return {"ok": True, "cover_photo_id": cover} if "cover_photo_id" in data else {"ok": True}
 
 
 @app.post("/api/recipes/{rid}/copy", dependencies=auth, summary="Make this household's own editable copy of a recipe")
@@ -2798,8 +2826,9 @@ def list_photos(kind: str = "", recipe_id: Optional[int] = None):
 
 
 @app.post("/api/photos", dependencies=auth)
-async def upload_photo(file: UploadFile = File(...), kind: str = Form("personal"), caption: str = Form(""),
-                       recipe_id: Optional[int] = Form(None), item: str = Form("")):
+async def upload_photo(request: Request, file: UploadFile = File(...), kind: str = Form("personal"),
+                       caption: str = Form(""), recipe_id: Optional[int] = Form(None), item: str = Form(""),
+                       shared: bool = Form(False)):
     ext = ALLOWED_IMG.get(file.content_type or "")
     clip = kind == "step" and (file.content_type or "") in ALLOWED_VID
     if clip:
@@ -2814,16 +2843,16 @@ async def upload_photo(file: UploadFile = File(...), kind: str = Form("personal"
     (PHOTO_DIR / name).write_bytes(blob)
     key = item_key(item) if item.strip() else ""
     if kind == "meal":  # a diary meal photo: private to the household, never on a recipe
-        recipe_id = None
+        recipe_id, shared = None, False
+    shared = bool(key) or (shared and kind not in ("step", "meal"))  # food pictures are everyone's anyway
+    me = _me(request)
     with db(True) as con:
         if recipe_id and not one(con.execute("SELECT id FROM recipes WHERE id=?", (recipe_id,))):
             recipe_id = None
         pid = _insert(con, "photos", {"recipe_id": None if kind == "step" else recipe_id,
                                       "kind": kind if kind in PHOTO_KINDS else "personal", "caption": caption, "filename": name,
                                       "content_type": file.content_type, "created_at": now(), "item_key": key,
-                                      "household_id": hh()})
-    if key:
-        _drop_item_photos(key, keep=pid)
+                                      "household_id": hh(), "shared": int(shared), "profile_id": me})
     return {"id": pid}
 
 
@@ -2860,7 +2889,12 @@ def update_photo(pid: int, body: dict):
             raise HTTPException(404, "photo not found")
         if data.get("recipe_id") and not one(con.execute("SELECT id FROM recipes WHERE id=?", (data["recipe_id"],))):
             data["recipe_id"] = None
+        old = one(con.execute("SELECT recipe_id FROM photos WHERE id=?", (pid,)))["recipe_id"]
         _update(con, "photos", pid, data)
+        if "recipe_id" in data and data["recipe_id"] != old:  # votes were for a picture of the other recipe
+            con.execute("DELETE FROM photo_votes WHERE photo_id=?", (pid,))
+            _uncover(con, pid)
+            _recompute_cover(con, old)
     return {"ok": True}
 
 
@@ -2881,12 +2915,150 @@ def delete_photo(pid: int):
     with db(True) as con:
         p = _changeable_photo(con, pid)
         con.execute("DELETE FROM photos WHERE id=?", (pid,))
-        if p and p["item_key"]:  # removed on purpose: don't let the background finder put one back
+        _uncover(con, pid)
+        if p:
+            _recompute_cover(con, p["recipe_id"])
+        if p and p["item_key"] and not one(con.execute("SELECT id FROM photos WHERE item_key=?", (p["item_key"],))):
+            # the last one, removed on purpose: don't let the background finder put one back
             con.execute("INSERT OR REPLACE INTO item_tried(item_key, tried_at, found) VALUES(?,?,0)",
                         (p["item_key"], now()))
     if p:
         (PHOTO_DIR / Path(p["filename"]).name).unlink(missing_ok=True)
     return {"ok": True}
+
+
+# ---------------------------------------------------------------- sharing and voting
+# A household can share its recipe photos with everyone. Each person picks one favourite picture per
+# recipe or food (photo_votes: voting for another moves the vote), and the most-voted one is the default:
+# for a recipe it is written into cover_photo_id (_recompute_cover; a tie keeps the current cover, no
+# votes leave the cover the owner picked); for a food _with_item_photos orders by votes, then newest.
+
+def _subject(p: dict) -> Optional[str]:
+    if p.get("item_key"):
+        return "i:" + p["item_key"]
+    if p.get("recipe_id") and p.get("kind") not in ("step", "meal"):
+        return f"r:{p['recipe_id']}"
+    return None
+
+
+def _votable(p: dict) -> bool:
+    return bool(_subject(p)) and bool(p.get("shared") or p.get("household_id") is None or p.get("item_key"))
+
+
+def _uncover(con, pid: int) -> None:
+    con.execute("UPDATE recipes SET cover_photo_id=NULL WHERE cover_photo_id=?", (pid,))
+
+
+def _recompute_cover(con, rid: Optional[int]) -> None:
+    """The recipe's most-voted picture becomes its cover. No votes: the cover stays as it is."""
+    if not rid:
+        return
+    tops = rows(con.execute(
+        "SELECT p.id, COUNT(*) AS n FROM photo_votes v JOIN photos p ON p.id=v.photo_id "
+        "WHERE v.subject=? AND p.recipe_id=? GROUP BY p.id ORDER BY n DESC, p.id", (f"r:{rid}", rid)))
+    if not tops:
+        return
+    r = one(con.execute("SELECT cover_photo_id FROM recipes WHERE id=?", (rid,)))
+    if not r:
+        return
+    best = [t["id"] for t in tops if t["n"] == tops[0]["n"]]
+    if r["cover_photo_id"] not in best:
+        con.execute("UPDATE recipes SET cover_photo_id=? WHERE id=?", (best[0], rid))
+
+
+def _cover_picked(con, rid: int, pid: int, me: Optional[int]) -> None:
+    """The owner set a cover: it is shown to everyone, so it is shared. Once people have voted, the
+    owner's pick counts as their vote, and the votes decide."""
+    p = one(con.execute("SELECT * FROM photos WHERE id=?", (pid,)))
+    if not p:
+        return
+    if p["recipe_id"] == rid and p["kind"] not in ("step", "meal"):
+        con.execute("UPDATE photos SET shared=1 WHERE id=?", (pid,))
+    if me and con.execute("SELECT 1 FROM photo_votes WHERE subject=?", (f"r:{rid}",)).fetchone():
+        con.execute("INSERT OR REPLACE INTO photo_votes(profile_id, subject, photo_id, created_at) VALUES(?,?,?,?)",
+                    (me, f"r:{rid}", pid, now()))
+        _recompute_cover(con, rid)
+
+
+def _with_votes(con, photos: list[dict], me: Optional[int]) -> list[dict]:
+    """Adds votes, my_vote, votable, own (this household's: it may stop sharing or delete it) and by
+    (first name of who shared it)."""
+    ids = [p["id"] for p in photos]
+    if not ids:
+        return photos
+    n = {r[0]: r[1] for r in con.execute(
+        f"SELECT photo_id, COUNT(*) FROM photo_votes WHERE photo_id IN ({_in(ids)}) GROUP BY photo_id", ids)}
+    mine = {r[0] for r in con.execute(
+        f"SELECT photo_id FROM photo_votes WHERE profile_id=? AND photo_id IN ({_in(ids)})", (me or 0, *ids))}
+    who = [p["profile_id"] for p in photos if p.get("profile_id")]
+    names = {r[0]: (r[1] or "").split(" ")[0] for r in con.execute(
+        f"SELECT id, name FROM profiles WHERE id IN ({_in(who)})", who)} if who else {}
+    for p in photos:
+        p.update(votes=n.get(p["id"], 0), my_vote=int(p["id"] in mine), votable=int(_votable(p)),
+                 own=int(p["household_id"] == hh()), by=names.get(p.get("profile_id"), ""))
+    return photos
+
+
+@app.post("/api/photos/{pid}/vote", dependencies=auth, summary="Vote for this picture as your favourite of its recipe or food")
+def vote_photo(pid: int, request: Request):
+    me = _require_me(request)
+    with db(True) as con:
+        p = one(con.execute("SELECT * FROM photos WHERE id=?", (pid,)))
+        if not p or not _votable(p):
+            raise HTTPException(404, "photo not found")
+        con.execute("INSERT OR REPLACE INTO photo_votes(profile_id, subject, photo_id, created_at) VALUES(?,?,?,?)",
+                    (me, _subject(p), pid, now()))
+        if not p["item_key"]:
+            _recompute_cover(con, p["recipe_id"])
+    return {"ok": True}
+
+
+@app.delete("/api/photos/{pid}/vote", dependencies=auth, summary="Take back your vote for this picture")
+def unvote_photo(pid: int, request: Request):
+    me = _require_me(request)
+    with db(True) as con:
+        p = one(con.execute("SELECT * FROM photos WHERE id=?", (pid,)))
+        con.execute("DELETE FROM photo_votes WHERE profile_id=? AND photo_id=?", (me, pid))
+        if p and not p["item_key"]:
+            _recompute_cover(con, p["recipe_id"])
+    return {"ok": True}
+
+
+@app.post("/api/photos/{pid}/share", dependencies=auth,
+          summary="Share one of this household's photos with everyone ({shared: false} stops); a diary meal photo needs recipe_id")
+def share_photo(pid: int, body: dict, request: Request):
+    on = bool(body.get("shared", True))
+    with db(True) as con:
+        p = one(con.execute("SELECT * FROM photos WHERE id=? AND household_id=?", (pid, hh())))
+        if not p:
+            raise HTTPException(404, "photo not found")
+        if p["kind"] == "step" or (p["item_key"] and not on):
+            raise HTTPException(400, "Step and food pictures are always shared.")
+        data: dict = {"shared": int(on)}
+        if on and p["kind"] == "meal":
+            # a diary photo onto its recipe: no longer a private meal photo, so deleting the entry keeps it
+            rid = body.get("recipe_id")
+            if not rid or not one(con.execute("SELECT id FROM recipes WHERE id=?", (rid,))):
+                raise HTTPException(400, "Which recipe is it a photo of?")
+            data |= {"kind": "personal", "recipe_id": int(rid)}
+        if on and not p["profile_id"]:
+            data["profile_id"] = _me(request)
+        _update(con, "photos", pid, data)
+        if not on:  # others can't see it any more, so it can't keep their votes or stay the cover
+            con.execute("DELETE FROM photo_votes WHERE photo_id=?", (pid,))
+            _uncover(con, pid)
+            _recompute_cover(con, p["recipe_id"])
+    return {"ok": True}
+
+
+@app.get("/api/items/photos", dependencies=auth, summary="Every picture of one food ('White rice'), with votes; the default first")
+def item_photos(name: str, request: Request):
+    key = item_key(name)
+    with db() as con:
+        ps = rows(con.execute("SELECT * FROM photos WHERE item_key=? ORDER BY id DESC", (key,))) if key else []
+        _with_votes(con, ps, _me(request))
+    ps.sort(key=lambda p: -p["votes"])  # stable: most votes, then newest (the default is first)
+    return ps
 
 
 # ---------------------------------------------------------------- photo scanning
@@ -3132,6 +3304,9 @@ def household_delete(hid: int, body: dict):
         _other_household(con, hid)
         people = "SELECT id FROM profiles WHERE household_id=?"
         gone = _diary_photos(con, f"SELECT photo_id FROM diary WHERE profile_id IN ({people})", (hid,))
+        voted = [r[0] for r in con.execute(  # its people's votes go with them: recount those covers after
+            f"SELECT DISTINCT p.recipe_id FROM photo_votes v JOIN photos p ON p.id=v.photo_id "
+            f"WHERE v.profile_id IN ({people})", (hid,))]
         for t in ("profiles", "plan", "fridge", "grocery", "notes"):  # diary/weights/plan_use cascade
             con.execute(f"DELETE FROM {t} WHERE household_id=?", (hid,))
         con.execute("DELETE FROM item_pref WHERE household_id=?", (hid,))
@@ -3141,12 +3316,15 @@ def household_delete(hid: int, body: dict):
         # Its recipes stay in the shared library (others may have planned them); covers and step
         # pictures go with them. Its other photos go.
         con.execute("UPDATE recipes SET household_id=1 WHERE household_id=?", (hid,))
-        keep = ("kind='step' OR COALESCE(item_key,'')<>'' OR id IN "
+        # Shared photos stay too (others may have voted for them).
+        keep = ("kind='step' OR shared=1 OR COALESCE(item_key,'')<>'' OR id IN "
                 "(SELECT cover_photo_id FROM recipes WHERE cover_photo_id IS NOT NULL)")
         old = rows(con.execute(f"SELECT id, filename FROM photos WHERE household_id=? AND NOT ({keep})", (hid,)))
         con.execute(f"DELETE FROM photos WHERE household_id=? AND NOT ({keep})", (hid,))
         con.execute("UPDATE photos SET household_id=1 WHERE household_id=?", (hid,))
         con.execute("DELETE FROM households WHERE id=?", (hid,))
+        for rid in voted:
+            _recompute_cover(con, rid)
     _unlink_photos(gone + [o["filename"] for o in old])
     return {"ok": True}
 
@@ -3461,7 +3639,8 @@ def find_recipe_photo(rid: int, body: dict | None = None):
                                    (rid, pid)))
             for o in old:
                 con.execute("DELETE FROM photos WHERE id=?", (o["id"],))
-                con.execute("UPDATE recipes SET cover_photo_id=NULL WHERE cover_photo_id=?", (o["id"],))
+                _uncover(con, o["id"])
+            _recompute_cover(con, rid)
         for o in old:
             (PHOTO_DIR / Path(o["filename"]).name).unlink(missing_ok=True)
     return {"id": pid, "caption": found["credit"]}
@@ -3539,19 +3718,22 @@ def _item_words(name: str) -> tuple:
 
 
 def _with_item_photos(con, items: list[dict], field: str = "name") -> list[dict]:
-    """Adds photo_id (the newest picture for the row's food, or None) to each row."""
-    have = {r["item_key"]: r["id"] for r in con.execute(
-        "SELECT item_key, MAX(id) AS id FROM photos WHERE COALESCE(item_key,'')<>'' GROUP BY item_key")}
+    """Adds photo_id (the food's most-voted picture, else the newest, or None) to each row."""
+    have = {r["item_key"]: r["id"] for r in con.execute(  # ascending, so the last one per key wins
+        "SELECT p.item_key, p.id FROM photos p LEFT JOIN (SELECT photo_id, COUNT(*) AS n FROM photo_votes "
+        "GROUP BY photo_id) v ON v.photo_id=p.id WHERE COALESCE(p.item_key,'')<>'' ORDER BY COALESCE(v.n, 0), p.id")}
     for it in items:
         it["photo_id"] = have.get(item_key(it.get(field) or ""))
     return items
 
 
 def _drop_item_photos(key: str, keep: int) -> None:
-    """One picture per food: remove the older ones."""
+    """'Find another' replaces the earlier found-online pictures nobody voted for. People's own stay."""
+    q = ("FROM photos WHERE item_key=? AND id<>? AND COALESCE(source_url,'')<>'' "
+         "AND id NOT IN (SELECT photo_id FROM photo_votes)")
     with db(True) as con:
-        old = rows(con.execute("SELECT id, filename FROM photos WHERE item_key=? AND id<>?", (key, keep)))
-        con.execute("DELETE FROM photos WHERE item_key=? AND id<>?", (key, keep))
+        old = rows(con.execute(f"SELECT id, filename {q}", (key, keep)))
+        con.execute(f"DELETE {q}", (key, keep))
     for o in old:
         (PHOTO_DIR / Path(o["filename"]).name).unlink(missing_ok=True)
 
@@ -3569,7 +3751,7 @@ def _save_item_photo(key: str, found: dict, seen: set[str] = frozenset()) -> int
 
 
 @app.post("/api/items/photo", dependencies=auth,
-          summary="Find a picture of one food online (name: 'White rice'); replaces the one it has")
+          summary="Find a picture of one food online (name: 'White rice'); replaces earlier found ones nobody voted for")
 def find_item_photo(body: dict):
     name = (body.get("name") or "").strip()
     key = item_key(name)

@@ -31,7 +31,8 @@ profile; `plan_use` through plan + fridge; `item_pref` and `recipe_fav` are keye
 shared library: everyone reads them, `_own_recipe()` (409, not 403, which the app reads as a bad key) guards
 changes, `/copy` makes an editable copy. Photos: `household_id` NULL = found online (shared); a household sees its
 own, shared, step and item pictures, and every recipe cover (`PHOTO_VISIBLE`); the gallery lists only its own and
-shared ones. `kind='meal'` = a diary photo (private, not in the gallery, deleted with the entry). Household admin
+shared ones. `kind='meal'` = a diary photo (private, not in the gallery, deleted with the entry). `photos.shared` = 1:
+every household sees it (`profile_id` = who shared it); covers and item pictures always are. See Photo votes. Household admin
 endpoints need household 1 plus `ADMIN_PIN`, except `POST /api/households/start`: any valid key, no PIN, makes a
 household (nothing shared) with its first person and returns its key (max 10 a day). `viewJoin` offers it to a new
 user as "Start my own": preselected after an ordinary invite (`mp.invite`), "Join" preselected for a household's own
@@ -180,7 +181,21 @@ pictures out. `images.find_item` matches the words to TheMealDB's ingredient lis
 shorter name ending in the same word, then the name run together; "Find another" also tries any
 name ending in the same word) and stores the `-Small.png`. A background thread (`_autofill_items`,
 started by those GETs) fills grocery/fridge names (not Household) and the ingredients of opened
-recipes, 2 s apart. Removing a picture marks the key tried so it isn't refilled.
+recipes, 2 s apart. Removing the last picture marks the key tried so it isn't refilled.
+
+Photo votes: `photo_votes` (profile_id, subject, photo_id), primary key (profile_id, subject), subject `r:<recipe_id>`
+or `i:<item_key>`, so each person has one favourite per recipe or food and voting again moves it. Needs a signed-in
+person (`_require_me`); only photos everyone sees can be voted for (`_votable`: shared, found online, or a food
+picture). A recipe's winner is written into `cover_photo_id` by `_recompute_cover` (after a vote, unvote, unshare,
+delete, a person or household removed): most votes; a tie keeps the current cover; no votes leaves the cover as it is.
+The owner setting a cover marks it shared and, once anyone has voted, counts as the owner's vote (`_cover_picked`), so
+the owner's pick wins ties but not more votes. Food pictures: `_with_item_photos` takes most votes, then newest;
+uploads add a candidate (no longer replace), "Find another" replaces only found-online pictures nobody voted for.
+`POST/DELETE /api/photos/{id}/vote`, `POST /api/photos/{id}/share` (own household's; a diary meal photo needs
+`recipe_id` and becomes a `personal` photo of the recipe, so it outlives the entry; unsharing drops its votes and its
+cover spot), `GET /api/items/photos?name=`. GET one recipe adds `votes`, `my_vote`, `votable`, `own`, `by` to each
+photo. App: `recipeVotes`/`wireVotes` (the "Photos from everyone" strip under the hero), `photoVoteSheet`,
+`itemPics` (Item picture and ingredient sheets), `castVote`. A removed household's shared photos stay (as household 1's).
 
 Note bullets (Ideas & notes): `noteItems` in `web/app.js` turns a bullet into food names (the part
 before ":" split on "/" and "or"; a comma list right after the ":" replaces the head when it has 3+

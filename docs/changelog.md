@@ -1,5 +1,21 @@
 ﻿# Changelog
 
+## 2026-12-12: Share photos and vote for the best one
+
+- Recipe pages have a **Photos from everyone** strip under the main photo. Tap **Share yours** to add how
+  yours turned out: every household can see it. Tap the heart on your favourite. The photo with the most
+  votes becomes the main photo for everyone, and wears a "Top pick" badge.
+- Everyone gets one vote per recipe or food. Voting for another photo moves your vote, and tapping your heart
+  again takes it back. Tap a photo to see who shared it and how many votes it has.
+- When nobody has voted yet, the cover the recipe's owner picked stays. Once people vote, the votes decide.
+  The owner choosing a cover counts as their vote, so it settles a tie.
+- A photo from your food diary can go on its recipe: **Share this photo on the recipe** when editing the meal.
+- Food pictures (rice, basil...) work the same way: uploading adds a picture to vote on instead of replacing
+  the old one, and the most-voted one shows on the grocery list, kitchen and recipes.
+- Your household's own photos can be shared, stopped sharing or deleted from the photo's sheet.
+- Server: `photo_votes` table, `photos.shared` and `photos.profile_id`, `POST/DELETE /api/photos/{id}/vote`,
+  `POST /api/photos/{id}/share`, `GET /api/items/photos`.
+
 ## 2026-12-12: Pick whose day to look at from a dropdown
 
 - The row of name buttons on Food diary and Health is now one dropdown that looks like the old selected badge.
