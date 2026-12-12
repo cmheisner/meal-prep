@@ -1,5 +1,10 @@
 ﻿# Changelog
 
+## 2026-12-12: Pick whose day to look at from a dropdown
+
+- The row of name buttons on Food diary and Health is now one dropdown that looks like the old selected badge.
+  It starts on you.
+
 ## 2026-12-12: Calmer recipe ideas, with back and forward
 
 - Ideas (Food diary and Ideas & notes) now have ‹ › arrows, in place of Shuffle, so you can go back to one you saw.

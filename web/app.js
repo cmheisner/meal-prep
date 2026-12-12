@@ -372,13 +372,13 @@ const viewedProfile = () => state.profiles.find((p) => p.id === viewedId()) || n
 const viewingOther = () => viewedId() !== profileId();
 function profileChips() {
   if (state.profiles.length < 2) return '';
-  const chips = `<div class="chips" role="tablist">${state.profiles.map((p) => `<button class="chip ${p.id === viewedId() ? 'on' : ''}" data-profile="${p.id}">${esc(p.name)}${p.id === profileId() ? ' (you)' : ''}</button>`).join('')}</div>`;
+  const pick = `<label class="whopick"><select class="chip on" data-who aria-label="Whose day to look at">${state.profiles.map((p) => `<option value="${p.id}" ${p.id === viewedId() ? 'selected' : ''}>${esc(p.name)}${p.id === profileId() ? ' (you)' : ''}</option>`).join('')}</select>${icon('down')}</label>`;
   const v = viewingOther() && viewedProfile();
-  return chips + (v ? `<p class="banner row" style="margin-top:10px;gap:8px"><span class="grow">Viewing <b>${esc(v.name)}</b> (view only). Anything you log goes in your own diary.</span>
+  return pick + (v ? `<p class="banner row" style="margin-top:10px;gap:8px"><span class="grow">Viewing <b>${esc(v.name)}</b> (view only). Anything you log goes in your own diary.</span>
     <button class="btn sm" data-viewme>Back to me</button></p>` : '');
 }
 function bindProfileChips(root) {
-  $$('[data-profile]', root).forEach((b) => b.onclick = () => { const id = Number(b.dataset.profile); viewPid = id === profileId() ? null : id; render(); });
+  $$('[data-who]', root).forEach((s) => s.onchange = () => { const id = Number(s.value); viewPid = id === profileId() ? null : id; render(); });
   $$('[data-viewme]', root).forEach((b) => b.onclick = () => { viewPid = null; render(); });
 }
 async function loadProfiles() { state.profiles = await GET('/api/profiles'); return state.profiles; }

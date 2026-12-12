@@ -53,7 +53,7 @@ the owner's reset clears it). A sign-in creates a `sessions` row (token hash); t
 `_require_me(request, pid)` lets only that person write their diary, weights and profile (428 = sign in, which the
 app answers by forgetting the token and opening `#/join`; 409 = someone else's). Reading another person's diary in
 the household is allowed (view only). In the app, `mp.profileId` + `mp.personToken` are the device's person;
-`profileId()` is null (→ `#/join`) without a token or if that person is gone. The name chips set `viewPid` (memory
+`profileId()` is null (→ `#/join`) without a token or if that person is gone. The name dropdown sets `viewPid` (memory
 only): `viewedId()` is shown, logging always uses `profileId()`.
 
 Tables: `profiles`, `weight_log`, `recipes`, `ingredients` (qty text, unit, item, prep, section,

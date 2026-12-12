@@ -542,6 +542,11 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent-2); 
 .chip { background: var(--glass); border-color: var(--glass-line); box-shadow: 0 1px 3px rgba(110,60,35,.08); padding: 7px 14px; transition: background .12s; }
 .chip:hover { border-color: var(--accent-2); }
 .chip.on { background: var(--surface); color: var(--accent); border: 1.5px solid var(--accent-2); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-2) 15%, transparent); font-weight: 600; }
+/* whose diary / health you're looking at: a dropdown dressed as the selected name chip */
+.whopick { position: relative; display: inline-flex; align-self: flex-start; max-width: 100%; margin: 0 0 4px 3px; }
+.whopick select.chip { -webkit-appearance: none; appearance: none; width: auto; max-width: 100%; padding: 8px 36px 8px 16px; border-radius: 999px; font-weight: 700; cursor: pointer; }
+.whopick svg { position: absolute; right: 13px; top: 50%; width: 16px; height: 16px; margin-top: -8px; color: var(--accent); pointer-events: none; }
+.whopick option { background: var(--surface); color: var(--ink); }
 .seg { border-color: var(--glass-line); border-radius: 999px; background: var(--glass); padding: 3px; gap: 2px; box-shadow: var(--shadow); }
 .seg button { background: transparent; border-radius: 999px; }
 .seg.wrap { border-radius: 18px; }
