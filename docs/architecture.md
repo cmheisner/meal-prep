@@ -253,6 +253,9 @@ Diary rows (`diaryRow`): picture = the entry's photo, else the recipe's cover (f
 item picture (`POST /api/items/lookup`). Tap opens `editMealSheet` (recipe) or `entrySheet`; `dragRow` moves a row to
 another meal card (touch: 350 ms hold first; the live refresh waits while `state.dragging`).
 
+Recipe ideas (`ideaDeck` in `web/app.js`): the whole `/api/ideas` list is paged through in the browser; its order is
+kept in memory so live refreshes don't reshuffle. One timer advances it, on the diary and Ideas & notes.
+
 Recipe list sorting/filters are in the browser (`RSORTS`, `RFILTERS`, saved in `mp.recipeSort`/`mp.recipeFilt`). A card's
 heart (`[data-fav]`) is handled by one document-level capture listener so it never opens the card. Cook mode
 (`cookMode`) is a sheet, so the 5 s refresh doesn't reset it; `state.cookStep` and `state.ingGot` (ticked

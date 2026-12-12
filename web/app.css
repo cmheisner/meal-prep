@@ -430,8 +430,12 @@ details.card > summary { cursor: pointer; font-weight: 600; }
 /* ---------- toast with an action (Undo) */
 .toast { display: flex; align-items: center; gap: 14px; }
 .toast-act { background: none; border: 0; color: var(--accent-soft); font-weight: 700; cursor: pointer; padding: 4px 2px; text-decoration: underline; }
-#ideas { grid-template-columns: repeat(2, 1fr); }
-@media (max-width: 380px) { #ideas { grid-template-columns: 1fr; } }
+.card #ideas { grid-template-columns: repeat(2, 1fr); }
+@media (max-width: 380px) { .card #ideas { grid-template-columns: 1fr; } }
+#ideas { align-content: start; transition: opacity .3s ease, transform .3s ease; }
+#ideas.turning { opacity: 0; transform: translateY(6px); }
+@media (prefers-reduced-motion: reduce) { #ideas { transition: none; } }
+.ideanav { display: flex; gap: 6px; }
 h2 svg, .section-title svg { width: 20px; height: 20px; flex: none; }
 
 /* photo scan */

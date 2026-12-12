@@ -1,5 +1,12 @@
 ﻿# Changelog
 
+## 2026-12-12: Calmer recipe ideas, with back and forward
+
+- Ideas (Food diary and Ideas & notes) now have ‹ › arrows, in place of Shuffle, so you can go back to one you saw.
+- They turn over every 20 seconds with a soft fade, and wait a minute after you press an arrow. They also
+  wait while the mouse is over them.
+- They no longer reshuffle every time something changes on the PC.
+
 ## 2026-12-12: New people choose their household
 
 - Creating a profile from an invite link now asks: **Start my own** household (the default) or **Join** the

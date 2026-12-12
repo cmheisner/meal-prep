@@ -1236,12 +1236,64 @@ function recipeCard(r) {
     ${t ? `<span class="tbadge">${icon('clock')}${minsLabel(t)}</span>` : ''}</div>
     <div class="body"><span class="t">${esc(r.title)}</span>${meta ? `<span class="m">${meta}</span>` : ''}</div></a>`;
 }
+// Recipe ideas (Food diary and Ideas & notes): a few cards that turn over every 20 s, with back and
+// forward arrows. The order is kept while the app is open, so a live refresh doesn't reshuffle them and
+// back returns to what was just there.
+const IDEA_MS = 20000, IDEA_HOLD = 60000; // HOLD: the wait after an arrow is pressed
+const ideaDeck = { order: [], by: new Map(), start: 0, size: 4, due: 0, turn: 0 };
+function loadIdeas(list, size) {
+  ideaDeck.size = size;
+  if (!list.length) return;
+  ideaDeck.by = new Map(list.map((r) => [r.id, r]));
+  const kept = ideaDeck.order.filter((id) => ideaDeck.by.has(id)), have = new Set(kept);
+  ideaDeck.order = kept.concat(list.map((r) => r.id).filter((id) => !have.has(id)));
+}
+function ideaCards() {
+  const { order, by, start, size } = ideaDeck;
+  return Array.from({ length: Math.min(size, order.length) }, (_, i) => recipeCard(by.get(order[(start + i) % order.length]))).join('');
+}
+const ideaArrows = () => ideaDeck.order.length <= ideaDeck.size ? '' : `<span class="ideanav"><button class="btn sm icon" data-turn="-1" aria-label="Previous ideas" title="Previous ideas">${icon('left')}</button><button class="btn sm icon" data-turn="1" aria-label="Next ideas" title="Next ideas">${icon('right')}</button></span>`;
+async function turnIdeas(dir, wait = IDEA_MS) {
+  const grid = $('#ideas'), n = ideaDeck.order.length;
+  if (!grid || n <= ideaDeck.size) return;
+  ideaDeck.start = (((ideaDeck.start + dir * ideaDeck.size) % n) + n) % n;
+  ideaDeck.due = Date.now() + wait;
+  const turn = ++ideaDeck.turn;
+  // load the next pictures before fading, so they don't pop in one by one
+  const next = document.createElement('div'); next.innerHTML = ideaCards();
+  await Promise.all($$('img[data-photo]', next).map(async (img) => {
+    const u = await photoURL(Number(img.dataset.photo));
+    if (!u) return img.remove();
+    img.removeAttribute('loading'); img.src = u;
+    await img.decode().catch(() => {});
+  }));
+  if (turn !== ideaDeck.turn) return; // another arrow press took over
+  grid.classList.add('turning');
+  await new Promise((done) => setTimeout(done, 300));
+  if (turn !== ideaDeck.turn) return;
+  grid.style.minHeight = grid.offsetHeight + 'px'; // shorter titles mustn't pull the page up
+  grid.replaceChildren(...next.children);
+  grid.classList.remove('turning');
+}
+function bindIdeas() {
+  if (ideaDeck.due < Date.now()) ideaDeck.due = Date.now() + IDEA_MS;
+  $$('[data-turn]').forEach((b) => b.onclick = () => turnIdeas(Number(b.dataset.turn), IDEA_HOLD));
+}
+// Waits while someone is looking: mouse over the ideas, keyboard focus in them, or a sheet open.
+setInterval(() => {
+  const box = $('#ideabox');
+  if (!box || Date.now() < ideaDeck.due) return;
+  if (document.hidden || state.modal || (matchMedia('(hover: hover)').matches && box.matches(':hover')) || box.querySelector(':focus-visible')) { ideaDeck.due = Date.now() + 5000; return; }
+  turnIdeas(1);
+}, 1000);
+
 // The heart on a recipe card (Recipes, the diary's ideas) or page: toggles without opening the recipe.
 document.addEventListener('click', async (e) => {
   const b = e.target.closest('[data-fav]'); if (!b) return;
   e.preventDefault(); e.stopPropagation();
   const on = !b.classList.contains('on');
   b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); b.classList.add('pop'); setTimeout(() => b.classList.remove('pop'), 350);
+  const idea = ideaDeck.by.get(Number(b.dataset.fav)); if (idea) idea.favorite = on ? 1 : 0;
   try { await PUT(`/api/recipes/${b.dataset.fav}`, { favorite: on ? 1 : 0 }); toast(on ? 'Added to favorites' : 'Removed from favorites'); } catch (err) { b.classList.toggle('on', !on); fail(err); }
 }, true);
 
@@ -3571,8 +3623,9 @@ async function viewDiary(main, [routeDay] = []) {
     pid ? GET(`/api/diary?profile_id=${pid}&start=${from}&end=${day}`) : [],
     GET(`/api/plan?start=${day}&end=${day}`).catch(() => []),
     isToday ? GET('/api/fridge').catch(() => []) : [],
-    isToday ? GET('/api/ideas?limit=4').catch(() => []) : [],
+    isToday ? GET('/api/ideas?limit=200').catch(() => []) : [],
   ]);
+  if (isToday) loadIdeas(ideas, 4);
   const useSoon = fridge.filter((i) => expInfo(i).cls !== 'ok').slice(0, 6);
   const recipes = entries.some((e) => e.recipe_id) ? await GET('/api/recipes').catch(() => []) : [];
   const pics = Object.fromEntries(recipes.map((r) => [r.id, r.cover_photo_id || r.first_photo_id]));
@@ -3597,8 +3650,8 @@ async function viewDiary(main, [routeDay] = []) {
           ${plan.length ? `<ul class="list">${menu}</ul>` : `<p class="muted">Nothing planned yet. Pick an idea below or open the planner.</p>`}</div>` : ''}
         ${useSoon.length ? `<div class="card"><div class="section-title" style="margin-top:0"><h2><span aria-hidden="true">⏳</span> Use soon</h2><a class="btn sm" href="#/fridge">My kitchen</a></div>
           <ul class="list">${useSoon.map((i) => { const x = expInfo(i); return `<li class="fitem exp-${x.cls}"><span class="grow">${esc(i.name)}</span><span class="exp exp-${x.cls}">${x.text}</span></li>`; }).join('')}</ul></div>` : ''}
-        ${isToday && ideas.length ? `<div class="card"><div class="section-title" style="margin-top:0"><h2><span aria-hidden="true">✨</span> Ideas</h2><button class="btn sm" id="moreideas">${icon('dice')}Shuffle</button></div>
-          <div class="rgrid" id="ideas">${ideas.map(recipeCard).join('')}</div></div>` : ''}
+        ${isToday && ideas.length ? `<div class="card" id="ideabox"><div class="section-title" style="margin-top:0"><h2><span aria-hidden="true">✨</span> Ideas</h2>${ideaArrows()}</div>
+          <div class="rgrid" id="ideas">${ideaCards()}</div></div>` : ''}
         <div class="card"><h2><span aria-hidden="true">📅</span> Last 30 days</h2>${historyChart(byDay, from, day, target)}
           <ul class="list" style="margin-top:8px">${Object.keys(byDay).sort().reverse().slice(0, 14).map((d) => `<li data-day="${d}" style="cursor:pointer"><span class="grow">${fmtDay(d)}</span><b>${round(byDay[d]).toLocaleString()}</b><span class="muted">kcal</span></li>`).join('') || '<li class="muted">Nothing yet. Your days will show up here.</li>'}</ul></div>
       </div>
@@ -3612,7 +3665,7 @@ async function viewDiary(main, [routeDay] = []) {
   if ($('#snapmeal')) $('#snapmeal').onclick = () => snapPhoto('meal', { date: day });
   $$('[data-logslot]', main).forEach((b) => b.onclick = () => logSheet({ date: day, slot: b.dataset.logslot }));
   $$('[data-day]', main).forEach((li) => li.onclick = () => go(li.dataset.day));
-  if ($('#moreideas')) $('#moreideas').onclick = async () => { $('#ideas').innerHTML = (await api('/api/ideas?limit=4', { nocache: true })).map(recipeCard).join(''); hydratePhotos($('#ideas')); };
+  bindIdeas();
   $$('[data-made]', main).forEach((b) => b.onclick = () => madePlan(b.dataset.made));
   // Didn't eat it: take it off that day's plan (same as removing it on the Plan page).
   $$('[data-skipplan]', main).forEach((b) => b.onclick = async () => {
@@ -3944,13 +3997,14 @@ async function photoLightbox(p) {
 // ------------------------------------------------------------------ NOTES / IDEAS
 async function viewNotes(main) {
   const notes = await GET('/api/notes');
-  const ideas = await GET('/api/ideas?limit=6');
+  loadIdeas(await GET('/api/ideas?limit=200'), 6);
   main.innerHTML = topbar('Ideas & notes', `<button class="btn primary" id="nn">${icon('plus')}<span>Note</span></button>`) + `
-    <div class="section-title" style="margin-top:0"><h2>Haven't had these in a while</h2></div>
-    <div class="rgrid">${ideas.map(recipeCard).join('')}</div>
+    <div id="ideabox"><div class="section-title" style="margin-top:0"><h2>Haven't had these in a while</h2>${ideaArrows()}</div>
+    <div class="rgrid" id="ideas">${ideaCards()}</div></div>
     <div class="section-title"><h2>Meal prep ideas, guides and notes</h2></div>
     <div class="stack" id="notes">${notes.map((n) => `<div class="card"><div class="row"><h3 class="grow" style="margin:0">${esc(n.title)}</h3><span class="tag ${n.kind === 'idea' ? 'warm' : 'green'}">${esc(n.kind)}</span><button class="btn sm icon ghost" data-en="${n.id}" aria-label="Edit">${icon('edit')}</button></div>${md(n.body)}</div>`).join('') || '<div class="empty">No notes yet.</div>'}</div>`;
   $('#nn').onclick = () => noteSheet({});
+  bindIdeas();
   $$('[data-en]').forEach((b) => b.onclick = () => noteSheet(notes.find((n) => n.id === Number(b.dataset.en))));
   // Each bullet is a food (or a few): tap for its picture, what's in the kitchen, and add to grocery.
   const lis = $$('#notes .prose li');
