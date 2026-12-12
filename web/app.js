@@ -1244,6 +1244,10 @@ const ideaDeck = { order: [], by: new Map(), start: 0, size: 4, due: 0, turn: 0 
 function loadIdeas(list, size) {
   ideaDeck.size = size;
   if (!list.length) return;
+  // Leave out what was eaten in the last week or is planned, unless that leaves too few to show.
+  const since = addDays(todayISO(), -7);
+  const fresh = list.filter((r) => !((r.last_eaten || '') >= since || (r.last_planned || '') >= since));
+  if (fresh.length >= size) list = fresh;
   ideaDeck.by = new Map(list.map((r) => [r.id, r]));
   const kept = ideaDeck.order.filter((id) => ideaDeck.by.has(id)), have = new Set(kept);
   ideaDeck.order = kept.concat(list.map((r) => r.id).filter((id) => !have.has(id)));
@@ -1279,6 +1283,7 @@ function bindIdeas() {
   if (ideaDeck.due < Date.now()) ideaDeck.due = Date.now() + IDEA_MS;
   $$('[data-turn]').forEach((b) => b.onclick = () => turnIdeas(Number(b.dataset.turn), IDEA_HOLD));
 }
+window.addEventListener('resize', () => { const g = $('#ideas'); if (g) g.style.minHeight = ''; });
 // Waits while someone is looking: mouse over the ideas, keyboard focus in them, or a sheet open.
 setInterval(() => {
   const box = $('#ideabox');

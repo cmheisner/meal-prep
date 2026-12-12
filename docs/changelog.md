@@ -6,6 +6,7 @@
 - They turn over every 20 seconds with a soft fade, and wait a minute after you press an arrow. They also
   wait while the mouse is over them.
 - They no longer reshuffle every time something changes on the PC.
+- Recipes eaten in the last week or already planned stay out, unless there aren't enough others.
 
 ## 2026-12-12: New people choose their household
 
