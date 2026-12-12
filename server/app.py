@@ -2347,7 +2347,8 @@ def foods(q: str = "", limit: int = 100):
         head = name.split(",")[0]
         score = sum(2 * bool(p.search(head)) + bool(p.search(name)) for p in pats)
         score += bool(re.search(r"\b(raw|fresh)\b", name))  # plain eggs before dried egg powder
-        return (f.get("source") == "usda", -score, len(name), name)
+        # restaurant dishes rank with USDA, by match: 'chicken' finds chicken first, 'pad thai' the dish
+        return (f.get("source") in ("usda", "restaurant"), -score, len(name), name)
 
     found.sort(key=rank)
     return found[:min(limit, 500)] if limit > 0 else found
@@ -2430,7 +2431,8 @@ def _match_foods(item: str, prep: str = "", unit: str = "") -> list[dict]:
             continue
         seen.add(q)
         qs = set(ws)
-        found = [f for f in foods(q, 0) if qs <= _all_words(f["name"]) and _food_nutrition(f)]  # no typo guesses
+        # no typo guesses; restaurant dishes are whole plates, never an ingredient ('chicken' isn't Chicken parmesan)
+        found = [f for f in foods(q, 0) if f.get("source") != "restaurant" and qs <= _all_words(f["name"]) and _food_nutrition(f)]
         if not found:
             continue
 
@@ -3241,7 +3243,9 @@ def _num_or_none(v) -> Optional[float]:
           summary="Save a food read from a label (per serving) to the catalog, so recipe estimates use it")
 def add_label_food(body: dict):
     """Stored like a USDA food (per100 + portions) so `_grams`/`estimate_nutrition` can weigh it. A label
-    food with the same name and brand is updated instead of added twice."""
+    food with the same name and brand is updated instead of added twice. `restaurant: true` stores a restaurant
+    dish (source 'restaurant', brand = cuisine): found in the diary's Food list, never matched to an ingredient."""
+    src = "restaurant" if body.get("restaurant") else "label"
     name = str(body.get("name") or "").strip()[:120]
     if not name:
         raise HTTPException(400, "The food needs a name.")
@@ -3251,7 +3255,7 @@ def add_label_food(body: dict):
     nut = {k: _num_or_none(body.get(k)) for k in LABEL_KEYS}
     row = {
         # (source, source_id) is unique: one label food per name + brand
-        "name": name, "food_group": brand or "From a label", "source": "label", "source_id": f"{name.lower()}|{brand.lower()}",
+        "name": name, "food_group": brand or "From a label", "source": src, "source_id": f"{name.lower()}|{brand.lower()}",
         "serving": f"{serving} ({fmt_g(g)} g)" if serving and g else serving or (f"{fmt_g(g)} g" if g else ""),
         "serving_g": g, "package": _label_package(body.get("package")),
         "per100": json.dumps({k: round(v * 100 / g, 3) for k, v in nut.items() if v is not None}) if g else "",
@@ -3259,7 +3263,7 @@ def add_label_food(body: dict):
         **nut,
     }
     with db(True) as con:
-        old = one(con.execute("SELECT id FROM foods WHERE source='label' AND source_id=?", (row["source_id"],)))
+        old = one(con.execute("SELECT id FROM foods WHERE source=? AND source_id=?", (src, row["source_id"])))
         if old:
             sets = ", ".join(f"{k}=?" for k in row)
             con.execute(f"UPDATE foods SET {sets} WHERE id=?", (*row.values(), old["id"]))

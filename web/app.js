@@ -306,7 +306,17 @@ function sheet(html, { wide = false, cls = '', onClose = null, sticky = false } 
   scrim.innerHTML = `<div class="sheet ${wide ? 'wide' : ''} ${cls}" role="dialog" aria-modal="true"><div class="sheet-body">${html}</div></div>`;
   // The Save / Cancel / Close row is pinned under the scrolling content, so it's always in reach.
   const foot = [...scrim.querySelectorAll('.foot, .row:has(> [data-close])')].pop();
-  if (foot) { const f = document.createElement('div'); f.className = 'sheet-foot'; foot.style.marginTop = '0'; f.appendChild(foot); scrim.firstElementChild.appendChild(f); }
+  if (foot) {
+    const f = document.createElement('div'); f.className = 'sheet-foot'; foot.style.marginTop = '0'; f.appendChild(foot); scrim.firstElementChild.appendChild(f);
+    // Cancel and the buttons after it (Save, Log it...) stay side by side: on a narrow screen they move
+    // to the next line together instead of Save dropping under Cancel.
+    const c = foot.querySelector(':scope > [data-close]');
+    if (c && c.nextElementSibling) {
+      const g = document.createElement('span'); g.className = 'foot-btns';
+      c.before(g);
+      for (let n = c; n;) { const nx = n.nextElementSibling; g.appendChild(n); n = nx; }
+    }
+  }
   document.body.appendChild(scrim);
   state.modal = true;
   if (sticky) guardBack();
@@ -1323,7 +1333,7 @@ async function viewRecipe(main, [id, sub]) {
     const ik = ingKey(i.item), sw = !i.is_alt && cm.swap[ik], skip = !i.is_alt && cm.skip.includes(ik);
     if (sw) i = ingKey(sw.item) === ik ? { ...i, ...(sw.qty ? { qty: sw.qty, unit: sw.unit } : {}), resized: true } // just a new amount
       : { ...i, item: sw.item, prep: '', variety: '', ...(sw.qty ? { qty: sw.qty, unit: sw.unit } : {}), swappedFrom: ik };
-    return h + `<li class="${i.is_alt ? 'alt' : ''} ${got.has(k) ? 'got' : ''} ${skip ? 'skipped' : ''}" data-k="${k}"><span class="tick" aria-hidden="true">${icon('check')}</span><button type="button" class="ithumb sm ${i.photo_id ? '' : 'blank'}" data-ing="${k}" aria-label="Picture and details of ${esc(i.item)}" title="${r.mine ? 'Edit ingredient or picture' : 'Change picture'}">${i.photo_id ? `<img data-photo="${i.photo_id}" alt="">` : icon('image')}</button><span class="q">${i.is_alt ? 'or ' : ''}${esc(scaleQty(i.qty, f))} ${esc(i.unit)}</span><span class="grow">${esc(i.item)}${i.prep ? `<span class="muted">, ${esc(i.prep)}</span>` : ''}${i.variety ? ` <span class="tag kind" title="Recommended kind">${esc(i.variety)}</span>` : ''}${i.swappedFrom ? ` <span class="tag warm" title="Swapped this time">for ${esc(i.swappedFrom)}</span>` : ''}${i.resized ? ' <span class="tag warm" title="A different amount this time">changed</span>' : ''}${skip ? ' <span class="tag">skipping</span>' : ''}</span></li>`;
+    return h + `<li class="${i.is_alt ? 'alt' : ''} ${got.has(k) ? 'got' : ''} ${skip ? 'skipped' : ''}" data-k="${k}"><button type="button" class="tick" aria-pressed="${got.has(k)}" aria-label="Got ${esc(i.item)}">${icon('check')}</button><button type="button" class="ithumb sm ${i.photo_id ? '' : 'blank'}" data-ing="${k}" aria-label="Picture and details of ${esc(i.item)}" title="${r.mine ? 'Edit ingredient or picture' : 'Change picture'}">${i.photo_id ? `<img data-photo="${i.photo_id}" alt="">` : icon('image')}</button><span class="q">${i.is_alt ? 'or ' : ''}${esc(scaleQty(i.qty, f))} ${esc(i.unit)}</span><span class="grow">${esc(i.item)}${i.prep ? `<span class="muted">, ${esc(i.prep)}</span>` : ''}${i.variety ? ` <span class="tag kind" title="Recommended kind">${esc(i.variety)}</span>` : ''}${i.swappedFrom ? ` <span class="tag warm" title="Swapped this time">for ${esc(i.swappedFrom)}</span>` : ''}${i.resized ? ' <span class="tag warm" title="A different amount this time">changed</span>' : ''}${skip ? ' <span class="tag">skipping</span>' : ''}</span></li>`;
   }).join('') + cm.add.map((a) => `<li class="extra"><span class="q">+ ${esc(amtText(a))}</span><span class="grow">${esc(a.item)} <span class="muted">extra</span></span></li>`).join('');
   const t = totalMin(r);
   const tags = (r.tags || '').split(',').map((x) => x.trim()).filter(Boolean);
@@ -1354,7 +1364,7 @@ async function viewRecipe(main, [id, sub]) {
         </div>` : ''}
         <div class="card"><div class="section-title" style="margin-top:0"><h2>Ingredients</h2>
           <div class="stepper" title="Servings"><button id="sm" aria-label="Fewer servings">−</button>${stepInp('sn', 'Servings')}<span class="stp-unit">serv.</span><button id="sp" aria-label="More servings">+</button></div></div>
-          ${r.ingredients.length ? `<p class="muted hint">Tap an item to tick it off as you gather it.${got.size ? ` <button class="linkbtn" id="ungot">Clear ticks</button>` : ''}</p>
+          ${r.ingredients.length ? `<p class="muted hint">Tick the box as you gather each item; tap an item to change it.${got.size ? ` <button class="linkbtn" id="ungot">Clear ticks</button>` : ''}</p>
           <p class="hint modhint">${modsEmpty(cm) ? '' : `This time: <b>${esc(modsSummary(cm))}</b> `}<button class="linkbtn" id="chg">${modsEmpty(cm) ? 'Skip or swap something' : 'Change'}</button></p>` : ''}
           <ul class="ing">${ingHTML || '<li class="muted">No ingredients yet.</li>'}</ul>
           <div class="actions">
@@ -1379,7 +1389,9 @@ async function viewRecipe(main, [id, sub]) {
     if (ib) { ingSheet(r, Number(ib.dataset.ing)); return; }
     if (ipicClick(e)) return;
     const li = e.target.closest('li[data-k]'); if (!li) return;
-    const k = Number(li.dataset.k); got.has(k) ? got.delete(k) : got.add(k); li.classList.toggle('got', got.has(k));
+    const k = Number(li.dataset.k), box = e.target.closest('.tick');
+    if (!box) return ingSheet(r, k); // the box ticks it off; the rest of the row opens the item, like its picture
+    got.has(k) ? got.delete(k) : got.add(k); li.classList.toggle('got', got.has(k)); box.setAttribute('aria-pressed', String(got.has(k)));
     if (got.size === r.ingredients.length) toast('Got everything. Time to cook!');
   };
   if ($('#ungot')) $('#ungot').onclick = () => { got.clear(); render(); };

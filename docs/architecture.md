@@ -129,7 +129,8 @@ reads the photo on the device, `parseLabel` takes serving size/grams, servings, 
 (OCR fixes: "Og" → 0g, a g read as 9 resolved against the %DV, sugar/fiber > carbs dropped). The person checks it
 in a sheet; `POST /api/foods/label` stores a `source='label'` food (`source_id` = name|brand, so a rescan updates
 it) with `per100` and `portions` from the serving grams, so `_grams`/the estimate weigh it like a USDA food and
-search ranks it first. Node test: `require('./web/label.js').parseLabel(text)`.
+search ranks it first. With `restaurant: true` it is a restaurant dish instead (`source='restaurant'`, brand = cuisine):
+ranked with USDA foods and skipped by `_match_foods`, so it is never an ingredient's match. Node test: `require('./web/label.js').parseLabel(text)`.
 
 Photo scanning (`server/vision.py`): `POST /api/scan` sends the photo (shrunk to 1568 px JPEG in the
 browser) plus the recipe titles and today's plan to Claude Haiku 5.5 with a JSON-schema output

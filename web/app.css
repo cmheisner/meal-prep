@@ -293,6 +293,8 @@ div.steps ol.steps { counter-reset: none; }
 .sheet-body { overflow: auto; min-height: 0; padding: 18px 16px calc(18px + env(safe-area-inset-bottom)); }
 .sheet-foot { flex: none; padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); }
 .sheet-foot .row { flex-wrap: wrap; }
+.foot-btns { display: flex; gap: 8px; flex-wrap: nowrap; margin-left: auto; }
+.foot-btns > * { flex: none; }
 .sheet:has(.sheet-foot) .sheet-body { padding-bottom: 14px; }
 .lightbox .sheet-body { padding: 0; }
 /* a long page form keeps its Save / Cancel row in view above the tab bar */
@@ -778,6 +780,8 @@ details.card[open] > summary::after { transform: rotate(-135deg); }
 .ing li:not(.sec):hover { background: color-mix(in srgb, var(--surface-2) 60%, transparent); }
 .ing .tick { width: 22px; height: 22px; flex: none; border-radius: 7px; border: 2px solid color-mix(in srgb, var(--ink-2) 35%, var(--line)); display: grid; place-items: center; color: transparent; transition: all .15s; }
 .ing .tick svg { width: 14px; height: 14px; }
+.ing button.tick { padding: 0; background-color: transparent; cursor: pointer; position: relative; }
+.ing button.tick::after { content: ""; position: absolute; inset: -10px; } /* a bigger target for a finger */
 .ing li.got .tick { background: linear-gradient(135deg, color-mix(in srgb, var(--ok) 75%, #fff), var(--ok)); border-color: var(--ok); color: #fff; }
 .ing li.got > .q, .ing li.got > .grow { text-decoration: line-through; color: var(--ink-2); opacity: .7; }
 .ing li.sec { cursor: default; }

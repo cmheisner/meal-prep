@@ -1,5 +1,15 @@
 ﻿# Changelog
 
+## 2026-12-12: Restaurant dishes in the catalog; footer buttons stay together; ingredient taps
+
+- `POST /api/foods/label` with `restaurant: true` stores a restaurant dish (`source='restaurant'`, `food_group` =
+  "Restaurant · Italian" etc). The diary's Food list finds it; `_match_foods` never uses one for a recipe
+  ingredient, and search ranks them with USDA foods (by match) so "chicken" still suggests chicken first.
+- Sheets: Cancel and the buttons after it (Save, Log it...) are one group (`.foot-btns`, made in `sheet()`), so on a
+  phone they wrap to the next line together instead of Save dropping under Cancel.
+- Recipe page ingredients: only the box ticks an item off; tapping the amount or name opens the item sheet
+  (picture, amount, item, Edit food details), like tapping its picture.
+
 ## 2026-12-12: Simpler diary rows, drag between meals
 
 - Each diary row shows a picture (the meal photo, the recipe's, or the food's item picture), the name and the
