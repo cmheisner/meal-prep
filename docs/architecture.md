@@ -32,7 +32,11 @@ shared library: everyone reads them, `_own_recipe()` (409, not 403, which the ap
 changes, `/copy` makes an editable copy. Photos: `household_id` NULL = found online (shared); a household sees its
 own, shared, step and item pictures, and every recipe cover (`PHOTO_VISIBLE`); the gallery lists only its own and
 shared ones. `kind='meal'` = a diary photo (private, not in the gallery, deleted with the entry). Household admin
-endpoints need household 1 plus `ADMIN_PIN`.
+endpoints need household 1 plus `ADMIN_PIN`, except `POST /api/households/start`: any valid key, no PIN, makes a
+household (nothing shared) with its first person and returns its key (max 10 a day). `viewJoin` offers it to a new
+user as "Start my own": preselected after an ordinary invite (`mp.invite`), "Join" preselected for a household's own
+invite (`join` in the link) or a device already in one, no choice in an empty household. `mp.ownKey` lets the device
+get back to the household it started after an invite link is opened again.
 Sharing with the owner: `households.share_kitchen/share_grocery/share_recipes`. `require_key` also sets `_SCOPE`
 (`_scope_for`): `kh()` / `gh()` are 1 when the household shares its kitchen / grocery list, else `hh()`, and every
 fridge / grocery / `item_pref` query uses them (`_insert`/`_update`/`_own` pick the scope by table). So shared rows

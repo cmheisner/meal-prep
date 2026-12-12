@@ -2949,8 +2949,36 @@ def scan_device_revoke(did: int, body: dict):
 
 
 # ---------------------------------------------------------------- households
-# The owner (household 1, API_KEY, with ADMIN_PIN) adds households; each gets its own key, which goes
-# in its invite link. Only the key's hash is stored, so a lost key is replaced, not shown again.
+# The owner (household 1, API_KEY, with ADMIN_PIN) adds households, and a new person can start their own
+# from any invite (no PIN, nothing shared). Each gets its own key, which goes in its invite link. Only
+# the key's hash is stored, so a lost key is replaced, not shown again.
+NEW_HOUSEHOLDS_PER_DAY = 10
+
+
+def _new_household(con, name: str) -> tuple[int, str]:
+    key = secrets.token_urlsafe(24)
+    hid = con.execute("INSERT INTO households(name, key_hash, created_at) VALUES(?,?,?)",
+                      (name[:60], _token_hash(key), now())).lastrowid
+    return hid, key
+
+
+@app.post("/api/households/start", dependencies=auth,
+          summary="New person starting their own household: creates it and their profile; returns its key")
+def household_start(body: dict):
+    name = str(body.get("name") or "").strip()
+    if not name:
+        raise HTTPException(400, "name required")
+    pw_hash = _hash_password(_check_new_password(body.get("password")))
+    with db(True) as con:
+        since = (datetime.fromisoformat(now()) - timedelta(days=1)).isoformat()
+        if con.execute("SELECT COUNT(*) FROM households WHERE id<>1 AND created_at>?",
+                       (since,)).fetchone()[0] >= NEW_HOUSEHOLDS_PER_DAY:
+            raise HTTPException(429, "Too many new households today. Try again tomorrow.")
+        hid, key = _new_household(con, f"{name[:48]}'s household")
+        # not _insert: that stamps the inviting household
+        pid = con.execute("INSERT INTO profiles(name, pass_hash, household_id) VALUES(?,?,?)",
+                          (name, pw_hash, hid)).lastrowid
+        return {"key": key, "household_id": hid, "id": pid, "token": _new_session(con, pid)}
 
 @app.get("/api/household", dependencies=auth, summary="Which household this key belongs to")
 def my_household():
@@ -3054,10 +3082,8 @@ def household_add(body: dict):
     name = (body.get("name") or "").strip()[:60]
     if not name:
         raise HTTPException(400, "name required")
-    key = secrets.token_urlsafe(24)
     with db(True) as con:
-        hid = con.execute("INSERT INTO households(name, key_hash, created_at) VALUES(?,?,?)",
-                          (name, _token_hash(key), now())).lastrowid
+        hid, key = _new_household(con, name)
         _set_sharing(con, hid, _clean(body.get("share") or {}, set(SHARE_KEYS)))
     return {"id": hid, "name": name, "key": key}
 

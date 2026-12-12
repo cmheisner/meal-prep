@@ -542,16 +542,27 @@ async function viewJoin(main) {
   // Everyone signs in with their name and their own password: nobody can pick someone else from a list.
   const done = (r, msg) => { signIn(r.id, r.token); toast(msg, 3500); location.hash = '#/diary'; };
   // One card with a Sign in / New user toggle. Sex and the rest are set on the Health page.
-  let mode = state.profiles.length ? 'in' : 'new';
+  let mode = state.profiles.length && !S.get('invite') ? 'in' : 'new';
   main.innerHTML = `<div class="join stack"><h1>Welcome to Meal Prep</h1>
     <p class="muted">You're connected. Sign in with your name and password, so your food diary and calorie targets are your own.</p>
     <form class="card stack" id="j-form">
       <div class="seg" id="j-mode"><button type="button" data-mode="in">Sign in</button><button type="button" data-mode="new">New user</button></div>
       <label class="f"><span>Your name</span><input type="text" name="name" autocomplete="username" required></label>
       <label class="f"><span>Password</span><input type="password" name="password" required><small class="muted" id="j-hint"></small></label>
+      <fieldset id="j-hh" class="stack" style="border:0;padding:0;margin:0;gap:8px" hidden><b>Your household</b>
+        <label class="row" style="gap:8px;align-items:flex-start;flex-wrap:nowrap"><input type="radio" name="hh" value="own"><span><b>Start my own</b><br><small class="muted">Your own kitchen, grocery list and meal plan.</small></span></label>
+        <label class="row" style="gap:8px;align-items:flex-start;flex-wrap:nowrap"><input type="radio" name="hh" value="join"><span><b id="j-hhname">Join theirs</b><br><small class="muted">For people who live together: one kitchen, grocery list and meal plan with ${esc(state.profiles.map((p) => p.name).join(', '))}.</small></span></label></fieldset>
       <button class="btn primary" id="j-go"></button></form>
+    ${S.get('ownKey') && S.get('ownKey') !== S.get('apiKey') ? '<button class="linkbtn" id="j-own">Back to the household I started</button>' : ''}
   </div>`;
   const form = $('#j-form', main);
+  // A new person picks a household. From an ordinary invite it starts on "my own"; an invite made for
+  // one household, or adding a person on a device already in one, starts on "join". An empty household
+  // was made for them, so there's nothing to pick.
+  const pickHh = state.profiles.length > 0;
+  form.hh.value = pickHh && S.get('invite') === 'own' ? 'own' : 'join';
+  if (pickHh) api('/api/household', { nocache: true }).then((h) => { if (h.name && $('#j-hhname', main)) $('#j-hhname', main).textContent = `Join ${h.name}`; }).catch(() => {});
+  if ($('#j-own', main)) $('#j-own', main).onclick = () => { useKey(S.get('ownKey')); S.set('invite', null); render(); };
   const upd = () => {
     const isNew = mode === 'new';
     $$('#j-mode button', main).forEach((x) => x.classList.toggle('on', x.dataset.mode === mode));
@@ -559,6 +570,7 @@ async function viewJoin(main) {
     form.password.autocomplete = isNew ? 'new-password' : 'current-password';
     $('#j-hint', main).textContent = isNew ? "At least 4 characters. You'll need it on any new device."
       : 'First time since passwords were added? Type the one you want to use from now on. Forgot it? Ask the owner to reset it.';
+    $('#j-hh', main).hidden = !(isNew && pickHh);
   };
   $('#j-mode', main).onclick = (e) => { const b = e.target.closest('[data-mode]'); if (!b) return; mode = b.dataset.mode; upd(); form.name.focus(); };
   upd();
@@ -570,15 +582,30 @@ async function viewJoin(main) {
       if (mode === 'in') {
         const r = await POST('/api/login', { name, password });
         await loadProfiles(); done(r, r.password_set ? `Welcome, ${r.name}! Your password is set; use it on other devices too.` : `Welcome back, ${r.name}!`);
+      } else if (pickHh && form.hh.value === 'own') {
+        $('#j-go', main).disabled = true; // a second tap would start a second household
+        const r = await POST('/api/households/start', { name, password });
+        useKey(r.key); S.set('ownKey', r.key);
+        signIn(r.id, r.token); // before loading, so the router doesn't send us back here
+        await loadProfiles().catch(() => {});
+        done(r, `Welcome, ${name}! Fill in your details on Health for your calorie targets.`);
       } else {
         const r = await POST('/api/profiles', { name, password }); // 409 if taken: switch to Sign in
         await loadProfiles(); done(r, `Welcome, ${name}! Fill in your details on Health for your calorie targets.`);
       }
-    } catch (err) { fail(err); }
+    } catch (err) { $('#j-go', main).disabled = false; fail(err); }
   };
 }
+// Point this device at another household: forget the old one's person and cached copies.
+function useKey(key) {
+  if (key !== S.get('apiKey', '')) {
+    signOut(); state.profiles = [];
+    for (const k of Object.keys(localStorage)) if (k.startsWith('mp.cache.')) localStorage.removeItem(k);
+  }
+  S.set('apiKey', key);
+}
 // This device's person and their sign-in token; signOut forgets both (the router then asks again).
-function signIn(id, token) { S.set('profileId', id); S.set('personToken', token); viewPid = null; }
+function signIn(id, token) { S.set('profileId', id); S.set('personToken', token); S.set('invite', null); viewPid = null; }
 function signOut() { S.set('profileId', null); S.set('personToken', null); viewPid = null; }
 function settingsForm() {
   return `<label class="f"><span>Gist with the server address</span><input type="url" id="s-gist" placeholder="https://gist.github.com/you/abc123" value="${esc(S.get('gistUrl', ''))}">
@@ -591,12 +618,7 @@ function bindSettingsForm(root) {
   $('#s-save', root).onclick = async () => {
     S.set('gistUrl', $('#s-gist', root).value.trim());
     S.set('apiBase', $('#s-base', root).value.trim().replace(/\/+$/, ''));
-    const key = $('#s-key', root).value.trim();
-    if (key !== S.get('apiKey', '')) { // another key can be another household: forget the old one's people and copies
-      signOut(); state.profiles = [];
-      for (const k of Object.keys(localStorage)) if (k.startsWith('mp.cache.')) localStorage.removeItem(k);
-    }
-    S.set('apiKey', key);
+    useKey($('#s-key', root).value.trim()); // another key can be another household
     const msg = $('#s-msg', root); msg.textContent = 'Connecting...';
     gistMisses = 0;
     if (!S.get('apiBase')) await refreshFromGist({ force: true });
@@ -614,11 +636,11 @@ function viewSettings(main) {
     <div class="card stack"><h2>Connection</h2>${settingsForm()}<small class="muted">Now using: <code>${esc(apiBase() || 'not set')}</code></small></div>
     ${currentProfile() ? `<div class="card stack"><h2>You</h2><p class="muted" style="margin:0">Signed in as <b>${esc(currentProfile().name)}</b> on this device.</p>
       <div class="row"><button class="btn" id="pw-ch">Change password</button><button class="btn" id="sign-out">Sign out</button></div></div>` : ''}
-    <div class="card stack"><h2>Invite someone<span class="muted" id="hh-name" style="font-weight:400;font-size:.9rem"></span></h2><p class="muted">Send this link to someone in your household, or to your own other device. They share your kitchen, grocery list and plan, and make their own profile for their diary. It contains your household's key, so send it privately (a direct text, not a group chat).</p>
+    <div class="card stack"><h2>Invite someone<span class="muted" id="hh-name" style="font-weight:400;font-size:.9rem"></span></h2><p class="muted">Send this link to someone new, or to your own other device (tap Sign in there). A new person starts their own household, or joins yours to share your kitchen, grocery list and plan. It contains your household's key, so send it privately (a direct text, not a group chat).</p>
       <p class="muted" id="hh-shared" style="margin:0" hidden></p>
       <label class="row" style="gap:8px"><input type="checkbox" id="inv-scan"> Let them use photo scanning (needs the owner PIN)</label>
       <div class="row"><button class="btn primary" id="share">${icon('upload')}Share invite link</button><button class="btn" id="copy-inv">${icon('copy')}Copy</button></div></div>
-    <div class="card stack" id="hh-card" hidden><h2>Other households</h2><p class="muted">A family that doesn't live with you gets its own household, with its own people, plan, notes, photos and diaries. You choose whether it shares your kitchen, grocery list and recipes, and you can invite its people or move yours there. Everyone sees every recipe. Sharing recipes lets both households edit each other's and keep one set of favourites. Needs the owner PIN.</p>
+    <div class="card stack" id="hh-card" hidden><h2>Other households</h2><p class="muted">A family that doesn't live with you gets its own household, with its own people, plan, notes, photos and diaries. You choose whether it shares your kitchen, grocery list and recipes, and you can invite its people or move yours there. New people can also start their own from any invite link. Everyone sees every recipe. Sharing recipes lets both households edit each other's and keep one set of favourites. Needs the owner PIN.</p>
       <div class="row"><button class="btn primary" id="hh-add">${icon('plus')}Add a household</button><button class="btn" id="hh-man">Manage households</button></div></div>
     <div class="card stack"><h2>Photo scanning</h2><p class="muted">Snap (My kitchen) and Snap a meal use the owner's Claude account, so they only appear on devices the owner turns on.</p>
       <p style="margin:0" id="scan-st">${canScan() ? 'On for this device.' : 'Off for this device.'}</p>
@@ -680,7 +702,7 @@ function viewSettings(main) {
   $('#share').onclick = async () => {
     if (!navigator.share) return copyInvite();
     let url; try { url = await inviteLink(); } catch { return; }
-    try { await navigator.share({ title: 'Meal Prep', text: 'Join our Meal Prep app: open this link and make your profile.', url }); }
+    try { await navigator.share({ title: 'Meal Prep', text: 'Try Meal Prep: open this link and make your profile.', url }); }
     catch (e) { if (e.name !== 'AbortError') copyInvite(); }
   };
   $('#export').onclick = async () => {
@@ -3117,9 +3139,9 @@ const readShares = (el) => Object.fromEntries($$('[data-share]', el).map((b) => 
 const shareText = (h) => SHARES.filter(([k]) => h['share_' + k]).map(([, l]) => l.toLowerCase()).join(', ');
 // Each household's link carries its key, so one link serves the whole family; it is only shown now.
 function householdInvite(name, key) {
-  const link = baseInviteLink({ key });
+  const link = baseInviteLink({ key, join: 1 });
   const s = sheet(`<h2>Invite people to ${esc(name)}</h2><div class="stack">
-    <p class="muted" style="margin:0">Send this link privately to each person in ${esc(name)} (a direct text, not a group chat). Opening it, they make their own profile and password. Once one of them has joined, they can invite the rest from their own Settings → Invite someone.</p>
+    <p class="muted" style="margin:0">Send this link privately to each person in ${esc(name)} (a direct text, not a group chat). Opening it, they make their own profile and password. Once one of them has joined, they can invite the rest from their own Settings → Invite someone (those people pick Join).</p>
     <p class="muted" style="margin:0">It won't be shown again. Manage households can make a new one (the old one then stops working).</p>
     <label class="row" style="gap:8px"><input type="checkbox" id="hi-scan"> Let them use photo scanning</label>
     <input type="text" readonly value="${esc(link)}" id="hi-l">
@@ -3128,7 +3150,7 @@ function householdInvite(name, key) {
   $('#hi-scan', s.el).onchange = async (e) => {
     if (!e.target.checked) { url = link; $('#hi-l', s.el).value = url; return; }
     if (scanUrl) { url = scanUrl; $('#hi-l', s.el).value = url; return; }
-    try { const r = await POST('/api/scan/devices', { pin: adminPin, label: `${name} invite` }); url = scanUrl = baseInviteLink({ key, scan: r.token }); $('#hi-l', s.el).value = url; }
+    try { const r = await POST('/api/scan/devices', { pin: adminPin, label: `${name} invite` }); url = scanUrl = baseInviteLink({ key, join: 1, scan: r.token }); $('#hi-l', s.el).value = url; }
     catch (err) { e.target.checked = false; if (err.status === 401) adminPin = ''; fail(err); }
   };
   $('#hi-c', s.el).onclick = async () => { try { await navigator.clipboard.writeText(url); toast('Invite link copied'); } catch { $('#hi-l', s.el).select(); } };
@@ -4052,6 +4074,7 @@ function applyInvite(text) {
     S.set('gistUrl', cfg.gist || '');
     S.set('apiBase', (cfg.base || '').replace(/\/+$/, '')); // the gist corrects it if the tunnel moved
     signOut(); // whoever opened the link signs in as themselves
+    S.set('invite', cfg.join ? 'join' : 'own'); // which household a new person starts on (viewJoin)
     S.set('scanToken', cfg.scan || null); // photo scanning only if the owner allowed it in this invite
     for (const k of Object.keys(localStorage)) if (k.startsWith('mp.cache.')) localStorage.removeItem(k);
     state.profiles = [];

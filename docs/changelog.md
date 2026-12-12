@@ -1,5 +1,16 @@
 ﻿# Changelog
 
+## 2026-12-12: New people choose their household
+
+- Creating a profile from an invite link now asks: **Start my own** household (the default) or **Join** the
+  inviter's. An invite made for a specific household (Add a household, New invite link) starts on Join, as does
+  adding a person on a device already in one.
+- A new household shares nothing with yours and needs no owner PIN (at most 10 new ones a day). You can still
+  change its sharing or remove it under Manage households.
+- If someone who started their own household opens the old invite link again, the join screen offers **Back to
+  the household I started**.
+- Server: `POST /api/households/start`.
+
 ## 2026-12-12: Checkboxes sit beside their labels
 
 - A long checkbox label (e.g. Invite someone's photo scanning) no longer drops under its box; the text wraps
