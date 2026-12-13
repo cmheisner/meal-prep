@@ -1284,8 +1284,8 @@ async function startCooking(r, servings, mods, slot) {
   state.cookSlot[r.id] = { day: todayISO(), slot };
   try {
     const p = toCook(await todaysPlan(), r.id);
-    if (!p) await POST('/api/plan', { date: todayISO(), slot, recipe_id: r.id, servings, shop: false });
-    else if (!p.repeat_id) await PUT(`/api/plan/${p.id}`, { slot, servings });
+    if (!p) await POST('/api/plan', { date: todayISO(), slot, recipe_id: r.id, servings, shop: false, have: true });
+    else await PUT(`/api/plan/${p.id}`, p.repeat_id ? { have: true } : { slot, servings, have: true });
   } catch (e) { fail(e); } // the recipe still opens
   state.startCook = r.id;
   if (location.hash === `#/recipe/${r.id}`) render(); else location.hash = `#/recipe/${r.id}`;
@@ -1345,6 +1345,7 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking }) {
     $$('#l-tabs button', s.el).forEach((b) => b.classList.toggle('on', b.dataset.t === mode));
     foot(null, null);
     resuggest = null;
+    $('#l-date', s.el).onchange = null;
     $('#l-kc', s.el).innerHTML = '';
     if (mode === 'recipe') {
       if (chosen) {
@@ -1362,7 +1363,7 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking }) {
         const count = () => (cooks() ? batch : sv);
         body.innerHTML = `<div class="stack"><h3 style="margin:0">${esc(r.title)}</h3>
           <div class="seg" id="l-how"><button type="button" data-h="eat">Eating it</button><button type="button" data-h="cook">Cooking it</button></div>
-          <p class="muted" id="l-cooknote" style="margin:0">Goes on today’s menu and opens the steps. When it’s ready, tap <b>Log it</b> to add it to your diary.</p>
+          <p class="muted" id="l-cooknote" style="margin:0">Goes on today’s menu<span id="l-opens"> and opens the steps</span>. When it’s ready, tap <b>Log it</b> to add it to your diary.</p>
           <div class="banner" id="l-sugg" style="margin:0" hidden></div>
           <div class="modserv"><div class="grow"><b id="l-svl"></b><div class="sub muted" id="l-what"></div></div><div class="stepper"><button id="m" aria-label="Less">−</button>${stepInp('sv', 'Servings eaten')}<button id="p" aria-label="More">+</button></div></div>
           ${r.ingredients && r.ingredients.length ? `<details class="mods" id="l-mods" ${modsEmpty(mods) ? '' : 'open'}><summary><span class="grow"><b>Change ingredients</b><span class="sub" id="l-msum">${esc(modsSummary(mods))}</span></span>${icon('down')}</summary><div id="l-mbox"></div>${usualBox(r)}</details>` : ''}</div>`;
@@ -1399,6 +1400,7 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking }) {
           $('#l-how', body).hidden = !isToday();
           $$('#l-how button', body).forEach((b) => b.classList.toggle('on', (b.dataset.h === 'cook') === cook));
           $('#l-cooknote', body).hidden = !cooks();
+          $('#l-opens', body).hidden = !r.steps?.length;
           $('#l-svl', body).textContent = cooks() ? 'Servings making' : 'Servings eaten';
           $('#sv', body).setAttribute('aria-label', $('#l-svl', body).textContent);
           $('#l-go', s.el).textContent = cooks() ? 'Start cooking' : 'Log it';

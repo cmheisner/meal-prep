@@ -5,7 +5,8 @@
 - A meal card's **Add** has **I'm cooking it now** (today only). Picking a recipe there, or any recipe under
   Enter manually, shows **Eating it** (the default) or **Cooking it**.
 - **Cooking it** asks how many servings you're making, puts the meal on today's menu (nothing added to the grocery
-  list) and opens the step-by-step view. Nothing is logged until you tap **Log it**, which goes to the same meal.
+  list) and opens the step-by-step view. Nothing is logged until you tap **Log it**, which goes to the same meal. The week's grocery button skips
+  it. Server change: restart `MealPrepAPI`.
 
 ## 2026-12-12: Leftovers: plan them, thaw and reheat them
 

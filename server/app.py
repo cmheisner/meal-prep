@@ -2387,6 +2387,8 @@ def add_plan(body: dict):
                 "recipe_id": int(data["recipe_id"]), "slot": data.get("slot") or "Breakfast",
                 "servings": data.get("servings") or 1, "start": data["date"], "filled_to": data["date"],
                 "created_at": now(), "household_id": hh()})
+        if body.get("have"):  # being cooked from what's in: the week's shopping must not list it later
+            data["shopped"] = 1
         pid = _insert(con, "plan", data)
         res = {"id": pid, "repeat_id": data.get("repeat_id")}
         if data.get("recipe_id") and body.get("shop", True):
@@ -2464,6 +2466,8 @@ def plan_made(pid: int, body: dict | None = None):
 def update_plan(pid: int, body: dict):
     with db(True) as con:
         _update(con, "plan", pid, _clean(body, {"date", "slot", "recipe_id", "servings", "note"}))
+        if body.get("have"):
+            _update(con, "plan", pid, {"shopped": 1})
     return {"ok": True}
 
 
