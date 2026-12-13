@@ -90,7 +90,7 @@ const S = {
 const SERVED_BY_API = location.pathname.startsWith('/app/');
 const apiBase = () => (S.get('apiBase') || (SERVED_BY_API ? location.origin : '')).replace(/\/+$/, '');
 
-const state = { version: null, offline: false, connected: null, profiles: [], editing: false, modal: false, recipeScale: {}, cookMods: {}, counts: S.get('counts', {}) };
+const state = { version: null, offline: false, connected: null, profiles: [], editing: false, modal: false, recipeScale: {}, cookMods: {}, cookSlot: {}, counts: S.get('counts', {}) };
 
 // Theme: 'auto' follows the system, or pick light/dark in Settings.
 function applyTheme() { const t = S.get('theme', 'auto'); if (t === 'auto') document.documentElement.removeAttribute('data-theme'); else document.documentElement.dataset.theme = t; }
@@ -1262,7 +1262,8 @@ function withCount(c, n) {
 function logChooser({ date, slot }) {
   if (!profileId()) return toast('Add a person in Health first');
   const s = sheet(`<h2>Log food</h2><div class="row" style="flex-direction:column;align-items:stretch;gap:8px">
-      <button class="btn primary" id="lc-cam">${icon('camera')}Take a picture</button><button class="btn" id="lc-shot">${icon('upload')}Upload a screenshot</button><button class="btn" id="lc-man">${icon('edit')}Enter manually</button></div>
+      <button class="btn primary" id="lc-cam">${icon('camera')}Take a picture</button><button class="btn" id="lc-shot">${icon('upload')}Upload a screenshot</button><button class="btn" id="lc-man">${icon('edit')}Enter manually</button>
+      ${date === todayISO() ? `<div class="muted" style="text-align:center;margin-top:6px">Not eating yet?</div><button class="btn" id="lc-cook">${icon('chef')}I’m ${slot === 'Drinks' ? 'making' : 'cooking'} it now</button>` : ''}</div>
     <div class="row end" style="margin-top:12px"><button class="btn" data-close>Cancel</button></div>`);
   const from = (camera, run) => async () => { const picked = pickPhoto(camera); s.close(true); const file = await picked; if (file) run(file); };
   // Meal photos are recognised by the scan where it's turned on; elsewhere the photo goes on a typed entry.
@@ -1270,6 +1271,24 @@ function logChooser({ date, slot }) {
     : logSheet({ date, slot, custom: { photo: await scanImage(file) } })));
   $('#lc-shot', s.el).onclick = from('gallery', (file) => logScreenshot(file, { date, slot }));
   $('#lc-man', s.el).onclick = () => { s.close(true); logSheet({ date, slot }); };
+  if ($('#lc-cook', s.el)) $('#lc-cook', s.el).onclick = () => { s.close(true); logSheet({ date, slot, cooking: true }); };
+}
+// Cooking it now, not eating yet: nothing is logged or taken from the kitchen. The meal goes on today's menu
+// (so Made it and Log it are waiting there) without shopping for it, and cook mode opens.
+const todaysPlan = () => api(`/api/plan?start=${todayISO()}&end=${todayISO()}`, { nocache: true }).catch(() => []);
+const toCook = (plan, rid) => plan.find((x) => x.recipe_id === rid && !x.made_at && !x.leftover);
+const cookSlotOf = (rid) => (state.cookSlot[rid]?.day === todayISO() ? state.cookSlot[rid].slot : undefined);
+async function startCooking(r, servings, mods, slot) {
+  state.cookMods[r.id] = mods;
+  state.recipeScale[r.id] = servings;
+  state.cookSlot[r.id] = { day: todayISO(), slot };
+  try {
+    const p = toCook(await todaysPlan(), r.id);
+    if (!p) await POST('/api/plan', { date: todayISO(), slot, recipe_id: r.id, servings, shop: false });
+    else if (!p.repeat_id) await PUT(`/api/plan/${p.id}`, { slot, servings });
+  } catch (e) { fail(e); } // the recipe still opens
+  state.startCook = r.id;
+  if (location.hash === `#/recipe/${r.id}`) render(); else location.hash = `#/recipe/${r.id}`;
 }
 // A screenshot (a food app, a menu, a label) is read on this device and fills in the Custom tab to check.
 // One with no numbers to read goes to the photo scan where that's on.
@@ -1288,7 +1307,8 @@ async function logScreenshot(file, { date, slot }) {
 }
 
 // custom = { kcal, protein_g, carbs_g, fat_g, photo } from logChooser: opens on Custom, filled in.
-async function logSheet({ date, slot, recipe, mods, custom }) {
+// cooking = opened by "I'm cooking it now": recipes only, with Cooking it picked.
+async function logSheet({ date, slot, recipe, mods, custom, cooking }) {
   const pid = profileId();
   if (!pid) return toast('Add a person in Health first');
   // A tapped meal card (or a planned meal's slot) or one the person picks wins; otherwise usualSlot().
@@ -1296,19 +1316,19 @@ async function logSheet({ date, slot, recipe, mods, custom }) {
   const last = await lastSlots(pid);
   slot = slot || usualSlot(recipe, last);
   const shot = custom?.photo ? URL.createObjectURL(custom.photo) : '';
-  const s = sheet(`<h2>Log food for ${esc(currentProfile().name)}</h2>
+  const s = sheet(`<h2>${cooking ? 'What are you making?' : `Log food for ${esc(currentProfile().name)}`}</h2>
     ${shot ? `<img class="bigphoto" src="${shot}" alt="Your picture" style="margin-bottom:8px">` : ''}
     <div class="grid2" style="margin:4px 0 10px"><label class="f"><span>Meal</span><select id="l-slot">${SLOTS.map((x) => `<option ${x === slot ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
       <label class="f"><span>Date</span><input type="date" id="l-date" value="${date}"></label></div>
-    <div class="seg" id="l-tabs"><button data-t="recipe" class="on">Recipe</button><button data-t="food">Food list</button><button data-t="custom">Custom</button></div>
+    <div class="seg" id="l-tabs" ${cooking ? 'hidden' : ''}><button data-t="recipe" class="on">Recipe</button><button data-t="food">Food list</button><button data-t="custom">Custom</button></div>
     <div id="l-body" style="margin-top:10px"></div>
     <div class="row"><button class="btn" id="l-back">Pick another</button><span class="m-kc" id="l-kc"></span><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="l-go">Log it</button></div>`, { onClose: () => shot && URL.revokeObjectURL(shot) });
-  let mode = custom ? 'custom' : 'recipe', chosen = recipe || null, food = null, foodQ = '', foodG = '', resuggest = null;
+  let mode = custom ? 'custom' : 'recipe', chosen = recipe || null, food = null, foodQ = '', foodG = '', resuggest = null, cook = !!cooking;
   const body = $('#l-body', s.el);
   // Each step puts its own Log it / Pick another in the pinned footer row (hidden while picking).
   const foot = (go, back) => {
     const g = $('#l-go', s.el), b = $('#l-back', s.el);
-    g.style.display = go ? '' : 'none'; g.onclick = go;
+    g.style.display = go ? '' : 'none'; g.onclick = go; g.textContent = 'Log it';
     b.style.display = back ? '' : 'none'; b.onclick = back;
   };
   const save = async (payload) => {
@@ -1334,9 +1354,17 @@ async function logSheet({ date, slot, recipe, mods, custom }) {
         if (mods === undefined) mods = await getUsual(r.id);
         if (!r.ingredients) { try { Object.assign(r, await GET(`/api/recipes/${r.id}`)); } catch { /* offline: no editor */ } }
         const per = currentProfile().stats.per_meal;
+        // Eating it (the usual) logs what was eaten; Cooking it (today only) counts the batch being made.
+        const planned = toCook(await todaysPlan(), r.id);
+        let batch = Number(planned?.servings || state.recipeScale[r.id] || r.servings) || 1;
+        const isToday = () => $('#l-date', s.el).value === todayISO();
+        const cooks = () => cook && isToday();
+        const count = () => (cooks() ? batch : sv);
         body.innerHTML = `<div class="stack"><h3 style="margin:0">${esc(r.title)}</h3>
+          <div class="seg" id="l-how"><button type="button" data-h="eat">Eating it</button><button type="button" data-h="cook">Cooking it</button></div>
+          <p class="muted" id="l-cooknote" style="margin:0">Goes on today’s menu and opens the steps. When it’s ready, tap <b>Log it</b> to add it to your diary.</p>
           <div class="banner" id="l-sugg" style="margin:0" hidden></div>
-          <div class="modserv"><div class="grow"><b>Servings eaten</b><div class="sub muted" id="l-what"></div></div><div class="stepper"><button id="m" aria-label="Less">−</button>${stepInp('sv', 'Servings eaten')}<button id="p" aria-label="More">+</button></div></div>
+          <div class="modserv"><div class="grow"><b id="l-svl"></b><div class="sub muted" id="l-what"></div></div><div class="stepper"><button id="m" aria-label="Less">−</button>${stepInp('sv', 'Servings eaten')}<button id="p" aria-label="More">+</button></div></div>
           ${r.ingredients && r.ingredients.length ? `<details class="mods" id="l-mods" ${modsEmpty(mods) ? '' : 'open'}><summary><span class="grow"><b>Change ingredients</b><span class="sub" id="l-msum">${esc(modsSummary(mods))}</span></span>${icon('down')}</summary><div id="l-mbox"></div>${usualBox(r)}</details>` : ''}</div>`;
         // Only this banner depends on the Meal picker, so switching meals keeps the servings and changes.
         resuggest = () => {
@@ -1344,32 +1372,49 @@ async function logSheet({ date, slot, recipe, mods, custom }) {
           const budget = per ? per[bslot] : null;
           const sugg = budget && kcal ? Math.max(0.25, Math.floor((budget / kcal) * 4) / 4) : null;
           const el = $('#l-sugg', body);
-          el.hidden = !sugg;
+          el.hidden = !sugg || cooks();
           el.innerHTML = sugg ? `<span>Suggested portion: <b>${fmtNum(sugg)} serving${sugg <= 1 ? '' : 's'}</b> (~${round(sugg * kcal)} kcal of a ${budget} kcal ${esc(bslot.toLowerCase())} budget)</span>` : '';
         };
-        resuggest();
         const upd = () => {
-          $('#l-what', body).textContent = servingNote(sv, r.serving_size, r.servings);
+          $('#l-what', body).textContent = servingNote(count(), r.serving_size, r.servings);
           const t = r.kcal_per_serving == null ? '~' : '';
-          $('#l-kc', s.el).innerHTML = total && total.kcal != null ? `<b>${t}${round(total.kcal)} kcal</b> with your changes`
+          $('#l-kc', s.el).innerHTML = cooks() ? '' : total && total.kcal != null ? `<b>${t}${round(total.kcal)} kcal</b> with your changes`
             : kcal ? `<b>${t}${round(sv * kcal)} kcal</b>` : 'No calories set for this recipe yet';
         };
         const ed = $('#l-mbox', body) ? modsEditor($('#l-mbox', body), r, mods, { getServings: () => sv, kcalEl: document.createElement('span'), // the footer shows the total
           onChange: (m, t) => { total = modsEmpty(m) ? null : t; $('#l-msum', body).textContent = modsSummary(m); upd(); } }) : null;
-        upd();
-        const show = typedStep($('#sv', body), () => sv, (v) => { sv = v; upd(); ed?.refresh(); });
-        $('#m', body).onclick = () => { sv = Math.max(0.25, sv - 0.25); show(); upd(); ed?.refresh(); };
-        $('#p', body).onclick = () => { sv += 0.25; show(); upd(); ed?.refresh(); };
+        const set = (v) => { if (cooks()) batch = v; else sv = v; upd(); ed?.refresh(); };
+        const show = typedStep($('#sv', body), count, set);
+        // Eating steps by quarters; a batch by whole servings.
+        $('#m', body).onclick = () => { set(cooks() ? (batch > 1 ? Math.max(1, Math.ceil(batch) - 1) : 0.5) : Math.max(0.25, sv - 0.25)); show(); };
+        $('#p', body).onclick = () => { set(cooks() ? (batch < 1 ? 1 : Math.floor(batch) + 1) : sv + 0.25); show(); };
         foot(async () => {
           const m = ed ? ed.mods : modsOf(mods);
           if (ed && $('.m-usual', body).checked) await saveUsual(r.id, m);
-          save({ recipe_id: r.id, servings: sv, mods: m });
+          if (!cooks()) return save({ recipe_id: r.id, servings: sv, mods: m });
+          const meal = $('#l-slot', s.el).value;
+          s.close(); startCooking(r, batch, m, meal);
         }, () => { chosen = null; mods = undefined; draw(); });
+        const paint = () => {
+          $('#l-how', body).hidden = !isToday();
+          $$('#l-how button', body).forEach((b) => b.classList.toggle('on', (b.dataset.h === 'cook') === cook));
+          $('#l-cooknote', body).hidden = !cooks();
+          $('#l-svl', body).textContent = cooks() ? 'Servings making' : 'Servings eaten';
+          $('#sv', body).setAttribute('aria-label', $('#l-svl', body).textContent);
+          $('#l-go', s.el).textContent = cooks() ? 'Start cooking' : 'Log it';
+          resuggest(); upd(); show();
+        };
+        $('#l-how', body).onclick = (e) => { const b = e.target.closest('[data-h]'); if (b) { cook = b.dataset.h === 'cook'; paint(); } };
+        $('#l-date', s.el).onchange = paint;
+        paint();
         return;
       }
       body.innerHTML = `<div class="row"><input type="search" id="q" placeholder="Search recipes" style="flex:1;min-width:0"><button class="btn" id="l-new">${icon('plus')}<span>New recipe</span></button></div><ul class="list picklist" id="res"></ul>`;
       const all = await GET('/api/recipes');
-      const show = (q) => { $('#res', body).innerHTML = all.filter((r) => r.title.toLowerCase().includes(q.toLowerCase())).slice(0, 40).map((r) => `<li data-r="${r.id}" style="cursor:pointer"><div class="grow">${esc(r.title)}<div class="sub">${esc(r.category)}${r.kcal_per_serving ? ' · ' + round(r.kcal_per_serving) + ' kcal/serving' : ''}</div></div>${icon('right')}</li>`).join('') || `<li class="muted">No match${q.trim() ? `. <a href="#" id="l-new2">Make "${esc(q.trim())}" a new recipe</a>` : ''}</li>`; };
+      // Cooking: what's on today's menu and not made yet comes first.
+      const menu = new Set(cook ? (await todaysPlan()).filter((x) => !x.made_at && !x.leftover).map((x) => x.recipe_id) : []);
+      const list = [...all].sort((a, b) => menu.has(b.id) - menu.has(a.id));
+      const show = (q) => { $('#res', body).innerHTML = list.filter((r) => r.title.toLowerCase().includes(q.toLowerCase())).slice(0, 40).map((r) => `<li data-r="${r.id}" style="cursor:pointer"><div class="grow">${esc(r.title)}<div class="sub">${menu.has(r.id) ? 'On today’s menu · ' : ''}${esc(r.category)}${r.kcal_per_serving ? ' · ' + round(r.kcal_per_serving) + ' kcal/serving' : ''}</div></div>${icon('right')}</li>`).join('') || `<li class="muted">No match${q.trim() ? `. <a href="#" id="l-new2">Make "${esc(q.trim())}" a new recipe</a>` : ''}</li>`; };
       // Leave the sheet for the recipe editor; a typed search becomes the new recipe's name.
       const newRecipe = () => { state.newTitle = $('#q', body).value.trim() || null; s.close(); location.hash = '#/recipe/new'; };
       show('');
@@ -1684,11 +1729,12 @@ async function viewRecipe(main, [id, sub]) {
   $('#steps').onclick = (e) => { const li = e.target.closest('li'); if (li && !li.classList.contains('muted')) li.classList.toggle('done'); };
   $('#togroc').onclick = () => addRecipeToGrocery(r, want, state.cookMods[r.id]);
   $('#made').onclick = () => madeRecipe(r, want, state.cookMods[r.id]);
-  $('#tolog').onclick = () => logSheet({ date: todayISO(), recipe: r, mods: state.cookMods[r.id] });
+  $('#tolog').onclick = () => logSheet({ date: todayISO(), slot: cookSlotOf(r.id), recipe: r, mods: state.cookMods[r.id] });
   if ($('#chg')) $('#chg').onclick = () => changeSheet(r, want, () => render());
   $('#toplan').onclick = () => planSheet({ date: todayISO(), recipe: r });
   $('#tokit').onclick = () => mealSheet({ name: r.title, recipe_id: r.id, n: want, loc: 'freezer' });
   if ($('#cook')) $('#cook').onclick = () => cookMode(r, f, want);
+  if (state.startCook === r.id) { state.startCook = null; $('#cook')?.click(); } // came from "Cooking it"
   if ($('#hero')) $('#hero').onclick = (e) => { if (!e.target.closest('a')) { if (r.mine) coverSheet(r, coverPh); else photoVoteSheet(coverPh, render, r); } };
   if ($('#rvotes')) wireVotes($('#rvotes'), r);
   if ($('#rcopy')) $('#rcopy').onclick = async () => {
@@ -1943,7 +1989,7 @@ function cookMode(r, f, want) {
         <p class="muted">Mark it made to take what it used out of your kitchen, or log what you ate.</p>
         <div class="row" style="justify-content:center"><button class="btn primary" id="ck-made">${icon('check')}Made it</button><button class="btn" id="ck-log">${icon('diary')}Log it</button><button class="btn" id="ck-kit">${icon('snow')}Keep some</button></div></div>`;
       $('#ck-made', s.el).onclick = () => { s.close(); madeRecipe(r, want, state.cookMods[r.id]); };
-      $('#ck-log', s.el).onclick = () => { s.close(); logSheet({ date: todayISO(), recipe: r, mods: state.cookMods[r.id] }); };
+      $('#ck-log', s.el).onclick = () => { s.close(); logSheet({ date: todayISO(), slot: cookSlotOf(r.id), recipe: r, mods: state.cookMods[r.id] }); };
       $('#ck-kit', s.el).onclick = () => { s.close(); mealSheet({ name: r.title, recipe_id: r.id, n: want, loc: 'freezer' }); };
       state.cookStep[r.id] = 0; delete state.cookStart[r.id];
       return;

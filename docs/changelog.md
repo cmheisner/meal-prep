@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-12: Add a meal: eating it or cooking it
+
+- A meal card's **Add** has **I'm cooking it now** (today only). Picking a recipe there, or any recipe under
+  Enter manually, shows **Eating it** (the default) or **Cooking it**.
+- **Cooking it** asks how many servings you're making, puts the meal on today's menu (nothing added to the grocery
+  list) and opens the step-by-step view. Nothing is logged until you tap **Log it**, which goes to the same meal.
+
 ## 2026-12-12: Leftovers: plan them, thaw and reheat them
 
 - **Plan a meal** now asks **Cook it** (shop for it and cook that day, as before) or **Leftovers**. Leftovers
