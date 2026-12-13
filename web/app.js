@@ -1350,7 +1350,7 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking }) {
     if (food && (food.source === 'fdc' || food.source === 'off')) {
       const { name, brand, serving_label: serving, serving_g } = food;
       const nut = Object.fromEntries(NUTR_ROWS.map(([k]) => [k, food[k]]));
-      try { await POST('/api/foods/label', { ...nut, name, brand, serving, serving_g }); } catch (e) { return fail(e); }
+      try { await POST('/api/foods/label', { ...nut, name, brand, serving, serving_g, online: true }); } catch (e) { return fail(e); }
     }
     await save(payload);
   };

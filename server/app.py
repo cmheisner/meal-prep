@@ -2610,6 +2610,18 @@ def foods(q: str = "", limit: int = 100, group: str = ""):
     with db() as con:
         found = rows(con.execute(f"SELECT * FROM foods WHERE {where}", [f"%{s}%" for s in stems]))
         if not found and stems:
+            # Jumbled letters ('begal'): a word found nowhere becomes a catalog word with the same first
+            # letter and the same letters
+            seen_words = None
+            for i, s in enumerate(stems):
+                if len(s) < 4 or con.execute("SELECT 1 FROM foods WHERE lower(name) LIKE ? LIMIT 1", (f"%{s}%",)).fetchone():
+                    continue
+                if seen_words is None:
+                    seen_words = sorted({w for (n,) in con.execute("SELECT name FROM foods")
+                                         for w in re.findall(r"[a-z]+", n.lower())}, key=len)
+                stems[i] = next((w for w in seen_words if w[0] == s[0] and sorted(w) == sorted(s)), s)
+            found = rows(con.execute(f"SELECT * FROM foods WHERE {where}", [f"%{s}%" for s in stems]))
+        if not found and stems:
             # A typo ('spagettit sauce'): shorten each word that matches nothing, down to 4 letters
             has = lambda s: con.execute("SELECT 1 FROM foods WHERE lower(name) LIKE ? LIMIT 1", (f"%{s}%",)).fetchone()
             for i, s in enumerate(stems):
@@ -2754,8 +2766,9 @@ def _match_foods(item: str, prep: str = "", unit: str = "") -> list[dict]:
             continue
         seen.add(q)
         qs = set(ws)
-        # no typo guesses; restaurant dishes are whole plates, never an ingredient ('chicken' isn't Chicken parmesan)
-        found = [f for f in foods(q, 0) if f.get("source") != "restaurant" and qs <= _all_words(f["name"]) and _food_nutrition(f)]
+        # no typo guesses; restaurant dishes are whole plates, never an ingredient ('chicken' isn't Chicken parmesan),
+        # and foods picked from the online search (volunteer numbers, odd brands) stay out of recipe estimates
+        found = [f for f in foods(q, 0) if f.get("source") not in ("restaurant", "online") and qs <= _all_words(f["name"]) and _food_nutrition(f)]
         if not found:
             continue
 
@@ -3768,8 +3781,9 @@ def _num_or_none(v) -> Optional[float]:
 def add_label_food(body: dict):
     """Stored like a USDA food (per100 + portions) so `_grams`/`estimate_nutrition` can weigh it. A label
     food with the same name and brand is updated instead of added twice. `restaurant: true` stores a restaurant
-    dish (source 'restaurant', brand = cuisine): found in the diary's Food list, never matched to an ingredient."""
-    src = "restaurant" if body.get("restaurant") else "label"
+    dish (source 'restaurant', brand = cuisine): found in the diary's Food list, never matched to an ingredient.
+    `online: true` (picked from /api/foods/online) is source 'online': searchable, never matched either."""
+    src = "restaurant" if body.get("restaurant") else "online" if body.get("online") else "label"
     name = str(body.get("name") or "").strip()[:120]
     if not name:
         raise HTTPException(400, "The food needs a name.")

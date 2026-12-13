@@ -5,7 +5,9 @@
 - Log food's recipe search now also lists foods (type "bagel" and the bagels show under the recipes), and
   the Custom tab's name box suggests foods so the numbers don't have to be typed.
 - **Search online** (under a Food list search) looks up brand-name foods: USDA FoodData Central's branded
-  foods, else Open Food Facts. A food you log from there is saved to our food list for next time.
+  foods, else Open Food Facts. A food you log from there is saved to our food list for next time (it
+  doesn't change recipe calorie estimates).
+- A jumbled spelling still finds the food ("begal" shows bagels).
 - Optional `FDC_API_KEY` in `.env` (free from api.data.gov): the shared demo key only allows about 10
   searches an hour, after which only Open Food Facts answers.
 
