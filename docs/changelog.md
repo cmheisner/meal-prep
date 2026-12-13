@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-13: Made meals are green, not crossed out
+
+- On the Plan page and the diary's menu, a meal that's been cooked or eaten now has a green card and name instead
+  of a faded, struck-through one. The "made" / "eaten" label is unchanged.
+
 ## 2026-12-13: "Already made"
 
 - In Log food, the **Eating it** option is now **Already made**, since it's for any food cooked earlier (leftovers
