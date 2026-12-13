@@ -136,6 +136,40 @@ PACKAGES: dict[str, tuple[str, str | None, int | None, int | None, int | None]] 
 }
 
 
+# Days it keeps once opened (in the fridge; a pantry jar of condiment too), by kind. Kinds not listed
+# don't change when opened (raw meat, produce, bread, spices...). A can or jar uses its package's fridge
+# days, which are for once it's opened. Opening only ever brings the use-by date closer.
+OPENED_DAYS = {
+    "Yogurt": 7, "Milk": 7, "Cream": 7, "Juice": 7, "Soft cheese": 7, "Dairy": 7, "Cheese": 21,
+    "Deli meat": 5, "Bacon": 7, "Tofu": 4, "Condiments": 60, "Drinks": 5,
+}
+# By name first, for foods inside a broad kind ('Pantry' is broth but also oil): (keywords, days).
+OPENED_WORDS = [
+    ("broth stock bouillon coconut_milk cream_of", 4),
+    ("marinara pasta_sauce tomato_sauce salsa pesto hummus alfredo", 7),
+]
+
+
+def opened_days(info: dict, package: str = "", name: str = "") -> int | None:
+    """How long it keeps once opened; None = opening doesn't change it."""
+    n = _words(name)
+    for words, days in OPENED_WORDS:
+        if any(re.search(r"\s" + re.escape(w.replace("_", " ")) + r"(s|es)?\s", n) for w in words.split()):
+            return days
+    if package in ("can", "jar"):
+        return PACKAGES[package][3]
+    return OPENED_DAYS.get(info.get("kind", ""))
+
+
+def capped(exp: str | None, info: dict, package: str, location: str, opened: str | None, name: str = "") -> str | None:
+    """exp, brought forward to opened + the opened days (never later; the freezer doesn't count)."""
+    days = opened_days(info, package, name) if opened and location != "freezer" else None
+    if days is None:
+        return exp
+    cap = (date.fromisoformat(opened[:10]) + timedelta(days=days)).isoformat()
+    return min(exp, cap) if exp else cap
+
+
 def guess_package(name: str) -> str:
     """'Frozen peas' -> frozen, 'canned tuna' -> can; '' when the name doesn't say."""
     n = _words(name)

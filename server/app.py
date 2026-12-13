@@ -378,6 +378,8 @@ def init_db() -> None:
     _add_column(con, "fridge", "package", "TEXT DEFAULT ''")
     # A full container of it ('4 oz'); qty is what's left, so qty / full is how full it is.
     _add_column(con, "fridge", "full", "TEXT DEFAULT ''")
+    # The day it was opened (NULL = still sealed): the use-by is then capped at shelf_life.opened_days.
+    _add_column(con, "fridge", "opened_at", "TEXT")
     # The day an every-day meal's food was put on the grocery list for running low ('' = not yet / restocked).
     _add_column(con, "item_use", "listed", "TEXT DEFAULT ''")
     # Food catalog (importer/import_usda.py): nutrition per `serving`, plus per-100 g values and
@@ -1324,7 +1326,8 @@ def clear_grocery(body: dict | None = None):
 
 # ---------------------------------------------------------------- fridge
 
-FRIDGE_COLS = {"name", "qty", "location", "expires_at", "note", "purchased_at", "frozen_at", "meal", "package", "full"}
+FRIDGE_COLS = {"name", "qty", "location", "expires_at", "note", "purchased_at", "frozen_at", "meal", "package", "full",
+               "opened_at"}
 LOCATIONS = ("fridge", "freezer", "pantry")
 
 
@@ -1528,6 +1531,9 @@ def fridge_list():
         by.setdefault(u.pop("fridge_id"), []).append(u)
     for it in items:
         it["planned"] = by.get(it["id"], [])  # meals this is set aside for
+        # days it keeps once opened (None = opening doesn't change it), for the app's Opened control
+        it["opened_days"] = None if it["meal"] else shelf_life.opened_days(
+            _info(it["name"], it["aisle"], 0, it["package"] or ""), it["package"] or "", it["name"])
         it["level"] = _level(it)
         u = use.get(item_key(it["name"])) or {}
         it["same_as"] = [u["same_a"], u["same_b"]] if u.get("g_per_tsp") else []
@@ -1565,7 +1571,7 @@ def fridge_bulk(body: dict):
 
 
 FRIDGE_RESTORE_COLS = ("id", "name", "qty", "kind", "location", "purchased_at", "expires_at", "expires_manual",
-                       "frozen_at", "aisle", "note", "recipe_id", "meal", "package", "full")
+                       "frozen_at", "aisle", "note", "recipe_id", "meal", "package", "full", "opened_at")
 
 
 @app.post("/api/fridge/batch", dependencies=auth,
@@ -1595,13 +1601,15 @@ def fridge_batch(body: dict):
         uses = rows(con.execute(f"SELECT * FROM plan_use WHERE fridge_id IN ({','.join('?' * len(ids))})", ids))
         res: dict = {"before": before, "uses": uses}
         if action == "set":
-            data = _clean(body.get("set") or {}, {"purchased_at", "frozen_at", "expires_at", "note"})
+            data = _clean(body.get("set") or {}, {"purchased_at", "frozen_at", "expires_at", "note", "opened_at"})
             if not data:
                 raise HTTPException(400, "nothing to set")
             for it in before:
                 d = dict(data)
                 if "frozen_at" in d and it["location"] != "freezer":
                     d.pop("frozen_at")  # only freezer items have a frozen date
+                if d.get("opened_at") and (it["meal"] or it["opened_at"]):
+                    d.pop("opened_at")  # meals aren't opened; one opened earlier keeps its day
                 if d:
                     _fridge_edit(con, it["id"], d)
         elif action == "move":
@@ -1670,8 +1678,15 @@ def _fridge_edit(con, fid: int, data: dict) -> None:
         data["qty"], extra = units.norm_text(data["qty"])
         if extra:
             data["note"] = units.note_with(data.get("note", it["note"]), extra)
-    if "expires_at" in data:
+    typed = "expires_at" in data  # set by hand: opening doesn't change it
+    if typed:
         data["expires_manual"] = 1
+    if "opened_at" in data:  # a day, True (today) or ''/None (sealed after all)
+        o = data["opened_at"]
+        try:
+            data["opened_at"] = (date.today() if o is True else date.fromisoformat(str(o)[:10])).isoformat() if o else None
+        except ValueError:
+            raise HTTPException(400, "bad opened_at")
     if "meal" in data:
         data["meal"] = 1 if data["meal"] else 0
     meal = data.get("meal", it["meal"])
@@ -1705,7 +1720,43 @@ def _fridge_edit(con, fid: int, data: dict) -> None:
         if not it["expires_manual"] and "expires_at" not in data:
             start = date.fromisoformat((data.get(start_col) or it[start_col] or now())[:10])
             data["expires_at"] = shelf_life.expiry(info, it["location"], start)
+    # Used some of a sealed one ('how much is left' below full, or less than before): it's open now.
+    if "qty" in data and "opened_at" not in data and not it["opened_at"] and not meal \
+            and _less(data["qty"], it["qty"], data.get("full", it["full"])):
+        data["opened_at"] = date.today().isoformat()
+    opened = data.get("opened_at", it["opened_at"])
+    if "opened_at" in data and not opened and it["opened_at"] and not it["expires_manual"] and not typed:
+        start = date.fromisoformat((data.get(start_col) or it[start_col] or now())[:10])  # sealed after all
+        data["expires_at"] = shelf_life.expiry(_info(data.get("name") or it["name"], it["aisle"], meal, pkg),
+                                               it["location"], start)
+    if opened and not typed and not meal:  # opened, or re-worked while open: keep the opened cap
+        name = data.get("name") or it["name"]
+        exp = shelf_life.capped(data.get("expires_at", it["expires_at"]), _info(name, it["aisle"], meal, pkg),
+                                pkg, data.get("location", it["location"]), opened, name)
+        if exp != it["expires_at"] or "expires_at" in data:
+            data["expires_at"] = exp
     _update(con, "fridge", fid, data)
+
+
+def _less(new: str, old: str, full: str = "") -> bool:
+    """The amount went down (vs. before, or below a full container) in a unit both say."""
+    nt, ot, ft = _terms(new or ""), _terms(old or ""), _term(full or "")
+    tot = lambda ts, k: sum(x["amt"] for x in ts if x["key"] == k)
+    keys = {x["key"] for x in nt}
+    if any(k in {x["key"] for x in ot} and tot(nt, k) < tot(ot, k) - 1e-9 for k in keys):
+        return True
+    return bool(ft and ft["key"] in keys and tot(nt, ft["key"]) < ft["amt"] - 1e-9)
+
+
+def _open_on_use(con, cur: dict) -> None:
+    """Some of a sealed kitchen row went into a meal: it's open now, so its use-by may come closer."""
+    if cur.get("opened_at") or cur.get("meal"):
+        return
+    today = date.today().isoformat()
+    pkg = cur.get("package") or ""
+    exp = shelf_life.capped(cur["expires_at"], _info(cur["name"], cur["aisle"], 0, pkg), pkg, cur["location"], today,
+                            cur["name"])
+    con.execute("UPDATE fridge SET opened_at=?, expires_at=? WHERE id=?", (today, exp, cur["id"]))
 
 
 @app.post("/api/fridge/{fid}/move", dependencies=auth,
@@ -1728,6 +1779,7 @@ def _fridge_move(con, fid: int, to: str):
         exp, frozen = (shelf_life.thawed_expiry(info) if to == "fridge" else shelf_life.expiry(info, to)), None
     else:
         exp, frozen = shelf_life.expiry(info, to), None
+    exp = shelf_life.capped(exp, info, it["package"] or "", to, it["opened_at"], it["name"])
     con.execute("UPDATE fridge SET location=?, expires_at=?, expires_manual=0, frozen_at=? WHERE id=?",
                 (to, exp, frozen, fid))
     return exp
@@ -2017,6 +2069,7 @@ def _deduct(con, cur: dict, t: dict, amt: float) -> bool:
             rest.append(part.strip())
     if rest:
         con.execute("UPDATE fridge SET qty=? WHERE id=?", (" + ".join(rest), cur["id"]))
+        _open_on_use(con, cur)
         return False
     con.execute("DELETE FROM fridge WHERE id=?", (cur["id"],))
     return True
@@ -2132,7 +2185,11 @@ def made_undo(body: dict):
         for f in u.get("fridge") or []:
             f = _clean(f, FRIDGE_COLS | {"id", "kind", "purchased_at", "expires_manual", "frozen_at", "aisle", "recipe_id"})
             if one(con.execute("SELECT id FROM fridge WHERE id=? AND household_id=?", (f["id"], kh()))):
-                con.execute("UPDATE fridge SET qty=? WHERE id=?", (f.get("qty") or "", f["id"]))
+                if "opened_at" in f:  # using some had opened it: sealed again, with its old date
+                    con.execute("UPDATE fridge SET qty=?, opened_at=?, expires_at=? WHERE id=?",
+                                (f.get("qty") or "", f["opened_at"], f.get("expires_at"), f["id"]))
+                else:
+                    con.execute("UPDATE fridge SET qty=? WHERE id=?", (f.get("qty") or "", f["id"]))
             else:
                 _restore_fridge_row(con, f)
         pid = u.get("plan_id")

@@ -1,4 +1,14 @@
-﻿# Changelog
+# Changelog
+
+## 2026-12-12: Opened items keep less long
+
+- A kitchen item's edit sheet has **Opened yet? Sealed / Opened** (with the day) for foods that keep less once open:
+  yogurt, milk, cream, juice, cheese, deli meat, bacon, tofu, broth, sauces, cans and jars. Opening it brings the
+  use-by closer (opened yogurt: about 7 days), never later. Back to Sealed puts the normal date back.
+- Using some in a recipe (Made it), or lowering how much is left, marks it opened automatically. Undo on Made it
+  seals it again.
+- Tap an item: **Opened it** marks it opened today (with Undo). Select mode has an **Opened** button for several
+  at once. Rows show "opened Dec 12".
 
 ## 2026-12-13: Same gestures on every food row
 

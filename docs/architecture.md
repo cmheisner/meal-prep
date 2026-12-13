@@ -68,6 +68,12 @@ Fridge: `POST /api/grocery/{id}/to-fridge` moves a ticked item in one transactio
 comes from `server/shelf_life.py` (keyword rules, then the grocery aisle); `POST /api/fridge/{id}/move`
 recalculates it when frozen, thawed or moved to the pantry. `package` adjusts the food's days (`shelf_life.with_package`: frozen pack 240 d freezer, can 730 d pantry, jar/box 365 d); `_stock` guesses it from the name or the Frozen aisle, and changing it to frozen in `_fridge_edit` moves the item to the freezer. Household items aren't stocked. A `meal` row
 (cooked food, optionally with `recipe_id`) gets `shelf_life.meal()` dates and is skipped by `_stock_for`.
+`opened_at` (NULL = sealed): once opened the use-by is capped at opened + `shelf_life.opened_days` (by name for
+broth/sauces, then can/jar package fridge days, then `OPENED_DAYS` by kind; None = opening doesn't matter) via
+`shelf_life.capped`, which never pushes a date later and ignores the freezer. `_fridge_edit` (opened_at, and every
+re-worked date), `_fridge_move` and `_deduct` (`_open_on_use`: a recipe used some) apply it; a qty edit that goes down
+(`_less`) opens it too. Clearing opened_at re-works the sealed date unless hand-set. GET fridge adds `opened_days` so the
+edit sheet shows Sealed / Opened only for foods it affects; `made/undo` restores opened_at and expires_at.
 `POST /api/fridge/batch` applies one action to many items in one transaction (`set` dates/note,
 `move`, `grocery`, `delete` [+ `grocery`]) and returns the old rows plus their `plan_use` rows;
 `action=restore` puts them back (the app's Undo). The Fridge tab's select mode (`fsel`) uses it.

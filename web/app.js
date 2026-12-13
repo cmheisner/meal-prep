@@ -3223,10 +3223,10 @@ async function viewFridge(main) {
     if (fsel) {
       const on = fsel.has(it.id);
       return `<li class="fitem sel exp-${x.cls} ${on ? 'picked' : ''}" data-pick="${it.id}"><span class="check ${on ? 'on' : ''}" aria-hidden="true">${on ? icon('check') : ''}</span>
-        ${ithumb(it.name, it.photo_id, false)}<div class="grow"><div>${esc(it.name)}${it.qty ? ` <span class="muted">· ${esc(it.qty)}</span>` : ''}</div>${it.note ? `<div class="sub">${esc(it.note)}</div>` : ''}${x.text ? `<span class="exp exp-${x.cls} inrow">${x.text}</span>` : ''}<div class="sub">${it.location === 'freezer' && it.frozen_at ? 'Frozen ' + fmtWhen(it.frozen_at) : (it.meal ? 'Made ' : 'Got ') + fmtWhen(it.purchased_at)}</div></div>${ftype(it)}</li>`;
+        ${ithumb(it.name, it.photo_id, false)}<div class="grow"><div>${esc(it.name)}${it.qty ? ` <span class="muted">· ${esc(it.qty)}</span>` : ''}</div>${it.note ? `<div class="sub">${esc(it.note)}</div>` : ''}${x.text ? `<span class="exp exp-${x.cls} inrow">${x.text}</span>` : ''}<div class="sub">${it.location === 'freezer' && it.frozen_at ? 'Frozen ' + fmtWhen(it.frozen_at) : (it.meal ? 'Made ' : 'Got ') + fmtWhen(it.purchased_at)}${it.opened_at && !it.meal ? ' · opened' : ''}</div></div>${ftype(it)}</li>`;
     }
     return `<li class="fitem swipe exp-${x.cls}" data-fid="${it.id}" tabindex="0">${swipeBg('cart', 'Buy again')}<div class="swipe-in">${ithumb(it.name, it.photo_id)}<div class="grow"><div>${esc(it.name)}${it.qty ? ` <span class="muted">· ${esc(it.qty)}</span>` : ''}${levelBar(it)}</div>${it.note ? `<div class="sub">${esc(it.note)}</div>` : ''}
-      ${x.text ? `<span class="exp exp-${x.cls} inrow">${x.text}</span>` : ''}${runOut(it)}<div class="sub">${it.location === 'freezer' && it.frozen_at ? 'Frozen ' + fmtWhen(it.frozen_at) : (it.meal ? 'Made ' : 'Got ') + fmtWhen(it.purchased_at)}${it.kind && !it.meal ? ' · ' + esc(it.kind) : ''}${it.package && !it.meal ? ' · ' + esc(pkgLabel(it.package)) : ''}${it.expires_manual ? ' · date set by hand' : ''}${it.daily && !it.meal ? ' · every day in ' + esc(it.daily.uses.join(', ')) : ''}${(it.planned || []).length ? ` · <span class="held">for ${it.planned.map((u) => `${esc(u.title || 'a meal')} (${fmtDay(u.date, { weekday: 'short' })}${u.qty ? ', ' + esc(u.qty) : ''})`).join(', ')}</span>` : ''}</div></div>
+      ${x.text ? `<span class="exp exp-${x.cls} inrow">${x.text}</span>` : ''}${runOut(it)}<div class="sub">${it.location === 'freezer' && it.frozen_at ? 'Frozen ' + fmtWhen(it.frozen_at) : (it.meal ? 'Made ' : 'Got ') + fmtWhen(it.purchased_at)}${it.opened_at && !it.meal ? ' · opened ' + fmtDay(it.opened_at, { month: 'short', day: 'numeric' }) : ''}${it.kind && !it.meal ? ' · ' + esc(it.kind) : ''}${it.package && !it.meal ? ' · ' + esc(pkgLabel(it.package)) : ''}${it.expires_manual ? ' · date set by hand' : ''}${it.daily && !it.meal ? ' · every day in ' + esc(it.daily.uses.join(', ')) : ''}${(it.planned || []).length ? ` · <span class="held">for ${it.planned.map((u) => `${esc(u.title || 'a meal')} (${fmtDay(u.date, { weekday: 'short' })}${u.qty ? ', ' + esc(u.qty) : ''})`).join(', ')}</span>` : ''}</div></div>
       ${ftype(it)}</div></li>`;
   };
   const nSel = fsel ? fsel.size : 0;
@@ -3256,6 +3256,7 @@ async function viewFridge(main) {
       <span class="selcount">${nSel} selected</span>
       <button class="btn sm" data-bulk="date" ${nSel ? '' : 'disabled'}>${icon('cal')}Bought date</button>
       <button class="btn sm" data-bulk="move" ${nSel ? '' : 'disabled'}>${icon('box')}Move to…</button>
+      <button class="btn sm" data-bulk="opened" ${nSel ? '' : 'disabled'} title="Opened today: the use-by comes closer for foods that keep less once open">${icon('check')}Opened</button>
       <button class="btn sm" data-bulk="grocery" ${nSel ? '' : 'disabled'} title="Running low: add to the grocery list (they stay here)">${icon('cart')}Buy again</button>
       <button class="btn sm" data-bulk="used" ${nSel ? '' : 'disabled'}>${icon('check')}Used up</button>
       <button class="btn sm danger" data-bulk="toss" ${nSel ? '' : 'disabled'}>${icon('trash')}Tossed</button></div></div>` : ''}`;
@@ -3328,6 +3329,8 @@ async function fridgeSelectClick(e, items, shown) {
     s.el.onclick = async (ev) => { const t = ev.target.closest('[data-to]'); if (t && await run({ action: 'move', location: t.dataset.to }, `Moved ${word} to the ${t.dataset.to}`)) s.close(); };
   } else if (k === 'grocery') {
     run({ action: 'grocery' }, `${word} on the grocery list`);
+  } else if (k === 'opened') {
+    run({ action: 'set', set: { opened_at: todayISO() } }, `Marked ${word} opened`);
   } else if (k === 'used') {
     const s = sheet(`<h2>Used up ${word}</h2><div class="stack"><p class="muted">${picked.map((i) => esc(i.name)).join(', ')}</p>
       <div class="row" style="flex-wrap:wrap"><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn" id="uu-r">${icon('cart')}Used up + buy again</button><button class="btn primary" id="uu-d">Used up</button></div></div>`);
@@ -3336,6 +3339,15 @@ async function fridgeSelectClick(e, items, shown) {
   } else if (k === 'toss') {
     run({ action: 'delete' }, `Removed ${word}`);
   }
+}
+// Edit sheet: is it still sealed? Only for foods that keep less once open (yogurt, milk, a can...).
+function opensRow(it) {
+  if (it.meal || (it.opened_days == null && !it.opened_at)) return '';
+  const on = !!it.opened_at, n = it.opened_days;
+  return `<div class="f"><span style="font-size:.85rem;color:var(--ink-2);font-weight:500">Opened yet?</span>
+    <div class="row" style="flex-wrap:wrap;gap:8px"><div class="seg" id="fe-op"><button type="button" data-o="0" class="${on ? '' : 'on'}">Sealed</button><button type="button" data-o="1" class="${on ? 'on' : ''}">Opened</button></div>
+      <label class="row" id="fe-od" style="gap:6px" ${on ? '' : 'hidden'}><span class="muted">on</span><input type="date" value="${esc((it.opened_at || '').slice(0, 10))}" style="width:auto"></label></div>
+    <small class="muted">${n ? `Once open it keeps about ${n} day${n === 1 ? '' : 's'}, so the use-by moves closer. ` : ''}Using some in a recipe marks it opened.</small></div>`;
 }
 // The tag on the right of a kitchen row: something bought, or a meal someone cooked.
 const ftype = (it) => (it.meal ? '<span class="ftype meal" title="Homemade meal">Meal</span>' : ''); // bought items need no badge
@@ -3380,6 +3392,14 @@ async function fridgeUsedUp(it) {
 async function fridgeMove(it, to) {
   try { const r = await POST(`/api/fridge/${it.id}/move`, { location: to }); toast(`${to === 'freezer' ? 'Frozen' : 'Thawing'}: ${expInfo({ ...it, location: to, expires_at: r.expires_at }).text.toLowerCase()}`); render(); } catch (err) { fail(err); }
 }
+// Opened today: the use-by comes closer for foods that keep less once open; Undo seals it again.
+async function fridgeOpened(it) {
+  try {
+    const r = await POST('/api/fridge/batch', { ids: [it.id], action: 'set', set: { opened_at: todayISO() } });
+    const now = (await GET('/api/fridge')).find((i) => i.id === it.id);
+    toast(`${it.name} opened${now ? ': ' + expInfo(now).text.toLowerCase() : ''}`, 6000, undoRows(r)); render();
+  } catch (err) { fail(err); }
+}
 function fridgeActions(it) {
   const frozen = it.location === 'freezer';
   actionSheet(it.name, fridgeSub(it), [
@@ -3387,6 +3407,7 @@ function fridgeActions(it) {
     { icon: 'check', label: it.meal ? 'All eaten' : 'Used it up', run: () => fridgeUsedUp(it) },
     frozen ? { icon: 'sun', label: 'Thaw in the fridge', run: () => fridgeMove(it, 'fridge') } : { icon: 'snow', label: 'Freeze it', run: () => fridgeMove(it, 'freezer') },
     !it.meal && { icon: 'cart', label: 'Add to grocery list', run: () => fridgeBuyAgain(it) },
+    !it.meal && !it.opened_at && it.opened_days != null && !frozen && { icon: 'check', label: `Opened it (keeps ~${it.opened_days} days)`, run: () => fridgeOpened(it) },
     { icon: 'upload', label: 'Share', run: () => shareItem(it.qty ? `${it.name} (${it.qty})` : it.name) },
     { icon: 'edit', label: 'Edit details', run: () => fridgeEdit(it) },
     { icon: 'trash', label: 'Tossed it', danger: true, run: () => fridgeRemove(it) },
@@ -3410,8 +3431,9 @@ function fridgeEdit(it) {
       <div class="f"><span>Recipes measure it another way?</span><div class="row" style="flex-wrap:nowrap;gap:6px">${amtField(it.same_as?.[0] || '', { id: 'fe-sa' })}<b>=</b>${amtField(it.same_as?.[1] || '', { id: 'fe-sb' })}</div>
         <small class="muted">E.g. 2 tbsp = 1 oz. Then a recipe's spoonfuls come off the ounces in the jar.</small></div></div>
     <div class="grid2"><label class="f"><span>Bought</span><input type="date" id="fe-b" value="${esc((it.purchased_at || '').slice(0, 10))}"></label>${it.location === 'freezer' ? `<label class="f"><span>Frozen</span><input type="date" id="fe-fz" value="${esc((it.frozen_at || '').slice(0, 10))}"></label>` : ''}</div>
+    ${opensRow(it)}
     <label class="f"><span>Use by</span><input type="date" id="fe-x" value="${esc(it.expires_at)}"><small class="muted">Worked out for you${it.kind ? ` (${esc(it.kind)})` : ''}. Changing the bought date works it out again; change this only if you know better.</small></label>
-    <label class="f"><span>Description</span><input type="text" id="fe-no" value="${esc(it.note)}" placeholder="e.g. Prego three cheese, opened"></label>
+    <label class="f"><span>Description</span><input type="text" id="fe-no" value="${esc(it.note)}" placeholder="e.g. Prego three cheese"></label>
     <div class="row"><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="fe-s">Save</button></div></div>`);
   let meal = it.meal ? 1 : 0, pkg = it.package || 'fresh';
   $('#fe-t', s.el).onclick = (e) => { const b = e.target.closest('[data-t]'); if (!b) return; meal = Number(b.dataset.t); $$('#fe-t [data-t]', s.el).forEach((x) => x.classList.toggle('on', x === b)); $('#fe-pw', s.el).hidden = $('#fe-uw', s.el).hidden = !!meal; };
@@ -3425,6 +3447,12 @@ function fridgeEdit(it) {
     $('.amt-n', q).value = fmtFrac(n * Number(b.dataset.v)); sel.value = u;
     $$('#fe-lv [data-v]', s.el).forEach((x) => x.classList.toggle('on', x === b));
   };
+  // Sealed / Opened: opened, it keeps only so many days (server shelf_life.opened_days).
+  $('#fe-op', s.el)?.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-o]'); if (!b) return;
+    $$('#fe-op [data-o]', s.el).forEach((x) => x.classList.toggle('on', x === b));
+    const d = $('#fe-od', s.el); d.hidden = b.dataset.o !== '1'; if (!d.hidden && !$('input', d).value) $('input', d).value = todayISO();
+  });
   $('#fe-p', s.el).onclick = (e) => { const b = e.target.closest('[data-p]'); if (!b) return; pkg = b.dataset.p; $$('#fe-p [data-p]', s.el).forEach((x) => x.classList.toggle('on', x === b)); };
   $('#fe-l', s.el).onclick = async (e) => {
     const b = e.target.closest('[data-l]'); if (!b || b.dataset.l === it.location) return;
@@ -3437,6 +3465,10 @@ function fridgeEdit(it) {
     const x = $('#fe-x', s.el).value; if (x && x !== it.expires_at) body.expires_at = x;
     const b = $('#fe-b', s.el).value; if (b && b !== (it.purchased_at || '').slice(0, 10)) body.purchased_at = b;
     const fz = $('#fe-fz', s.el)?.value; if (fz && fz !== (it.frozen_at || '').slice(0, 10)) body.frozen_at = fz;
+    if ($('#fe-op', s.el) && !meal) {
+      const o = $('#fe-op [data-o="1"]', s.el).classList.contains('on') ? ($('#fe-od input', s.el).value || todayISO()) : '';
+      if (o !== (it.opened_at || '').slice(0, 10)) body.opened_at = o;
+    }
     if (!meal) {
       const full = amtValue($('#fe-full', s.el)); if (full !== (it.full || '')) body.full = full;
       const a = amtValue($('#fe-sa', s.el)), c = amtValue($('#fe-sb', s.el));
