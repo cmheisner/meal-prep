@@ -75,6 +75,7 @@ const ICONS = {
   bolt: '<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>',
   dice: '<rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8.5" cy="8.5" r="1.2" fill="currentColor"/><circle cx="15.5" cy="15.5" r="1.2" fill="currentColor"/><circle cx="15.5" cy="8.5" r="1.2" fill="currentColor"/><circle cx="8.5" cy="15.5" r="1.2" fill="currentColor"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  filter: '<path d="M3 5h18l-7 8v5l-4 2v-7z"/>',
   sort: '<path d="M3 6h18M6 12h12M10 18h4"/>',
   play: '<path d="M7 4.5v15l12-7.5z"/>',
   lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
@@ -1322,12 +1323,14 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking }) {
   const shot = custom?.photo ? URL.createObjectURL(custom.photo) : '';
   const s = sheet(`<h2>${cooking ? 'What are you making?' : `Log food for ${esc(currentProfile().name)}`}</h2>
     ${shot ? `<img class="bigphoto" src="${shot}" alt="Your picture" style="margin-bottom:8px">` : ''}
-    <div class="grid2" style="margin:4px 0 10px"><label class="f"><span>Meal</span><select id="l-slot">${SLOTS.map((x) => `<option ${x === slot ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
+    <div class="grid2" id="l-when" style="margin:4px 0 10px" hidden><label class="f"><span>Meal</span><select id="l-slot">${SLOTS.map((x) => `<option ${x === slot ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
       <label class="f"><span>Date</span><input type="date" id="l-date" value="${date}"></label></div>
-    <div class="seg" id="l-tabs" ${cooking ? 'hidden' : ''}><button data-t="recipe" class="on">Recipe</button><button data-t="food">Food list</button><button data-t="custom">Custom</button></div>
-    <div id="l-body" style="margin-top:10px"></div>
-    <div class="row"><button class="btn" id="l-back">Pick another</button><span class="m-kc" id="l-kc"></span><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="l-go">Log it</button></div>`, { onClose: () => shot && URL.revokeObjectURL(shot) });
-  let mode = custom ? 'custom' : 'recipe', chosen = recipe || null, food = null, foodQ = '', foodG = '', resuggest = null, cook = !!cooking;
+    <div id="l-body"></div>
+    <div class="row"><button class="btn" id="l-back">Back</button><span class="m-kc" id="l-kc"></span><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="l-go">Log it</button></div>`, { onClose: () => shot && URL.revokeObjectURL(shot) });
+  // One search over everything ('search'), then what was picked: 'recipe', 'food' or 'custom' (typed in).
+  let step = custom ? 'custom' : recipe ? 'recipe' : 'search', chosen = recipe || null, food = null, resuggest = null, cook = !!cooking;
+  let q = '', kind = 'all', group = '', filters = false, online = null, typedName = '', seq = 0;
+  let all = null, menu = new Set(), groups = null;
   const body = $('#l-body', s.el);
   // Each step puts its own Log it / Pick another in the pinned footer row (hidden while picking).
   const foot = (go, back) => {
@@ -1354,14 +1357,14 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking }) {
     }
     await save(payload);
   };
+  const back = () => { step = 'search'; chosen = food = null; mods = undefined; draw(); };
   const draw = async () => {
-    $$('#l-tabs button', s.el).forEach((b) => b.classList.toggle('on', b.dataset.t === mode));
+    $('#l-when', s.el).hidden = step === 'search';
     foot(null, null);
     resuggest = null;
     $('#l-date', s.el).onchange = null;
     $('#l-kc', s.el).innerHTML = '';
-    if (mode === 'recipe') {
-      if (chosen) {
+    if (step === 'recipe') {
         const r = chosen; let sv = 1, total = null;
         const kcal = r.kcal_per_serving ?? r.est_kcal; // estimated from the ingredients when none is typed in
         // Changes: what this person usually does to the recipe, or what cook mode was told
@@ -1408,7 +1411,7 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking }) {
           if (!cooks()) return save({ recipe_id: r.id, servings: sv, mods: m });
           const meal = $('#l-slot', s.el).value;
           s.close(); startCooking(r, batch, m, meal);
-        }, () => { chosen = null; mods = undefined; draw(); });
+        }, back);
         const paint = () => {
           $('#l-how', body).hidden = !isToday();
           $$('#l-how button', body).forEach((b) => b.classList.toggle('on', (b.dataset.h === 'cook') === cook));
@@ -1422,97 +1425,128 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking }) {
         $('#l-how', body).onclick = (e) => { const b = e.target.closest('[data-h]'); if (b) { cook = b.dataset.h === 'cook'; paint(); } };
         $('#l-date', s.el).onchange = paint;
         paint();
-        return;
-      }
-      body.innerHTML = `<div class="row"><input type="search" id="q" placeholder="${cook ? 'Search recipes' : 'Search recipes and foods'}" style="flex:1;min-width:0"><button class="btn" id="l-new">${icon('plus')}<span>New recipe</span></button></div><ul class="list picklist" id="res"></ul>`;
-      const all = await GET('/api/recipes');
-      // Cooking: what's on today's menu and not made yet comes first.
-      const menu = new Set(cook ? (await todaysPlan()).filter((x) => !x.made_at && !x.leftover).map((x) => x.recipe_id) : []);
-      const list = [...all].sort((a, b) => menu.has(b.id) - menu.has(a.id));
-      // Foods (a bagel, a banana) are listed under the recipes, so they can be logged without switching tabs.
-      let seq = 0, t, foods = [];
-      const show = (q) => {
-        const hits = list.filter((r) => r.title.toLowerCase().includes(q.toLowerCase())).slice(0, 40).map((r) => `<li data-r="${r.id}" style="cursor:pointer"><div class="grow">${esc(r.title)}<div class="sub">${menu.has(r.id) ? 'On today’s menu · ' : ''}${esc(r.category)}${r.kcal_per_serving ? ' · ' + round(r.kcal_per_serving) + ' kcal/serving' : ''}</div></div>${icon('right')}</li>`).join('');
-        const typed = q.trim(), my = ++seq;
-        const paintList = () => {
-          const more = !cook && typed.length >= 2;
-          $('#res', body).innerHTML = hits
-            + (more && foods.length ? '<li class="muted"><b>Foods</b></li>' + foods.map((f) => foodRow(f, `data-f="${f.id}"`)).join('') : '')
-            + (more ? `<li data-more style="cursor:pointer"><div class="grow"><b>More foods like “${esc(typed)}”</b><div class="sub">The whole food list, or search online for a brand</div></div>${icon('right')}</li>` : '')
-            + (hits || (more && foods.length) ? '' : `<li class="muted">No match${typed ? `. <a href="#" id="l-new2">Make "${esc(typed)}" a new recipe</a>` : ''}</li>`);
-        };
-        foods = []; paintList(); clearTimeout(t);
-        if (cook || typed.length < 2) return;
-        t = setTimeout(async () => {
-          const fs = await api('/api/foods?q=' + encodeURIComponent(typed) + '&limit=15', { nocache: true }).catch(() => []);
-          if (my === seq && mode === 'recipe' && !chosen) { foods = fs; paintList(); }
-        }, 200);
-      };
-      // Leave the sheet for the recipe editor; a typed search becomes the new recipe's name.
-      const newRecipe = () => { state.newTitle = $('#q', body).value.trim() || null; s.close(); location.hash = '#/recipe/new'; };
-      show('');
-      $('#q', body).oninput = (e) => show(e.target.value);
-      $('#l-new', body).onclick = newRecipe;
-      $('#res', body).onclick = (e) => { if (e.target.closest('#l-new2')) { e.preventDefault(); return newRecipe(); }
-        const fl = e.target.closest('[data-f]'), more = e.target.closest('[data-more]');
-        if (fl || more) { food = fl ? foods.find((f) => f.id === Number(fl.dataset.f)) : null; foodQ = $('#q', body).value.trim(); foodG = ''; mode = 'food'; return draw(); }
-        const li = e.target.closest('[data-r]'); if (li) { chosen = all.find((r) => r.id === Number(li.dataset.r)); if (!slotFixed) $('#l-slot', s.el).value = usualSlot(chosen, last); draw(); } };
-    } else if (mode === 'food') {
-      if (food) return foodPortion(body, food, saveFood, () => { food = null; draw(); }, foot);
-      body.innerHTML = `<div class="stack"><select id="fg" aria-label="Food group" hidden></select><input type="search" id="q" placeholder="Search foods: black beans, 2% milk, banana" value="${esc(foodQ)}"></div><ul class="list picklist" id="res"></ul>`;
-      let seq = 0;
-      const show = async (q) => {
-        foodQ = q;
-        const my = ++seq;
-        // With a group picked, list all of it (A to Z until something is typed)
-        const fs = await api('/api/foods?q=' + encodeURIComponent(q) + (foodG ? '&limit=500&group=' + encodeURIComponent(foodG) : '&limit=60'), { nocache: true }); // not kept offline: one copy per search would fill localStorage
-        if (my !== seq) return;
-        if (foodG && !q.trim()) fs.sort((a, b) => a.name.localeCompare(b.name));
-        const typed = q.trim();
-        const online = typed.length >= 2 ? `<li data-online style="cursor:pointer"><div class="grow"><b>Search online for “${esc(typed)}”</b><div class="sub">Brand-name foods. Try the brand and the food.</div></div>${icon('right')}</li>` : '';
-        const list = fs.map((f) => foodRow(f, `data-f="${f.id}"`)).join('') || '<li class="muted">Nothing in our food list. Try fewer words, search online, or use Custom.</li>';
-        // On top when there's little here, at the end of a long list otherwise
-        $('#res', body).innerHTML = fs.length < 5 ? online + list : list + online;
-        $$('[data-f]', body).forEach((li) => li.onclick = () => { food = fs.find((x) => x.id === Number(li.dataset.f)); draw(); });
-        if (online) $('[data-online]', body).onclick = () => searchOnline(typed);
-      };
-      const searchOnline = async (q) => {
-        const my = ++seq;
-        $('#res', body).innerHTML = '<li class="muted"><span class="spinner"></span> Searching online...</li>';
-        let fs;
-        try { fs = await api('/api/foods/online?q=' + encodeURIComponent(q), { nocache: true, timeout: 40000 }); }
-        catch (e) { if (my === seq) show(q); return fail(e); }
-        if (my !== seq || mode !== 'food' || food) return;
-        $('#res', body).innerHTML = fs.map((f, i) => foodRow(f, `data-o="${i}"`)).join('') || '<li class="muted">Nothing found online either. Use Custom.</li>';
-        $$('[data-o]', body).forEach((li) => li.onclick = () => { food = fs[Number(li.dataset.o)]; draw(); });
-      };
-      show(foodQ);
-      // Restaurant meals and snacks only turn up in a search, so they can also be browsed by group
-      GET('/api/foods/groups').then((gs) => {
-        const sel = $('#fg', body), kinds = {};
-        if (!sel || !gs.length) return;
-        for (const g of gs) { const [kind, sub] = g.name.split(' · '); (kinds[kind] = kinds[kind] || []).push([g.name, sub || kind, g.n]); }
-        sel.innerHTML = '<option value="">All foods (or browse restaurant meals and snacks)</option>' + Object.entries(kinds).map(([kind, xs]) =>
-          `<optgroup label="${esc(kind === 'Restaurant' ? 'Restaurant meals' : kind === 'Snack' ? 'Snacks' : kind)}">${xs.map(([v, l, n]) => `<option value="${esc(v)}" ${v === foodG ? 'selected' : ''}>${esc(l)} (${n})</option>`).join('')}</optgroup>`).join('');
-        sel.hidden = false;
-        sel.onchange = () => { foodG = sel.value; show(foodQ); };
-      }).catch(() => {}); // an older server has no groups: the search still works
-      let t; $('#q', body).oninput = (e) => { clearTimeout(t); t = setTimeout(() => show(e.target.value), 200); };
-    } else {
-      body.innerHTML = `<div class="stack"><label class="f"><span>What did you eat?</span><input type="text" id="c-t" placeholder="e.g. Greek yogurt with berries"></label>
+    } else if (step === 'food') {
+      foodPortion(body, food, saveFood, back, foot);
+    } else if (step === 'custom') {
+      body.innerHTML = `<div class="stack"><label class="f"><span>What did you eat?</span><input type="text" id="c-t" placeholder="e.g. Greek yogurt with berries" value="${esc(typedName)}"></label>
         <div class="grid2"><label class="f"><span>Calories</span><input type="number" inputmode="decimal" id="c-k"></label><label class="f"><span>Protein (g)</span><input type="number" inputmode="decimal" id="c-p"></label>
         <label class="f"><span>Carbs (g)</span><input type="number" inputmode="decimal" id="c-c"></label><label class="f"><span>Fat (g)</span><input type="number" inputmode="decimal" id="c-f"></label></div>
         <label class="f"><span>Note</span><input type="text" id="c-n"></label></div>`;
-      // Typed in by hand: the food list suggests matches, so the numbers don't have to be typed too.
-      if (!custom) foodSuggest($('#c-t', body), (f) => { food = f; mode = 'food'; draw(); });
-      // Filled from the screenshot; corrections are kept if the tab is left and reopened.
+      // Filled from the screenshot; corrections are kept if the person searches and comes back.
       for (const [id, k] of [['#c-k', 'kcal'], ['#c-p', 'protein_g'], ['#c-c', 'carbs_g'], ['#c-f', 'fat_g']]) if (custom?.[k] != null) { $(id, body).value = custom[k]; $(id, body).oninput = (e) => { custom[k] = e.target.value; }; }
       if (custom?.kcal != null || custom?.found >= 2) body.insertAdjacentHTML('afterbegin', '<p class="muted" style="margin-top:0">Read from your screenshot: check the numbers. A label’s are for one serving.</p>');
       const num = (id) => { const v = $(id, body).value; return v === '' ? null : Number(v); };
-      foot(() => { const t = $('#c-t', body).value.trim(); if (!t) return toast('Type what you ate'); save({ text: t, kcal: num('#c-k'), protein_g: num('#c-p'), carbs_g: num('#c-c'), fat_g: num('#c-f'), note: $('#c-n', body).value }); });
+      foot(() => { const t = $('#c-t', body).value.trim(); if (!t) return toast('Type what you ate'); save({ text: t, kcal: num('#c-k'), protein_g: num('#c-p'), carbs_g: num('#c-c'), fat_g: num('#c-f'), note: $('#c-n', body).value }); }, back);
+    } else {
+      await search();
     }
   };
-  $('#l-tabs', s.el).onclick = (e) => { const b = e.target.closest('[data-t]'); if (b) { mode = b.dataset.t; draw(); } };
+  const search = async () => {
+    const my0 = ++seq;
+    if (!all) {
+      all = await GET('/api/recipes').catch(() => []);
+      // Cooking: what's on today's menu and not made yet comes first.
+      if (cooking) menu = new Set((await todaysPlan()).filter((x) => !x.made_at && !x.leftover).map((x) => x.recipe_id));
+      all = [...all].sort((a, b) => menu.has(b.id) - menu.has(a.id));
+      if (my0 !== seq || step !== 'search') return;
+    }
+    body.innerHTML = `<div class="row" style="gap:8px"><input type="search" id="q" placeholder="${cooking ? 'Search recipes' : 'Search everything: bagel, chili, pad thai'}" aria-label="Search" value="${esc(q)}" style="flex:1;min-width:0">
+        ${cooking ? '' : `<button type="button" class="btn icon" id="l-filt" aria-label="Filters" title="Filters">${icon('filter')}</button>`}</div>
+      <div class="stack" id="l-filters" style="margin-top:8px" ${filters ? '' : 'hidden'}>
+        <div class="chips filt" id="l-kind"><span class="muted chips-l">Show</span>${[['all', 'Everything'], ['recipes', 'Recipes'], ['foods', 'Foods']].map(([k, l]) => `<button type="button" class="chip" data-k="${k}">${l}</button>`).join('')}</div>
+        <select id="fg" aria-label="Browse restaurant meals and snacks" hidden></select></div>
+      <ul class="list picklist" id="res" style="max-height:56vh"></ul>`;
+    let foods = [], pending = false, loading = false, t;
+    const view = () => (cooking ? 'recipes' : group ? 'foods' : kind);
+    const row = (attr, title, sub) => `<li ${attr} style="cursor:pointer"><div class="grow"><b>${title}</b><div class="sub">${sub}</div></div>${icon('right')}</li>`;
+    const head = (x) => `<li class="muted"><b>${x}</b></li>`;
+    const marks = () => {
+      if (cooking) return;
+      $$('#l-kind .chip', body).forEach((b) => { const on = b.dataset.k === view(); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+      $('#l-filt', body).classList.toggle('primary', view() !== 'all');
+      $('#l-filt', body).setAttribute('aria-expanded', filters);
+    };
+    const paint = () => {
+      const typed = q.trim(), v = view();
+      const hits = v === 'foods' ? [] : all.filter((r) => r.title.toLowerCase().includes(typed.toLowerCase()));
+      // Searching everything: a few recipes, so the foods below aren't buried
+      const few = hits.slice(0, v === 'all' && typed ? 6 : 40);
+      const recipes = few.map((r) => `<li data-r="${r.id}" style="cursor:pointer"><div class="grow">${esc(r.title)}<div class="sub">${menu.has(r.id) ? 'On today’s menu · ' : ''}Recipe · ${esc(r.category)}${r.kcal_per_serving ? ' · ' + round(r.kcal_per_serving) + ' kcal/serving' : ''}</div></div>${icon('right')}</li>`).join('')
+        + (v === 'all' && hits.length > few.length && typed ? row('data-show="recipes"', `All ${hits.length} recipes`, 'With this in the name') : '');
+      const foodRows = foods.map((f) => foodRow(f, `data-f="${f.id}"`)).join('')
+        + (v === 'all' && foods.length >= 15 ? row('data-show="foods"', 'More foods', 'Show the longer list') : '');
+      let web = '';
+      if (v !== 'recipes' && typed.length >= 2) {
+        if (loading) web = '<li class="muted"><span class="spinner"></span> Searching online...</li>';
+        else if (online?.q === typed) web = head('Found online') + (online.list.map((f, i) => foodRow(f, `data-o="${i}"`)).join('') || '<li class="muted">Nothing found online.</li>');
+        else web = row('data-online', `Search online for “${esc(typed)}”`, 'Brand-name foods. Try the brand and the food.');
+      }
+      const own = cooking ? '' : row('data-own', typed ? `Add “${esc(typed)}” yourself` : 'Type it in yourself', 'Enter the calories by hand');
+      const fresh = row('data-new', typed ? `Make “${esc(typed)}” a new recipe` : 'New recipe', 'Opens the recipe editor');
+      const none = !recipes && !foodRows && !pending ? `<li class="muted">No match${typed ? '. Try fewer words.' : ''}</li>` : '';
+      const found = none + (recipes && foodRows ? head('Recipes') + recipes + head('Foods') + foodRows : recipes + foodRows) + web;
+      // With nothing typed the two "add" rows are on top: below every recipe they'd never be seen
+      $('#res', body).innerHTML = typed || group ? found + own + fresh : own + fresh + found;
+    };
+    const load = () => {
+      const my = ++seq, typed = q.trim(), v = view();
+      clearTimeout(t);
+      foods = []; loading = false;
+      pending = !(v === 'recipes' || (v === 'all' && typed.length < 2));
+      marks(); paint();
+      if (!pending) return;
+      t = setTimeout(async () => {
+        // nocache: one offline copy per search would fill localStorage
+        const fs = await api('/api/foods?q=' + encodeURIComponent(typed) + (group ? '&limit=500&group=' + encodeURIComponent(group) : `&limit=${v === 'foods' ? 60 : 15}`), { nocache: true }).catch(() => []);
+        if (my !== seq || step !== 'search') return;
+        if (group && !typed) fs.sort((a, b) => a.name.localeCompare(b.name));
+        foods = fs; pending = false; paint();
+      }, 200);
+    };
+    const searchOnline = async () => {
+      const my = seq, typed = q.trim();
+      loading = true; paint();
+      let list;
+      try { list = await api('/api/foods/online?q=' + encodeURIComponent(typed), { nocache: true, timeout: 40000 }); }
+      catch (e) { if (my === seq && step === 'search') { loading = false; paint(); } return fail(e); }
+      if (my !== seq || step !== 'search') return;
+      online = { q: typed, list }; loading = false; paint();
+    };
+    const pick = (next) => {
+      seq++; step = next;
+      if (!slotFixed) $('#l-slot', s.el).value = usualSlot(chosen, last);
+      draw();
+    };
+    $('#q', body).oninput = (e) => { q = e.target.value; load(); };
+    $('#res', body).onclick = (e) => {
+      const li = e.target.closest('li'); if (!li) return;
+      const d = li.dataset;
+      if (d.r) { chosen = all.find((r) => r.id === Number(d.r)); pick('recipe'); }
+      else if (d.f) { food = foods.find((f) => f.id === Number(d.f)); pick('food'); }
+      else if (d.o) { food = online.list[Number(d.o)]; pick('food'); }
+      else if ('online' in d) searchOnline();
+      else if (d.show) { kind = d.show; load(); }
+      else if ('own' in d) { const n = q.trim(); typedName = n.charAt(0).toUpperCase() + n.slice(1); pick('custom'); }
+      else if ('new' in d) { state.newTitle = q.trim() || null; s.close(); location.hash = '#/recipe/new'; }
+    };
+    if (!cooking) {
+      $('#l-filt', body).onclick = () => { filters = !filters; $('#l-filters', body).hidden = !filters; marks(); };
+      $('#l-kind', body).onclick = (e) => { const b = e.target.closest('[data-k]'); if (!b) return; kind = b.dataset.k; group = ''; $('#fg', body).value = ''; load(); };
+      // Restaurant meals and snacks can also be browsed by group
+      const fill = () => {
+        const sel = $('#fg', body), kinds = {};
+        if (!sel || !groups?.length) return;
+        for (const g of groups) { const [type, sub] = g.name.split(' · '); (kinds[type] = kinds[type] || []).push([g.name, sub || type, g.n]); }
+        sel.innerHTML = '<option value="">Browse restaurant meals and snacks...</option>' + Object.entries(kinds).map(([type, xs]) =>
+          `<optgroup label="${esc(type === 'Restaurant' ? 'Restaurant meals' : type === 'Snack' ? 'Snacks' : type)}">${xs.map(([v, l, n]) => `<option value="${esc(v)}" ${v === group ? 'selected' : ''}>${esc(l)} (${n})</option>`).join('')}</optgroup>`).join('');
+        sel.hidden = false;
+        sel.onchange = () => { group = sel.value; load(); };
+      };
+      if (groups) fill();
+      else GET('/api/foods/groups').then((gs) => { groups = gs; fill(); }).catch(() => {}); // an older server has no groups
+    }
+    load();
+  };
   $('#l-slot', s.el).onchange = () => { slotFixed = true; resuggest?.(); };
   draw();
 }

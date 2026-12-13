@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-13: One search box in Log food
+
+- The Recipe / Food list / Custom tabs are gone. One box searches recipes and foods, with **Search online**
+  and **Add it yourself** in the same list.
+- A filter button beside it narrows to recipes or foods and browses restaurant meals and snacks.
+- Meal and date show after you pick something, already filled in.
+
 ## 2026-12-13: Find foods from "Enter manually", and look up brands online
 
 - Log food's recipe search now also lists foods (type "bagel" and the bagels show under the recipes), and

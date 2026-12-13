@@ -138,14 +138,18 @@ shortened letter by letter, down to 4, and the search runs again. The diary's Fo
 chooser (measure × how many) with the full nutrition table. `source='restaurant'` rows (restaurant meals, and
 everyday snacks: `food_group` "Restaurant · <Cuisine>" / "Snack · <Kind>") never match an ingredient; the Food
 list's picker browses them by group (`GET /api/foods/groups`, `GET /api/foods?group=`).
+Log food (`logSheet`) is one search (`step` 'search') over recipes (title, in the browser) and `/api/foods`, with
+rows for Search online, typing it in (`custom`) and a new recipe; the filter button holds Show (Everything /
+Recipes / Foods) and the restaurant / snack groups. Meal and date (`#l-when`) show only once something is picked.
+
 Online lookup (`server/online_foods.py`, `GET /api/foods/online?q=`): only when the person taps **Search online**
-(Log food → Food list). USDA FoodData Central's Branded foods (`FDC_API_KEY`, else `DEMO_KEY`, ~10 searches an
+(in Log food). USDA FoodData Central's Branded foods (`FDC_API_KEY`, else `DEMO_KEY`, ~10 searches an
 hour), else Open Food Facts' search service (every word, then any word). `_rank` puts foods whose name ends in the
 last word typed first. Results have the catalog's shape and nothing is saved until one is logged: the app then
 posts it to `POST /api/foods/label` with `online: true` (`source='online'`: found by search, never an
 ingredient's match, so it can't change recipe estimates). `GET /api/foods` also unjumbles a word found
 nowhere ('begal' → bagel). Upstream failures are 424. Answers are cached in
-memory. Log food's Recipe tab also lists catalog foods under the recipes, and the Custom name box uses `foodSuggest`.
+memory.
 The add fields (Grocery, My kitchen, recipe ingredients) use `foodSuggest` in `web/app.js`: a dropdown
 of catalog matches under the field. Picking one in Grocery/My kitchen opens `foodQtySheet` (name made
 plain by `shortFood`, size from the package/measures, how many, and where for the kitchen);

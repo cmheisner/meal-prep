@@ -191,6 +191,7 @@ input:focus, select:focus, textarea:focus, .btn:focus-visible { outline: 2px sol
 /* ---------- cards */
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; box-shadow: var(--shadow); }
 .stack { display: flex; flex-direction: column; gap: 12px; }
+.grid2[hidden], .stack[hidden] { display: none; }
 .cols { display: grid; gap: 14px; grid-template-columns: 1fr; }
 @media (min-width: 900px) { .cols { grid-template-columns: 1.2fr 1fr; } }
 .section-title { display: flex; align-items: center; gap: 8px; margin: 22px 0 10px; }
