@@ -1006,20 +1006,22 @@ function entryPhotoPick(s) {
   };
 }
 // A logged food that isn't a recipe keeps only its totals, so the amount is read back from the text
-// foodPortion writes: "Name (0.67 cup)" or "Name (2 × 1 cup)".
+// foodPortion writes: "Name (0.67 cup)" or "Name (2 × 1 cup)". A bare number, "Bagel (3)", is a count (label '').
 function readAmount(text) {
   if (!text.endsWith(')')) return null;
   let depth = 0, i = text.length - 1;
   for (; i >= 0; i--) { if (text[i] === ')') depth++; else if (text[i] === '(' && !--depth) break; }
   if (i < 1) return null;
   const inner = text.slice(i + 1, -1), m = /^([\d ./]+) × (.+)$/.exec(inner);
-  return { name: text.slice(0, i).trim(), amt: m ? parseNum(m[1]) : 1, label: m ? m[2] : inner, counted: !!m };
+  const name = text.slice(0, i).trim();
+  if (/^\d{1,2}([ ./]\d+)*$/.test(inner)) return { name, amt: parseNum(inner), label: '', counted: true };
+  return { name, amt: m ? parseNum(m[1]) : 1, label: m ? m[2] : inner, counted: !!m };
 }
-const amountSuffix = (amt, label) => ` (${amt === 1 ? '' : numText(amt) + ' × '}${label})`;
+const amountSuffix = (amt, label) => (label ? ` (${amt === 1 ? '' : numText(amt) + ' × '}${label})` : ` (${numText(amt)})`);
 // Edit food's Measure and How many, as in Log food. Changing either rewrites the numbers and the amount in the name.
 async function entryAmount(s, e) {
   const read = readAmount(e.text);
-  const found = read ? await api('/api/foods?q=' + encodeURIComponent(read.name) + '&limit=100', { nocache: true }).catch(() => []) : [];
+  const found = read?.label ? await api('/api/foods?q=' + encodeURIComponent(read.name) + '&limit=100', { nocache: true }).catch(() => []) : [];
   const food = found.find((f) => f.name === read.name);
   const per100 = food && parseJSON(food.per100, null);
   const portions = per100 ? parseJSON(food.portions, []) : [];
@@ -1037,7 +1039,7 @@ async function entryAmount(s, e) {
   const box = $('#de-amt', s.el);
   box.innerHTML = `${measures.length > 1 ? `<label class="f"><span>Measure</span><select id="de-m">${measures.map((m, i) => `<option value="${i}">${esc(m.label)}${!m.g || m.label === '100 g' ? '' : ` (${Math.round(m.g)} g)`}</option>`).join('')}</select></label>` : ''}
     <div class="modserv"><div class="grow"><b>How many</b><div class="sub muted" id="de-what"></div></div><div class="stepper"><button type="button" id="de-less" aria-label="Less">−</button>${stepInp('de-sv', 'How many')}<button type="button" id="de-more" aria-label="More">+</button></div></div>`;
-  const what = () => { $('#de-what', s.el).textContent = isAmt || amt !== 1 ? `× ${measures[mi].label}` : 'as logged'; };
+  const what = () => { const l = measures[mi].label; $('#de-what', s.el).textContent = !l ? 'each' : isAmt || amt !== 1 ? `× ${l}` : 'as logged'; };
   const apply = () => {
     for (const k of keys) { const u = measures[mi].unit[k], r = k === 'kcal' ? 1 : 10; field(k).value = u == null ? '' : Math.round(u * amt * r) / r; }
     const cur = $('#de-text', s.el).value.trim(), name = suffix && cur.endsWith(suffix) ? cur.slice(0, -suffix.length) : cur;

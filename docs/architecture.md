@@ -326,10 +326,10 @@ diary row per recipe, so nothing extra is stored), else Drinks for Drinks / Cock
 has no `per_meal` budget. `_kinds_migrate` moved the old time-named categories once (meta `kinds_v1`).
 
 Diary rows (`diaryRow`): picture = the entry's photo, else the recipe's cover (from `GET /api/recipes`), else the food's
-item picture (`POST /api/items/lookup`). `entrySheet` has Log food's Measure / How many (`entryAmount`): the amount isn't
-stored, `readAmount` takes it from the text ("Name (2 × 1 cup)"), and the measures come from the food of that exact name.
-Tap opens `editMealSheet` (recipe) or `entrySheet` (both add or change the entry's `kind='meal'` photo, uploaded on Save; `PUT /api/diary/{id}` deletes the replaced one); `dragRow` moves a row to
+item picture (`POST /api/items/lookup`). Tap opens `editMealSheet` (recipe) or `entrySheet` (both add or change the entry's `kind='meal'` photo, uploaded on Save; `PUT /api/diary/{id}` deletes the replaced one); `dragRow` moves a row to
 another meal card (touch: 350 ms hold first; the live refresh waits while `state.dragging`).
+`entrySheet` has Log food's Measure / How many (`entryAmount`): the amount isn't stored, `readAmount` takes it from
+the text ("Name (2 × 1 cup)", or a count: "Name (3)"), and the measures come from the food of that exact name.
 The Use soon card's rows swipe away (`swipeRow`): `fridge/batch` `delete`, with `restore` as Undo on a placeholder row
 kept in `tossed` for `TOSS_UNDO_MS`, so live refreshes don't drop it.
 
