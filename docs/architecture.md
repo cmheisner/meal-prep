@@ -250,7 +250,8 @@ dropdown whose Other… becomes a text box and always offers the current value.
 
 Recipe nutrition estimate (`estimate_nutrition`): `GET /api/recipes/{id}` adds `calc` (per-serving
 kcal/macros, `used` matches with grams, `missed` items). Each ingredient is matched with `_match_foods`
-(cut/shape words like filet/crown dropped, a few aliases such as flour → all-purpose, then fewer words;
+(cut/shape words like filet/crown dropped, a few aliases (`_ALIAS`) such as flour → all-purpose and Monterey Jack →
+"Cheese, monterey", then fewer words; light/reduced/nonfat/fat free/spread versions lose to the regular one unless asked for;
 USDA group prefixes like "Fish," skipped; plain/raw beats prepared) and weighed by `_grams`: weights
 directly, cups/tbsp/tsp and counts (large, cloves, stalks) through the food's `portions`, a size in the
 unit ("24oz Can") or the food's typical `package` for a bare can. Nothing is guessed when no measure fits;

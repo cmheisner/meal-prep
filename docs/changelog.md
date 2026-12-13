@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-13: Cheese and sour cream count right in calorie estimates
+
+- Monterey Jack, Pepper Jack and Colby Jack are weighed as Monterey cheese, and Oaxaca as whole-milk mozzarella.
+  They were weighed as queso fresco before.
+- Plain sour cream, cheddar and other foods weigh as the regular kind. Light, reduced-fat, nonfat or fat-free
+  versions, and cheese spreads, are only used when the ingredient asks for one.
+
 ## 2026-12-13: Recipe steps live in Start cooking
 
 - The recipe page no longer lists the steps: **Start cooking** shows them one at a time. A recipe with no steps

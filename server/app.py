@@ -2580,7 +2580,7 @@ def add_food(body: dict):
 _PROCESSED = re.compile(r"\b(gravy|frozen|breaded|prepared|salisbury|roll|fat-free|yolk|dried|powder|"
                         r"canned|baby|fast|sandwich|soup|mix|dehydrated|imitation|nuggets|deli|rotisserie|"
                         r"prepackaged|sliced|peel|juice|leaves|tops|greens|substitute|dietetic|low-sodium|yogurt|"
-                        r"buttermilk|roasted|cooked|stewed|buns?|topping)\b")
+                        r"buttermilk|roasted|cooked|stewed|buns?|topping|light|reduced|nonfat|lowfat|free|spread)\b")
 # The usual form of a food: 'Egg, whole, raw', 'Wheat flour, white, all-purpose', 'Sugars, granulated'
 _PLAIN = re.compile(r"\b(raw|fresh|whole|granulated|all-purpose|ripe)\b")
 # Words for the shape or cut, not the food: 'salmon filets' is salmon, 'broccoli crown' is broccoli
@@ -2596,7 +2596,12 @@ _CATEGORIES = {"fish", "spices", "nuts", "seeds", "beverages", "leavening agents
 # Bare names that mean the everyday kind
 _ALIAS = {"flour": "all purpose flour", "mayo": "mayonnaise regular", "mayonnaise": "mayonnaise regular",
           "light mayo": "light mayonnaise", "bacon": "pork cured bacon", "smoked bacon": "pork cured bacon", "milk": "whole milk", "bread": "white bread", "steak": "beef steak",
-          "unsalted butter": "butter without salt"}
+          "unsalted butter": "butter without salt",
+          # USDA names these cheeses differently: 'Cheese, monterey'; Oaxaca is a stretched cheese like mozzarella
+          "monterey jack cheese": "cheese monterey", "monterey jack": "cheese monterey", "jack cheese": "cheese monterey",
+          "pepper jack cheese": "cheese monterey", "pepper jack": "cheese monterey", "colby jack cheese": "cheese monterey",
+          "oaxaca cheese": "cheese mozzarella whole milk", "oaxaca": "cheese mozzarella whole milk",
+          "sour cream": "cream sour cultured"}
 
 
 def parseJSON(s):
