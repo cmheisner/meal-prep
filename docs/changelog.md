@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-13: Swipe meals on the Plan page
+
+- Meals on the Plan page swipe like food rows: left removes it from the plan, right is **Made it** / **Ate it**.
+- Tap a meal for Made it, Reheat, Open recipe, Open this day in the diary and Remove. The row's ✓, ✕ and flame
+  buttons are gone.
+
 ## 2026-12-12: Add a meal: eating it or cooking it
 
 - A meal card's **Add** has **I'm cooking it now** (today only). Picking a recipe there, or any recipe under

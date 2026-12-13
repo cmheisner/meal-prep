@@ -3967,20 +3967,32 @@ async function viewPlan(main) {
   main.innerHTML = topbar('Meal plan', `<div class="row" style="gap:4px"><button class="btn sm icon" id="pw" aria-label="Previous week">${icon('left')}</button><button class="btn sm" id="tw">This week</button><button class="btn sm icon" id="nw" aria-label="Next week">${icon('right')}</button></div>`) + `
     <p class="muted" style="margin-top:-4px">${fmtDay(start, { month: 'long', day: 'numeric' })} to ${fmtDay(end, { month: 'long', day: 'numeric' })}</p>
     <div class="row" style="margin-bottom:12px"><button class="btn primary" id="wk2g" ${plan.length ? '' : 'disabled'}>${icon('cart')}Add this week to grocery list</button><button class="btn" id="fill">${icon('spark')}Fill empty dinners with ideas</button></div>
+    ${plan.length ? '<p class="muted hint">Tap a meal for options. Swipe left to remove, right once it\'s made.</p>' : ''}
     <div class="week">${days.map((d) => {
       const xs = plan.filter((p) => p.date === d);
       const kc = xs.reduce((s, x) => s + (x.kcal_per_serving || 0), 0);
       return `<div class="day ${d === today ? 'today' : ''}"><h3><a class="dayhead" href="${d === today ? '#/diary' : '#/diary/' + d}" title="Open the food diary for this day"><span>${fmtDay(d)}</span>${kc ? `<span>${round(kc)} kcal/pp</span>` : ''}</a></h3>
-        ${xs.map((x) => `<div class="pitem ${catClass(x.category)} ${x.made_at ? 'made' : ''}"><a class="grow plink" href="#/diary/${d}" title="Open the food diary for this day (${fmtNum(x.servings)} servings planned)"><span class="ptitle">${esc(x.recipe_title || x.note)}</span><div class="muted" style="font-size:.75rem">${esc(x.slot)}${x.leftover ? ' · leftovers' : ''} · ${x.kcal_per_serving ? round(x.kcal_per_serving) + ' kcal' : 'no kcal set'}${x.repeat_id ? ' · every day' : ''}${frozenLo(x) ? ' · in the freezer' : ''}${x.made_at ? (x.leftover ? ' · eaten' : ' · made') : ''}</div></a>${x.leftover && !x.made_at ? `<button class="btn sm icon ghost" data-reheat="${x.id}" aria-label="How to reheat" title="How to thaw and reheat">${icon('flame')}</button>` : ''}${x.made_at ? '' : `<button class="btn sm icon ghost" data-made="${x.id}" aria-label="${x.leftover ? 'Ate it' : 'Made it'}" title="${x.leftover ? 'Ate it: take it out of the leftovers' : 'Made it: take what it used out of the kitchen'}">${icon('check')}</button>`}<button class="btn sm icon ghost" data-delplan="${x.id}" aria-label="Remove">${icon('x')}</button></div>`).join('')}
+        ${xs.map((x) => `<div class="pitem swipe ${catClass(x.category)} ${x.made_at ? 'made' : ''}" data-pid="${x.id}" tabindex="0">${swipeBg('check', x.leftover ? 'Ate it' : 'Made it')}<div class="swipe-in"><div class="grow"><span class="ptitle">${esc(x.recipe_title || x.note)}</span><div class="muted" style="font-size:.75rem">${esc(x.slot)}${x.leftover ? ' · leftovers' : ''} · ${x.kcal_per_serving ? round(x.kcal_per_serving) + ' kcal' : 'no kcal set'}${x.repeat_id ? ' · every day' : ''}${frozenLo(x) ? ' · in the freezer' : ''}${x.made_at ? (x.leftover ? ' · eaten' : ' · made') : ''}</div></div></div></div>`).join('')}
         <button class="btn sm ghost" data-addplan="${d}">${icon('plus')}Add</button></div>`;
     }).join('')}</div>`;
   const go = (iso) => { S.set('planWeek', iso); render(); };
   $('#pw').onclick = () => go(addDays(start, -7)); $('#nw').onclick = () => go(addDays(start, 7)); $('#tw').onclick = () => go(weekStart(today));
   $$('[data-addplan]').forEach((b) => b.onclick = () => planSheet({ date: b.dataset.addplan }));
   const byId = (id) => plan.find((y) => String(y.id) === id);
-  $$('[data-made]').forEach((b) => b.onclick = () => madePlan(byId(b.dataset.made)));
-  $$('[data-reheat]').forEach((b) => b.onclick = () => reheatPlan(byId(b.dataset.reheat)));
-  $$('[data-delplan]').forEach((b) => b.onclick = () => unplanMeal(plan.find((y) => String(y.id) === b.dataset.delplan), false));
+  // Same gestures as the food rows. A swipe slides the row away, so redraw afterwards: that puts it back
+  // if the removal was cancelled or failed.
+  $$('[data-pid]', main).forEach((el) => {
+    const x = byId(el.dataset.pid);
+    const made = async () => { await madePlan(x); render(); };
+    const remove = async () => { await unplanMeal(x, false); render(); };
+    itemGestures(el, { right: x.made_at ? null : made, left: remove, tap: () => actionSheet(x.recipe_title || x.note || 'Meal', `${esc(x.slot)} · ${fmtDay(x.date)} · ${fmtNum(x.servings)} serving${x.servings == 1 ? '' : 's'}`, [
+      !x.made_at && { icon: 'check', label: x.leftover ? 'Ate it' : 'Made it', run: made },
+      x.leftover && !x.made_at && { icon: 'flame', label: 'How to thaw and reheat', run: () => reheatPlan(x) },
+      x.recipe_id && { icon: 'book', label: 'Open recipe', run: () => { location.hash = `#/recipe/${x.recipe_id}`; } },
+      { icon: 'diary', label: 'Open this day in the food diary', run: () => { location.hash = x.date === today ? '#/diary' : '#/diary/' + x.date; } },
+      { icon: 'trash', label: 'Remove from plan', danger: true, run: remove },
+    ]) });
+  });
   // Meals are shopped for when they're planned; this catches ones planned before that.
   $('#wk2g').onclick = async () => {
     try {

@@ -79,6 +79,7 @@ edit sheet shows Sealed / Opened only for foods it affects; `made/undo` restores
 `action=restore` puts them back (the app's Undo). The Fridge tab's select mode (`fsel`) uses it.
 Food rows (kitchen, Use soon, grocery) share `itemGestures` in `web/app.js`: swipe left = remove, swipe right =
 move along (`rightKeep` when the row stays), tap = `actionSheet`, double tap = edit; per-row buttons are gone.
+Plan page meals (`.pitem.swipe`) use it too: right = Made it / Ate it, no double tap.
 
 Meals and the fridge: planning a meal (`_shop`) matches each ingredient to fridge items by name
 (`same_food`: same words after singularising, differences only in descriptors like "boneless",
