@@ -2654,7 +2654,7 @@ def add_food(body: dict):
 _PROCESSED = re.compile(r"\b(gravy|frozen|breaded|prepared|salisbury|roll|fat-free|yolk|dried|powder|"
                         r"canned|baby|fast|sandwich|soup|mix|dehydrated|imitation|nuggets|deli|rotisserie|"
                         r"prepackaged|sliced|peel|juice|leaves|tops|greens|substitute|dietetic|low-sodium|yogurt|"
-                        r"buttermilk|roasted|cooked|stewed|buns?|topping|light|reduced|nonfat|lowfat|free|spread)\b")
+                        r"buttermilk|roasted|cooked|stewed|buns?|topping|light|reduced|nonfat|lowfat|free|spread|pulled)\b")
 # The usual form of a food: 'Egg, whole, raw', 'Wheat flour, white, all-purpose', 'Sugars, granulated'
 _PLAIN = re.compile(r"\b(raw|fresh|whole|granulated|all-purpose|ripe)\b")
 # Words for the shape or cut, not the food: 'salmon filets' is salmon, 'broccoli crown' is broccoli
@@ -2675,7 +2675,27 @@ _ALIAS = {"flour": "all purpose flour", "mayo": "mayonnaise regular", "mayonnais
           "monterey jack cheese": "cheese monterey", "monterey jack": "cheese monterey", "jack cheese": "cheese monterey",
           "pepper jack cheese": "cheese monterey", "pepper jack": "cheese monterey", "colby jack cheese": "cheese monterey",
           "oaxaca cheese": "cheese mozzarella whole milk", "oaxaca": "cheese mozzarella whole milk",
-          "sour cream": "cream sour cultured"}
+          "sour cream": "cream sour cultured",
+          # Everyday names for foods USDA files under another word (keys are _words: plurals made singular)
+          "ketchup": "catsup", "tomato ketchup": "catsup",
+          "mint": "spearmint fresh", "mint leave": "spearmint fresh", "fresh mint": "spearmint fresh",
+          "fresh mint leave": "spearmint fresh",
+          "bean sprout": "mung bean sprouted raw", "mung bean sprout": "mung bean sprouted raw",
+          "red pepper flake": "spice pepper red cayenne", "crushed red pepper": "spice pepper red cayenne",
+          "crushed red pepper flake": "spice pepper red cayenne", "chili flake": "spice pepper red cayenne",
+          "red chili flake": "spice pepper red cayenne", "chile flake": "spice pepper red cayenne",
+          "red bell pepper": "pepper sweet red raw", "green bell pepper": "pepper sweet green raw",
+          "yellow bell pepper": "pepper sweet yellow raw", "orange bell pepper": "pepper sweet yellow raw",
+          "potato": "potato flesh skin raw",
+          "bbq sauce": "sauce barbecue", "barbecue sauce": "sauce barbecue",
+          "greek yogurt": "yogurt greek plain whole milk", "plain greek yogurt": "yogurt greek plain whole milk",
+          "strip steak": "beef top loin steak lean and fat all grade raw",
+          "ny strip steak": "beef top loin steak lean and fat all grade raw",
+          "new york strip steak": "beef top loin steak lean and fat all grade raw",
+          "top loin steak": "beef top loin steak lean and fat all grade raw",
+          "crawfish": "crayfish farmed raw", "crawfish tail": "crayfish farmed raw", "crayfish tail": "crayfish farmed raw",
+          "snow crab": "crab queen raw", "snow crab leg": "crab queen raw", "snow crab cluster": "crab queen raw",
+          "daikon": "radish oriental raw", "daikon radish": "radish oriental raw"}
 
 
 def parseJSON(s):
@@ -2787,7 +2807,8 @@ def _grams(qty: str, unit: str, f: dict, prep: str = "") -> Optional[float]:
     if t["key"] == "vol":
         for u, tsp in (("cup", 48.0), ("tbsp", 3.0), ("tablespoon", 3.0), ("tsp", 1.0), ("teaspoon", 1.0)):
             for p, l in portions:
-                if re.match(rf"{u}s?\b", l[2]):
+                # '1 cup, whipped' heavy cream weighs half a cup of the liquid: only for a 'whipped' amount
+                if re.match(rf"{u}s?\b", l[2]) and not ("whipped" in l[1] and "whipped" not in _words(prep or "")):
                     return t["amt"] * p["g"] / (l[0] * tsp)
         return None
     c = _container(unit)

@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-13: Recipe calorie estimates find more ingredients
+
+- Ketchup, mint, bean sprouts, red pepper flakes, red/green bell peppers, potatoes, strip steak, crawfish,
+  snow crab and daikon now match the right food (they matched catsup only by that name, candy, Brussels sprouts,
+  corn flakes, banana peppers, potato skins, a lean-only steak, or nothing).
+- Heavy cream by the cup is weighed as liquid cream, not whipped cream (it read about half).
+- Barbecue sauce no longer matches pulled pork in barbecue sauce.
+
 ## 2026-12-13: Edit item stays open when you pick where it's stored
 
 - Tapping Fridge / Freezer / Pantry only selects it now; the sheet stays open and the move (with its
