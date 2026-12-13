@@ -34,7 +34,7 @@ from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.security.api_key import APIKeyHeader
 from fastapi.staticfiles import StaticFiles
 
-from server import images, recipe_import, shelf_life, units, vision
+from server import images, online_foods, recipe_import, shelf_life, units, vision
 
 try:
     from dotenv import load_dotenv
@@ -2631,6 +2631,18 @@ def foods(q: str = "", limit: int = 100, group: str = ""):
         found = [f for f in found if f.get("food_group") == group]
     found.sort(key=rank)
     return found[:min(limit, 500)] if limit > 0 else found
+
+
+@app.get("/api/foods/online", dependencies=auth, summary="Look up brand-name foods online (nothing is saved)")
+def foods_online(q: str = ""):
+    q = " ".join(q.split())[:80]
+    if len(q) < 2:
+        return []
+    try:
+        return online_foods.search(q)
+    except (OSError, ValueError):
+        # not 502/503: the app reads those as "the PC is offline"
+        raise HTTPException(424, "The online food search isn't answering. Try again in a minute, or use Custom.")
 
 
 @app.get("/api/foods/groups", dependencies=auth, summary="The groups of restaurant meals and snacks, to browse")

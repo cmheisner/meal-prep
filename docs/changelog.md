@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-13: Find foods from "Enter manually", and look up brands online
+
+- Log food's recipe search now also lists foods (type "bagel" and the bagels show under the recipes), and
+  the Custom tab's name box suggests foods so the numbers don't have to be typed.
+- **Search online** (under a Food list search) looks up brand-name foods: USDA FoodData Central's branded
+  foods, else Open Food Facts. A food you log from there is saved to our food list for next time.
+- Optional `FDC_API_KEY` in `.env` (free from api.data.gov): the shared demo key only allows about 10
+  searches an hour, after which only Open Food Facts answers.
+
 ## 2026-12-13: Recipe calorie estimates find more ingredients
 
 - Ketchup, mint, bean sprouts, red pepper flakes, red/green bell peppers, potatoes, strip steak, crawfish,
