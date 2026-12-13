@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-13: Ready-made meals
+
+- Meals you don't cook (a Factor or CookUnity box, food from family) can be added in one go: **Ready meals** in My
+  kitchen, **Add ready-made meals** on the Plan page, or the last row of Plan a meal's **Ready to eat** tab (was
+  "Leftovers"). Each meal gets a name, how many, and optional calories and macros. The use-by date can be the one
+  printed on the tray. Nothing goes on the grocery list.
+- **Add & plan days** (and **Plan days** on the Plan page's new **Ready to eat** card) gives each meal a day:
+  free dinners first, a lunch when it won't keep until then. Every day can be changed before saving.
+- Calories typed in are saved to the food list under the company's name, so **Log it** on the diary's menu (now
+  shown for meals without a recipe too) opens with that meal's numbers, and next week's box can find them.
+- Picking a meal in Ready to eat no longer adds "(all that's left)" to the message just because fewer were left
+  than people in the household. It still says so when a typed-in number was cut down.
+
 ## 2026-12-13: Made meals are green, not crossed out
 
 - On the Plan page and the diary's menu, a meal that's been cooked or eaten now has a green card and name instead

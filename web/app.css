@@ -911,6 +911,11 @@ details.card[open] > summary::after { transform: rotate(-135deg); }
 @media (min-width: 700px) { .statstrip { flex-wrap: wrap; } }
 .sortlist, body:has(.sorting) { overflow-anchor: none; }
 
+/* Ready-made meals (readySheet): one box per meal, nutrition in a row of four */
+.rdrow { display: flex; flex-direction: column; gap: 6px; padding: 10px; border-radius: 14px; border: 1px solid var(--line); background: var(--surface-2); }
+.rdnut { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.rdnut input { min-width: 0; }
+
 /* Meal changes: skip / swap / extras (modsEditor, recipe ingredients, diary) */
 .modserv { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 14px; margin: 4px 0 2px;
   background: color-mix(in srgb, var(--accent) 8%, var(--surface)); border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--line)); }

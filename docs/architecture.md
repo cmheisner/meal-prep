@@ -104,6 +104,13 @@ sheet Cook it / Leftovers, `leftoversSheet` (mealSheet in servings after Made it
 `web/reheat.js` (`Reheat.guide`: keyword kinds × freezer × stored; `Reheat.sides`: starches often cooked fresh; Node
 test `require('./web/reheat.js').guide({name, location, stored})`), and the diary's thaw reminder for tomorrow's
 frozen leftovers. `madeRecipe` skips leftover plan rows.
+Ready-made meals (delivery boxes, food from family) are kitchen meal rows with `kind` = `READY_KIND` ('Ready-made
+meal'): `POST /api/fridge` with `meal` + `ready` sets it, and with `expires_at` sets a hand-set use-by; `_fridge_edit`
+keeps the kind while the row stays a meal. GET plan's `source` carries `kind`. App: `readySheet` (several at once; kcal
+typed in → `POST /api/foods/label` typed, brand = the company), `scheduleSheet` (one line per sitting, min(left,
+people) each; soonest use-by first onto free dinners, else a free lunch on or before the use-by), the Plan page's
+Ready to eat card (meal rows with some not planned). The diary menu's Log it on a plan row with no recipe opens
+`logSheet({ food })` for a food-list entry with that exact name, else the typed-in step pre-filled.
 Every-day meals: `plan_repeat` (AUTOINCREMENT so a stopped one's id is never reused by `plan.repeat_id`).
 `_repeats_tick` (in GET plan and GET fridge; writes only when due) adds plan rows to `REPEAT_DAYS` ahead from
 `filled_to` (a removed day stays removed; these rows aren't shopped) and runs `_consume` on past unmade ones.

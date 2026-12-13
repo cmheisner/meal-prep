@@ -1337,6 +1337,7 @@ FRIDGE_COLS = {"name", "qty", "location", "expires_at", "note", "purchased_at", 
                "opened_at", "stored"}
 STORED = ("", "vacuum", "container", "bag", "wrap")  # how a cooked meal was put away
 LOCATIONS = ("fridge", "freezer", "pantry")
+READY_KIND = "Ready-made meal"  # fridge.kind of a meal nobody here cooked (delivery box, food from family)
 
 
 def _info(name: str, aisle: str = "", meal=0, package: str = "") -> dict:
@@ -1565,6 +1566,15 @@ def fridge_add(body: dict):
         fid = _stock(con, name, body.get("qty") or "", body.get("aisle") or "", int(rid) if rid else None,
                      body.get("note") or "", body.get("location") or "", bool(body.get("meal")),
                      package=body.get("package") or "", stored=body.get("stored") or "")
+        # A ready-made meal (delivery box, food from family): nothing to cook, planned like leftovers.
+        if body.get("meal") and body.get("ready"):
+            con.execute("UPDATE fridge SET kind=? WHERE id=?", (READY_KIND, fid))
+        if body.get("expires_at"):  # the date printed on the package: set by hand
+            try:
+                exp = date.fromisoformat(str(body["expires_at"])[:10]).isoformat()
+            except ValueError:
+                raise HTTPException(400, "bad expires_at")
+            con.execute("UPDATE fridge SET expires_at=?, expires_manual=1 WHERE id=?", (exp, fid))
     return {"id": fid}
 
 
@@ -1728,7 +1738,7 @@ def _fridge_edit(con, fid: int, data: dict) -> None:
     # renamed, repacked, or switched between item and meal: re-guess the kind, and the date unless set by hand
     if data.get("name", it["name"]) != it["name"] or meal != it["meal"] or pkg != (it["package"] or ""):
         info = _info(data.get("name") or it["name"], it["aisle"], meal, pkg)
-        data["kind"] = info["kind"]
+        data["kind"] = READY_KIND if meal and it["meal"] and it["kind"] == READY_KIND else info["kind"]
         if not it["expires_manual"] and "expires_at" not in data:
             start = date.fromisoformat((data.get(start_col) or it[start_col] or now())[:10])
             data["expires_at"] = shelf_life.expiry(info, it["location"], start)
@@ -2370,7 +2380,7 @@ def get_plan(start: str, end: str):
             "ORDER BY p.date, p.id", (gh(), hh(), start, end)))
         for p in out:  # leftovers: the kitchen meal row they come out of (gone once eaten)
             p["source"] = one(con.execute(
-                "SELECT f.id, f.name, f.qty, f.location, f.stored, f.frozen_at, f.expires_at, u.qty AS take "
+                "SELECT f.id, f.name, f.qty, f.kind, f.location, f.stored, f.frozen_at, f.expires_at, u.qty AS take "
                 "FROM plan_use u JOIN fridge f ON f.id=u.fridge_id WHERE u.plan_id=? LIMIT 1",
                 (p["id"],))) if p["leftover"] else None
         return out
