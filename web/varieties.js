@@ -57,6 +57,15 @@
       ['green bean', 'string bean', 'coffee bean', 'vanilla bean', 'jelly bean', 'wax bean', 'snap bean', 'lima bean', 'baked bean', 'bean sprout', 'edamame bean']),
     G('salsa', 'Salsa', ['salsa'], ['Mild', 'Medium', 'Hot', 'Verde', 'Chunky']),
     G('coffee', 'Coffee', ['coffee'], ['Ground medium roast', 'Ground dark roast', 'Whole bean', 'Pods', 'Instant', 'Decaf'], ['coffee creamer', 'coffee filter']),
+    G('chip', 'Chips', ['chip'], ['Potato', 'Barbecue', 'Sour cream and onion', 'Salt and vinegar', 'Kettle cooked', 'Baked',
+      'Tortilla', 'Nacho cheese', 'Cool ranch', 'Corn', 'Pita', 'Bagel', 'Multigrain', 'Sweet potato', 'Plantain', 'Banana', 'Apple'],
+      ['chocolate chip', 'butterscotch chip', 'peanut butter chip', 'baking chip', 'white chip', 'vanilla chip', 'cinnamon chip',
+        'caramel chip', 'toffee chip', 'carob chip', 'yogurt chip', 'mint chip', 'sweet chip', 'wood chip', 'fish and chip']),
+    G('ice cream', 'Ice cream', ['ice cream'], ['Vanilla', 'Chocolate', 'Strawberry', 'Neapolitan', 'Cookies and cream',
+      'Mint chocolate chip', 'Cookie dough', 'Rocky road', 'Butter pecan', 'Moose tracks', 'Coffee', 'Salted caramel', 'Light'],
+      ['fried ice cream', 'mochi ice cream']),
+    G('popcorn', 'Popcorn', ['popcorn', 'popcorn kernel', 'kettle corn'], ['Butter', 'Light butter', 'Movie theater', 'Kettle corn',
+      'Caramel', 'Cheddar', 'White cheddar', 'Skinny', 'Kernels']),
   ];
 
   // Lower case, no "(notes)" or ", extra words", plain words in singular ('potatoes' -> 'potato').

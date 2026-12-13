@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-12: Kinds for chips, ice cream and popcorn
+
+- **Chips**, **Ice cream** and **Popcorn** have a Kind picker (flavor or type), like apples: one row on the list
+  instead of one per variety. Baking chips (chocolate, butterscotch...) are left alone.
+
 ## 2026-12-12: Browse restaurant meals and snacks
 
 - **Log food → Food list** has a group picker: restaurant meals by cuisine, and snacks by kind. Before, those
