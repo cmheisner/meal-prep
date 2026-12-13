@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-13: "Make it now"
+
+- In Log food, **I'm cooking it now** is now **Make it now**, and the "Not eating yet?" line above it is gone.
+
 ## 2026-12-13: Foods you type in are remembered
 
 - Something added by hand in Log food (with calories) is saved to the food list, so next time it's found by

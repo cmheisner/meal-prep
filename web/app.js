@@ -1268,7 +1268,7 @@ function logChooser({ date, slot }) {
   if (!profileId()) return toast('Add a person in Health first');
   const s = sheet(`<h2>Log food</h2><div class="row" style="flex-direction:column;align-items:stretch;gap:8px">
       <button class="btn primary" id="lc-cam">${icon('camera')}Take a picture</button><button class="btn" id="lc-shot">${icon('upload')}Upload a picture</button><button class="btn" id="lc-man">${icon('edit')}Enter manually</button>
-      ${date === todayISO() ? `<div class="muted" style="text-align:center;margin-top:6px">Not eating yet?</div><button class="btn" id="lc-cook">${icon('chef')}I’m ${slot === 'Drinks' ? 'making' : 'cooking'} it now</button>` : ''}</div>
+      ${date === todayISO() ? `<button class="btn" id="lc-cook">${icon('chef')}Make it now</button>` : ''}</div>
     <div class="row end" style="margin-top:12px"><button class="btn" data-close>Cancel</button></div>`);
   const from = (camera, run) => async () => { const picked = pickPhoto(camera); s.close(true); const file = await picked; if (file) run(file); };
   // Meal photos are recognised by the scan where it's turned on; elsewhere the photo goes on a typed entry.
@@ -1312,7 +1312,7 @@ async function logScreenshot(file, { date, slot }) {
 }
 
 // custom = { kcal, protein_g, carbs_g, fat_g, photo } from logChooser: opens on Custom, filled in.
-// cooking = opened by "I'm cooking it now": recipes only, with Cooking it picked.
+// cooking = opened by "Make it now": recipes only, with Cooking it picked.
 async function logSheet({ date, slot, recipe, mods, custom, cooking }) {
   const pid = profileId();
   if (!pid) return toast('Add a person in Health first');

@@ -198,7 +198,7 @@ then the same review sheet as Snap calls `POST /api/fridge/bulk` with `date` (bo
 dates purchase, freezing and use-by from it). Works on every device, not only scan-enabled ones.
 To test the parser in Node: `require('./web/receipt.js').parseReceipt(text)`.
 Log food (diary button and meal-card Add) opens `logChooser`: camera → `snapPhoto('meal')` on scan-enabled
-devices, else `logSheet` with the photo attached; "I'm cooking it now" (today) → `logSheet({cooking})`, whose
+devices, else `logSheet` with the photo attached; "Make it now" (today) → `logSheet({cooking})`, whose
 recipe step switches Eating it / Cooking it: cooking runs `startCooking` (no diary row or deduction; a plan row
 with `shop: false, have: true` (`have` sets `shopped`, so `/api/plan/shop` skips it), or the existing unmade one, then cook mode, where Made it / Log it are as usual); screenshot → `Label.readShot` (same reader, `parseShot`:
 panels go to `parseLabel`, app/menu text in either word order) pre-filling the Custom tab, falling back to
