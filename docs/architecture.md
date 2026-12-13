@@ -307,8 +307,15 @@ another meal card (touch: 350 ms hold first; the live refresh waits while `state
 The Use soon card's rows swipe away (`swipeRow`): `fridge/batch` `delete`, with `restore` as Undo on a placeholder row
 kept in `tossed` for `TOSS_UNDO_MS`, so live refreshes don't drop it.
 
-Recipe ideas (`ideaDeck` in `web/app.js`): the whole `/api/ideas` list is paged through in the browser; its order is
-kept in memory so live refreshes don't reshuffle. One timer advances it, on the diary and Ideas & notes.
+Recipe ideas: `GET /api/ideas` ranks every recipe on each call. It loads the kitchen once (`_stock_for(con, None)`)
+and runs `_take` without a plan per ingredient, so names, amounts and set-asides count exactly as in `_shop`
+(`_counted` drops water, ice, salt, pepper; "optional" rows are dropped too). `tier` 1 = nothing missing, 2 = at
+least half, 3 = had before (`times`: diary days plus made plans), 4 = never had. Sort: tier 4 last, then recent
+(eaten or planned within 7 days), mains/meal prep, tier, `missing_n`, `times`; ties shuffle once a day, so the order
+is stable across refreshes. `limit=-1` returns all. In the app `ideaDeck` pages through that order (one timer
+advances it, on the diary and Ideas & notes); tier 4 is hidden unless `state.tryNew` (the **Try something new**
+chip, memory only), which shows only `times` 0. The Plan a meal list shows everything, or only `times` 0.
+**Fill empty dinners** asks again for each day and takes the first recipe below tier 4.
 
 Recipe list sorting/filters are in the browser (`RSORTS`, `RFILTERS`, saved in `mp.recipeSort`/`mp.recipeFilt`). A card's
 heart (`[data-fav]`) is handled by one document-level capture listener so it never opens the card. Cook mode

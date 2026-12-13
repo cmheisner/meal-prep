@@ -23,6 +23,7 @@ import time
 import urllib.parse
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Optional
 
@@ -1851,6 +1852,7 @@ def clean_item(name: str) -> str:
     return re.sub(r"\s*\(.*$|[,;].*$", "", re.sub(r"\s*\(.*?\)\s*", " ", name or "")).strip()
 
 
+@lru_cache(maxsize=20000)
 def _words(name: str) -> tuple:
     out = []
     for w in re.findall(r"[a-z]+", clean_item(name).lower()):
@@ -1948,12 +1950,12 @@ def _needs(r: dict, factor: float, mods=None) -> list[dict]:
     return out
 
 
-def _stock_for(con, name: str, other_plans_only: Optional[int] = None) -> list[dict]:
-    """Matching fridge items (soonest use-by first) with what other planned meals have set aside."""
+def _stock_for(con, name: Optional[str], other_plans_only: Optional[int] = None) -> list[dict]:
+    """Matching fridge items (soonest use-by first; name None = all) with what other planned meals have set aside."""
     items = [it for it in rows(con.execute(
         "SELECT * FROM fridge WHERE household_id=? AND meal=0 ORDER BY expires_at IS NULL, expires_at, id",
         (kh(),)))  # a cooked meal isn't an ingredient
-        if same_food(it["name"], name)]
+        if name is None or same_food(it["name"], name)]
     for it in items:
         q = "SELECT u.qty FROM plan_use u JOIN plan p ON p.id=u.plan_id WHERE u.fridge_id=? AND p.made_at IS NULL"
         args: list = [it["id"]]
@@ -1964,11 +1966,12 @@ def _stock_for(con, name: str, other_plans_only: Optional[int] = None) -> list[d
     return items
 
 
-def _take(con, need: dict, plan_id: Optional[int] = None) -> tuple[list[tuple[dict, Optional[dict], float]], float]:
+def _take(con, need: dict, plan_id: Optional[int] = None, kitchen: Optional[list] = None) -> tuple[list[tuple[dict, Optional[dict], float]], float]:
     """Pick fridge stock for one ingredient. Returns ([(item, term, amount)], amount still missing).
     term None = 'have some, amount unknown'. Stock set aside for plan_id counts as free (it's ours)."""
     t = need["term"]
-    stock = _stock_for(con, need["name"], plan_id)
+    stock = (_stock_for(con, need["name"], plan_id) if kitchen is None  # kitchen: every row, already loaded
+             else [it for it in kitchen if same_food(it["name"], need["name"])])
     if need.get("prefer"):  # the kitchen row picked for a swap goes first
         stock.sort(key=lambda it: it["id"] != need["prefer"])
     if not stock:
@@ -2494,8 +2497,23 @@ def delete_plan(pid: int, stop: bool = False):
     return {"ok": True, **res}
 
 
-@app.get("/api/ideas", dependencies=auth, summary="Recipes not eaten or planned recently, favourites first")
+# Taken as always in the house, so they don't count for or against a recipe.
+_STAPLES = {"water", "ice", "salt", "pepper"}
+_STAPLE_WORDS = _STAPLES | {"and", "black", "kosher", "sea", "table", "ground", "freshly", "cracked", "cold", "hot",
+                            "warm", "boiling", "cube"}
+
+
+def _counted(need: dict) -> bool:
+    words = set(_words(need["name"]))
+    return not (words & _STAPLES and words <= _STAPLE_WORDS)
+
+
+@app.get("/api/ideas", dependencies=auth, summary="Recipes ranked by what's in the kitchen, then the usual ones")
 def ideas(limit: int = 6, category: str = "", good_for: str = ""):
+    """tier 1 = everything is in the kitchen, 2 = at least half, 3 = had before, 4 = never had (the app offers
+    those as 'Try something new', and they come last). Mains and meal prep come before sides, desserts and
+    drinks; anything eaten or planned in the last week goes behind the rest, longest ago first. Water, ice,
+    salt, pepper and optional ingredients aren't counted."""
     sql = ("SELECT r.id, r.title, r.category, COALESCE(r.kcal_per_serving, r.est_kcal) AS kcal_per_serving, "
            "EXISTS (SELECT 1 FROM recipe_fav f WHERE f.recipe_id=r.id AND f.household_id=?) AS favorite, "
            "r.meal_prep, r.good_for, r.cover_photo_id, "
@@ -2514,11 +2532,40 @@ def ideas(limit: int = 6, category: str = "", good_for: str = ""):
         if good_for == "Dinner":
             sql += " OR (COALESCE(r.good_for,'')='' AND r.category IN ('Mains', 'Meal Prep'))"
         sql += ")"
-    sql += (" ORDER BY COALESCE(MAX(COALESCE(last_eaten,''), COALESCE(last_planned,'')), '') ASC, "
-            "favorite DESC, RANDOM() LIMIT ?")
-    args.append(limit)
     with db() as con:
-        return rows(con.execute(sql, args))
+        found = rows(con.execute(sql, args))
+        kitchen = _stock_for(con, None)
+        ingredients: dict = {}
+        for i in rows(con.execute("SELECT * FROM ingredients ORDER BY recipe_id, pos, id")):
+            if not re.search(r"\boptional\b", f"{i['item']} {i['prep'] or ''}", re.I):
+                ingredients.setdefault(i["recipe_id"], []).append(i)
+        had: dict = {}  # recipe -> days this household ate or made it
+        for x in con.execute("SELECT d.recipe_id, d.date FROM diary d JOIN profiles pr ON pr.id=d.profile_id "
+                             "WHERE pr.household_id=? AND d.recipe_id IS NOT NULL UNION "
+                             "SELECT recipe_id, date FROM plan WHERE household_id=? AND made_at IS NOT NULL "
+                             "AND recipe_id IS NOT NULL", (hh(), hh())):
+            had[x["recipe_id"]] = had.get(x["recipe_id"], 0) + 1
+        for r in found:
+            needs = [n for n in _needs({"ingredients": ingredients.get(r["id"], [])}, 1.0) if _counted(n)]
+            missing = [n["name"] for n in needs if _take(con, n, kitchen=kitchen)[1] > 0]
+            r["times"] = had.get(r["id"], 0)
+            r["need_n"], r["missing_n"], r["missing"] = len(needs), len(missing), missing[:3]
+            got = len(needs) - len(missing)
+            r["tier"] = (1 if needs and not missing else 2 if got and got * 2 >= len(needs)
+                         else 3 if r["times"] else 4)
+    since = (date.today() - timedelta(days=7)).isoformat()
+    today = date.today().isoformat()
+
+    def rank(r):
+        last = max(r["last_eaten"] or "", r["last_planned"] or "")
+        meal = r["category"] in ("Mains", "Meal Prep")
+        mix = hashlib.md5(f"{today}:{r['id']}".encode()).digest()  # ties shuffle daily, not on every refresh
+        recent = last >= since
+        return (r["tier"] == 4, recent, last if recent else "", not meal, r["tier"], r["missing_n"], -r["times"],
+                f"{1 - r['favorite']}{last}", mix)
+
+    found.sort(key=rank)
+    return found[:limit] if limit >= 0 else found
 
 
 # ---------------------------------------------------------------- foods reference + notes

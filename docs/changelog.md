@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-13: Meal ideas start with what's in the kitchen
+
+- Ideas, the Plan a meal list and **Fill empty dinners** now suggest meals you have every ingredient for first,
+  then meals you have at least half of, then your usual ones. Mains and meal prep come before sides, desserts
+  and drinks, and anything eaten or planned in the last week waits behind the rest.
+- Recipes you've never had and have less than half of are left out until you tap **Try something new** (on the
+  Ideas card and the Plan a meal sheet), which shows only recipes you've never had, fewest things to buy first.
+- Ideas and the Plan a meal list say **have everything** or **need 3**. Water, ice, salt, pepper and optional
+  ingredients aren't counted.
+
 ## 2026-12-13: Cheese and sour cream count right in calorie estimates
 
 - Monterey Jack, Pepper Jack and Colby Jack are weighed as Monterey cheese, and Oaxaca as whole-milk mozzarella.

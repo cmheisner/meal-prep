@@ -1468,37 +1468,43 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking }) {
 
 // ------------------------------------------------------------------ RECIPES
 const totalMin = (r) => (Number(r.prep_min) || 0) + (Number(r.cook_min) || 0);
+// /api/ideas says what a recipe still needs from the shop (other recipe lists don't).
+const haveText = (r) => (!r.need_n ? '' : r.missing_n ? `need ${r.missing_n}` : 'have everything');
 function recipeCard(r) {
   const photo = r.cover_photo_id || r.first_photo_id, t = totalMin(r);
   const meta = [r.kcal_per_serving ? `<span>${icon('flame')}${r.kcal_est ? '~' : ''}${round(r.kcal_per_serving)} kcal</span>` : '',
     r.protein_g ? `<span>${icon('bolt')}${round(r.protein_g)} g protein</span>` : '',
-    r.meal_prep ? `<span>${icon('box')}prep</span>` : ''].filter(Boolean).join('');
+    r.meal_prep ? `<span>${icon('box')}prep</span>` : '', haveText(r) ? `<span class="have">${icon(r.missing_n ? 'cart' : 'check')}${haveText(r)}</span>` : ''].filter(Boolean).join('');
   return `<a class="rcard ${catClass(r.category)}" href="#/recipe/${r.id}" data-rid="${r.id}"><div class="ph">${photo ? `<img data-photo="${photo}" alt="" loading="lazy">` : `<span class="mono">${esc((r.title || '?').trim()[0])}</span>`}${catPill(r.category)}
     <button type="button" class="favbtn ${r.favorite ? 'on' : ''}" data-fav="${r.id}" aria-pressed="${!!r.favorite}" aria-label="Favorite" title="Favorite">${icon('heart')}</button>
     ${t ? `<span class="tbadge">${icon('clock')}${minsLabel(t)}</span>` : ''}</div>
     <div class="body"><span class="t">${esc(r.title)}</span>${meta ? `<span class="m">${meta}</span>` : ''}</div></a>`;
 }
 // Recipe ideas (Food diary and Ideas & notes): a few cards that turn over every 20 s, with back and
-// forward arrows. The order is kept while the app is open, so a live refresh doesn't reshuffle them and
-// back returns to what was just there.
+// forward arrows. The order is the server's (what's in the kitchen first, then the usual ones; ties hold
+// for the day), so a live refresh doesn't reshuffle them and back returns to what was just there.
+// "Try something new" (state.tryNew) shows only what the household has never had.
 const IDEA_MS = 20000, IDEA_HOLD = 60000; // HOLD: the wait after an arrow is pressed
 const ideaDeck = { order: [], by: new Map(), start: 0, size: 4, due: 0, turn: 0 };
 function loadIdeas(list, size) {
   ideaDeck.size = size;
-  if (!list.length) return;
+  const pool = list.filter((r) => (state.tryNew ? !r.times : r.tier !== 4));
+  list = pool.length || state.tryNew ? pool : list; // empty kitchen and nothing had yet: show something
   // Leave out what was eaten in the last week or is planned, unless that leaves too few to show.
   const since = addDays(todayISO(), -7);
   const fresh = list.filter((r) => !((r.last_eaten || '') >= since || (r.last_planned || '') >= since));
   if (fresh.length >= size) list = fresh;
   ideaDeck.by = new Map(list.map((r) => [r.id, r]));
-  const kept = ideaDeck.order.filter((id) => ideaDeck.by.has(id)), have = new Set(kept);
-  ideaDeck.order = kept.concat(list.map((r) => r.id).filter((id) => !have.has(id)));
+  ideaDeck.order = list.map((r) => r.id);
+  if (ideaDeck.start >= list.length) ideaDeck.start = 0;
 }
 function ideaCards() {
   const { order, by, start, size } = ideaDeck;
   return Array.from({ length: Math.min(size, order.length) }, (_, i) => recipeCard(by.get(order[(start + i) % order.length]))).join('');
 }
 const ideaArrows = () => ideaDeck.order.length <= ideaDeck.size ? '' : `<span class="ideanav"><button class="btn sm icon" data-turn="-1" aria-label="Previous ideas" title="Previous ideas">${icon('left')}</button><button class="btn sm icon" data-turn="1" aria-label="Next ideas" title="Next ideas">${icon('right')}</button></span>`;
+const newChip = () => `<button type="button" class="chip sm ${state.tryNew ? 'on' : ''}" data-trynew aria-pressed="${!!state.tryNew}">Try something new</button>`;
+const noIdeas = () => (ideaDeck.order.length ? '' : '<p class="muted">You\'ve had every recipe here. Add a new one to try.</p>');
 async function turnIdeas(dir, wait = IDEA_MS) {
   const grid = $('#ideas'), n = ideaDeck.order.length;
   if (!grid || n <= ideaDeck.size) return;
@@ -1524,6 +1530,7 @@ async function turnIdeas(dir, wait = IDEA_MS) {
 function bindIdeas() {
   if (ideaDeck.due < Date.now()) ideaDeck.due = Date.now() + IDEA_MS;
   $$('[data-turn]').forEach((b) => b.onclick = () => turnIdeas(Number(b.dataset.turn), IDEA_HOLD));
+  $$('#ideabox [data-trynew]').forEach((b) => b.onclick = () => { state.tryNew = !state.tryNew; ideaDeck.start = 0; render(); });
 }
 window.addEventListener('resize', () => { const g = $('#ideas'); if (g) g.style.minHeight = ''; });
 // Waits while someone is looking: mouse over the ideas, keyboard focus in them, or a sheet open.
@@ -3995,15 +4002,19 @@ async function viewPlan(main) {
   $('#fill').onclick = async () => {
     const empty = days.filter((d) => d >= today && !plan.some((p) => p.date === d && p.slot === 'Dinner'));
     if (!empty.length) return toast('Every dinner this week is planned');
-    const mains = await api(`/api/ideas?limit=${empty.length + 4}&good_for=Dinner`, { nocache: true });
-    if (!mains.length) return toast('No recipes are marked good for dinner yet');
-    let i = 0; const all = { ids: [], added: [], merged: [], from_fridge: [] };
+    // Asked again for each day: the last pick has set food aside and now counts as recent.
+    const next = async () => {
+      const xs = await api('/api/ideas?limit=-1&good_for=Dinner', { nocache: true });
+      return xs.find((r) => r.tier !== 4) || xs[0];
+    };
+    if (!(await next())) return toast('No recipes are marked good for dinner yet');
+    const all = { ids: [], added: [], merged: [], from_fridge: [] };
     for (const d of empty) {
-      const r = mains[i++ % Math.max(1, mains.length)]; if (!r) continue;
+      const r = await next(); if (!r) break;
       const res = await POST('/api/plan', { date: d, slot: 'Dinner', recipe_id: r.id, servings: 2 });
       if (res.shop) for (const k in all) all[k].push(...res.shop[k]);
     }
-    toast(`Planned ${Math.min(empty.length, mains.length ? empty.length : 0)} dinners: ${shopText(all)}`, 6000, all.ids.length ? { label: 'Undo list', run: () => undoGrocery(all) } : null); render();
+    toast(`Planned ${empty.length} dinners: ${shopText(all)}`, 6000, all.ids.length ? { label: 'Undo list', run: () => undoGrocery(all) } : null); render();
   };
 }
 // Dinner is what gets planned most, so it's the default for anything that suits it or doesn't say.
@@ -4020,7 +4031,7 @@ async function planSheet({ date, recipe, leftoverId }) {
     <div id="p-cook" class="stack">
       <label class="row" style="gap:8px"><input type="checkbox" id="p-rep"><span>Every day from this date <small class="muted">(like a morning coffee: shows how long the kitchen's stock lasts)</small></span></label>
       ${recipe ? `<div class="modserv"><div class="grow"><span class="sub muted">Recipe</span><b style="display:block">${esc(recipe.title)}</b></div></div>`
-      : `<input type="search" id="p-q" placeholder="Search recipes"><div class="muted" style="font-size:.8rem">Not made recently, listed first:</div><ul class="list picklist" id="p-res"></ul>`}</div>
+      : `<input type="search" id="p-q" placeholder="Search recipes"><div class="row" style="gap:8px"><span class="muted grow" style="font-size:.8rem">What you have the ingredients for is listed first:</span>${newChip()}</div><ul class="list picklist" id="p-res"></ul>`}</div>
     <div id="p-lo" class="stack" hidden><div class="muted" style="font-size:.8rem">Cooked meals in My kitchen. Pick one to eat on this day:</div><ul class="list picklist" id="p-lores"><li class="muted">Loading...</li></ul></div>
     <div class="row end"><button class="btn" data-close>Cancel</button>${recipe ? '<button class="btn primary" id="p-go">Add to plan</button>' : ''}</div></div>`);
   // Picking from the list moves the meal to suit the recipe, unless it was already chosen.
@@ -4084,10 +4095,15 @@ async function planSheet({ date, recipe, leftoverId }) {
     loList();
   }).catch(() => { $('#p-lores', s.el).innerHTML = '<li class="muted">Couldn\'t load My kitchen.</li>'; });
   if (recipe) { $('#p-go', s.el).onclick = () => add(recipe.id); return; }
-  const ideas = await GET('/api/ideas?limit=200');
-  const show = (q) => { $('#p-res', s.el).innerHTML = ideas.filter((r) => r.title.toLowerCase().includes(q.toLowerCase())).slice(0, 50).map((r) => `<li data-r="${r.id}" style="cursor:pointer"><div class="grow">${esc(r.title)}<div class="sub">${esc(r.category)}${r.last_eaten ? ' · last eaten ' + fmtDay(r.last_eaten) : ''}</div></div>${icon('plus')}</li>`).join(''); };
+  const ideas = await GET('/api/ideas?limit=-1'); // every recipe, so the search finds any of them
+  const show = (q) => { $('#p-res', s.el).innerHTML = ideas.filter((r) => (!state.tryNew || !r.times) && r.title.toLowerCase().includes(q.toLowerCase())).slice(0, 50).map((r) => `<li data-r="${r.id}" style="cursor:pointer"><div class="grow">${esc(r.title)}<div class="sub">${[esc(r.category), haveText(r), r.last_eaten ? 'last eaten ' + fmtDay(r.last_eaten) : ''].filter(Boolean).join(' · ')}</div></div>${icon('plus')}</li>`).join(''); };
   show('');
   $('#p-q', s.el).oninput = (e) => show(e.target.value);
+  $('[data-trynew]', s.el).onclick = (e) => {
+    state.tryNew = !state.tryNew; ideaDeck.start = 0;
+    e.currentTarget.classList.toggle('on', state.tryNew); e.currentTarget.setAttribute('aria-pressed', String(state.tryNew));
+    show($('#p-q', s.el).value);
+  };
   $('#p-res', s.el).onclick = (e) => { const li = e.target.closest('[data-r]'); if (!li) return; const r = ideas.find((x) => x.id === Number(li.dataset.r)); if (!mealPicked) $('#p-s', s.el).value = planSlot(r); add(r.id); };
 }
 
@@ -4165,7 +4181,7 @@ async function viewDiary(main, [routeDay] = []) {
     pid ? GET(`/api/diary?profile_id=${pid}&start=${from}&end=${day}`) : [],
     GET(`/api/plan?start=${day}&end=${isToday ? addDays(day, 1) : day}`).catch(() => []),
     isToday ? GET('/api/fridge').catch(() => []) : [],
-    isToday ? GET('/api/ideas?limit=200').catch(() => []) : [],
+    isToday ? GET('/api/ideas?limit=-1').catch(() => []) : [],
   ]);
   if (isToday) loadIdeas(ideas, 4);
   const plan = plan2.filter((x) => x.date === day);
@@ -4200,7 +4216,7 @@ async function viewDiary(main, [routeDay] = []) {
           <ul class="list">${useSoon.map((i) => { if (tossed.has(i.id)) return `<li class="fitem" data-tossed="${i.id}"><span class="grow muted">Removed ${esc(i.name)}</span><button class="btn sm" data-untoss="${i.id}">Undo</button></li>`; const x = expInfo(i); return `<li class="fitem swipe exp-${x.cls}" data-toss="${i.id}" tabindex="0">${swipeBg('cart', 'Buy again')}<div class="swipe-in"><span class="grow">${esc(i.name)}</span><span class="exp exp-${x.cls}">${x.text}</span></div></li>`; }).join('')}</ul>
           <p class="muted hint" style="margin:10px 0 0">Tap for options. Swipe left to remove, right to buy again.</p></div>` : ''}
         ${isToday && ideas.length ? `<div class="card" id="ideabox"><div class="section-title" style="margin-top:0"><h2><span aria-hidden="true">✨</span> Ideas</h2>${ideaArrows()}</div>
-          <div class="rgrid" id="ideas">${ideaCards()}</div></div>` : ''}
+          <div style="margin-bottom:10px">${newChip()}</div>${noIdeas()}<div class="rgrid" id="ideas">${ideaCards()}</div></div>` : ''}
         <div class="card"><h2><span aria-hidden="true">📅</span> Last 30 days</h2>${historyChart(byDay, from, day, target)}
           <ul class="list" style="margin-top:8px">${Object.keys(byDay).sort().reverse().slice(0, 14).map((d) => `<li data-day="${d}" style="cursor:pointer"><span class="grow">${fmtDay(d)}</span><b>${round(byDay[d]).toLocaleString()}</b><span class="muted">kcal</span></li>`).join('') || '<li class="muted">Nothing yet. Your days will show up here.</li>'}</ul></div>
       </div>
@@ -4566,7 +4582,7 @@ async function photoLightbox(p) {
 // ------------------------------------------------------------------ NOTES / IDEAS
 async function viewNotes(main) {
   const notes = await GET('/api/notes');
-  loadIdeas(await GET('/api/ideas?limit=200'), 6);
+  loadIdeas(await GET('/api/ideas?limit=-1'), 6);
   main.innerHTML = topbar('Ideas & notes', `<button class="btn primary" id="nn">${icon('plus')}<span>Note</span></button>`) + `
     <div id="ideabox"><div class="section-title" style="margin-top:0"><h2>Haven't had these in a while</h2>${ideaArrows()}</div>
     <div class="rgrid" id="ideas">${ideaCards()}</div></div>
