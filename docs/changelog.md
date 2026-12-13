@@ -14,6 +14,7 @@
 ## 2026-12-13: Backlog
 
 - Added `docs/backlog.md`: cooking for family and guests, and real user accounts. No app changes.
+- Backlog: added item 3, tracking sugar against a daily allowance (natural vs. added). No app changes.
 
 ## 2026-12-13: Ready-made meals
 

@@ -24,3 +24,15 @@ Saved ideas, not started. Read `architecture.md` and plan with the user before b
   data move over, and whether the app will be open to the public (that changes hosting and privacy needs).
 - Do this as its own project with a security review. It probably should be designed before item 1, since both
   change how people and households are modeled.
+
+## 3. Track sugar (daily sugar allowance)
+
+> Need to track sugar as well for daily sugar allowance. Natural and unnatural sugars make a difference in our health.
+
+- Track a daily sugar total in the diary and against a daily allowance, alongside calories and macros.
+- Split natural sugars (fruit, milk, and so on) from added sugars (sweets, syrups, and so on), since they affect
+  health differently.
+- Starting point: the nutrition fields that foods, recipes, and diary entries already carry (`architecture.md`).
+  Check how calories and macros are stored and entered before adding a field.
+- To decide: where the allowance number comes from (a fixed guideline or set per person), and whether natural and
+  added sugar each get their own allowance or only added sugar does.
