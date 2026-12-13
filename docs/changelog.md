@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-13: "Upload a picture" in Log food
+
+- The Log food chooser's second button now reads **Upload a picture** (was **Upload a screenshot**). Nothing else changed.
+
 ## 2026-12-13: Suggested meals on the Plan page
 
 - The Plan page lists **Suggested meals** above the week: ones you have everything for, then ones you have some
