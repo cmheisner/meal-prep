@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-13: Suggested meals on the Plan page
+
+- The Plan page lists **Suggested meals** above the week: ones you have everything for, then ones you have some
+  of, then your usual ones. Tap one to plan it on the first day without a dinner.
+- **Try something new** there switches to meals you've never had, and **Fill empty dinners** follows it.
+
 ## 2026-12-13: Meal ideas start with what's in the kitchen
 
 - Ideas, the Plan a meal list and **Fill empty dinners** now suggest meals you have every ingredient for first,

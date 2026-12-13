@@ -315,7 +315,8 @@ prep, recent (eaten or planned within 7 days), tier, `missing_n`, `times`; ties 
 is stable across refreshes. `limit=-1` returns all. In the app `ideaDeck` pages through that order (one timer
 advances it, on the diary and Ideas & notes); tier 4 is hidden unless `state.tryNew` (the **Try something new**
 chip, memory only), which shows only `times` 0, mains first. The Plan a meal list shows everything, or only `times` 0; typing a search ignores the chip.
-**Fill empty dinners** asks again for each day and takes the first main below tier 4.
+The Plan page's **Suggested meals** card (`viewPlan`) is the same ranking, mains only, without what's already in
+the shown week. **Fill empty dinners** follows `state.tryNew` and asks again for each day and takes the first main below tier 4.
 
 Recipe list sorting/filters are in the browser (`RSORTS`, `RFILTERS`, saved in `mp.recipeSort`/`mp.recipeFilt`). A card's
 heart (`[data-fav]`) is handled by one document-level capture listener so it never opens the card. Cook mode

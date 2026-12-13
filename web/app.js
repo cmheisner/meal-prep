@@ -3954,15 +3954,27 @@ async function scanMealSheet(m, blob, opts) {
 
 // ------------------------------------------------------------------ PLAN
 function weekStart(iso) { const d = new Date(iso + 'T12:00:00'); const dow = (d.getDay() + 6) % 7; return addDays(iso, -dow); }
+// Why a meal is suggested on the Plan page, in the order the server ranks them.
+const whySuggested = (r) => [!r.times && (state.tryNew || r.tier === 4) ? 'new' : ['', '', 'have some', 'usual'][r.tier], haveText(r)].filter(Boolean).join(' · ').replace(/^./, (c) => c.toUpperCase());
 async function viewPlan(main) {
   const start = S.get('planWeek') && S.get('planWeek') <= addDays(todayISO(), 60) ? S.get('planWeek') : weekStart(todayISO());
   const end = addDays(start, 6);
-  const plan = await GET(`/api/plan?start=${start}&end=${end}`);
+  const [plan, ideas] = await Promise.all([GET(`/api/plan?start=${start}&end=${end}`), GET('/api/ideas?limit=-1').catch(() => [])]);
   const days = [...Array(7)].map((_, i) => addDays(start, i));
   const today = todayISO();
+  // Suggested meals (not sides) that aren't already in this week. None for a week that's over.
+  const planned = new Set(plan.map((x) => x.recipe_id));
+  const mains = ideas.filter((r) => isMain(r) && !planned.has(r.id));
+  const known = mains.filter((r) => r.tier !== 4);
+  const sugg = state.tryNew ? mains.filter((r) => !r.times) : known.length ? known : mains;
+  const shown = sugg.slice(0, state.suggN || 5);
+  const suggCard = end < today || !ideas.length ? '' : `<div class="card" id="sugg" style="margin-bottom:12px"><div class="section-title" style="margin-top:0"><h2>Suggested meals</h2>${newChip()}</div>
+    <ul class="list">${shown.map((r) => `<li data-sugg="${r.id}" tabindex="0" style="cursor:pointer"><div class="grow">${esc(r.title)}<div class="sub">${esc(whySuggested(r))}</div></div>${icon('plus')}</li>`).join('') || '<li class="muted">Nothing left to suggest this week.</li>'}</ul>
+    ${sugg.length > shown.length ? '<button class="btn sm ghost" id="sugg-more">Show more</button>' : ''}</div>`;
   main.innerHTML = topbar('Meal plan', `<div class="row" style="gap:4px"><button class="btn sm icon" id="pw" aria-label="Previous week">${icon('left')}</button><button class="btn sm" id="tw">This week</button><button class="btn sm icon" id="nw" aria-label="Next week">${icon('right')}</button></div>`) + `
     <p class="muted" style="margin-top:-4px">${fmtDay(start, { month: 'long', day: 'numeric' })} to ${fmtDay(end, { month: 'long', day: 'numeric' })}</p>
     <div class="row" style="margin-bottom:12px"><button class="btn primary" id="wk2g" ${plan.length ? '' : 'disabled'}>${icon('cart')}Add this week to grocery list</button><button class="btn" id="fill">${icon('spark')}Fill empty dinners with ideas</button></div>
+    ${suggCard}
     ${plan.length ? '<p class="muted hint">Tap a meal for options. Swipe left to remove, right once it\'s made.</p>' : ''}
     <div class="week">${days.map((d) => {
       const xs = plan.filter((p) => p.date === d);
@@ -3974,6 +3986,14 @@ async function viewPlan(main) {
   const go = (iso) => { S.set('planWeek', iso); render(); };
   $('#pw').onclick = () => go(addDays(start, -7)); $('#nw').onclick = () => go(addDays(start, 7)); $('#tw').onclick = () => go(weekStart(today));
   $$('[data-addplan]').forEach((b) => b.onclick = () => planSheet({ date: b.dataset.addplan }));
+  // A suggestion goes on the first day still without a dinner; the sheet lets the day be changed.
+  const free = days.find((d) => d >= today && !plan.some((p) => p.date === d && p.slot === 'Dinner')) || (start > today ? start : today);
+  $$('[data-sugg]', main).forEach((li) => {
+    li.onclick = () => planSheet({ date: free, recipe: ideas.find((r) => r.id === Number(li.dataset.sugg)) });
+    li.onkeydown = (e) => { if (e.key === 'Enter') li.onclick(); };
+  });
+  if ($('#sugg [data-trynew]')) $('#sugg [data-trynew]').onclick = () => { state.tryNew = !state.tryNew; state.suggN = 0; ideaDeck.start = 0; render(); };
+  if ($('#sugg-more')) $('#sugg-more').onclick = () => { state.suggN = shown.length + 10; render(); };
   const byId = (id) => plan.find((y) => String(y.id) === id);
   // Same gestures as the food rows. A swipe slides the row away, so redraw afterwards: that puts it back
   // if the removal was cancelled or failed.
@@ -4001,12 +4021,19 @@ async function viewPlan(main) {
     const empty = days.filter((d) => d >= today && !plan.some((p) => p.date === d && p.slot === 'Dinner'));
     if (!empty.length) return toast('Every dinner this week is planned');
     // Asked again for each day: the last pick has set food aside and now counts as recent.
+    // With Try something new on, only never-had ones. One not yet in this week wins over a repeat.
+    const used = new Set(planned);
     const next = async () => {
       const xs = await api('/api/ideas?limit=-1&good_for=Dinner', { nocache: true });
-      const mains = xs.filter(isMain); // not a side on its own
-      return mains.find((r) => r.tier !== 4) || mains[0] || xs[0];
+      const all = xs.filter(isMain); // not a side on its own
+      const want = all.filter((r) => (state.tryNew ? !r.times : r.tier !== 4));
+      const pool = want.length ? want : all.length ? all : xs;
+      const r = pool.find((x) => !used.has(x.id)) || pool[0];
+      if (r) used.add(r.id);
+      return r;
     };
     if (!(await next())) return toast('No recipes are marked good for dinner yet');
+    used.clear(); planned.forEach((id) => used.add(id));
     const all = { ids: [], added: [], merged: [], from_fridge: [] };
     for (const d of empty) {
       const r = await next(); if (!r) break;
