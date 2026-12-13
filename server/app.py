@@ -2768,7 +2768,7 @@ def _match_foods(item: str, prep: str = "", unit: str = "") -> list[dict]:
         qs = set(ws)
         # no typo guesses; restaurant dishes are whole plates, never an ingredient ('chicken' isn't Chicken parmesan),
         # and foods picked from the online search (volunteer numbers, odd brands) stay out of recipe estimates
-        found = [f for f in foods(q, 0) if f.get("source") not in ("restaurant", "online") and qs <= _all_words(f["name"]) and _food_nutrition(f)]
+        found = [f for f in foods(q, 0) if f.get("source") not in ("restaurant", "online", "typed") and qs <= _all_words(f["name"]) and _food_nutrition(f)]
         if not found:
             continue
 
@@ -3782,8 +3782,9 @@ def add_label_food(body: dict):
     """Stored like a USDA food (per100 + portions) so `_grams`/`estimate_nutrition` can weigh it. A label
     food with the same name and brand is updated instead of added twice. `restaurant: true` stores a restaurant
     dish (source 'restaurant', brand = cuisine): found in the diary's Food list, never matched to an ingredient.
-    `online: true` (picked from /api/foods/online) is source 'online': searchable, never matched either."""
-    src = "restaurant" if body.get("restaurant") else "online" if body.get("online") else "label"
+    `online: true` (picked from /api/foods/online) is source 'online' and `typed: true` (entered by hand in Log
+    food) is source 'typed': both searchable, never matched either."""
+    src = next((k for k in ("restaurant", "online", "typed") if body.get(k)), "label")
     name = str(body.get("name") or "").strip()[:120]
     if not name:
         raise HTTPException(400, "The food needs a name.")
@@ -3793,7 +3794,7 @@ def add_label_food(body: dict):
     nut = {k: _num_or_none(body.get(k)) for k in LABEL_KEYS}
     row = {
         # (source, source_id) is unique: one label food per name + brand
-        "name": name, "food_group": brand or "From a label", "source": src, "source_id": f"{name.lower()}|{brand.lower()}",
+        "name": name, "food_group": brand or ("Added by hand" if src == "typed" else "From a label"), "source": src, "source_id": f"{name.lower()}|{brand.lower()}",
         "serving": f"{serving} ({fmt_g(g)} g)" if serving and g else serving or (f"{fmt_g(g)} g" if g else ""),
         "serving_g": g, "package": _label_package(body.get("package")),
         "per100": json.dumps({k: round(v * 100 / g, 3) for k, v in nut.items() if v is not None}) if g else "",

@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-13: Foods you type in are remembered
+
+- Something added by hand in Log food (with calories) is saved to the food list, so next time it's found by
+  searching. Untick **Save to the food list** for a one-off. Adding the same name again updates its numbers.
+  It doesn't change recipe calorie estimates.
+
 ## 2026-12-13: One search box in Log food
 
 - The Recipe / Food list / Custom tabs are gone. One box searches recipes and foods, with **Search online**

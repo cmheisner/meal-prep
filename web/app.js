@@ -1431,12 +1431,21 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking }) {
       body.innerHTML = `<div class="stack"><label class="f"><span>What did you eat?</span><input type="text" id="c-t" placeholder="e.g. Greek yogurt with berries" value="${esc(typedName)}"></label>
         <div class="grid2"><label class="f"><span>Calories</span><input type="number" inputmode="decimal" id="c-k"></label><label class="f"><span>Protein (g)</span><input type="number" inputmode="decimal" id="c-p"></label>
         <label class="f"><span>Carbs (g)</span><input type="number" inputmode="decimal" id="c-c"></label><label class="f"><span>Fat (g)</span><input type="number" inputmode="decimal" id="c-f"></label></div>
-        <label class="f"><span>Note</span><input type="text" id="c-n"></label></div>`;
+        <label class="f"><span>Note</span><input type="text" id="c-n"></label>
+        <label class="usualchk" style="margin:0"><input type="checkbox" id="c-keep" checked><span>Save to the food list, so it can be searched next time (everyone sees it)</span></label></div>`;
       // Filled from the screenshot; corrections are kept if the person searches and comes back.
       for (const [id, k] of [['#c-k', 'kcal'], ['#c-p', 'protein_g'], ['#c-c', 'carbs_g'], ['#c-f', 'fat_g']]) if (custom?.[k] != null) { $(id, body).value = custom[k]; $(id, body).oninput = (e) => { custom[k] = e.target.value; }; }
       if (custom?.kcal != null || custom?.found >= 2) body.insertAdjacentHTML('afterbegin', '<p class="muted" style="margin-top:0">Read from your screenshot: check the numbers. A label’s are for one serving.</p>');
       const num = (id) => { const v = $(id, body).value; return v === '' ? null : Number(v); };
-      foot(() => { const t = $('#c-t', body).value.trim(); if (!t) return toast('Type what you ate'); save({ text: t, kcal: num('#c-k'), protein_g: num('#c-p'), carbs_g: num('#c-c'), fat_g: num('#c-f'), note: $('#c-n', body).value }); }, back);
+      foot(async () => {
+        const t = $('#c-t', body).value.trim(); if (!t) return toast('Type what you ate');
+        const nut = { kcal: num('#c-k'), protein_g: num('#c-p'), carbs_g: num('#c-c'), fat_g: num('#c-f') };
+        // Kept as one serving of what was eaten. The same name again updates its numbers. No calories, nothing to keep.
+        if ($('#c-keep', body).checked && nut.kcal != null) {
+          try { await POST('/api/foods/label', { ...nut, name: t, serving: '1 serving', typed: true }); } catch (e) { return fail(e); }
+        }
+        save({ text: t, ...nut, note: $('#c-n', body).value });
+      }, back);
     } else {
       await search();
     }

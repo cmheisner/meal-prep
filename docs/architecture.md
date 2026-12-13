@@ -140,7 +140,9 @@ everyday snacks: `food_group` "Restaurant · <Cuisine>" / "Snack · <Kind>") nev
 list's picker browses them by group (`GET /api/foods/groups`, `GET /api/foods?group=`).
 Log food (`logSheet`) is one search (`step` 'search') over recipes (title, in the browser) and `/api/foods`, with
 rows for Search online, typing it in (`custom`) and a new recipe; the filter button holds Show (Everything /
-Recipes / Foods) and the restaurant / snack groups. Meal and date (`#l-when`) show only once something is picked.
+Recipes / Foods) and the restaurant / snack groups. A typed-in entry with calories is also posted to
+`POST /api/foods/label` with `typed: true` (`source='typed'`, one '1 serving', never an ingredient's match) unless
+its Save to the food list box is unticked. Meal and date (`#l-when`) show only once something is picked.
 
 Online lookup (`server/online_foods.py`, `GET /api/foods/online?q=`): only when the person taps **Search online**
 (in Log food). USDA FoodData Central's Branded foods (`FDC_API_KEY`, else `DEMO_KEY`, ~10 searches an
