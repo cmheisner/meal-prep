@@ -873,13 +873,33 @@ function dragRow(li, onDrop) {
     if (touch) timer = setTimeout(lift, 350);
   });
 }
-// Swipe a row off to the side (either way) to throw it out. Vertical moves are left to scrolling.
-function swipeRow(li, onSwipe) {
+// One set of gestures for every food row (My kitchen, Use soon, Grocery), so they all work the same:
+//   swipe left = remove, swipe right = move it along (grocery: got it; kitchen: add to the grocery list),
+//   tap = the item's actions, double tap = edit, press and hold = select several (My kitchen).
+// o = { left: fn, right: fn, rightKeep: bool (the row stays, e.g. "buy again"), tap: fn, dbl: fn, skip: () => bool }.
+// Vertical moves are left to scrolling.
+const DBL_MS = 260;
+const GESTURE_HINT = (right) => `<p class="muted hint">Tap an item for options, double tap to edit. Swipe left to remove, right to ${right.toLowerCase()}.${right === 'Buy again' ? ' Press and hold to select several.' : ''}</p>`;
+function swipeBg(right, rightLabel) {
+  return `<span class="swipe-bg" aria-hidden="true"><span class="sb-go">${icon(right)}${rightLabel}</span><span class="sb-rm">Remove${icon('trash')}</span></span>`;
+}
+function itemGestures(li, o) {
   const face = li.querySelector('.swipe-in');
+  let swallow = false, tapTimer = 0;
+  li.addEventListener('click', (e) => {
+    if (swallow) { e.preventDefault(); e.stopImmediatePropagation(); return; }
+    if (e.target.closest('button,a,input,select,[data-ipic]') || li.classList.contains('gone') || o.skip?.()) return;
+    if (!o.dbl) return o.tap?.();
+    if (tapTimer) { clearTimeout(tapTimer); tapTimer = 0; return o.dbl(); }
+    tapTimer = setTimeout(() => { tapTimer = 0; o.tap?.(); }, DBL_MS);
+  }, true);
+  li.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target === li) { e.preventDefault(); o.tap?.(); } });
+  if (!face) return;
   li.addEventListener('pointerdown', (e) => {
     if (e.button || !e.isPrimary || li.classList.contains('gone')) return;
     const id = e.pointerId, sx = e.clientX, sy = e.clientY;
     let dx = 0, on = false;
+    swallow = false;
     const move = (ev) => {
       if (ev.pointerId !== id) return;
       const x = ev.clientX - sx, y = ev.clientY - sy;
@@ -890,7 +910,10 @@ function swipeRow(li, onSwipe) {
         face.style.transition = '';
         li.classList.add('swiping');
       }
+      if (x > 0 && !o.right) return; // nothing that way
       dx = x; face.style.transform = `translateX(${dx}px)`;
+      li.classList.toggle('dir-r', dx > 0);
+      li.classList.toggle('armed', Math.abs(dx) > li.offsetWidth * 0.35);
     };
     const stop = () => { document.removeEventListener('pointermove', move); document.removeEventListener('pointerup', end); document.removeEventListener('pointercancel', end); };
     const end = (ev) => {
@@ -898,13 +921,32 @@ function swipeRow(li, onSwipe) {
       stop();
       if (!on) return;
       state.dragging = false;
-      const gone = ev.type === 'pointerup' && Math.abs(dx) > li.offsetWidth * 0.4;
+      swallow = true; setTimeout(() => { swallow = false; }, 350); // the click that follows a swipe isn't a tap
+      const go = ev.type === 'pointerup' && Math.abs(dx) > li.offsetWidth * 0.35;
+      const right = dx > 0, keep = go && right && o.rightKeep;
       face.style.transition = 'transform .18s';
-      face.style.transform = gone ? `translateX(${dx > 0 ? 100 : -100}%)` : '';
-      if (gone) { li.classList.add('gone'); onSwipe(); } else setTimeout(() => li.classList.remove('swiping'), 180);
+      face.style.transform = go && !keep ? `translateX(${right ? 100 : -100}%)` : '';
+      if (go) navigator.vibrate?.(15);
+      if (go && !keep) li.classList.add('gone');
+      setTimeout(() => li.classList.remove('swiping', 'armed', 'dir-r'), 180);
+      if (go) (right ? o.right : o.left)?.();
     };
     document.addEventListener('pointermove', move); document.addEventListener('pointerup', end); document.addEventListener('pointercancel', end);
   });
+}
+// Share an item's name (and amount) through the phone's share sheet, or copy it.
+async function shareItem(text) {
+  if (navigator.share) { try { await navigator.share({ text }); } catch {} return; }
+  try { await navigator.clipboard.writeText(text); toast('Copied'); } catch { toast('Copy not allowed here'); }
+}
+// The one menu behind a tap on any food row: big buttons, most used first, Remove last.
+function actionSheet(title, sub, acts) {
+  const s = sheet(`<h2>${esc(title)}</h2>${sub ? `<p class="muted" style="margin-top:-6px">${sub}</p>` : ''}<div class="stack acts">
+    ${acts.filter(Boolean).map((a, i) => `<button class="btn ${a.danger ? 'danger' : ''}" data-act="${i}">${icon(a.icon)}${esc(a.label)}</button>`).join('')}
+    <div class="row"><span class="spacer"></span><button class="btn" data-close>Close</button></div></div>`);
+  const list = acts.filter(Boolean);
+  s.el.addEventListener('click', (e) => { const b = e.target.closest('[data-act]'); if (b) { s.close(); list[Number(b.dataset.act)].run(); } });
+  return s;
 }
 // Swiped-away Use soon rows, holding their place with an Undo for a few seconds. Kept outside the view
 // so the live refresh doesn't drop them.
@@ -2963,12 +3005,12 @@ async function viewGrocery(main) {
   const byAisle = {};
   open.forEach((i) => (byAisle[i.aisle || 'Other'] = byAisle[i.aisle || 'Other'] || []).push(i));
   const order = [...AISLES, ...Object.keys(byAisle).filter((a) => !AISLES.includes(a))];
-  const li = (i) => `<li data-row="${i.id}"><button class="check" data-chk="${i.id}" aria-label="Got ${esc(i.name)}: move to kitchen" title="Got it: move to the kitchen"></button>
-    ${ithumb(i.name, i.photo_id)}<div class="grow" data-edit="${i.id}" style="cursor:pointer"><div>${esc(i.name)}${kinds[i.id].show ? ` <span class="tag kind" title="${kinds[i.id].isUsual ? 'Your usual kind' : 'Kind'}">${esc(kinds[i.id].show)}${kinds[i.id].isUsual ? ' ★' : ''}</span>` : ''}${i.qty ? ` <span class="muted">· ${esc(i.qty)}</span>` : ''}</div>${i.recipe_title || i.note ? `<div class="sub">${esc([i.note, i.recipe_title && 'for ' + i.recipe_title].filter(Boolean).join(' · '))}</div>` : ''}</div>
-    <button class="btn sm icon ghost" data-rm="${i.id}" aria-label="Remove ${esc(i.name)}" title="Remove from list">${icon('x')}</button></li>`;
+  const li = (i) => `<li class="swipe" data-row="${i.id}" tabindex="0">${swipeBg('fridge', 'Got it')}<div class="swipe-in"><button class="check" data-chk="${i.id}" aria-label="Got ${esc(i.name)}: move to kitchen" title="Got it: move to the kitchen"></button>
+    ${ithumb(i.name, i.photo_id)}<div class="grow"><div>${esc(i.name)}${kinds[i.id].show ? ` <span class="tag kind" title="${kinds[i.id].isUsual ? 'Your usual kind' : 'Kind'}">${esc(kinds[i.id].show)}${kinds[i.id].isUsual ? ' ★' : ''}</span>` : ''}${i.qty ? ` <span class="muted">· ${esc(i.qty)}</span>` : ''}</div>${i.recipe_title || i.note ? `<div class="sub">${esc([i.note, i.recipe_title && 'for ' + i.recipe_title].filter(Boolean).join(' · '))}</div>` : ''}</div>
+</div></li>`;
   main.innerHTML = topbar('Grocery list', `<button class="btn sm" id="pasteg" title="Add many items at once: type, paste, or read a screenshot of a list">${icon('plus')}<span>Add</span></button><button class="btn sm" id="copy" title="Copy as text">${icon('copy')}<span>Copy</span></button>`) + `
     <form id="add" class="row" style="margin-bottom:12px;flex-wrap:nowrap"><input type="text" id="g-name" placeholder="Add an item" autocomplete="off" style="flex:3">${amtField('', { id: 'g-qty', cls: 'inl' })}<button class="btn primary icon" aria-label="Add">${icon('plus')}</button></form>
-    ${open.length ? '<p class="muted hint">Tick an item once you have it and it moves to your <a href="#/fridge">kitchen</a>. The × removes it if it was added by mistake.</p>' : ''}
+    ${open.length ? `<p class="muted hint">Tick an item (or swipe it right) once you have it and it moves to your <a href="#/fridge">kitchen</a>. Swipe left to remove. Tap for options, double tap to edit.</p>` : ''}
     <div class="card">${open.length ? order.filter((a) => byAisle[a]).map((a) => `<div class="aisle">${esc(a)}</div><ul class="list">${byAisle[a].map(li).join('')}</ul>`).join('') : '<div class="empty">List is empty. Add items above or from a recipe or the meal plan.</div>'}</div>
     ${done.length ? `<div class="section-title"><h2>Ticked earlier (${done.length})</h2><button class="btn sm" id="stockall">${icon('fridge')}Move to kitchen</button></div><div class="card"><ul class="list">${done.map(li).join('')}</ul></div>` : ''}
     ${items.length ? `<div class="row end" style="margin-top:14px"><button class="btn sm ghost danger" id="clearall">Clear whole list</button></div>` : ''}`;
@@ -2980,33 +3022,40 @@ async function viewGrocery(main) {
   foodSuggest($('#g-name'), (f) => foodQtySheet(f, { title: 'Add to the grocery list' }, async (x) => {
     await POST('/api/grocery', { name: x.name, qty: x.qty }); toast(`Added ${x.name}`); render();
   }));
+  // Got it: into the kitchen (with Undo). Remove: off the list (with Undo).
+  const gotIt = async (id) => {
+    const row = $(`[data-row="${id}"]`, main), c = row && $('[data-chk]', row);
+    if (c) { c.classList.add('on'); c.innerHTML = icon('check'); row.classList.add('leaving'); }
+    try {
+      const res = await POST(`/api/grocery/${id}/to-fridge`, { variety: kinds[id].kind });
+      toast(res.fridge_id ? `${res.grocery.name} moved to the kitchen` : `${res.grocery.name} ticked off`, 6000, {
+        label: 'Undo', run: async () => { try { await POST(`/api/fridge/${res.fridge_id || 0}/unstock`, { grocery: res.grocery }); render(); } catch (err) { fail(err); } },
+      });
+    } catch (err) { fail(err); }
+    render();
+  };
+  const remove = async (it) => {
+    try {
+      await DEL(`/api/grocery/${it.id}`);
+      toast(`Removed ${it.name}`, 6000, { label: 'Undo', run: async () => { try { await POST('/api/grocery', { name: it.name, qty: it.qty, aisle: it.aisle, note: it.note, recipe_id: it.recipe_id, variety: it.variety }); render(); } catch (err) { fail(err); } } });
+    } catch (err) { fail(err); }
+    render();
+  };
+  const actions = (it) => actionSheet(it.name, [it.qty && esc(it.qty), it.recipe_title && 'for ' + esc(it.recipe_title)].filter(Boolean).join(' · '), [
+    { icon: 'fridge', label: 'Got it: move to the kitchen', run: () => gotIt(it.id) },
+    { icon: 'upload', label: 'Share', run: () => shareItem(it.qty ? `${it.name} (${it.qty})` : it.name) },
+    { icon: 'edit', label: 'Edit details', run: () => groceryEdit(it, prefs) },
+    { icon: 'trash', label: 'Remove from list', danger: true, run: () => remove(it) },
+  ]);
   main.onclick = async (e) => {
     if (ipicClick(e)) return;
     const c = e.target.closest('[data-chk]');
-    if (c) {
-      const row = c.closest('li'); c.classList.add('on'); c.innerHTML = icon('check'); row.classList.add('leaving');
-      try {
-        const res = await POST(`/api/grocery/${c.dataset.chk}/to-fridge`, { variety: kinds[c.dataset.chk].kind });
-        toast(res.fridge_id ? `${res.grocery.name} moved to the kitchen` : `${res.grocery.name} ticked off`, 6000, {
-          label: 'Undo', run: async () => { try { await POST(`/api/fridge/${res.fridge_id || 0}/unstock`, { grocery: res.grocery }); render(); } catch (err) { fail(err); } },
-        });
-        render();
-      } catch (err) { row.classList.remove('leaving'); fail(err); }
-      return;
-    }
-    const rm = e.target.closest('[data-rm]');
-    if (rm) {
-      const it = items.find((i) => i.id === Number(rm.dataset.rm));
-      try {
-        await DEL(`/api/grocery/${it.id}`);
-        toast(`Removed ${it.name}`, 6000, { label: 'Undo', run: async () => { try { await POST('/api/grocery', { name: it.name, qty: it.qty, aisle: it.aisle, note: it.note, recipe_id: it.recipe_id, variety: it.variety }); render(); } catch (err) { fail(err); } } });
-        render();
-      } catch (err) { fail(err); }
-      return;
-    }
-    const ed = e.target.closest('[data-edit]');
-    if (ed) groceryEdit(items.find((i) => i.id === Number(ed.dataset.edit)), prefs);
+    if (c) gotIt(Number(c.dataset.chk));
   };
+  $$('li[data-row]', main).forEach((row) => {
+    const it = items.find((i) => i.id === Number(row.dataset.row));
+    itemGestures(row, { left: () => remove(it), right: () => gotIt(it.id), tap: () => actions(it), dbl: () => groceryEdit(it, prefs) });
+  });
   if ($('#stockall')) $('#stockall').onclick = async () => { try { for (const i of done) await POST(`/api/grocery/${i.id}/to-fridge`, { variety: kinds[i.id].kind }); toast(`Moved ${done.length} to the kitchen`); render(); } catch (e) { fail(e); } };
   if ($('#clearall')) $('#clearall').onclick = async () => { if (await confirmSheet('Clear the whole grocery list?', 'Clear')) { try { await POST('/api/grocery/clear', { all: true }); render(); } catch (e) { fail(e); } } };
   // Pasting several lines into the one-line Add box adds them as separate items (the box would join them).
@@ -3137,7 +3186,7 @@ const fmatch = (it, q = fq) => { const t = `${it.name} ${it.note || ''} ${it.kin
 // Filter the drawn rows while typing, without a re-render (which would close the suggestions).
 function fridgeFilter(main, items) {
   const byId = new Map(items.map((i) => [i.id, i]));
-  $$('li.fitem', main).forEach((li) => { const id = Number(li.dataset.pick || li.querySelector('[data-fedit]')?.dataset.fedit); li.hidden = !fmatch(byId.get(id) || { name: '' }); });
+  $$('li.fitem', main).forEach((li) => { const id = Number(li.dataset.pick || li.dataset.fid); li.hidden = !fmatch(byId.get(id) || { name: '' }); });
   let any = false;
   $$('[data-fsec]', main).forEach((sec) => { const on = $$('li.fitem', sec).some((li) => !li.hidden); sec.hidden = !on; any ||= on; });
   const none = $('#fnone', main);
@@ -3149,8 +3198,8 @@ function fridgeHold(main) {
   main.onpointerdown = (e) => {
     fskip = false; cancel();
     if (fsel || e.button > 0 || e.target.closest('button,a,input,select')) return;
-    const ed = e.target.closest('li.fitem')?.querySelector('[data-fedit]'); if (!ed) return;
-    const x0 = e.clientX, y0 = e.clientY, id = Number(ed.dataset.fedit);
+    const ed = e.target.closest('li[data-fid]'); if (!ed) return;
+    const x0 = e.clientX, y0 = e.clientY, id = Number(ed.dataset.fid);
     const mv = (m) => { if (Math.hypot(m.clientX - x0, m.clientY - y0) > 10) end(); };
     const end = () => { cancel(); main.removeEventListener('pointermove', mv); main.removeEventListener('pointerup', end); main.removeEventListener('pointercancel', end); };
     main.addEventListener('pointermove', mv); main.addEventListener('pointerup', end); main.addEventListener('pointercancel', end);
@@ -3159,8 +3208,7 @@ function fridgeHold(main) {
   main.oncontextmenu = (e) => {
     const li = e.target.closest('li.fitem'); if (!li) return;
     e.preventDefault(); // no copy/share menu on a long press
-    const ed = li.querySelector('[data-fedit]');
-    if (!fsel && ed) start(Number(ed.dataset.fedit));
+    if (!fsel && li.dataset.fid) start(Number(li.dataset.fid));
   };
 }
 async function viewFridge(main) {
@@ -3177,12 +3225,9 @@ async function viewFridge(main) {
       return `<li class="fitem sel exp-${x.cls} ${on ? 'picked' : ''}" data-pick="${it.id}"><span class="check ${on ? 'on' : ''}" aria-hidden="true">${on ? icon('check') : ''}</span>
         ${ithumb(it.name, it.photo_id, false)}<div class="grow"><div>${esc(it.name)}${it.qty ? ` <span class="muted">· ${esc(it.qty)}</span>` : ''}</div>${it.note ? `<div class="sub">${esc(it.note)}</div>` : ''}${x.text ? `<span class="exp exp-${x.cls} inrow">${x.text}</span>` : ''}<div class="sub">${it.location === 'freezer' && it.frozen_at ? 'Frozen ' + fmtWhen(it.frozen_at) : (it.meal ? 'Made ' : 'Got ') + fmtWhen(it.purchased_at)}</div></div>${ftype(it)}</li>`;
     }
-    return `<li class="fitem exp-${x.cls}">${ithumb(it.name, it.photo_id)}<div class="grow" data-fedit="${it.id}" style="cursor:pointer"><div>${esc(it.name)}${it.qty ? ` <span class="muted">· ${esc(it.qty)}</span>` : ''}${levelBar(it)}</div>${it.note ? `<div class="sub">${esc(it.note)}</div>` : ''}
+    return `<li class="fitem swipe exp-${x.cls}" data-fid="${it.id}" tabindex="0">${swipeBg('cart', 'Buy again')}<div class="swipe-in">${ithumb(it.name, it.photo_id)}<div class="grow"><div>${esc(it.name)}${it.qty ? ` <span class="muted">· ${esc(it.qty)}</span>` : ''}${levelBar(it)}</div>${it.note ? `<div class="sub">${esc(it.note)}</div>` : ''}
       ${x.text ? `<span class="exp exp-${x.cls} inrow">${x.text}</span>` : ''}${runOut(it)}<div class="sub">${it.location === 'freezer' && it.frozen_at ? 'Frozen ' + fmtWhen(it.frozen_at) : (it.meal ? 'Made ' : 'Got ') + fmtWhen(it.purchased_at)}${it.kind && !it.meal ? ' · ' + esc(it.kind) : ''}${it.package && !it.meal ? ' · ' + esc(pkgLabel(it.package)) : ''}${it.expires_manual ? ' · date set by hand' : ''}${it.daily && !it.meal ? ' · every day in ' + esc(it.daily.uses.join(', ')) : ''}${(it.planned || []).length ? ` · <span class="held">for ${it.planned.map((u) => `${esc(u.title || 'a meal')} (${fmtDay(u.date, { weekday: 'short' })}${u.qty ? ', ' + esc(u.qty) : ''})`).join(', ')}</span>` : ''}</div></div>
-      ${ftype(it)}${it.location === 'freezer' ? `<button class="btn sm" data-move="${it.id}" data-to="fridge" title="Thaw in the fridge">${icon('sun')}<span class="wide-only">Thaw</span></button>`
-        : `<button class="btn sm" data-move="${it.id}" data-to="freezer" title="I froze it">${icon('snow')}<span class="wide-only">Freeze</span></button>`}
-      ${eatOne(it) ? `<button class="btn sm icon" data-used="${it.id}" title="Ate one (${esc(it.qty)} left)" aria-label="Ate one ${esc(it.name)}">${icon('check')}</button>`
-        : `<button class="btn sm icon" data-used="${it.id}" title="Used it up" aria-label="Used up ${esc(it.name)}">${icon('check')}</button>`}</li>`;
+      ${ftype(it)}</div></li>`;
   };
   const nSel = fsel ? fsel.size : 0;
   const right = (fsel ? `<button class="btn primary" id="fselect" title="Leave select mode">Done</button>` : '')
@@ -3197,6 +3242,7 @@ async function viewFridge(main) {
       <select id="f-loc" style="flex:1;min-width:96px;width:auto"><option value="">Auto</option>${LOCS.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select>
       <button class="btn primary icon" aria-label="Add">${icon('plus')}</button></form>
       <p class="muted hint">Typing filters the list below. Cooked a batch? Type the recipe (or any dish) and pick it to add it as a meal.</p>`}
+    ${fsel || !items.length ? '' : GESTURE_HINT('Buy again')}
     <div class="chips" id="floc" style="margin-bottom:12px"><button class="chip ${!where ? 'on' : ''}" data-l="">All (${items.length})</button>${LOCS.map(([k, l]) => `<button class="chip ${where === k ? 'on' : ''}" data-l="${k}">${l} (${items.filter((i) => i.location === k).length})</button>`).join('')}</div>
     ${alerts ? `<div class="banner">${icon('fridge')}<span>${alerts} item${alerts === 1 ? '' : 's'} expired or close to it. They're at the top.</span></div>` : ''}
     ${fsel ? `<p class="muted hint">Tap items to pick them, then choose what to do below.</p>` : ''}
@@ -3205,7 +3251,7 @@ async function viewFridge(main) {
     ${all.length ? LOCS.filter(([k]) => all.some((i) => i.location === k)).map(([k, l, ic]) => `<div data-fsec="${k}" ${shown.some((i) => i.location === k) ? '' : 'hidden'}>${secHead(k, l, ic)}
       <div class="card"><ul class="list">${all.filter((i) => i.location === k).map((i) => fmatch(i) ? row(i) : row(i).replace('<li ', '<li hidden ')).join('')}</ul></div></div>`).join('')
       : `<div class="card empty">Nothing here yet. Tick items on the <a href="#/grocery">grocery list</a> once you buy them and they show up here with a use-by date.</div>`}
-    <p class="muted" style="font-size:.8rem;margin-top:14px">Use-by dates are typical home-storage times, worked out automatically. Trust your nose and the package too.${fsel ? '' : ' Press and hold an item to select several.'}</p>
+    <p class="muted" style="font-size:.8rem;margin-top:14px">Use-by dates are typical home-storage times, worked out automatically. Trust your nose and the package too.</p>
     ${fsel ? `<div class="selbar" role="toolbar" aria-label="Selected items"><div class="selbar-in">
       <span class="selcount">${nSel} selected</span>
       <button class="btn sm" data-bulk="date" ${nSel ? '' : 'disabled'}>${icon('cal')}Bought date</button>
@@ -3234,26 +3280,8 @@ async function viewFridge(main) {
   main.onclick = async (e) => {
     if (fskip) { fskip = false; return; } // released a press-and-hold before select mode drew
     if (ipicClick(e)) return;
-    const mv = e.target.closest('[data-move]');
-    if (mv) {
-      const it = items.find((i) => i.id === Number(mv.dataset.move));
-      try { const r = await POST(`/api/fridge/${it.id}/move`, { location: mv.dataset.to }); toast(`${mv.dataset.to === 'freezer' ? 'Frozen' : 'Thawing'}: ${expInfo({ ...it, location: mv.dataset.to, expires_at: r.expires_at }).text.toLowerCase()}`); render(); } catch (err) { fail(err); }
-      return;
-    }
-    const used = e.target.closest('[data-used]');
-    if (used) {
-      const it = items.find((i) => i.id === Number(used.dataset.used));
-      if (it.meal) return mealUsed(it);
-      try {
-        await DEL(`/api/fridge/${it.id}`);
-        toast(`${it.name} used up`, 6000, { label: 'Add to grocery list', run: async () => { try { await POST('/api/grocery', { name: it.name, qty: it.full || it.qty, aisle: it.aisle }); toast('Added to the grocery list'); } catch (err) { fail(err); } } });
-        render();
-      } catch (err) { fail(err); }
-      return;
-    }
-    const ed = e.target.closest('[data-fedit]');
-    if (ed) fridgeEdit(items.find((i) => i.id === Number(ed.dataset.fedit)));
   };
+  $$('li[data-fid]', main).forEach((li) => fridgeRowGestures(li, items.find((i) => i.id === Number(li.dataset.fid)), () => fskip));
 }
 // Undo for a /api/fridge/batch result: rows and meal set-asides back, anything it listed taken off.
 const undoRows = (r) => ({ label: 'Undo', run: async () => { try { await POST('/api/fridge/batch', { action: 'restore', rows: r.before, uses: r.uses }); if (r.added || r.merged) await POST('/api/grocery/undo', { added: r.added || [], merged: r.merged || [] }); toast('Undone'); render(); } catch (err) { fail(err); } } });
@@ -3328,6 +3356,46 @@ async function mealUsed(it, all = false) {
     render();
   } catch (err) { fail(err); }
 }
+// The kitchen actions, shared by My kitchen and Use soon rows.
+const fridgeSub = (it) => { const x = expInfo(it); return [it.qty && esc(it.qty), x.text && `<span class="exp exp-${x.cls}">${x.text}</span>`].filter(Boolean).join(' · '); };
+async function fridgeRemove(it) {
+  try { const r = await POST('/api/fridge/batch', { ids: [it.id], action: 'delete' }); toast(`Removed ${it.name}`, 6000, undoRows(r)); } catch (err) { fail(err); }
+  render();
+}
+async function fridgeBuyAgain(it) {
+  try {
+    const r = await POST('/api/grocery', { name: it.name, qty: it.full || it.qty, aisle: it.aisle });
+    toast(`${it.name} is on the grocery list`, 6000, { label: 'Undo', run: async () => { try { await POST('/api/grocery/undo', { added: r.added || [], merged: r.merged || [] }); render(); } catch (err) { fail(err); } } });
+    render(); // the cart badge
+  } catch (err) { fail(err); }
+}
+async function fridgeUsedUp(it) {
+  if (it.meal) return mealUsed(it, true);
+  try {
+    await POST('/api/fridge/batch', { ids: [it.id], action: 'delete' });
+    toast(`${it.name} used up`, 6000, { label: 'Buy again', run: async () => { try { await POST('/api/grocery', { name: it.name, qty: it.full || it.qty, aisle: it.aisle }); toast('Added to the grocery list'); render(); } catch (err) { fail(err); } } });
+  } catch (err) { fail(err); }
+  render();
+}
+async function fridgeMove(it, to) {
+  try { const r = await POST(`/api/fridge/${it.id}/move`, { location: to }); toast(`${to === 'freezer' ? 'Frozen' : 'Thawing'}: ${expInfo({ ...it, location: to, expires_at: r.expires_at }).text.toLowerCase()}`); render(); } catch (err) { fail(err); }
+}
+function fridgeActions(it) {
+  const frozen = it.location === 'freezer';
+  actionSheet(it.name, fridgeSub(it), [
+    eatOne(it) && { icon: 'check', label: `Ate one (${it.qty} left)`, run: () => mealUsed(it) },
+    { icon: 'check', label: it.meal ? 'All eaten' : 'Used it up', run: () => fridgeUsedUp(it) },
+    frozen ? { icon: 'sun', label: 'Thaw in the fridge', run: () => fridgeMove(it, 'fridge') } : { icon: 'snow', label: 'Freeze it', run: () => fridgeMove(it, 'freezer') },
+    !it.meal && { icon: 'cart', label: 'Add to grocery list', run: () => fridgeBuyAgain(it) },
+    { icon: 'upload', label: 'Share', run: () => shareItem(it.qty ? `${it.name} (${it.qty})` : it.name) },
+    { icon: 'edit', label: 'Edit details', run: () => fridgeEdit(it) },
+    { icon: 'trash', label: 'Tossed it', danger: true, run: () => fridgeRemove(it) },
+  ]);
+}
+function fridgeRowGestures(li, it, skip) {
+  if (!it) return;
+  itemGestures(li, { left: () => fridgeRemove(it), right: () => fridgeBuyAgain(it), rightKeep: true, tap: () => fridgeActions(it), dbl: () => fridgeEdit(it), skip });
+}
 function fridgeEdit(it) {
   const s = sheet(`<h2>${esc(it.name)}</h2><div class="stack">
     <div class="grid2"><label class="f"><span>Item</span><input type="text" id="fe-n" value="${esc(it.name)}"></label><div class="f"><span>Qty</span>${amtField(it.qty, { id: 'fe-q' })}</div></div>
@@ -3344,7 +3412,6 @@ function fridgeEdit(it) {
     <div class="grid2"><label class="f"><span>Bought</span><input type="date" id="fe-b" value="${esc((it.purchased_at || '').slice(0, 10))}"></label>${it.location === 'freezer' ? `<label class="f"><span>Frozen</span><input type="date" id="fe-fz" value="${esc((it.frozen_at || '').slice(0, 10))}"></label>` : ''}</div>
     <label class="f"><span>Use by</span><input type="date" id="fe-x" value="${esc(it.expires_at)}"><small class="muted">Worked out for you${it.kind ? ` (${esc(it.kind)})` : ''}. Changing the bought date works it out again; change this only if you know better.</small></label>
     <label class="f"><span>Description</span><input type="text" id="fe-no" value="${esc(it.note)}" placeholder="e.g. Prego three cheese, opened"></label>
-    <div class="row" style="flex-wrap:wrap"><button class="btn danger" id="fe-d">${icon('trash')}Tossed it</button><button class="btn" id="fe-u">${icon('check')}Used up</button><button class="btn" id="fe-r" title="Add it to the grocery list (it stays here)">${icon('cart')}Buy again</button></div>
     <div class="row"><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="fe-s">Save</button></div></div>`);
   let meal = it.meal ? 1 : 0, pkg = it.package || 'fresh';
   $('#fe-t', s.el).onclick = (e) => { const b = e.target.closest('[data-t]'); if (!b) return; meal = Number(b.dataset.t); $$('#fe-t [data-t]', s.el).forEach((x) => x.classList.toggle('on', x === b)); $('#fe-pw', s.el).hidden = $('#fe-uw', s.el).hidden = !!meal; };
@@ -3377,22 +3444,6 @@ function fridgeEdit(it) {
       if (a && c) body.same_as = [a, c]; else if ((it.same_as || []).length) body.same_as = [];
     }
     try { await PUT(`/api/fridge/${it.id}`, body); s.close(); render(); } catch (e) { fail(e); }
-  };
-  $('#fe-d', s.el).onclick = async () => { try { await DEL(`/api/fridge/${it.id}`); s.close(); render(); } catch (e) { fail(e); } };
-  $('#fe-u', s.el).onclick = async () => {
-    if (it.meal) { s.close(); return mealUsed(it, true); }
-    try {
-      await DEL(`/api/fridge/${it.id}`); s.close();
-      toast(`${it.name} used up`, 6000, { label: 'Add to grocery list', run: async () => { try { await POST('/api/grocery', { name: it.name, qty: it.full || it.qty, aisle: it.aisle }); toast('Added to the grocery list'); } catch (err) { fail(err); } } });
-      render();
-    } catch (e) { fail(e); }
-  };
-  // Buy again: running low, so it goes on the grocery list but stays in the fridge.
-  $('#fe-r', s.el).onclick = async () => {
-    try {
-      const r = await POST('/api/grocery', { name: it.name, qty: it.full || it.qty, aisle: it.aisle });
-      toast(`${it.name} is on the grocery list`, 6000, { label: 'Undo', run: async () => { try { await POST('/api/grocery/undo', { added: r.added || [], merged: r.merged || [] }); } catch (err) { fail(err); } } });
-    } catch (e) { fail(e); }
   };
 }
 
@@ -3908,8 +3959,8 @@ async function viewDiary(main, [routeDay] = []) {
         ${plan.length || isToday ? `<div class="card"><div class="section-title" style="margin-top:0"><h2><span aria-hidden="true">🍽️</span> On the menu</h2><a class="btn sm" href="#/plan">Plan</a></div>
           ${plan.length ? `<ul class="list">${menu}</ul>` : `<p class="muted">Nothing planned yet. Pick an idea below or open the planner.</p>`}</div>` : ''}
         ${useSoon.length ? `<div class="card"><div class="section-title" style="margin-top:0"><h2><span aria-hidden="true">⏳</span> Use soon</h2><a class="btn sm" href="#/fridge">My kitchen</a></div>
-          <ul class="list">${useSoon.map((i) => { if (tossed.has(i.id)) return `<li class="fitem" data-tossed="${i.id}"><span class="grow muted">Removed ${esc(i.name)}</span><button class="btn sm" data-untoss="${i.id}">Undo</button></li>`; const x = expInfo(i); return `<li class="fitem swipe exp-${x.cls}" data-toss="${i.id}"><span class="swipe-bg" aria-hidden="true">${icon('trash')}${icon('trash')}</span><div class="swipe-in"><span class="grow">${esc(i.name)}</span><span class="exp exp-${x.cls}">${x.text}</span></div></li>`; }).join('')}</ul>
-          <p class="muted hint" style="margin:10px 0 0">Threw something out? Swipe it away.</p></div>` : ''}
+          <ul class="list">${useSoon.map((i) => { if (tossed.has(i.id)) return `<li class="fitem" data-tossed="${i.id}"><span class="grow muted">Removed ${esc(i.name)}</span><button class="btn sm" data-untoss="${i.id}">Undo</button></li>`; const x = expInfo(i); return `<li class="fitem swipe exp-${x.cls}" data-toss="${i.id}" tabindex="0">${swipeBg('cart', 'Buy again')}<div class="swipe-in"><span class="grow">${esc(i.name)}</span><span class="exp exp-${x.cls}">${x.text}</span></div></li>`; }).join('')}</ul>
+          <p class="muted hint" style="margin:10px 0 0">Tap for options. Swipe left to remove, right to buy again.</p></div>` : ''}
         ${isToday && ideas.length ? `<div class="card" id="ideabox"><div class="section-title" style="margin-top:0"><h2><span aria-hidden="true">✨</span> Ideas</h2>${ideaArrows()}</div>
           <div class="rgrid" id="ideas">${ideaCards()}</div></div>` : ''}
         <div class="card"><h2><span aria-hidden="true">📅</span> Last 30 days</h2>${historyChart(byDay, from, day, target)}
@@ -3925,15 +3976,15 @@ async function viewDiary(main, [routeDay] = []) {
   $$('[data-logslot]', main).forEach((b) => b.onclick = () => logChooser({ date: day, slot: b.dataset.logslot }));
   $$('[data-day]', main).forEach((li) => li.onclick = () => go(li.dataset.day));
   bindIdeas();
-  $$('[data-toss]', main).forEach((li) => swipeRow(li, async () => {
-    const it = useSoon.find((i) => String(i.id) === li.dataset.toss);
+  $$('[data-toss]', main).forEach((li) => { const it = useSoon.find((i) => String(i.id) === li.dataset.toss); itemGestures(li, {
+    right: () => fridgeBuyAgain(it), rightKeep: true, tap: () => fridgeActions(it), dbl: () => fridgeEdit(it), left: async () => {
     const at = [...li.parentElement.children].indexOf(li);
     try {
       const r = await POST('/api/fridge/batch', { ids: [it.id], action: 'delete' });
       tossed.set(it.id, { it, at, r, timer: setTimeout(() => forgetToss(it.id), TOSS_UNDO_MS) });
     } catch (err) { fail(err); }
     render(); // also puts the row back if it failed
-  }));
+  } }); });
   $$('[data-untoss]', main).forEach((b) => b.onclick = async () => {
     const id = Number(b.dataset.untoss), t = tossed.get(id); if (!t) return;
     clearTimeout(t.timer); b.disabled = true; // don't let it expire mid-restore

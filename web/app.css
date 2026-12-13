@@ -450,11 +450,22 @@ h2 svg, .section-title svg { width: 20px; height: 20px; flex: none; }
 /* Fridge select mode */
 .list li.fitem.sel { cursor: pointer; user-select: none; }
 .list li.fitem.picked { background: var(--surface-2); }
-/* Swipe to remove: the face slides off a red strip with a bin at each end */
-.list li.fitem.swipe { position: relative; overflow: hidden; padding: 0 !important; touch-action: pan-y; }
-.swipe-in { position: relative; flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 10px 2px 10px 10px; background: var(--surface); }
-.swipe-bg { position: absolute; inset: 0; display: none; align-items: center; justify-content: space-between; padding: 0 14px; background: var(--danger); color: #fff; }
+/* Food rows (kitchen, Use soon, grocery): swipe left = remove (red, bin on the right), swipe right = move it
+   along (green, its icon on the left). The face is see-through until it moves, so the card shows. */
+.list li.swipe { position: relative; overflow: hidden; padding: 0 !important; touch-action: pan-y; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.list li.swipe:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.swipe-in { position: relative; flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 10px 2px; }
+.fitem .swipe-in { padding-left: 10px; }
+.swipe.swiping .swipe-in { background: var(--surface); }
+.swipe-bg { position: absolute; inset: 0; display: none; align-items: center; justify-content: space-between; padding: 0 16px; background: var(--danger); color: #fff; font-weight: 700; font-size: .9rem; }
+.swipe-bg > span { display: flex; align-items: center; gap: 6px; transition: transform .15s; }
+.swipe-bg .sb-go { visibility: hidden; }
+.swipe.dir-r .swipe-bg { background: var(--ok); }
+.swipe.dir-r .sb-go { visibility: visible; }
+.swipe.dir-r .sb-rm { visibility: hidden; }
+.swipe.armed .swipe-bg > span { transform: scale(1.15); }
 .swipe.swiping .swipe-bg { display: flex; }
+.stack.acts > .btn { justify-content: flex-start; min-height: 48px; }
 .selbar { position: fixed; left: 0; right: 0; bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom)); z-index: 16;
   background: var(--surface); border-top: 1px solid var(--line); box-shadow: 0 -4px 14px rgba(0,0,0,.08); }
 .selbar-in { max-width: 1100px; margin: 0 auto; padding: 8px 12px; display: flex; gap: 6px; align-items: center; overflow-x: auto; scrollbar-width: none; }

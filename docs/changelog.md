@@ -1,5 +1,19 @@
 ﻿# Changelog
 
+## 2026-12-13: Same gestures on every food row
+
+- **My kitchen**, **Use soon** (Food diary) and the **Grocery list** now work the same way, and the buttons on
+  each row are gone (kitchen Freeze / ✓, grocery ×):
+  - **Swipe left**: remove it (red, with Undo).
+  - **Swipe right**: move it along (green). Kitchen and Use soon: add it to the grocery list (it stays).
+    Grocery: got it, into the kitchen (the tick box still works too).
+  - **Tap**: one menu with everything: Used it up / Ate one, Freeze or Thaw, Add to grocery list, Share, Edit
+    details, Tossed it (grocery: Got it, Share, Edit details, Remove).
+  - **Double tap**: straight to Edit details.
+  - **Press and hold** (My kitchen): select several, as before.
+- The kitchen Edit sheet no longer repeats Tossed it / Used up / Buy again; they're in the tap menu.
+- Removing a kitchen item goes through `/api/fridge/batch`, so Undo also restores a meal's set-asides.
+
 ## 2026-12-12: Add a photo to a logged food
 
 - Tap an entry on the **Food diary**: the edit sheet has **Add a photo** (or **Change photo**). It's kept when you
