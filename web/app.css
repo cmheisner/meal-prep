@@ -235,17 +235,6 @@ li.done .grow { text-decoration: line-through; color: var(--ink-2); }
 .ing li .q { min-width: 92px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .ing li.alt { padding-left: 14px; color: var(--ink-2); }
 .ing .sec { font-weight: 600; border: 0; padding-top: 14px; color: var(--accent); }
-.steps { counter-reset: s; list-style: none; padding: 0; margin: 0; }
-.steps li { counter-increment: s; display: grid; grid-template-columns: 30px 1fr; gap: 8px; padding: 8px 0; cursor: pointer; }
-.steps li::before {
-  content: counter(s); width: 26px; height: 26px; border-radius: 50%; background: var(--accent-soft); color: var(--accent);
-  display: grid; place-items: center; font-size: .8rem; font-weight: 700;
-}
-.steps li.done { color: var(--ink-2); text-decoration: line-through; }
-div.steps { counter-reset: s; }
-div.steps ol.steps { counter-reset: none; }
-.steps h3.phase { margin: 14px 0 2px; font-size: .78rem; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
-.steps h3.phase:first-child { margin-top: 4px; }
 .stepper { display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
 .stepper button { border: 0; background: var(--surface-2); width: 38px; height: 38px; cursor: pointer; font-size: 1.1rem; }
 .stepper span { min-width: 64px; text-align: center; font-weight: 600; }
@@ -579,7 +568,6 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent-2); 
 .check.on { background: linear-gradient(135deg, color-mix(in srgb, var(--ok) 75%, #fff), var(--ok)); border-color: var(--ok); }
 .list li { border-bottom-color: color-mix(in srgb, var(--line) 70%, transparent); }
 .aisle { color: var(--accent); }
-.steps li::before { background: linear-gradient(135deg, var(--accent-2), var(--accent)); color: var(--accent-ink); box-shadow: 0 3px 8px -3px color-mix(in srgb, var(--accent) 60%, transparent); }
 .ing .sec { font-family: var(--serif); font-size: 1.05rem; }
 .stepper { border-radius: 999px; border-color: var(--glass-line); background: var(--glass); box-shadow: var(--shadow); }
 .stepper button { background: transparent; color: var(--accent); font-weight: 700; }
@@ -862,9 +850,7 @@ details.card[open] > summary::after { transform: rotate(-135deg); }
 .ck-media video { object-fit: contain; }
 .ck-media iframe { display: block; width: 100%; aspect-ratio: 16 / 9; max-height: 38vh; border: 0; }
 .ck-body > .ck-vbtn { align-self: flex-start; }
-.ck-vbtn svg, .sclip svg, .smedia svg { width: 16px; height: 16px; }
-.steps li .sthumb { display: block; width: 120px; height: 80px; object-fit: cover; border-radius: 10px; margin-top: 6px; }
-.steps li .sclip { display: inline-flex; vertical-align: middle; margin-left: 6px; color: var(--accent); }
+.ck-vbtn svg, .smedia svg { width: 16px; height: 16px; }
 .srow .smedia { gap: 6px; padding: 3px 8px; min-height: 32px; font-size: .82rem; }
 .srow .smedia .sthumb { width: 26px; height: 26px; object-fit: cover; border-radius: 6px; }
 .smprev { border-radius: 14px; overflow: hidden; background: var(--surface-2); min-height: 120px; display: grid; place-items: center; margin-bottom: 10px; }

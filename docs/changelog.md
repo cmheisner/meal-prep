@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-13: Recipe steps live in Start cooking
+
+- The recipe page no longer lists the steps: **Start cooking** shows them one at a time. A recipe with no steps
+  still says so, with the link to add them.
+
 ## 2026-12-13: Swipe meals on the Plan page
 
 - Meals on the Plan page swipe like food rows: left removes it from the plan, right is **Made it** / **Ate it**.

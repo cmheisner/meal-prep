@@ -1705,7 +1705,7 @@ async function viewRecipe(main, [id, sub]) {
       </div>
       <div class="stack">
         ${r.steps.length ? `<button class="cookbtn" id="cook"><span class="cb-ic">${icon('chef')}</span><span><b>Start cooking</b><small>Big step-by-step view · screen stays on · timers</small></span>${icon('right')}</button>` : ''}
-        <div class="card"><h2>Steps</h2>${stepsHTML(r.steps)}${r.steps.length ? '<small class="muted">Tap a step to cross it off while you cook.</small>' : r.mine ? `<p class="muted"><a href="#/recipe/${r.id}/edit">Add the steps</a> or import them from a link.</p>` : '<p class="muted">No steps yet.</p>'}</div>
+        ${r.steps.length ? '' : `<div class="card"><h2>Steps</h2>${r.mine ? `<p class="muted"><a href="#/recipe/${r.id}/edit">Add the steps</a> or import them from a link.</p>` : '<p class="muted">No steps yet.</p>'}</div>`}
         ${equipmentCard(r)}
         ${r.notes ? `<div class="card"><h2>Notes</h2>${md(r.notes)}</div>` : ''}
         ${r.reheat ? `<div class="card"><h2>Leftovers</h2>${md(r.reheat)}</div>` : ''}
@@ -1728,7 +1728,6 @@ async function viewRecipe(main, [id, sub]) {
     if (got.size === r.ingredients.length) toast('Got everything. Time to cook!');
   };
   if ($('#ungot')) $('#ungot').onclick = () => { got.clear(); render(); };
-  $('#steps').onclick = (e) => { const li = e.target.closest('li'); if (li && !li.classList.contains('muted')) li.classList.toggle('done'); };
   $('#togroc').onclick = () => addRecipeToGrocery(r, want, state.cookMods[r.id]);
   $('#made').onclick = () => madeRecipe(r, want, state.cookMods[r.id]);
   $('#tolog').onclick = () => logSheet({ date: todayISO(), slot: cookSlotOf(r.id), recipe: r, mods: state.cookMods[r.id] });
@@ -2045,15 +2044,7 @@ function guessPhase(text, prev) {
   if (PH_FINISH.test(t)) return 'finish';
   return prev || 'prep';
 }
-const stepLi = (s) => `<li><span>${esc(s.text)}${s.video_url || isClip(s) ? `<span class="sclip" title="Has a video">${icon('play')}</span>` : s.photo_id ? `<img class="sthumb" data-photo="${s.photo_id}" alt="">` : ''}</span></li>`;
 const stepPhases = (steps) => { let prev = ''; return steps.map((s) => (prev = s.phase || guessPhase(s.text, prev))); };
-function stepsHTML(steps) {
-  steps = steps || [];
-  if (!steps.length) return '<ol class="steps" id="steps"><li class="muted">No steps yet.</li></ol>';
-  const ph = stepPhases(steps), used = PHASES.filter(([k]) => ph.includes(k));
-  if (used.length < 2) return `<ol class="steps" id="steps">${steps.map(stepLi).join('')}</ol>`;
-  return `<div class="steps" id="steps">${used.map(([k, label]) => `<h3 class="phase ph-${k}">${label}</h3><ol class="steps">${steps.filter((_, i) => ph[i] === k).map(stepLi).join('')}</ol>`).join('')}</div>`;
-}
 
 // Kitchen equipment a recipe needs, read from its title, steps and ingredients. Everyday things
 // (knife, cutting board, bowls, spoons, plates) are left out. Specialty gear lists other ways to cook.
