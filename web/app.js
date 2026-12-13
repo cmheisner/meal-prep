@@ -275,14 +275,13 @@ function parseNum(t) {
   m = t.match(/^(\d+)\/(\d+)$/); if (m) return m[1] / m[2];
   return parseFloat(t);
 }
+// fmtNum's fraction only when it says the same thing: 1.2 stays 1.2, not 1 1/4.
+function numText(v) { const s = fmtNum(v); return Math.abs(parseNum(s) - v) < 0.005 ? s : String(Math.round(v * 100) / 100); }
 // The number between a stepper's − and + can be typed too ("1.5" or "1 1/2").
 const stepInp = (id, label) => `<input type="text" class="stp" id="${id}" inputmode="decimal" autocomplete="off" aria-label="${label}">`;
 // Returns show(), which the − and + buttons call. on = 'change' waits until the typing is finished.
 function typedStep(input, get, set, on = 'input') {
-  const show = () => {
-    const v = get(), s = fmtNum(v);
-    input.value = Math.abs(parseNum(s) - v) < 0.005 ? s : String(Math.round(v * 100) / 100); // 1.2 stays 1.2, not 1 1/4
-  };
+  const show = () => { input.value = numText(get()); };
   input.onfocus = () => input.select();
   input.addEventListener(on, () => { const v = parseNum(input.value.replace(',', '.')); if (v > 0 && v < 1000) set(v); });
   input.addEventListener('blur', show);
@@ -1006,17 +1005,66 @@ function entryPhotoPick(s) {
     },
   };
 }
-// Diary: change a logged food that isn't a recipe (name, meal, calories, note).
+// A logged food that isn't a recipe keeps only its totals, so the amount is read back from the text
+// foodPortion writes: "Name (0.67 cup)" or "Name (2 × 1 cup)".
+function readAmount(text) {
+  if (!text.endsWith(')')) return null;
+  let depth = 0, i = text.length - 1;
+  for (; i >= 0; i--) { if (text[i] === ')') depth++; else if (text[i] === '(' && !--depth) break; }
+  if (i < 1) return null;
+  const inner = text.slice(i + 1, -1), m = /^([\d ./]+) × (.+)$/.exec(inner);
+  return { name: text.slice(0, i).trim(), amt: m ? parseNum(m[1]) : 1, label: m ? m[2] : inner, counted: !!m };
+}
+const amountSuffix = (amt, label) => ` (${amt === 1 ? '' : numText(amt) + ' × '}${label})`;
+// Edit food's Measure and How many, as in Log food. Changing either rewrites the numbers and the amount in the name.
+async function entryAmount(s, e) {
+  const read = readAmount(e.text);
+  const found = read ? await api('/api/foods?q=' + encodeURIComponent(read.name) + '&limit=100', { nocache: true }).catch(() => []) : [];
+  const food = found.find((f) => f.name === read.name);
+  const per100 = food && parseJSON(food.per100, null);
+  const portions = per100 ? parseJSON(food.portions, []) : [];
+  // "(homemade)" is part of the name; "(0.67 cup)" or a catalog food's own serving is an amount.
+  const isAmt = !!read && (read.counted || /^[\d½¼¾]/.test(read.label) || (!!food && (read.label === food.serving || portions.some((p) => p.label === read.label))));
+  const label = isAmt ? read.label : '1 serving';
+  let amt = isAmt && read.amt > 0 ? read.amt : 1, mi = 0, suffix = isAmt ? e.text.slice(read.name.length) : '';
+  const keys = ['kcal', 'protein_g', 'carbs_g', 'fat_g'];
+  const field = (k) => $('#de-' + k, s.el);
+  // Each measure has its values for one of it; the logged one comes from the boxes, so corrections are kept.
+  const own = { label, g: portions.find((p) => p.label === label)?.g, unit: {} };
+  for (const k of keys) own.unit[k] = field(k).value === '' ? null : Number(field(k).value) / amt;
+  const measures = [own, ...(isAmt ? portions : []).filter((p) => p.label !== label)
+    .map((p) => ({ label: p.label, g: p.g, unit: Object.fromEntries(keys.map((k) => [k, per100[k] == null ? null : per100[k] * p.g / 100])) }))];
+  const box = $('#de-amt', s.el);
+  box.innerHTML = `${measures.length > 1 ? `<label class="f"><span>Measure</span><select id="de-m">${measures.map((m, i) => `<option value="${i}">${esc(m.label)}${!m.g || m.label === '100 g' ? '' : ` (${Math.round(m.g)} g)`}</option>`).join('')}</select></label>` : ''}
+    <div class="modserv"><div class="grow"><b>How many</b><div class="sub muted" id="de-what"></div></div><div class="stepper"><button type="button" id="de-less" aria-label="Less">−</button>${stepInp('de-sv', 'How many')}<button type="button" id="de-more" aria-label="More">+</button></div></div>`;
+  const what = () => { $('#de-what', s.el).textContent = isAmt || amt !== 1 ? `× ${measures[mi].label}` : 'as logged'; };
+  const apply = () => {
+    for (const k of keys) { const u = measures[mi].unit[k], r = k === 'kcal' ? 1 : 10; field(k).value = u == null ? '' : Math.round(u * amt * r) / r; }
+    const cur = $('#de-text', s.el).value.trim(), name = suffix && cur.endsWith(suffix) ? cur.slice(0, -suffix.length) : cur;
+    suffix = !isAmt && amt === 1 ? '' : amountSuffix(amt, measures[mi].label);
+    if (name) $('#de-text', s.el).value = name + suffix;
+    what();
+  };
+  for (const k of keys) field(k).addEventListener('input', () => { measures[mi].unit[k] = field(k).value === '' ? null : Number(field(k).value) / amt; });
+  if ($('#de-m', s.el)) $('#de-m', s.el).onchange = (ev) => { mi = Number(ev.target.value); apply(); };
+  const show = typedStep($('#de-sv', s.el), () => amt, (v) => { amt = v; apply(); });
+  $('#de-less', s.el).onclick = () => { amt = Math.max(0.25, amt - 0.25); show(); apply(); };
+  $('#de-more', s.el).onclick = () => { amt += 0.25; show(); apply(); };
+  what();
+}
+// Diary: change a logged food that isn't a recipe (name, meal, amount, calories, note).
 function entrySheet(e) {
   const num = (k, label) => `<label class="f"><span>${label}</span><input type="number" inputmode="decimal" id="de-${k}" value="${e[k] ?? ''}"></label>`;
   const s = sheet(`<h2>Edit food</h2><div class="stack">${entryPhoto(e)}
     <label class="f"><span>What did you eat?</span><input type="text" id="de-text" value="${esc(e.text)}"></label>
     ${slotPick(e)}
+    <div class="stack" id="de-amt"></div>
     <div class="grid2">${num('kcal', 'Calories')}${num('protein_g', 'Protein (g)')}${num('carbs_g', 'Carbs (g)')}${num('fat_g', 'Fat (g)')}</div>
     <label class="f"><span>Note</span><input type="text" id="de-note" value="${esc(e.note)}"></label>
     <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" id="de-save">Save</button></div></div>`);
   hydratePhotos(s.el);
   const pic = entryPhotoPick(s);
+  entryAmount(s, e);
   $('#de-save', s.el).onclick = async (ev) => {
     const btn = ev.currentTarget;
     const text = $('#de-text', s.el).value.trim(); if (!text) return toast('Type what you ate');
@@ -1072,7 +1120,7 @@ function foodPortion(body, f, save, back, foot) {
   foot(() => {
     const n = nutr();
     const r = (x) => x == null ? null : Math.round(x * 10) / 10;
-    save({ text: `${f.name} (${amt === 1 ? '' : fmtNum(amt) + ' × '}${label()})`, kcal: r(n.kcal), carbs_g: r(n.carbs_g), protein_g: r(n.protein_g), fat_g: r(n.fat_g) });
+    save({ text: f.name + amountSuffix(amt, label()), kcal: r(n.kcal), carbs_g: r(n.carbs_g), protein_g: r(n.protein_g), fat_g: r(n.fat_g) });
   }, back);
 }
 

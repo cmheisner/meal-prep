@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-13: Amount in Edit food
+
+- **Edit food** in the diary now has **Measure** and **How many**, as in Log food. Changing either works out the
+  calories and macros again and updates the amount in the name.
+
 ## 2026-12-13: Plan page week picker
 
 - The button between the Plan page's arrows now names the week shown (This week, Next week, Last week, or its Monday's
