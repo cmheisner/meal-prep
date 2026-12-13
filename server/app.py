@@ -380,6 +380,12 @@ def init_db() -> None:
     _add_column(con, "fridge", "full", "TEXT DEFAULT ''")
     # The day it was opened (NULL = still sealed): the use-by is then capped at shelf_life.opened_days.
     _add_column(con, "fridge", "opened_at", "TEXT")
+    # How a cooked meal was put away (vacuum / container / bag / wrap), for its thaw and reheat steps.
+    _add_column(con, "fridge", "stored", "TEXT DEFAULT ''")
+    # A planned meal eaten from leftovers: no shopping, its plan_use is the kitchen meal row it comes out of.
+    _add_column(con, "plan", "leftover", "INTEGER DEFAULT 0")
+    # How to reheat and serve the recipe's leftovers ('cook fresh spaghetti'), shown with the reheat steps.
+    _add_column(con, "recipes", "reheat", "TEXT DEFAULT ''")
     # The day an every-day meal's food was put on the grocery list for running low ('' = not yet / restocked).
     _add_column(con, "item_use", "listed", "TEXT DEFAULT ''")
     # Food catalog (importer/import_usda.py): nutrition per `serving`, plus per-100 g values and
@@ -883,7 +889,7 @@ def add_weight(pid: int, body: dict, request: Request):
 
 RECIPE_COLS = {"title", "category", "servings", "serving_size", "kcal_per_serving", "protein_g", "carbs_g", "fat_g",
                "prep_min", "cook_min", "notes", "source", "tags", "favorite", "meal_prep", "good_for",
-               "cover_photo_id", "video_url"}
+               "cover_photo_id", "video_url", "reheat"}
 
 
 STEP_PHASES = {"", "prep", "cook", "finish"}
@@ -1327,7 +1333,8 @@ def clear_grocery(body: dict | None = None):
 # ---------------------------------------------------------------- fridge
 
 FRIDGE_COLS = {"name", "qty", "location", "expires_at", "note", "purchased_at", "frozen_at", "meal", "package", "full",
-               "opened_at"}
+               "opened_at", "stored"}
+STORED = ("", "vacuum", "container", "bag", "wrap")  # how a cooked meal was put away
 LOCATIONS = ("fridge", "freezer", "pantry")
 
 
@@ -1338,7 +1345,8 @@ def _info(name: str, aisle: str = "", meal=0, package: str = "") -> dict:
 
 
 def _stock(con, name: str, qty: str = "", aisle: str = "", recipe_id=None, note: str = "",
-           location: str = "", meal: bool = False, bought: date | None = None, package: str = "") -> int:
+           location: str = "", meal: bool = False, bought: date | None = None, package: str = "",
+           stored: str = "") -> int:
     if meal:
         package = ""
     elif package not in shelf_life.PACKAGES:  # not said: from the name ('frozen peas'), else the Frozen aisle
@@ -1356,6 +1364,7 @@ def _stock(con, name: str, qty: str = "", aisle: str = "", recipe_id=None, note:
         "expires_at": shelf_life.expiry(info, loc, bought), "frozen_at": when if loc == "freezer" else None,
         "aisle": "" if meal else aisle or guess_aisle(name), "recipe_id": recipe_id, "note": note,
         "meal": 1 if meal else 0, "package": package, "full": full,
+        "stored": stored if meal and stored in STORED else "",
     })
 
 
@@ -1521,7 +1530,7 @@ def fridge_list():
             "SELECT * FROM fridge WHERE household_id=? ORDER BY expires_at IS NULL, expires_at, name COLLATE NOCASE",
             (kh(),))))
         uses = rows(con.execute(  # a shared kitchen shows every household's set-asides
-            "SELECT u.fridge_id, u.qty, p.date, p.slot, r.title FROM plan_use u JOIN plan p ON p.id=u.plan_id "
+            "SELECT u.fridge_id, u.qty, p.date, p.slot, p.leftover, r.title FROM plan_use u JOIN plan p ON p.id=u.plan_id "
             "LEFT JOIN recipes r ON r.id=p.recipe_id WHERE u.fridge_id IN (SELECT id FROM fridge WHERE household_id=?) "
             "ORDER BY p.date", (kh(),)))
         use = {r["ikey"]: r for r in rows(con.execute("SELECT * FROM item_use WHERE household_id=?", (kh(),)))}
@@ -1554,7 +1563,7 @@ def fridge_add(body: dict):
             rid = None
         fid = _stock(con, name, body.get("qty") or "", body.get("aisle") or "", int(rid) if rid else None,
                      body.get("note") or "", body.get("location") or "", bool(body.get("meal")),
-                     package=body.get("package") or "")
+                     package=body.get("package") or "", stored=body.get("stored") or "")
     return {"id": fid}
 
 
@@ -1638,6 +1647,8 @@ def fridge_update(fid: int, body: dict):
         raise HTTPException(400, "bad location")
     if "package" in data and data["package"] not in ("", *shelf_life.PACKAGES):
         raise HTTPException(400, "bad package")
+    if "stored" in data and data["stored"] not in STORED:
+        raise HTTPException(400, "bad stored")
     same = body.get("same_as")
     gpt = None
     if same:  # ['2 tbsp', '1 oz']: what a spoonful of it weighs, so a recipe's tbsp come off a jar's oz
@@ -2348,18 +2359,26 @@ def _repeats_tick() -> None:
 def get_plan(start: str, end: str):
     _repeats_tick()
     with db() as con:
-        return rows(con.execute(
+        out = rows(con.execute(
             "SELECT p.*, r.title AS recipe_title, COALESCE(r.kcal_per_serving, r.est_kcal) AS kcal_per_serving, "
-            "r.category, (SELECT COUNT(DISTINCT l.grocery_id) FROM grocery_plan l JOIN grocery g ON g.id=l.grocery_id "
+            "r.category, r.reheat, (SELECT COUNT(DISTINCT l.grocery_id) FROM grocery_plan l JOIN grocery g ON g.id=l.grocery_id "
             "WHERE l.plan_id=p.id AND g.checked=0 AND g.household_id=?) AS grocery_n FROM plan p "
             "LEFT JOIN recipes r ON r.id=p.recipe_id WHERE p.household_id=? AND p.date BETWEEN ? AND ? "
             "ORDER BY p.date, p.id", (gh(), hh(), start, end)))
+        for p in out:  # leftovers: the kitchen meal row they come out of (gone once eaten)
+            p["source"] = one(con.execute(
+                "SELECT f.id, f.name, f.qty, f.location, f.stored, f.frozen_at, f.expires_at, u.qty AS take "
+                "FROM plan_use u JOIN fridge f ON f.id=u.fridge_id WHERE u.plan_id=? LIMIT 1",
+                (p["id"],))) if p["leftover"] else None
+        return out
 
 
 @app.post("/api/plan", dependencies=auth, summary="Plan a meal; unless shop=false, set fridge stock aside and list the rest")
 def add_plan(body: dict):
     with db(True) as con:
         data = _clean(body, {"date", "slot", "recipe_id", "servings", "note"})
+        if body.get("leftover_id"):
+            return _plan_leftover(con, data, int(body["leftover_id"]))
         if body.get("repeat") == "daily":  # every day from this date; only the first day is shopped for
             if not data.get("recipe_id") or not data.get("date"):
                 raise HTTPException(400, "a repeating meal needs a recipe and a date")
@@ -2377,12 +2396,47 @@ def add_plan(body: dict):
         return res
 
 
+def _plan_leftover(con, data: dict, fid: int) -> dict:
+    """Eat leftovers on a day: nothing to buy; the servings are set aside from the kitchen's meal row."""
+    it = _own(con, "fridge", fid, "kitchen item")
+    if not it["meal"]:
+        raise HTTPException(400, "only a cooked meal can be planned as leftovers")
+    n = float(data.get("servings") or 1)
+    t = _term(it["qty"])
+    pid = _insert(con, "plan", {**data, "recipe_id": it["recipe_id"], "note": "" if it["recipe_id"] else it["name"],
+                                "servings": n, "leftover": 1, "shopped": 1})
+    _insert(con, "plan_use", {"plan_id": pid, "fridge_id": fid, "qty": _fmt_term(t, n * t["f"]) if t else ""})
+    return {"id": pid, "leftover": True}
+
+
+def _eat_leftover(con, pid: int) -> dict:
+    """Ate planned leftovers: take the servings set aside out of the kitchen meal row (all of it if it has no count)."""
+    uses = rows(con.execute("SELECT * FROM plan_use WHERE plan_id=?", (pid,)))
+    before, used, left = [], [], ""
+    for u in uses:
+        cur = one(con.execute("SELECT * FROM fridge WHERE id=? AND household_id=?", (u["fridge_id"], kh())))
+        if not cur:
+            continue
+        before.append(dict(cur))
+        used.append(cur["name"])
+        t, have = _term(u["qty"]), _term(cur["qty"])
+        if t and have and t["key"] == have["key"] and have["amt"] - t["amt"] > 1e-9:
+            _deduct(con, cur, t, t["amt"])
+            left = one(con.execute("SELECT qty FROM fridge WHERE id=?", (cur["id"],)))["qty"]
+        else:
+            con.execute("DELETE FROM fridge WHERE id=?", (cur["id"],))
+    con.execute("DELETE FROM plan_use WHERE plan_id=?", (pid,))
+    con.execute("UPDATE plan SET made_at=? WHERE id=?", (now(), pid))
+    return {"used": used, "left": left, "leftover": True,
+            "undo": {"plan_id": pid, "fridge": before, "uses": uses}}
+
+
 @app.post("/api/plan/shop", dependencies=auth, summary="Shop for planned meals in a date range that haven't been yet")
 def shop_plan(body: dict):
     out = {"ids": [], "added": [], "merged": [], "from_fridge": [], "meals": 0}
     with db(True) as con:
         for p in rows(con.execute("SELECT * FROM plan WHERE household_id=? AND date BETWEEN ? AND ? AND shopped=0 "
-                                  "AND made_at IS NULL AND recipe_id IS NOT NULL ORDER BY date, id",
+                                  "AND leftover=0 AND made_at IS NULL AND recipe_id IS NOT NULL ORDER BY date, id",
                                   (hh(), body["start"], body["end"]))):
             res = _shop(con, p["recipe_id"], p["servings"], p["id"])
             for k in ("ids", "added", "merged", "from_fridge"):
@@ -2397,6 +2451,8 @@ def plan_made(pid: int, body: dict | None = None):
         p = _own(con, "plan", pid, "plan")
         if p["made_at"]:
             return {"used": [], "undo": None, "already": True}
+        if p["leftover"]:
+            return _eat_leftover(con, pid)
         if not p["recipe_id"]:
             con.execute("UPDATE plan SET made_at=? WHERE id=?", (now(), pid))
             return {"used": [], "undo": {"plan_id": pid, "fridge": [], "uses": []}}

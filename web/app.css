@@ -1113,3 +1113,14 @@ b, strong { font-weight: 800; }
   font-size: .75rem; font-weight: 700; color: #fff; background: rgba(0,0,0,.55); }
 .hvotes svg { width: 13px; height: 13px; fill: #e0a43a; stroke: #e0a43a; }
 p svg, .muted svg { width: 1em; height: 1em; vertical-align: -.12em; }
+
+/* Leftovers: thaw / reheat steps and tomorrow's thaw reminder */
+.picklist li[data-lo] { cursor: pointer; }
+.picklist li[data-lo]:hover { background: color-mix(in srgb, var(--surface-2) 70%, transparent); }
+.picklist li.sel { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.reheat h3 { margin: 6px 0 0; font-size: .8rem; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+ol.howto { margin: 0; padding-left: 1.3em; display: grid; gap: 6px; }
+ol.howto li { line-height: 1.45; }
+.thawnote { display: flex; align-items: center; gap: 8px; margin-top: 10px; padding: 10px 12px; border-radius: 12px;
+  background: color-mix(in srgb, #4a90c2 12%, var(--surface)); font-size: .9rem; }
+.thawnote > svg { width: 18px; height: 18px; flex: none; color: #4a90c2; }

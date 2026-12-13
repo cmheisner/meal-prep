@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-12: Leftovers: plan them, thaw and reheat them
+
+- **Plan a meal** now asks **Cook it** (shop for it and cook that day, as before) or **Leftovers**. Leftovers
+  lists the cooked meals in My kitchen (how many are left, already planned, fridge or freezer). Picking one puts it on
+  that day with nothing added to the grocery list, and sets those servings aside on the kitchen row.
+- On a leftovers day, **Ate it** takes the servings out of the kitchen meal (Undo puts them back).
+- After **Made it**, an **Any leftovers?** sheet saves what's left as servings (fridge or freezer, and how it's
+  put away: container, vacuum sealed, freezer bag, foil). **Save & plan a day** goes straight to planning them.
+- **Reheat** (plan rows, On the menu, and a kitchen meal's **How to thaw and reheat**) gives thaw and reheat steps for
+  the food (breaded like chicken parm, soups, bakes, pasta, rice, pizza, meat), where it is and how it's packed, plus
+  the 165°F rule. Frozen leftovers planned for tomorrow get a reminder on today's diary to move them to the fridge.
+- **Serve with**: a recipe's note for its leftovers (e.g. "cook fresh spaghetti"), editable in the reheat sheet or the
+  recipe editor, and a hint with the scaled amount of pasta, rice or bread the recipe uses, in case it wasn't kept.
+
 ## 2026-12-12: Kinds for chips, ice cream and popcorn
 
 - **Chips**, **Ice cream** and **Popcorn** have a Kind picker (flavor or type), like apples: one row on the list

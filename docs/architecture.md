@@ -94,6 +94,15 @@ the bar); "buy again" paths use `full`. `item_use` (kitchen scope `kh()`, key `i
 moved/copied by `_set_sharing` like `item_pref`): `same_a`/`same_b` ("2 tbsp" = "1 oz") → `g_per_tsp`, which `_take`
 uses (`_convert`) when the recipe's unit and the row's differ (volume vs weight); `left`/`missing` stay in the recipe's
 unit, the pick's term is the row's. `size` = one container, so stocking "2 jars" becomes 2 × that.
+Leftovers: `plan.leftover` = 1 is a meal eaten from a kitchen meal row (`meal=1`), linked through its one `plan_use`
+row (qty = the servings in the row's own word, `_plan_leftover`); it is `shopped=1` and `/api/plan/shop` skips it, so
+nothing goes on the grocery list. `plan_made` on it runs `_eat_leftover`: `_deduct` when the units agree and some is
+left, else the row goes; same undo shape as `_consume`. GET plan adds `source` (the kitchen row, gone once eaten) and
+`recipes.reheat`. `fridge.stored` (vacuum/container/bag/wrap, `STORED`) says how a meal was put away. The app: plan
+sheet Cook it / Leftovers, `leftoversSheet` (mealSheet in servings after Made it), `reheatSheet` with steps from
+`web/reheat.js` (`Reheat.guide`: keyword kinds × freezer × stored; `Reheat.sides`: starches often cooked fresh; Node
+test `require('./web/reheat.js').guide({name, location, stored})`), and the diary's thaw reminder for tomorrow's
+frozen leftovers. `madeRecipe` skips leftover plan rows.
 Every-day meals: `plan_repeat` (AUTOINCREMENT so a stopped one's id is never reused by `plan.repeat_id`).
 `_repeats_tick` (in GET plan and GET fridge; writes only when due) adds plan rows to `REPEAT_DAYS` ahead from
 `filled_to` (a removed day stays removed; these rows aren't shopped) and runs `_consume` on past unmade ones.
@@ -338,7 +347,7 @@ desktop is not used. Log in `data\backup.log`; non-zero exit when an upload fail
 
 ## Web (`web/`)
 
-Single `app.js` (plus `receipt.js`, `varieties.js`, `recipeparse.js`), hash routes (`#/diary` = home: the Food diary, which took over the old Today page; `#/diary/2026-12-10` for another day; old `#/today` links redirect; `#/recipes`, `#/recipe/12`, `#/recipe/12/edit`,
+Single `app.js` (plus `receipt.js`, `varieties.js`, `recipeparse.js`, `reheat.js`), hash routes (`#/diary` = home: the Food diary, which took over the old Today page; `#/diary/2026-12-10` for another day; old `#/today` links redirect; `#/recipes`, `#/recipe/12`, `#/recipe/12/edit`,
 `#/grocery`, `#/plan`, `#/health`, `#/photos`, `#/notes`, `#/settings`).
 Settings in `localStorage` (`mp.*`). Invite links (`#setup=<base64url {gist,key,base}>`, made in
 Settings → Invite someone) store the connection and open `#/join`, where the person creates or

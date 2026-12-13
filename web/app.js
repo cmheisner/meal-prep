@@ -1211,29 +1211,38 @@ function foodQtySheet(f, { title, verb = 'Add', withLoc = false, loc = '' }, onA
 
 // A homemade meal for My kitchen (a pot of chili frozen in containers). Each container is one
 // count, so "Ate one" on the row can take them out one at a time.
-function mealSheet({ name = '', recipe_id = null, n = 4, loc = '' }, onDone) {
+// After cooking (made: true) it counts servings and asks "Any leftovers?"; Plan a day then puts them on the plan.
+function mealSheet({ name = '', recipe_id = null, n = 4, loc = '', made = false, intro = '' }, onDone) {
   loc = loc === 'freezer' ? 'freezer' : 'fridge';
-  const s = sheet(`<h2>Add a meal to my kitchen</h2><div class="stack">
+  const unit = made ? 'serving' : 'container';
+  let stored = '';
+  const s = sheet(`<h2>${made ? 'Any leftovers?' : 'Add a meal to my kitchen'}</h2><div class="stack">
+    ${intro ? `<p class="muted" style="margin:0">${intro}</p>` : ''}
     <label class="f"><span>Meal</span><input type="text" id="ml-n" value="${esc(name)}" placeholder="e.g. Chili"></label>
-    <div class="grid2"><div class="f"><span>Containers</span><div class="stepper"><button type="button" id="ml-m">−</button>${stepInp('ml-c', 'Containers')}<button type="button" id="ml-p">+</button></div></div>
+    <div class="grid2"><div class="f"><span>${made ? 'Servings saved' : 'Containers'}</span><div class="stepper"><button type="button" id="ml-m">−</button>${stepInp('ml-c', made ? 'Servings' : 'Containers')}<button type="button" id="ml-p">+</button></div></div>
       <div class="f"><span>Where</span><div class="seg" id="ml-l">${LOCS.filter(([k]) => k !== 'pantry').map(([k, l]) => `<button type="button" data-l="${k}" class="${k === loc ? 'on' : ''}">${l}</button>`).join('')}</div></div></div>
-    <label class="f"><span>Description</span><input type="text" id="ml-d" placeholder="e.g. 2 cups each, extra spicy"></label>
+    <div class="f"><span>How is it put away?</span><div class="seg wrap" id="ml-st">${Reheat.STORED.map(([k, l]) => `<button type="button" data-st="${k}">${l}</button>`).join('')}</div><small class="muted">Used for the thaw and reheat steps.</small></div>
+    <label class="f"><span>Description</span><input type="text" id="ml-d" placeholder="${made ? 'e.g. with a little sauce, no pasta' : 'e.g. 2 cups each, extra spicy'}"></label>
     <small class="muted">Use-by dates for cooked food: about 4 days in the fridge, 3 months frozen.</small>
-    <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" id="ml-go">Add</button></div></div>`);
+    <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn" id="ml-plan">${icon('cal')}Save &amp; plan a day</button><button type="button" class="btn primary" id="ml-go">${made ? 'Save' : 'Add'}</button></div></div>`);
   const el = s.el;
+  $('#ml-st', el).onclick = (e) => { const b = e.target.closest('[data-st]'); if (!b) return; stored = stored === b.dataset.st ? '' : b.dataset.st; $$('[data-st]', el).forEach((x) => x.classList.toggle('on', x.dataset.st === stored)); };
   n = Math.max(1, Math.round(n) || 1);
   const upd = typedStep($('#ml-c', el), () => n, (v) => { n = Math.max(1, Math.round(v)); });
   $('#ml-m', el).onclick = () => { n = Math.max(1, n - 1); upd(); };
   $('#ml-p', el).onclick = () => { n += 1; upd(); };
   $('#ml-l', el).onclick = (e) => { const b = e.target.closest('[data-l]'); if (!b) return; loc = b.dataset.l; $$('[data-l]', el).forEach((x) => x.classList.toggle('on', x === b)); };
-  $('#ml-go', el).onclick = async () => {
+  const save = async (plan) => {
     const nm = $('#ml-n', el).value.trim(); if (!nm) return toast('Give it a name');
-    $('#ml-go', el).disabled = true;
+    $('#ml-go', el).disabled = $('#ml-plan', el).disabled = true;
     try {
-      await POST('/api/fridge', { name: nm, qty: `${n} container${n === 1 ? '' : 's'}`, note: $('#ml-d', el).value.trim(), location: loc, meal: true, recipe_id });
-      s.close(true); toast(`Added ${nm} (${n} in the ${loc})`); render();
-    } catch (err) { $('#ml-go', el).disabled = false; fail(err); }
+      const r = await POST('/api/fridge', { name: nm, qty: `${n} ${unit}${n === 1 ? '' : 's'}`, note: $('#ml-d', el).value.trim(), location: loc, meal: true, recipe_id, stored });
+      s.close(true); toast(`Saved ${nm}: ${n} ${unit}${n === 1 ? '' : 's'} in the ${loc}`); render();
+      if (plan) planSheet({ date: addDays(todayISO(), 1), leftoverId: r.id });
+    } catch (err) { $('#ml-go', el).disabled = $('#ml-plan', el).disabled = false; fail(err); }
   };
+  $('#ml-go', el).onclick = () => save(false);
+  $('#ml-plan', el).onclick = () => save(true);
   el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); $('#ml-go', el).click(); } });
   return s;
 }
@@ -1652,6 +1661,7 @@ async function viewRecipe(main, [id, sub]) {
         <div class="card"><h2>Steps</h2>${stepsHTML(r.steps)}${r.steps.length ? '<small class="muted">Tap a step to cross it off while you cook.</small>' : r.mine ? `<p class="muted"><a href="#/recipe/${r.id}/edit">Add the steps</a> or import them from a link.</p>` : '<p class="muted">No steps yet.</p>'}</div>
         ${equipmentCard(r)}
         ${r.notes ? `<div class="card"><h2>Notes</h2>${md(r.notes)}</div>` : ''}
+        ${r.reheat ? `<div class="card"><h2>Leftovers</h2>${md(r.reheat)}</div>` : ''}
         ${r.source ? `<div class="card"><h2>Source</h2>${/^https?:/.test(r.source) ? `<a href="${esc(r.source)}" target="_blank" rel="noopener" class="srclink">${esc(r.source.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, ''))}</a>` : esc(r.source)}</div>` : ''}
       </div>
     </div>`;
@@ -2375,20 +2385,32 @@ async function addRecipeToGrocery(r, servings, mods) {
 // Made it: the server takes what the meal used out of the fridge (pantry staples with no amount stay).
 function madeToast(res) {
   if (res.already) return toast('Already marked as made');
+  const undo = res.undo ? { label: 'Undo', run: async () => { try { await POST('/api/made/undo', { undo: res.undo }); toast('Put back'); render(); } catch (e) { fail(e); } } } : null;
+  if (res.leftover) return toast(res.left ? `Ate it. ${res.left} left` : res.used.length ? 'Ate it. That was the last of it' : 'Ate it', 6000, undo);
   const n = res.used.length;
   toast(n ? `Made it. Took ${n} item${n === 1 ? '' : 's'} out of the kitchen` : 'Made it. Nothing to take out of the kitchen', 6000,
     res.undo ? { label: 'Undo', run: async () => { try { await POST('/api/made/undo', { undo: res.undo }); toast('Put back'); render(); } catch (e) { fail(e); } } } : null);
 }
-async function madePlan(id) {
-  try { const res = await POST(`/api/plan/${id}/made`); madeToast(res); render(); } catch (e) { fail(e); }
+async function madePlan(x) {
+  try {
+    const res = await POST(`/api/plan/${x.id}/made`); madeToast(res); render();
+    if (!res.already && !x.leftover && !x.repeat_id && x.recipe_id && !isDrink(x)) leftoversSheet(x.recipe_id, x.recipe_title, x.servings);
+  } catch (e) { fail(e); }
+}
+// Just cooked: save what wasn't eaten as a kitchen meal (servings), ready to plan as leftovers.
+function leftoversSheet(recipe_id, title, servings) {
+  const people = Math.max(1, (state.profiles || []).length);
+  const n = Math.max(1, Math.round((Number(servings) || 0) - people));
+  mealSheet({ name: title || '', recipe_id, n, made: true, intro: `Made ${fmtNum(Number(servings) || 0)} serving${servings == 1 ? '' : 's'}? Save what's left for another day. Cancel if nothing is left.` });
 }
 async function madeRecipe(r, servings, mods) {
   try {
     // Planned for today and not made yet: mark that one, so its set-aside fridge stock is what gets used.
     const today = await api(`/api/plan?start=${todayISO()}&end=${todayISO()}`, { nocache: true });
-    const p = today.find((x) => x.recipe_id === r.id && !x.made_at);
+    const p = today.find((x) => x.recipe_id === r.id && !x.made_at && !x.leftover); // eating leftovers isn't cooking it
     const res = p ? await POST(`/api/plan/${p.id}/made`, { mods }) : await POST(`/api/recipes/${r.id}/made`, { servings, mods });
     madeToast(res);
+    if (!res.already && !isDrink(r)) leftoversSheet(r.id, r.title, p ? p.servings : servings);
   } catch (e) { fail(e); }
 }
 
@@ -2783,6 +2805,7 @@ function recipeEditor(main, r, opts = {}) {
         <div id="steps" class="sortlist">${r.steps.map(stepRow).join('')}</div>
         <div class="quick"><textarea id="sadd" rows="1" placeholder="Add a step" aria-label="Add a step"></textarea><button type="button" class="btn primary icon" id="sadd-go" aria-label="Add step">${icon('plus')}</button></div></div>
       <div class="card stack"><label class="f"><span>Notes</span><textarea name="notes" placeholder="Tips, swaps, how it freezes...">${esc(r.notes)}</textarea></label>
+        <label class="f"><span>Leftovers: reheat &amp; serve</span><textarea name="reheat" rows="2" placeholder="e.g. Freeze without the pasta; cook fresh spaghetti while it heats">${esc(r.reheat || '')}</textarea><small class="muted">Shown with the thaw and reheat steps when you plan leftovers.</small></label>
         <label class="f"><span>Source (link or where it came from)</span><input type="text" name="source" value="${esc(r.source)}"></label>
         <label class="f"><span>Recipe video (link, optional)</span><input type="url" name="video_url" placeholder="YouTube or video link: cook mode offers it on steps without their own" value="${esc(r.video_url)}"></label></div>
       <div class="row savebar">${r.id ? `<button type="button" class="btn danger" id="del">${icon('trash')}Delete</button>` : ''}<span class="spacer"></span>
@@ -2936,7 +2959,7 @@ function recipeEditor(main, r, opts = {}) {
       serving_size: amtValue($('#r-ss', form)),
       kcal_per_serving: num(f.kcal_per_serving.value), protein_g: num(f.protein_g.value), carbs_g: num(f.carbs_g.value), fat_g: num(f.fat_g.value),
       prep_min: num(potValue($('.pot:has([name=prep_min])', form))), cook_min: num(potValue($('.pot:has([name=cook_min])', form))),
-      tags: curTags().join(', '), notes: f.notes.value, source: f.source.value, meal_prep: f.meal_prep.checked ? 1 : 0,
+      tags: curTags().join(', '), notes: f.notes.value, reheat: f.reheat.value.trim(), source: f.source.value, meal_prep: f.meal_prep.checked ? 1 : 0,
       video_url: f.video_url.value.trim(),
       ingredients, steps: $$('.srow', steps).map((row) => ({ text: $('textarea', row).value.trim(), phase: $('.ph', row).value, photo_id: Number(row.dataset.pid) || null, video_url: row.dataset.vurl })),
     };
@@ -3241,7 +3264,7 @@ async function viewFridge(main) {
         ${ithumb(it.name, it.photo_id, false)}<div class="grow"><div>${esc(it.name)}${it.qty ? ` <span class="muted">· ${esc(it.qty)}</span>` : ''}</div>${it.note ? `<div class="sub">${esc(it.note)}</div>` : ''}${x.text ? `<span class="exp exp-${x.cls} inrow">${x.text}</span>` : ''}<div class="sub">${it.location === 'freezer' && it.frozen_at ? 'Frozen ' + fmtWhen(it.frozen_at) : (it.meal ? 'Made ' : 'Got ') + fmtWhen(it.purchased_at)}${it.opened_at && !it.meal ? ' · opened' : ''}</div></div>${ftype(it)}</li>`;
     }
     return `<li class="fitem swipe exp-${x.cls}" data-fid="${it.id}" tabindex="0">${swipeBg('cart', 'Buy again')}<div class="swipe-in">${ithumb(it.name, it.photo_id)}<div class="grow"><div>${esc(it.name)}${it.qty ? ` <span class="muted">· ${esc(it.qty)}</span>` : ''}${levelBar(it)}</div>${it.note ? `<div class="sub">${esc(it.note)}</div>` : ''}
-      ${x.text ? `<span class="exp exp-${x.cls} inrow">${x.text}</span>` : ''}${runOut(it)}<div class="sub">${it.location === 'freezer' && it.frozen_at ? 'Frozen ' + fmtWhen(it.frozen_at) : (it.meal ? 'Made ' : 'Got ') + fmtWhen(it.purchased_at)}${it.opened_at && !it.meal ? ' · opened ' + fmtDay(it.opened_at, { month: 'short', day: 'numeric' }) : ''}${it.kind && !it.meal ? ' · ' + esc(it.kind) : ''}${it.package && !it.meal ? ' · ' + esc(pkgLabel(it.package)) : ''}${it.expires_manual ? ' · date set by hand' : ''}${it.daily && !it.meal ? ' · every day in ' + esc(it.daily.uses.join(', ')) : ''}${(it.planned || []).length ? ` · <span class="held">for ${it.planned.map((u) => `${esc(u.title || 'a meal')} (${fmtDay(u.date, { weekday: 'short' })}${u.qty ? ', ' + esc(u.qty) : ''})`).join(', ')}</span>` : ''}</div></div>
+      ${x.text ? `<span class="exp exp-${x.cls} inrow">${x.text}</span>` : ''}${runOut(it)}<div class="sub">${it.location === 'freezer' && it.frozen_at ? 'Frozen ' + fmtWhen(it.frozen_at) : (it.meal ? 'Made ' : 'Got ') + fmtWhen(it.purchased_at)}${it.opened_at && !it.meal ? ' · opened ' + fmtDay(it.opened_at, { month: 'short', day: 'numeric' }) : ''}${it.kind && !it.meal ? ' · ' + esc(it.kind) : ''}${it.package && !it.meal ? ' · ' + esc(pkgLabel(it.package)) : ''}${it.meal && it.stored ? ' · ' + esc(Reheat.storedLabel(it.stored).toLowerCase()) : ''}${it.expires_manual ? ' · date set by hand' : ''}${it.daily && !it.meal ? ' · every day in ' + esc(it.daily.uses.join(', ')) : ''}${(it.planned || []).length ? ` · <span class="held">for ${it.planned.map((u) => `${esc(u.title || 'a meal')} (${fmtDay(u.date, { weekday: 'short' })}${u.qty ? ', ' + esc(u.qty) : ''})`).join(', ')}</span>` : ''}</div></div>
       ${ftype(it)}</div></li>`;
   };
   const nSel = fsel ? fsel.size : 0;
@@ -3419,6 +3442,8 @@ function fridgeActions(it) {
   const frozen = it.location === 'freezer';
   actionSheet(it.name, fridgeSub(it), [
     eatOne(it) && { icon: 'check', label: `Ate one (${it.qty} left)`, run: () => mealUsed(it) },
+    it.meal && { icon: 'cal', label: 'Plan it for a day', run: () => planSheet({ date: addDays(todayISO(), 1), leftoverId: it.id }) },
+    it.meal && { icon: 'flame', label: 'How to thaw and reheat', run: () => reheatSheet({ title: it.name, recipe_id: it.recipe_id, src: it }) },
     { icon: 'check', label: it.meal ? 'All eaten' : 'Used it up', run: () => fridgeUsedUp(it) },
     frozen ? { icon: 'sun', label: 'Thaw in the fridge', run: () => fridgeMove(it, 'fridge') } : { icon: 'snow', label: 'Freeze it', run: () => fridgeMove(it, 'freezer') },
     !it.meal && { icon: 'cart', label: 'Add to grocery list', run: () => fridgeBuyAgain(it) },
@@ -3438,6 +3463,8 @@ function fridgeEdit(it) {
     <div class="f"><span style="font-size:.85rem;color:var(--ink-2);font-weight:500">Meal or item/recipe?</span><div class="seg" id="fe-t"><button type="button" data-t="0" class="${it.meal ? '' : 'on'}">Item</button><button type="button" data-t="1" class="${it.meal ? 'on' : ''}">Meal</button></div></div>
     <div class="f"><span style="font-size:.85rem;color:var(--ink-2);font-weight:500">Where is it stored?</span><div class="seg" id="fe-l">${LOCS.map(([k, l]) => `<button type="button" data-l="${k}" class="${it.location === k ? 'on' : ''}">${l}</button>`).join('')}</div>
       <small class="muted">Moving it works out a new use-by date (frozen keeps for months).</small></div>
+    <div class="f" id="fe-sw" ${it.meal ? '' : 'hidden'}><span style="font-size:.85rem;color:var(--ink-2);font-weight:500">How is it put away?</span><div class="seg wrap" id="fe-st">${Reheat.STORED.map(([k, l]) => `<button type="button" data-st="${k}" class="${it.stored === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+      <small class="muted">Used for the thaw and reheat steps.</small></div>
     <div class="f" id="fe-pw" ${it.meal ? 'hidden' : ''}><span style="font-size:.85rem;color:var(--ink-2);font-weight:500">How was it packaged?</span><div class="seg wrap" id="fe-p">${PKGS.map(([k, l]) => `<button type="button" data-p="${k}" class="${(it.package || 'fresh') === k ? 'on' : ''}">${l}</button>`).join('')}</div>
       <small class="muted">A frozen pack keeps for months and goes in the freezer; cans and jars keep a long time until opened.</small></div>
     <div class="stack" id="fe-uw" ${it.meal ? 'hidden' : ''} style="gap:10px">
@@ -3450,8 +3477,9 @@ function fridgeEdit(it) {
     <label class="f"><span>Use by</span><input type="date" id="fe-x" value="${esc(it.expires_at)}"><small class="muted">Worked out for you${it.kind ? ` (${esc(it.kind)})` : ''}. Changing the bought date works it out again; change this only if you know better.</small></label>
     <label class="f"><span>Description</span><input type="text" id="fe-no" value="${esc(it.note)}" placeholder="e.g. Prego three cheese"></label>
     <div class="row"><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="fe-s">Save</button></div></div>`);
-  let meal = it.meal ? 1 : 0, pkg = it.package || 'fresh';
-  $('#fe-t', s.el).onclick = (e) => { const b = e.target.closest('[data-t]'); if (!b) return; meal = Number(b.dataset.t); $$('#fe-t [data-t]', s.el).forEach((x) => x.classList.toggle('on', x === b)); $('#fe-pw', s.el).hidden = $('#fe-uw', s.el).hidden = !!meal; };
+  let meal = it.meal ? 1 : 0, pkg = it.package || 'fresh', stored = it.stored || '';
+  $('#fe-st', s.el).onclick = (e) => { const b = e.target.closest('[data-st]'); if (!b) return; stored = stored === b.dataset.st ? '' : b.dataset.st; $$('#fe-st [data-st]', s.el).forEach((x) => x.classList.toggle('on', x.dataset.st === stored)); };
+  $('#fe-t', s.el).onclick = (e) => { const b = e.target.closest('[data-t]'); if (!b) return; meal = Number(b.dataset.t); $$('#fe-t [data-t]', s.el).forEach((x) => x.classList.toggle('on', x === b)); $('#fe-pw', s.el).hidden = $('#fe-uw', s.el).hidden = !!meal; $('#fe-sw', s.el).hidden = !meal; };
   // Full / 3/4 / 1/2 / 1/4: Qty = that much of the full container.
   $('#fe-lv', s.el).onclick = (e) => {
     const b = e.target.closest('[data-v]'); if (!b) return;
@@ -3477,6 +3505,7 @@ function fridgeEdit(it) {
     const body = { name: $('#fe-n', s.el).value.trim() || it.name, qty: amtValue($('#fe-q', s.el)), note: $('#fe-no', s.el).value.trim() };
     if (meal !== (it.meal ? 1 : 0)) body.meal = meal;
     if (!meal && pkg !== (it.package || 'fresh')) body.package = pkg === 'fresh' ? '' : pkg;
+    if (meal && stored !== (it.stored || '')) body.stored = stored;
     const x = $('#fe-x', s.el).value; if (x && x !== it.expires_at) body.expires_at = x;
     const b = $('#fe-b', s.el).value; if (b && b !== (it.purchased_at || '').slice(0, 10)) body.purchased_at = b;
     const fz = $('#fe-fz', s.el)?.value; if (fz && fz !== (it.frozen_at || '').slice(0, 10)) body.frozen_at = fz;
@@ -3893,13 +3922,15 @@ async function viewPlan(main) {
       const xs = plan.filter((p) => p.date === d);
       const kc = xs.reduce((s, x) => s + (x.kcal_per_serving || 0), 0);
       return `<div class="day ${d === today ? 'today' : ''}"><h3><a class="dayhead" href="${d === today ? '#/diary' : '#/diary/' + d}" title="Open the food diary for this day"><span>${fmtDay(d)}</span>${kc ? `<span>${round(kc)} kcal/pp</span>` : ''}</a></h3>
-        ${xs.map((x) => `<div class="pitem ${catClass(x.category)} ${x.made_at ? 'made' : ''}"><a class="grow plink" href="#/diary/${d}" title="Open the food diary for this day (${fmtNum(x.servings)} servings planned)"><span class="ptitle">${esc(x.recipe_title || x.note)}</span><div class="muted" style="font-size:.75rem">${esc(x.slot)} · ${x.kcal_per_serving ? round(x.kcal_per_serving) + ' kcal' : 'no kcal set'}${x.repeat_id ? ' · every day' : ''}${x.made_at ? ' · made' : ''}</div></a>${x.made_at ? '' : `<button class="btn sm icon ghost" data-made="${x.id}" aria-label="Made it" title="Made it: take what it used out of the kitchen">${icon('check')}</button>`}<button class="btn sm icon ghost" data-delplan="${x.id}" aria-label="Remove">${icon('x')}</button></div>`).join('')}
+        ${xs.map((x) => `<div class="pitem ${catClass(x.category)} ${x.made_at ? 'made' : ''}"><a class="grow plink" href="#/diary/${d}" title="Open the food diary for this day (${fmtNum(x.servings)} servings planned)"><span class="ptitle">${esc(x.recipe_title || x.note)}</span><div class="muted" style="font-size:.75rem">${esc(x.slot)}${x.leftover ? ' · leftovers' : ''} · ${x.kcal_per_serving ? round(x.kcal_per_serving) + ' kcal' : 'no kcal set'}${x.repeat_id ? ' · every day' : ''}${frozenLo(x) ? ' · in the freezer' : ''}${x.made_at ? (x.leftover ? ' · eaten' : ' · made') : ''}</div></a>${x.leftover && !x.made_at ? `<button class="btn sm icon ghost" data-reheat="${x.id}" aria-label="How to reheat" title="How to thaw and reheat">${icon('flame')}</button>` : ''}${x.made_at ? '' : `<button class="btn sm icon ghost" data-made="${x.id}" aria-label="${x.leftover ? 'Ate it' : 'Made it'}" title="${x.leftover ? 'Ate it: take it out of the leftovers' : 'Made it: take what it used out of the kitchen'}">${icon('check')}</button>`}<button class="btn sm icon ghost" data-delplan="${x.id}" aria-label="Remove">${icon('x')}</button></div>`).join('')}
         <button class="btn sm ghost" data-addplan="${d}">${icon('plus')}Add</button></div>`;
     }).join('')}</div>`;
   const go = (iso) => { S.set('planWeek', iso); render(); };
   $('#pw').onclick = () => go(addDays(start, -7)); $('#nw').onclick = () => go(addDays(start, 7)); $('#tw').onclick = () => go(weekStart(today));
   $$('[data-addplan]').forEach((b) => b.onclick = () => planSheet({ date: b.dataset.addplan }));
-  $$('[data-made]').forEach((b) => b.onclick = () => madePlan(b.dataset.made));
+  const byId = (id) => plan.find((y) => String(y.id) === id);
+  $$('[data-made]').forEach((b) => b.onclick = () => madePlan(byId(b.dataset.made)));
+  $$('[data-reheat]').forEach((b) => b.onclick = () => reheatPlan(byId(b.dataset.reheat)));
   $$('[data-delplan]').forEach((b) => b.onclick = () => unplanMeal(plan.find((y) => String(y.id) === b.dataset.delplan), false));
   // Meals are shopped for when they're planned; this catches ones planned before that.
   $('#wk2g').onclick = async () => {
@@ -3925,14 +3956,21 @@ async function viewPlan(main) {
 }
 // Dinner is what gets planned most, so it's the default for anything that suits it or doesn't say.
 const planSlot = (r) => (isDrink(r) ? 'Drinks' : !goodFor(r).length || goodFor(r).includes('Dinner') ? 'Dinner' : goodFor(r)[0]);
-async function planSheet({ date, recipe }) {
+// Cook it = shop for it and cook that day (as before). Leftovers = eat servings of a cooked meal in My kitchen:
+// nothing to buy, and the servings are set aside on the kitchen row until Ate it.
+async function planSheet({ date, recipe, leftoverId }) {
+  let mode = leftoverId ? 'lo' : 'cook';
   const s = sheet(`<h2>Plan a meal</h2><div class="stack">
+    <div class="seg" id="p-mode"><button type="button" data-m="cook">Cook it</button><button type="button" data-m="lo">Leftovers<span id="p-lon"></span></button></div>
     <div class="grid3"><label class="f"><span>Date</span><input type="date" id="p-d" value="${date}"></label>
       <label class="f"><span>Meal</span><select id="p-s">${SLOTS.map((x) => `<option ${x === planSlot(recipe) ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
       <label class="f"><span>Servings</span><input type="number" id="p-n" step="0.5" min="0.5" value="${recipe ? recipe.servings || 2 : 2}"></label></div>
-    <label class="row" style="gap:8px"><input type="checkbox" id="p-rep"><span>Every day from this date <small class="muted">(like a morning coffee: shows how long the kitchen's stock lasts)</small></span></label>
-    ${recipe ? `<div class="modserv"><div class="grow"><span class="sub muted">Recipe</span><b style="display:block">${esc(recipe.title)}</b></div></div><div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary" id="p-go">Add to plan</button></div>`
-    : `<input type="search" id="p-q" placeholder="Search recipes"><div class="muted" style="font-size:.8rem">Not made recently, listed first:</div><ul class="list picklist" id="p-res"></ul><div class="row end"><button class="btn" data-close>Cancel</button></div>`}</div>`);
+    <div id="p-cook" class="stack">
+      <label class="row" style="gap:8px"><input type="checkbox" id="p-rep"><span>Every day from this date <small class="muted">(like a morning coffee: shows how long the kitchen's stock lasts)</small></span></label>
+      ${recipe ? `<div class="modserv"><div class="grow"><span class="sub muted">Recipe</span><b style="display:block">${esc(recipe.title)}</b></div></div>`
+      : `<input type="search" id="p-q" placeholder="Search recipes"><div class="muted" style="font-size:.8rem">Not made recently, listed first:</div><ul class="list picklist" id="p-res"></ul>`}</div>
+    <div id="p-lo" class="stack" hidden><div class="muted" style="font-size:.8rem">Cooked meals in My kitchen. Pick one to eat on this day:</div><ul class="list picklist" id="p-lores"><li class="muted">Loading...</li></ul></div>
+    <div class="row end"><button class="btn" data-close>Cancel</button>${recipe ? '<button class="btn primary" id="p-go">Add to plan</button>' : ''}</div></div>`);
   // Picking from the list moves the meal to suit the recipe, unless it was already chosen.
   let mealPicked = false;
   $('#p-s', s.el).onchange = () => { mealPicked = true; };
@@ -3950,12 +3988,106 @@ async function planSheet({ date, recipe }) {
   let nTyped = false;
   $('#p-n', s.el).oninput = () => { nTyped = true; };
   $('#p-rep', s.el).onchange = (e) => { if (!nTyped) $('#p-n', s.el).value = e.target.checked ? 1 : recipe ? recipe.servings || 2 : 2; };
+  // Leftovers: kitchen meal rows, this recipe's (or the one just saved) first.
+  let meals = [];
+  const loList = () => {
+    const rank = (it) => (it.id === leftoverId ? 0 : recipe && it.recipe_id === recipe.id ? 1 : 2);
+    const xs = [...meals].sort((x, y) => rank(x) - rank(y) || (x.expires_at || '').localeCompare(y.expires_at || ''));
+    $('#p-lores', s.el).innerHTML = xs.map((it) => {
+      const c = mealLeft(it), x = expInfo(it);
+      const where = [it.location === 'freezer' ? 'Freezer' : 'Fridge', Reheat.storedLabel(it.stored).toLowerCase()].filter(Boolean).join(', ');
+      return `<li data-lo="${it.id}" style="cursor:pointer" class="${it.id === leftoverId ? 'sel' : ''}"><div class="grow">${esc(it.name)}<div class="sub">${[it.qty ? esc(it.qty) + ' left' : '', c && c.held ? `${c.held} already planned` : '', esc(where), x.text ? `<span class="exp exp-${x.cls}">${x.text}</span>` : ''].filter(Boolean).join(' · ')}</div></div>${icon('plus')}</li>`;
+    }).join('') || '<li class="muted">No cooked meals in My kitchen yet. After Made it, save the leftovers, or add a meal in My kitchen.</li>';
+  };
+  const setMode = (m) => {
+    mode = m;
+    $$('#p-mode [data-m]', s.el).forEach((x) => x.classList.toggle('on', x.dataset.m === m));
+    $('#p-cook', s.el).hidden = m !== 'cook'; $('#p-lo', s.el).hidden = m !== 'lo';
+    if ($('#p-go', s.el)) $('#p-go', s.el).hidden = m !== 'cook';
+  };
+  $('#p-mode', s.el).onclick = (e) => { const b = e.target.closest('[data-m]'); if (b) setMode(b.dataset.m); };
+  setMode(mode);
+  $('#p-lores', s.el).onclick = async (e) => {
+    const li = e.target.closest('[data-lo]'); if (!li) return;
+    const it = meals.find((x) => x.id === Number(li.dataset.lo)); if (!it) return;
+    const c = mealLeft(it);
+    let n = Number($('#p-n', s.el).value) || 1;
+    if (c && c.free <= 0) return toast(`All of ${it.name} is already planned`);
+    if (c && n > c.free) n = c.free;
+    const d = $('#p-d', s.el).value, asked = Number($('#p-n', s.el).value) || 1;
+    try {
+      const res = await POST('/api/plan', { date: d, slot: $('#p-s', s.el).value, leftover_id: it.id, servings: n });
+      s.close();
+      toast(`Planned ${it.name} leftovers for ${fmtDay(d)}${n < asked ? ` (${fmtNum(n)}: all that's left)` : ''}`, 6000, { label: 'Undo', run: async () => { try { await DEL(`/api/plan/${res.id}`); render(); } catch (err) { fail(err); } } });
+      render();
+    } catch (err) { fail(err); }
+  };
+  GET('/api/fridge').then((all) => {
+    meals = all.filter((it) => it.meal);
+    const mine = recipe ? meals.filter((it) => it.recipe_id === recipe.id).length : meals.length;
+    $('#p-lon', s.el).textContent = mine ? ` (${mine})` : '';
+    loList();
+  }).catch(() => { $('#p-lores', s.el).innerHTML = '<li class="muted">Couldn\'t load My kitchen.</li>'; });
   if (recipe) { $('#p-go', s.el).onclick = () => add(recipe.id); return; }
   const ideas = await GET('/api/ideas?limit=200');
   const show = (q) => { $('#p-res', s.el).innerHTML = ideas.filter((r) => r.title.toLowerCase().includes(q.toLowerCase())).slice(0, 50).map((r) => `<li data-r="${r.id}" style="cursor:pointer"><div class="grow">${esc(r.title)}<div class="sub">${esc(r.category)}${r.last_eaten ? ' · last eaten ' + fmtDay(r.last_eaten) : ''}</div></div>${icon('plus')}</li>`).join(''); };
   show('');
   $('#p-q', s.el).oninput = (e) => show(e.target.value);
   $('#p-res', s.el).onclick = (e) => { const li = e.target.closest('[data-r]'); if (!li) return; const r = ideas.find((x) => x.id === Number(li.dataset.r)); if (!mealPicked) $('#p-s', s.el).value = planSlot(r); add(r.id); };
+}
+
+// ------------------------------------------------------------------ LEFTOVERS: thaw and reheat
+// How many are left in a kitchen meal row ("6 servings"), and how many planned leftovers already hold.
+function mealLeft(it) {
+  const c = countOf(it.qty); if (!c) return null;
+  const held = (it.planned || []).reduce((t, u) => t + (countOf(u.qty)?.n || 0), 0);
+  return { ...c, held, free: Math.max(0, c.n - held) };
+}
+const frozenLo = (x) => !!(x.leftover && !x.made_at && x.source && x.source.location === 'freezer');
+function reheatPlan(x) {
+  if (!x) return;
+  reheatSheet({ title: x.recipe_title || x.note || 'Leftovers', recipe_id: x.recipe_id, src: x.source, servings: x.servings, date: x.date, note: x.reheat });
+}
+// The steps come from Reheat.guide (web/reheat.js) for the food, where it is and how it was put away;
+// "Serve with" is the recipe's own note (recipes.reheat), plus starches the recipe uses that are often cooked fresh.
+async function reheatSheet({ title, recipe_id, src, servings, date, note }) {
+  src = src ? { ...src } : null;
+  const s = sheet(`<h2>Reheat ${esc(title)}</h2><div class="stack" id="rh"></div>
+    <div class="row end"><button class="btn" data-close>Close</button></div>`, { cls: 'reheat' });
+  let r = null;
+  if (recipe_id) { try { r = await GET(`/api/recipes/${recipe_id}`); } catch { r = null; } }
+  if (r && note == null) note = r.reheat;
+  const draw = () => {
+    const where = src ? src.location : 'fridge';
+    const g = Reheat.guide({ name: `${title} ${src ? src.name : ''}`, location: where, stored: src ? src.stored : '' });
+    const f = r && r.servings ? (Number(servings) || 1) / Number(r.servings) : 1;
+    const sides = r ? Reheat.sides(r.ingredients || []) : [];
+    const ol = (xs) => `<ol class="howto">${xs.map((t) => `<li>${esc(t)}</li>`).join('')}</ol>`;
+    const due = date && where === 'freezer' && date > todayISO() ? `Planned for ${fmtDay(date)}: move it to the fridge by ${addDays(date, -1) === todayISO() ? 'tonight' : fmtDay(addDays(date, -1)) + ' night'}.` : '';
+    $('#rh', s.el).innerHTML = `
+      ${src ? `<p class="muted" style="margin:0">${[src.take || src.qty, where === 'freezer' ? 'in the freezer' : 'in the fridge', src.expires_at ? 'use by ' + fmtDay(src.expires_at, { month: 'short', day: 'numeric' }) : ''].filter(Boolean).map(esc).join(' · ')}</p>
+        <div class="f"><span>How is it put away?</span><div class="seg wrap" id="rh-st">${Reheat.STORED.map(([k, l]) => `<button type="button" data-st="${k}" class="${src.stored === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>` : ''}
+      ${g.thaw.length ? `<h3>Thaw</h3>${due ? `<p style="margin:0"><b>${esc(due)}</b></p>` : ''}${ol(g.thaw)}${src && src.id ? `<button class="btn" id="rh-thaw">${icon('sun')}Move it to the fridge now</button>` : ''}` : ''}
+      <h3>Reheat</h3>${ol(g.reheat)}
+      ${r ? `<h3>Serve with</h3>
+        ${note ? `<div>${md(note)}</div>` : ''}
+        ${sides.length ? `<p class="muted" style="margin:0">Not kept with the leftovers? Cook fresh: ${sides.map((i) => `<b>${esc([scaleQty(i.qty, f), i.unit, i.item].filter(Boolean).join(' '))}</b>`).join(', ')}${f !== 1 ? ` (for ${fmtNum(Number(servings))} serving${servings == 1 ? '' : 's'})` : ''}.</p>` : ''}
+        <details${note ? '' : ' open'}><summary class="muted">${note ? 'Change the note' : 'Add a note for next time'}</summary><div class="stack" style="margin-top:8px"><textarea id="rh-note" rows="2" placeholder="e.g. Cook fresh spaghetti while it heats">${esc(note || '')}</textarea><div class="row end"><button class="btn sm" id="rh-save">Save with the recipe</button></div></div></details>` : ''}
+      <small class="muted">${g.safe.map(esc).join(' ')}</small>`;
+    $('#rh-st', s.el)?.addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-st]'); if (!b || !src.id) return;
+      const st = src.stored === b.dataset.st ? '' : b.dataset.st;
+      try { await PUT(`/api/fridge/${src.id}`, { stored: st }); src.stored = st; draw(); } catch (err) { fail(err); }
+    });
+    if ($('#rh-thaw', s.el)) $('#rh-thaw', s.el).onclick = async () => {
+      try { const res = await POST(`/api/fridge/${src.id}/move`, { location: 'fridge' }); src.location = 'fridge'; src.expires_at = res.expires_at; toast('Thawing in the fridge'); draw(); } catch (err) { fail(err); }
+    };
+    if ($('#rh-save', s.el)) $('#rh-save', s.el).onclick = async () => {
+      const v = $('#rh-note', s.el).value.trim();
+      try { await PUT(`/api/recipes/${recipe_id}`, { reheat: v }); note = v; toast('Saved with the recipe'); draw(); } catch (err) { fail(err); }
+    };
+  };
+  draw();
 }
 
 // ------------------------------------------------------------------ DIARY (the home page)
@@ -3973,14 +4105,16 @@ async function viewDiary(main, [routeDay] = []) {
   const pid = viewedId(), other = viewingOther();
   const p = viewedProfile(), me = currentProfile();
   const from = addDays(day, -29);
-  const [entries, hist, plan, fridge, ideas] = await Promise.all([
+  const [entries, hist, plan2, fridge, ideas] = await Promise.all([
     pid ? GET(`/api/diary?profile_id=${pid}&start=${day}`) : [],
     pid ? GET(`/api/diary?profile_id=${pid}&start=${from}&end=${day}`) : [],
-    GET(`/api/plan?start=${day}&end=${day}`).catch(() => []),
+    GET(`/api/plan?start=${day}&end=${isToday ? addDays(day, 1) : day}`).catch(() => []),
     isToday ? GET('/api/fridge').catch(() => []) : [],
     isToday ? GET('/api/ideas?limit=200').catch(() => []) : [],
   ]);
   if (isToday) loadIdeas(ideas, 4);
+  const plan = plan2.filter((x) => x.date === day);
+  const thawNext = plan2.filter((x) => x.date !== day && frozenLo(x));
   const useSoon = fridge.filter((i) => expInfo(i).cls !== 'ok' && !tossed.has(i.id));
   if (isToday) [...tossed.values()].sort((x, y) => x.at - y.at).forEach((t) => useSoon.splice(t.at, 0, t.it));
   useSoon.splice(6);
@@ -3994,8 +4128,9 @@ async function viewDiary(main, [routeDay] = []) {
   const sub = isToday ? `${longDay} · ${other ? `looking at ${esc(p.name)}'s day` : "here's your day"}` : dayWords(day);
   // What's planned for the day: Made it takes it out of the kitchen; Log it puts a serving in the diary.
   const menu = plan.map((x) => `<li class="pitem ${catClass(x.category)} ${x.made_at ? 'made' : ''}"><div class="grow">${x.recipe_id ? `<a href="#/recipe/${x.recipe_id}">${esc(x.recipe_title)}</a>` : esc(x.note || '')}
-      <div class="sub">${SLOT_EMOJI[x.slot] || ''} ${esc(x.slot)} · ${fmtNum(x.servings)} serving${x.servings == 1 ? '' : 's'}${x.kcal_per_serving ? ` · ${round(x.kcal_per_serving)} kcal each` : ''}</div></div>
-      ${x.made_at ? `<span class="tag green">${icon('check')}cooked</span>` : `<button class="btn sm" data-made="${x.id}" title="Take what it used out of the kitchen">${icon('check')}<span class="wide-only">Made it</span></button>`}
+      <div class="sub">${SLOT_EMOJI[x.slot] || ''} ${esc(x.slot)}${x.leftover ? ' · leftovers' : ''} · ${fmtNum(x.servings)} serving${x.servings == 1 ? '' : 's'}${x.kcal_per_serving ? ` · ${round(x.kcal_per_serving)} kcal each` : ''}${frozenLo(x) ? ' · still frozen' : ''}</div></div>
+      ${x.leftover && !x.made_at ? `<button class="btn sm" data-reheat="${x.id}" title="How to thaw and reheat it">${icon('flame')}<span class="wide-only">Reheat</span></button>` : ''}
+      ${x.made_at ? `<span class="tag green">${icon('check')}${x.leftover ? 'eaten' : 'cooked'}</span>` : x.leftover ? `<button class="btn sm" data-made="${x.id}" title="Take it out of the leftovers">${icon('check')}<span class="wide-only">Ate it</span></button>` : `<button class="btn sm" data-made="${x.id}" title="Take what it used out of the kitchen">${icon('check')}<span class="wide-only">Made it</span></button>`}
       ${other || !x.recipe_id ? '' : logged(x) ? '<span class="tag">logged</span>' : `<button class="btn sm" data-logplan="${x.id}">${icon('plus')}Log it</button>`}
       ${other || x.made_at || (x.recipe_id && logged(x)) ? '' : `<button class="btn sm icon ghost" title="Didn't have it: take it off this day's plan" aria-label="Take it off this day's plan" data-skipplan="${x.id}">${icon('x')}</button>`}</li>`).join('');
   main.innerHTML = topbar(title) + `<p class="hello-sub">${sub}</p>${profileChips()}
@@ -4004,7 +4139,8 @@ async function viewDiary(main, [routeDay] = []) {
       <div class="stack">${calorieCard(p, entries, { cheer: isToday && !other })}${diaryDay(entries, p, isToday, !other, pics)}</div>
       <div class="stack">
         ${plan.length || isToday ? `<div class="card"><div class="section-title" style="margin-top:0"><h2><span aria-hidden="true">🍽️</span> On the menu</h2><a class="btn sm" href="#/plan">Plan</a></div>
-          ${plan.length ? `<ul class="list">${menu}</ul>` : `<p class="muted">Nothing planned yet. Pick an idea below or open the planner.</p>`}</div>` : ''}
+          ${plan.length ? `<ul class="list">${menu}</ul>` : `<p class="muted">Nothing planned yet. Pick an idea below or open the planner.</p>`}
+          ${thawNext.map((x) => `<div class="thawnote">${icon('snow')}<span class="grow">Tomorrow's ${esc(x.slot.toLowerCase())}, <b>${esc(x.recipe_title || x.note)}</b>, is in the freezer. Move it to the fridge tonight to thaw.</span><button class="btn sm" data-thaw="${x.id}">Move it</button><button class="btn sm ghost" data-reheat="${x.id}">How</button></div>`).join('')}</div>` : ''}
         ${useSoon.length ? `<div class="card"><div class="section-title" style="margin-top:0"><h2><span aria-hidden="true">⏳</span> Use soon</h2><a class="btn sm" href="#/fridge">My kitchen</a></div>
           <ul class="list">${useSoon.map((i) => { if (tossed.has(i.id)) return `<li class="fitem" data-tossed="${i.id}"><span class="grow muted">Removed ${esc(i.name)}</span><button class="btn sm" data-untoss="${i.id}">Undo</button></li>`; const x = expInfo(i); return `<li class="fitem swipe exp-${x.cls}" data-toss="${i.id}" tabindex="0">${swipeBg('cart', 'Buy again')}<div class="swipe-in"><span class="grow">${esc(i.name)}</span><span class="exp exp-${x.cls}">${x.text}</span></div></li>`; }).join('')}</ul>
           <p class="muted hint" style="margin:10px 0 0">Tap for options. Swipe left to remove, right to buy again.</p></div>` : ''}
@@ -4041,7 +4177,10 @@ async function viewDiary(main, [routeDay] = []) {
     } catch (err) { fail(err); t.timer = setTimeout(() => forgetToss(id), TOSS_UNDO_MS); }
     render();
   });
-  $$('[data-made]', main).forEach((b) => b.onclick = () => madePlan(b.dataset.made));
+  const pById = (id) => plan2.find((y) => String(y.id) === id);
+  $$('[data-made]', main).forEach((b) => b.onclick = () => madePlan(pById(b.dataset.made)));
+  $$('[data-reheat]', main).forEach((b) => b.onclick = () => reheatPlan(pById(b.dataset.reheat)));
+  $$('[data-thaw]', main).forEach((b) => b.onclick = () => { const x = pById(b.dataset.thaw); if (x && x.source) fridgeMove({ ...x.source, meal: 1 }, 'fridge'); });
   // Didn't eat it: take it off that day's plan (same as removing it on the Plan page).
   $$('[data-skipplan]', main).forEach((b) => b.onclick = async () => {
     unplanMeal(plan.find((y) => String(y.id) === b.dataset.skipplan), true);
