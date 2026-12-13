@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-13: Backlog
+
+- Added `docs/backlog.md`: cooking for family and guests, and real user accounts. No app changes.
+
 ## 2026-12-13: Ready-made meals
 
 - Meals you don't cook (a Factor or CookUnity box, food from family) can be added in one go: **Ready meals** in My
