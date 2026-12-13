@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-13: "Already made"
+
+- In Log food, the **Eating it** option is now **Already made**, since it's for any food cooked earlier (leftovers
+  or a batch), not only leftovers. **Cooking it** is unchanged.
+
 ## 2026-12-13: "Make it now"
 
 - In Log food, **I'm cooking it now** is now **Make it now**, and the "Not eating yet?" line above it is gone.

@@ -1371,14 +1371,14 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking }) {
         if (mods === undefined) mods = await getUsual(r.id);
         if (!r.ingredients) { try { Object.assign(r, await GET(`/api/recipes/${r.id}`)); } catch { /* offline: no editor */ } }
         const per = currentProfile().stats.per_meal;
-        // Eating it (the usual) logs what was eaten; Cooking it (today only) counts the batch being made.
+        // Already made (the usual) logs what was eaten; Cooking it (today only) counts the batch being made.
         const planned = toCook(await todaysPlan(), r.id);
         let batch = Number(planned?.servings || state.recipeScale[r.id] || r.servings) || 1;
         const isToday = () => $('#l-date', s.el).value === todayISO();
         const cooks = () => cook && isToday();
         const count = () => (cooks() ? batch : sv);
         body.innerHTML = `<div class="stack"><h3 style="margin:0">${esc(r.title)}</h3>
-          <div class="seg" id="l-how"><button type="button" data-h="eat">Eating it</button><button type="button" data-h="cook">Cooking it</button></div>
+          <div class="seg" id="l-how"><button type="button" data-h="eat">Already made</button><button type="button" data-h="cook">Cooking it</button></div>
           <p class="muted" id="l-cooknote" style="margin:0">Goes on today’s menu<span id="l-opens"> and opens the steps</span>. When it’s ready, tap <b>Log it</b> to add it to your diary.</p>
           <div class="banner" id="l-sugg" style="margin:0" hidden></div>
           <div class="modserv"><div class="grow"><b id="l-svl"></b><div class="sub muted" id="l-what"></div></div><div class="stepper"><button id="m" aria-label="Less">−</button>${stepInp('sv', 'Servings eaten')}<button id="p" aria-label="More">+</button></div></div>
