@@ -1037,6 +1037,12 @@ b, strong { font-weight: 800; }
 /* Food diary (home) */
 .hello-sub { margin: -12px 0 14px; color: var(--ink-2); font-size: 1.02rem; }
 .daynav { margin: 12px 0 14px; }
+.calrow { display: grid; grid-template-columns: repeat(7, 1fr); width: 100%; text-align: center; padding: 0; margin-top: 4px; border: 0; border-radius: 12px; background: none; color: inherit; font: inherit; }
+button.calrow { min-height: 42px; align-items: center; cursor: pointer; }
+button.calrow:hover, button.calrow.sel { background: color-mix(in srgb, currentColor 14%, transparent); }
+.calrow .out { opacity: .4; }
+.calrow .today { font-weight: 800; text-decoration: underline; }
+.calhead { font-size: .75rem; opacity: .6; margin-top: 10px; }
 .daynav input[type=date] { width: auto; flex: 1; max-width: 200px; }
 .kcal-card { background: linear-gradient(145deg, color-mix(in srgb, var(--accent-soft) 55%, var(--glass)), var(--glass)); }
 .cheer { font: 600 1.15rem/1.25 var(--serif); color: var(--accent); }

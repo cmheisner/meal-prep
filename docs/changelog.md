@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-13: Plan page week picker
+
+- The button between the Plan page's arrows now names the week shown (This week, Next week, Last week, or its Monday's
+  date). Tapping it opens a calendar to choose any week, with a **This week** button to jump back.
+- A chosen week is now remembered up to a year ahead (was 60 days).
+
 ## 2026-12-13: Backlog
 
 - Added `docs/backlog.md`: cooking for family and guests, and real user accounts. No app changes.

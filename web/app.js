@@ -4184,10 +4184,35 @@ async function scanMealSheet(m, blob, opts) {
 
 // ------------------------------------------------------------------ PLAN
 function weekStart(iso) { const d = new Date(iso + 'T12:00:00'); const dow = (d.getDay() + 6) % 7; return addDays(iso, -dow); }
+// "This week", "Next week", "Last week", else the Monday's date.
+function weekLabel(start) {
+  const now = weekStart(todayISO());
+  return start === now ? 'This week' : start === addDays(now, 7) ? 'Next week' : start === addDays(now, -7) ? 'Last week' : fmtDay(start, { month: 'short', day: 'numeric' });
+}
+// A month calendar where each row is a week; tapping one picks its Monday.
+function weekSheet(start, go) {
+  const s = sheet(`<h2>Choose a week</h2><div id="cal"></div>
+    <div class="row end" style="margin-top:12px"><button class="btn" data-close>Cancel</button><button class="btn primary" id="cal-now">This week</button></div>`);
+  let month = addDays(start, 3).slice(0, 7); // the month most of the week is in
+  const pick = (iso) => { s.close(); go(iso); };
+  const draw = () => {
+    const first = month + '-01';
+    const rows = [];
+    for (let w = weekStart(first); w.slice(0, 7) <= month; w = addDays(w, 7)) rows.push(w);
+    $('#cal', s.el).innerHTML = `<div class="row" style="justify-content:space-between"><button class="btn sm icon" id="cal-p" aria-label="Previous month">${icon('left')}</button><strong>${fmtDay(first, { month: 'long', year: 'numeric' })}</strong><button class="btn sm icon" id="cal-n" aria-label="Next month">${icon('right')}</button></div>
+      <div class="calrow calhead">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => `<span>${d}</span>`).join('')}</div>
+      ${rows.map((w) => `<button type="button" class="calrow ${w === start ? 'sel' : ''}" data-week="${w}" aria-label="Week of ${fmtDay(w, { month: 'long', day: 'numeric' })}">${[...Array(7)].map((_, i) => { const d = addDays(w, i); return `<span class="${d.slice(0, 7) === month ? '' : 'out'} ${d === todayISO() ? 'today' : ''}">${Number(d.slice(8))}</span>`; }).join('')}</button>`).join('')}`;
+    const step = (n) => { month = addDays(first, n).slice(0, 7); draw(); };
+    $('#cal-p', s.el).onclick = () => step(-1); $('#cal-n', s.el).onclick = () => step(31);
+    $$('[data-week]', s.el).forEach((b) => b.onclick = () => pick(b.dataset.week));
+  };
+  draw();
+  $('#cal-now', s.el).onclick = () => pick(weekStart(todayISO()));
+}
 // Why a meal is suggested on the Plan page, in the order the server ranks them.
 const whySuggested = (r) => [!r.times && (state.tryNew || r.tier === 4) ? 'new' : ['', '', 'have some', 'usual'][r.tier], haveText(r)].filter(Boolean).join(' · ').replace(/^./, (c) => c.toUpperCase());
 async function viewPlan(main) {
-  const start = S.get('planWeek') && S.get('planWeek') <= addDays(todayISO(), 60) ? S.get('planWeek') : weekStart(todayISO());
+  const start = S.get('planWeek') && S.get('planWeek') <= addDays(todayISO(), 366) ? S.get('planWeek') : weekStart(todayISO());
   const end = addDays(start, 6);
   const [plan, ideas, kitchen] = await Promise.all([GET(`/api/plan?start=${start}&end=${end}`), GET('/api/ideas?limit=-1').catch(() => []), GET('/api/fridge').catch(() => [])]);
   const days = [...Array(7)].map((_, i) => addDays(start, i));
@@ -4208,7 +4233,7 @@ async function viewPlan(main) {
   const suggCard = end < today || !ideas.length ? '' : `<div class="card" id="sugg" style="margin-bottom:12px"><div class="section-title" style="margin-top:0"><h2>Suggested meals</h2>${newChip()}</div>
     <ul class="list">${shown.map((r) => `<li data-sugg="${r.id}" tabindex="0" style="cursor:pointer"><div class="grow">${esc(r.title)}<div class="sub">${esc(whySuggested(r))}</div></div>${icon('plus')}</li>`).join('') || '<li class="muted">Nothing left to suggest this week.</li>'}</ul>
     ${sugg.length > shown.length ? '<button class="btn sm ghost" id="sugg-more">Show more</button>' : ''}</div>`;
-  main.innerHTML = topbar('Meal plan', `<div class="row" style="gap:4px"><button class="btn sm icon" id="pw" aria-label="Previous week">${icon('left')}</button><button class="btn sm" id="tw">This week</button><button class="btn sm icon" id="nw" aria-label="Next week">${icon('right')}</button></div>`) + `
+  main.innerHTML = topbar('Meal plan', `<div class="row" style="gap:4px"><button class="btn sm icon" id="pw" aria-label="Previous week">${icon('left')}</button><button class="btn sm" id="tw" title="Choose a week">${weekLabel(start)}</button><button class="btn sm icon" id="nw" aria-label="Next week">${icon('right')}</button></div>`) + `
     <p class="muted" style="margin-top:-4px">${fmtDay(start, { month: 'long', day: 'numeric' })} to ${fmtDay(end, { month: 'long', day: 'numeric' })}</p>
     <div class="row" style="margin-bottom:12px"><button class="btn primary" id="wk2g" ${plan.length ? '' : 'disabled'}>${icon('cart')}Add this week to grocery list</button><button class="btn" id="fill">${icon('spark')}Fill empty dinners with ideas</button><button class="btn" id="readyadd" title="Meals you don't cook: a delivery box (Factor, CookUnity...) or food from family">${icon('box')}Add ready-made meals</button></div>
     ${readyCard}${suggCard}
@@ -4221,7 +4246,7 @@ async function viewPlan(main) {
         <button class="btn sm ghost" data-addplan="${d}">${icon('plus')}Add</button></div>`;
     }).join('')}</div>`;
   const go = (iso) => { S.set('planWeek', iso); render(); };
-  $('#pw').onclick = () => go(addDays(start, -7)); $('#nw').onclick = () => go(addDays(start, 7)); $('#tw').onclick = () => go(weekStart(today));
+  $('#pw').onclick = () => go(addDays(start, -7)); $('#nw').onclick = () => go(addDays(start, 7)); $('#tw').onclick = () => weekSheet(start, go);
   $$('[data-addplan]').forEach((b) => b.onclick = () => planSheet({ date: b.dataset.addplan }));
   // A suggestion goes on the first day still without a dinner; the sheet lets the day be changed.
   const free = days.find((d) => d >= today && !plan.some((p) => p.date === d && p.slot === 'Dinner')) || (start > today ? start : today);
