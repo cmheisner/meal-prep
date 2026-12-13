@@ -125,7 +125,9 @@ measures. `GET /api/foods` ANDs the query words, ranks own foods first, then who
 (double weight before the first comma, so "Milk, reduced fat, 2%" is milk and "Eggplant" isn't
 eggs), raw/fresh, shorter names; `limit=0` returns all. When no food has every word (a typo like "spagettit"), each word that matches nothing is
 shortened letter by letter, down to 4, and the search runs again. The diary's Food list opens a portion
-chooser (measure × how many) with the full nutrition table.
+chooser (measure × how many) with the full nutrition table. `source='restaurant'` rows (restaurant meals, and
+everyday snacks: `food_group` "Restaurant · <Cuisine>" / "Snack · <Kind>") never match an ingredient; the Food
+list's picker browses them by group (`GET /api/foods/groups`, `GET /api/foods?group=`).
 The add fields (Grocery, My kitchen, recipe ingredients) use `foodSuggest` in `web/app.js`: a dropdown
 of catalog matches under the field. Picking one in Grocery/My kitchen opens `foodQtySheet` (name made
 plain by `shortFood`, size from the package/measures, how many, and where for the kitchen);

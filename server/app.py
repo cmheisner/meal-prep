@@ -2463,12 +2463,12 @@ def ideas(limit: int = 6, category: str = "", good_for: str = ""):
 # ---------------------------------------------------------------- foods reference + notes
 
 @app.get("/api/foods", dependencies=auth, summary="Search the food catalog; every word must match")
-def foods(q: str = "", limit: int = 100):
+def foods(q: str = "", limit: int = 100, group: str = ""):
     """'black beans' finds USDA's 'Beans, black, mature seeds, canned'. Ranking: your own foods
     (the recipe sheet, added by hand) first, then names where the words are whole words, most of
     all in the part before the first comma (USDA's 'Milk, reduced fat, 2%' is milk; 'Eggplant' is
     not eggs), then shorter (plainer) names. limit=0 returns everything (the sheet importer's
-    duplicate check)."""
+    duplicate check). group= keeps one food_group (see /api/foods/groups)."""
     # 'beans' should also find 'bean' and the other way round
     stems = [w[:-1] if len(w) > 3 and w.endswith("s") else w for w in re.findall(r"[\w%']+", q.lower())][:8]
     where = " AND ".join("lower(name) LIKE ?" for _ in stems) or "1"
@@ -2492,8 +2492,17 @@ def foods(q: str = "", limit: int = 100):
         # restaurant dishes rank with USDA, by match: 'chicken' finds chicken first, 'pad thai' the dish
         return (f.get("source") in ("usda", "restaurant"), -score, len(name), name)
 
+    if group:
+        found = [f for f in found if f.get("food_group") == group]
     found.sort(key=rank)
     return found[:min(limit, 500)] if limit > 0 else found
+
+
+@app.get("/api/foods/groups", dependencies=auth, summary="The groups of restaurant meals and snacks, to browse")
+def food_groups():
+    with db() as con:
+        return rows(con.execute("SELECT food_group AS name, COUNT(*) AS n FROM foods WHERE source='restaurant' "
+                                "GROUP BY food_group ORDER BY food_group"))
 
 
 @app.post("/api/foods", dependencies=auth)

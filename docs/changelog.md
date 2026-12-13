@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-12: Browse restaurant meals and snacks
+
+- **Log food → Food list** has a group picker: restaurant meals by cuisine, and snacks by kind. Before, those
+  dishes only showed up if you searched for them by name.
+
 ## 2026-12-12: Opened items keep less long
 
 - A kitchen item's edit sheet has **Opened yet? Sealed / Opened** (with the day) for foods that keep less once open:

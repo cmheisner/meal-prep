@@ -1294,7 +1294,7 @@ async function logSheet({ date, slot, recipe, mods, custom }) {
     <div class="seg" id="l-tabs"><button data-t="recipe" class="on">Recipe</button><button data-t="food">Food list</button><button data-t="custom">Custom</button></div>
     <div id="l-body" style="margin-top:10px"></div>
     <div class="row"><button class="btn" id="l-back">Pick another</button><span class="m-kc" id="l-kc"></span><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="l-go">Log it</button></div>`, { onClose: () => shot && URL.revokeObjectURL(shot) });
-  let mode = custom ? 'custom' : 'recipe', chosen = recipe || null, food = null, foodQ = '', resuggest = null;
+  let mode = custom ? 'custom' : 'recipe', chosen = recipe || null, food = null, foodQ = '', foodG = '', resuggest = null;
   const body = $('#l-body', s.el);
   // Each step puts its own Log it / Pick another in the pinned footer row (hidden while picking).
   const foot = (go, back) => {
@@ -1369,14 +1369,29 @@ async function logSheet({ date, slot, recipe, mods, custom }) {
       $('#res', body).onclick = (e) => { if (e.target.closest('#l-new2')) { e.preventDefault(); return newRecipe(); } const li = e.target.closest('[data-r]'); if (li) { chosen = all.find((r) => r.id === Number(li.dataset.r)); if (!slotFixed) $('#l-slot', s.el).value = usualSlot(chosen, last); draw(); } };
     } else if (mode === 'food') {
       if (food) return foodPortion(body, food, save, () => { food = null; draw(); }, foot);
-      body.innerHTML = `<input type="search" id="q" placeholder="Search foods: black beans, 2% milk, banana" value="${esc(foodQ)}"><ul class="list picklist" id="res"></ul>`;
+      body.innerHTML = `<div class="stack"><select id="fg" aria-label="Food group" hidden></select><input type="search" id="q" placeholder="Search foods: black beans, 2% milk, banana" value="${esc(foodQ)}"></div><ul class="list picklist" id="res"></ul>`;
+      let seq = 0;
       const show = async (q) => {
         foodQ = q;
-        const fs = await api('/api/foods?q=' + encodeURIComponent(q) + '&limit=60', { nocache: true }); // not kept offline: one copy per search would fill localStorage
+        const my = ++seq;
+        // With a group picked, list all of it (A to Z until something is typed)
+        const fs = await api('/api/foods?q=' + encodeURIComponent(q) + (foodG ? '&limit=500&group=' + encodeURIComponent(foodG) : '&limit=60'), { nocache: true }); // not kept offline: one copy per search would fill localStorage
+        if (my !== seq) return;
+        if (foodG && !q.trim()) fs.sort((a, b) => a.name.localeCompare(b.name));
         $('#res', body).innerHTML = fs.map((f) => `<li data-f="${f.id}" style="cursor:pointer"><div class="grow">${esc(f.name)}<div class="sub">${esc(f.serving || '1 serving')} · ${round(f.kcal)} kcal${f.protein_g != null ? ' · ' + round(f.protein_g) + ' g protein' : ''}${f.food_group ? ' · ' + esc(f.food_group) : ''}</div>${f.package ? `<div class="sub muted">Package: ${esc(f.package)}</div>` : ''}</div>${icon('right')}</li>`).join('') || '<li class="muted">No match. Try fewer words, or use Custom.</li>';
         $$('[data-f]', body).forEach((li) => li.onclick = () => { food = fs.find((x) => x.id === Number(li.dataset.f)); draw(); });
       };
       show(foodQ);
+      // Restaurant meals and snacks only turn up in a search, so they can also be browsed by group
+      GET('/api/foods/groups').then((gs) => {
+        const sel = $('#fg', body), kinds = {};
+        if (!sel || !gs.length) return;
+        for (const g of gs) { const [kind, sub] = g.name.split(' · '); (kinds[kind] = kinds[kind] || []).push([g.name, sub || kind, g.n]); }
+        sel.innerHTML = '<option value="">All foods (or browse restaurant meals and snacks)</option>' + Object.entries(kinds).map(([kind, xs]) =>
+          `<optgroup label="${esc(kind === 'Restaurant' ? 'Restaurant meals' : kind === 'Snack' ? 'Snacks' : kind)}">${xs.map(([v, l, n]) => `<option value="${esc(v)}" ${v === foodG ? 'selected' : ''}>${esc(l)} (${n})</option>`).join('')}</optgroup>`).join('');
+        sel.hidden = false;
+        sel.onchange = () => { foodG = sel.value; show(foodQ); };
+      }).catch(() => {}); // an older server has no groups: the search still works
       let t; $('#q', body).oninput = (e) => { clearTimeout(t); t = setTimeout(() => show(e.target.value), 200); };
     } else {
       body.innerHTML = `<div class="stack"><label class="f"><span>What did you eat?</span><input type="text" id="c-t" placeholder="e.g. Greek yogurt with berries"></label>
