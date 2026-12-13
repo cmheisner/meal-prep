@@ -2400,7 +2400,8 @@ async function madePlan(x) {
 // Just cooked: save what wasn't eaten as a kitchen meal (servings), ready to plan as leftovers.
 function leftoversSheet(recipe_id, title, servings) {
   const people = Math.max(1, (state.profiles || []).length);
-  const n = Math.max(1, Math.round((Number(servings) || 0) - people));
+  const n = Math.round((Number(servings) || 0) - people);
+  if (n < 1) return; // all eaten tonight; a meal can still be added in My kitchen
   mealSheet({ name: title || '', recipe_id, n, made: true, intro: `Made ${fmtNum(Number(servings) || 0)} serving${servings == 1 ? '' : 's'}? Save what's left for another day. Cancel if nothing is left.` });
 }
 async function madeRecipe(r, servings, mods) {
@@ -2410,7 +2411,7 @@ async function madeRecipe(r, servings, mods) {
     const p = today.find((x) => x.recipe_id === r.id && !x.made_at && !x.leftover); // eating leftovers isn't cooking it
     const res = p ? await POST(`/api/plan/${p.id}/made`, { mods }) : await POST(`/api/recipes/${r.id}/made`, { servings, mods });
     madeToast(res);
-    if (!res.already && !isDrink(r)) leftoversSheet(r.id, r.title, p ? p.servings : servings);
+    if (!res.already && !isDrink(r) && !(p && p.repeat_id)) leftoversSheet(r.id, r.title, p ? p.servings : servings);
   } catch (e) { fail(e); }
 }
 
@@ -3964,7 +3965,7 @@ async function planSheet({ date, recipe, leftoverId }) {
     <div class="seg" id="p-mode"><button type="button" data-m="cook">Cook it</button><button type="button" data-m="lo">Leftovers<span id="p-lon"></span></button></div>
     <div class="grid3"><label class="f"><span>Date</span><input type="date" id="p-d" value="${date}"></label>
       <label class="f"><span>Meal</span><select id="p-s">${SLOTS.map((x) => `<option ${x === planSlot(recipe) ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
-      <label class="f"><span>Servings</span><input type="number" id="p-n" step="0.5" min="0.5" value="${recipe ? recipe.servings || 2 : 2}"></label></div>
+      <label class="f"><span id="p-nl">Servings</span><input type="number" id="p-n" step="0.5" min="0.5" value="${recipe ? recipe.servings || 2 : 2}"></label></div>
     <div id="p-cook" class="stack">
       <label class="row" style="gap:8px"><input type="checkbox" id="p-rep"><span>Every day from this date <small class="muted">(like a morning coffee: shows how long the kitchen's stock lasts)</small></span></label>
       ${recipe ? `<div class="modserv"><div class="grow"><span class="sub muted">Recipe</span><b style="display:block">${esc(recipe.title)}</b></div></div>`
@@ -4004,6 +4005,9 @@ async function planSheet({ date, recipe, leftoverId }) {
     $$('#p-mode [data-m]', s.el).forEach((x) => x.classList.toggle('on', x.dataset.m === m));
     $('#p-cook', s.el).hidden = m !== 'cook'; $('#p-lo', s.el).hidden = m !== 'lo';
     if ($('#p-go', s.el)) $('#p-go', s.el).hidden = m !== 'cook';
+    // Leftovers: one serving (or container) each, not the whole batch the recipe makes.
+    $('#p-nl', s.el).textContent = m === 'lo' ? 'How many' : 'Servings';
+    if (!nTyped) $('#p-n', s.el).value = m === 'lo' ? Math.max(1, (state.profiles || []).length) : recipe ? recipe.servings || 2 : 2;
   };
   $('#p-mode', s.el).onclick = (e) => { const b = e.target.closest('[data-m]'); if (b) setMode(b.dataset.m); };
   setMode(mode);
@@ -4018,7 +4022,7 @@ async function planSheet({ date, recipe, leftoverId }) {
     try {
       const res = await POST('/api/plan', { date: d, slot: $('#p-s', s.el).value, leftover_id: it.id, servings: n });
       s.close();
-      toast(`Planned ${it.name} leftovers for ${fmtDay(d)}${n < asked ? ` (${fmtNum(n)}: all that's left)` : ''}`, 6000, { label: 'Undo', run: async () => { try { await DEL(`/api/plan/${res.id}`); render(); } catch (err) { fail(err); } } });
+      toast(`Planned ${res.take || 'leftovers'} of ${it.name} for ${fmtDay(d)}${n < asked ? " (all that's left)" : ''}`, 6000, { label: 'Undo', run: async () => { try { await DEL(`/api/plan/${res.id}`); render(); } catch (err) { fail(err); } } });
       render();
     } catch (err) { fail(err); }
   };

@@ -2405,8 +2405,9 @@ def _plan_leftover(con, data: dict, fid: int) -> dict:
     t = _term(it["qty"])
     pid = _insert(con, "plan", {**data, "recipe_id": it["recipe_id"], "note": "" if it["recipe_id"] else it["name"],
                                 "servings": n, "leftover": 1, "shopped": 1})
-    _insert(con, "plan_use", {"plan_id": pid, "fridge_id": fid, "qty": _fmt_term(t, n * t["f"]) if t else ""})
-    return {"id": pid, "leftover": True}
+    take = _fmt_term(t, n * t["f"]) if t else ""
+    _insert(con, "plan_use", {"plan_id": pid, "fridge_id": fid, "qty": take})
+    return {"id": pid, "leftover": True, "take": take}
 
 
 def _eat_leftover(con, pid: int) -> dict:
