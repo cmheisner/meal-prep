@@ -3522,7 +3522,7 @@ function fridgeEdit(it) {
     <label class="f"><span>Use by</span><input type="date" id="fe-x" value="${esc(it.expires_at)}"><small class="muted">Worked out for you${it.kind ? ` (${esc(it.kind)})` : ''}. Changing the bought date works it out again; change this only if you know better.</small></label>
     <label class="f"><span>Description</span><input type="text" id="fe-no" value="${esc(it.note)}" placeholder="e.g. Prego three cheese"></label>
     <div class="row"><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="fe-s">Save</button></div></div>`);
-  let meal = it.meal ? 1 : 0, pkg = it.package || 'fresh', stored = it.stored || '';
+  let meal = it.meal ? 1 : 0, pkg = it.package || 'fresh', stored = it.stored || '', loc = it.location;
   $('#fe-st', s.el).onclick = (e) => { const b = e.target.closest('[data-st]'); if (!b) return; stored = stored === b.dataset.st ? '' : b.dataset.st; $$('#fe-st [data-st]', s.el).forEach((x) => x.classList.toggle('on', x.dataset.st === stored)); };
   $('#fe-t', s.el).onclick = (e) => { const b = e.target.closest('[data-t]'); if (!b) return; meal = Number(b.dataset.t); $$('#fe-t [data-t]', s.el).forEach((x) => x.classList.toggle('on', x === b)); $('#fe-pw', s.el).hidden = $('#fe-uw', s.el).hidden = !!meal; $('#fe-sw', s.el).hidden = !meal; };
   // Full / 3/4 / 1/2 / 1/4: Qty = that much of the full container.
@@ -3542,10 +3542,7 @@ function fridgeEdit(it) {
     const d = $('#fe-od', s.el); d.hidden = b.dataset.o !== '1'; if (!d.hidden && !$('input', d).value) $('input', d).value = todayISO();
   });
   $('#fe-p', s.el).onclick = (e) => { const b = e.target.closest('[data-p]'); if (!b) return; pkg = b.dataset.p; $$('#fe-p [data-p]', s.el).forEach((x) => x.classList.toggle('on', x === b)); };
-  $('#fe-l', s.el).onclick = async (e) => {
-    const b = e.target.closest('[data-l]'); if (!b || b.dataset.l === it.location) return;
-    try { await POST(`/api/fridge/${it.id}/move`, { location: b.dataset.l }); s.close(); render(); } catch (err) { fail(err); }
-  };
+  $('#fe-l', s.el).onclick = (e) => { const b = e.target.closest('[data-l]'); if (!b) return; loc = b.dataset.l; $$('#fe-l [data-l]', s.el).forEach((x) => x.classList.toggle('on', x === b)); };
   $('#fe-s', s.el).onclick = async () => {
     const body = { name: $('#fe-n', s.el).value.trim() || it.name, qty: amtValue($('#fe-q', s.el)), note: $('#fe-no', s.el).value.trim() };
     if (meal !== (it.meal ? 1 : 0)) body.meal = meal;
@@ -3564,7 +3561,11 @@ function fridgeEdit(it) {
       if (!!a !== !!c) return toast('Fill in both sides, e.g. 2 tbsp = 1 oz');
       if (a && c) body.same_as = [a, c]; else if ((it.same_as || []).length) body.same_as = [];
     }
-    try { await PUT(`/api/fridge/${it.id}`, body); s.close(); render(); } catch (e) { fail(e); }
+    // Move first: it works out a new use-by date, and a date typed above still wins.
+    try {
+      if (loc !== it.location) await POST(`/api/fridge/${it.id}/move`, { location: loc });
+      await PUT(`/api/fridge/${it.id}`, body); s.close(); render();
+    } catch (e) { fail(e); }
   };
 }
 

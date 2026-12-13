@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-13: Edit item stays open when you pick where it's stored
+
+- Tapping Fridge / Freezer / Pantry only selects it now; the sheet stays open and the move (with its
+  new use-by date) happens on Save. Cancel leaves the item where it was.
+
 ## 2026-12-13: "Upload a picture" in Log food
 
 - The Log food chooser's second button now reads **Upload a picture** (was **Upload a screenshot**). Nothing else changed.
