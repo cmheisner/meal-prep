@@ -2508,11 +2508,34 @@ def _counted(need: dict) -> bool:
     return not (words & _STAPLES and words <= _STAPLE_WORDS)
 
 
+_CHEESES = {"mozzarella", "cheddar", "parmesan", "provolone", "feta", "ricotta", "jack"}
+
+
+def _close_words(name: str) -> tuple:
+    w = tuple(x for x in _words(name) if x not in DESCRIPTORS)
+    if len(w) > 1 and w[-1] == "cheese" and w[-2] in _CHEESES:
+        w = w[:-1]
+    return ("rice",) if set(w) - {"long", "grain"} == {"white", "rice"} else w
+
+
+def _have_some(kitchen: list, name: str) -> bool:
+    """Looser than same_food, only for ranking (never for shopping): 'Mozzarella cheese' is the shredded
+    mozzarella, and 'Truffle marinara sauce' is a marinara sauce. A one-word name must match exactly, so
+    'peanut butter' isn't butter."""
+    a = _close_words(name)
+    for it in kitchen:
+        b = _close_words(it["name"])
+        short, long = sorted((a, b), key=len)
+        if short and (short == long or len(short) > 1 and long[-len(short):] == short):
+            return True
+    return False
+
+
 @app.get("/api/ideas", dependencies=auth, summary="Recipes ranked by what's in the kitchen, then the usual ones")
 def ideas(limit: int = 6, category: str = "", good_for: str = ""):
-    """tier 1 = everything is in the kitchen, 2 = at least half, 3 = had before, 4 = never had (the app offers
+    """tier 1 = everything is in the kitchen (in full), 2 = at least half is (any amount), 3 = had before, 4 = never had (the app offers
     those as 'Try something new', and they come last). Mains and meal prep come before sides, desserts and
-    drinks; anything eaten or planned in the last week goes behind the rest, longest ago first. Water, ice,
+    drinks; among each, what was eaten or planned in the last week goes behind the rest, longest ago first. Water, ice,
     salt, pepper and optional ingredients aren't counted."""
     sql = ("SELECT r.id, r.title, r.category, COALESCE(r.kcal_per_serving, r.est_kcal) AS kcal_per_serving, "
            "EXISTS (SELECT 1 FROM recipe_fav f WHERE f.recipe_id=r.id AND f.household_id=?) AS favorite, "
@@ -2547,10 +2570,14 @@ def ideas(limit: int = 6, category: str = "", good_for: str = ""):
             had[x["recipe_id"]] = had.get(x["recipe_id"], 0) + 1
         for r in found:
             needs = [n for n in _needs({"ingredients": ingredients.get(r["id"], [])}, 1.0) if _counted(n)]
-            missing = [n["name"] for n in needs if _take(con, n, kitchen=kitchen)[1] > 0]
+            missing, got = [], 0
+            for n in needs:
+                picks, short = _take(con, n, kitchen=kitchen)
+                if short > 0:
+                    missing.append(n["name"])
+                got += bool(picks) or short <= 0 or _have_some(kitchen, n["name"])
             r["times"] = had.get(r["id"], 0)
             r["need_n"], r["missing_n"], r["missing"] = len(needs), len(missing), missing[:3]
-            got = len(needs) - len(missing)
             r["tier"] = (1 if needs and not missing else 2 if got and got * 2 >= len(needs)
                          else 3 if r["times"] else 4)
     since = (date.today() - timedelta(days=7)).isoformat()
@@ -2561,7 +2588,7 @@ def ideas(limit: int = 6, category: str = "", good_for: str = ""):
         meal = r["category"] in ("Mains", "Meal Prep")
         mix = hashlib.md5(f"{today}:{r['id']}".encode()).digest()  # ties shuffle daily, not on every refresh
         recent = last >= since
-        return (r["tier"] == 4, recent, last if recent else "", not meal, r["tier"], r["missing_n"], -r["times"],
+        return (r["tier"] == 4, not meal, recent, last if recent else "", r["tier"], r["missing_n"], -r["times"],
                 f"{1 - r['favorite']}{last}", mix)
 
     found.sort(key=rank)

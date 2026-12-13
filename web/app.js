@@ -1486,14 +1486,12 @@ function recipeCard(r) {
 // "Try something new" (state.tryNew) shows only what the household has never had.
 const IDEA_MS = 20000, IDEA_HOLD = 60000; // HOLD: the wait after an arrow is pressed
 const ideaDeck = { order: [], by: new Map(), start: 0, size: 4, due: 0, turn: 0 };
+const isMain = (r) => r.category === 'Mains' || r.category === 'Meal Prep';
+const mainsFirst = (xs) => [...xs].sort((a, b) => isMain(b) - isMain(a)); // else keeps the server's order
 function loadIdeas(list, size) {
   ideaDeck.size = size;
-  const pool = list.filter((r) => (state.tryNew ? !r.times : r.tier !== 4));
+  const pool = state.tryNew ? mainsFirst(list.filter((r) => !r.times)) : list.filter((r) => r.tier !== 4);
   list = pool.length || state.tryNew ? pool : list; // empty kitchen and nothing had yet: show something
-  // Leave out what was eaten in the last week or is planned, unless that leaves too few to show.
-  const since = addDays(todayISO(), -7);
-  const fresh = list.filter((r) => !((r.last_eaten || '') >= since || (r.last_planned || '') >= since));
-  if (fresh.length >= size) list = fresh;
   ideaDeck.by = new Map(list.map((r) => [r.id, r]));
   ideaDeck.order = list.map((r) => r.id);
   if (ideaDeck.start >= list.length) ideaDeck.start = 0;
@@ -4005,7 +4003,8 @@ async function viewPlan(main) {
     // Asked again for each day: the last pick has set food aside and now counts as recent.
     const next = async () => {
       const xs = await api('/api/ideas?limit=-1&good_for=Dinner', { nocache: true });
-      return xs.find((r) => r.tier !== 4) || xs[0];
+      const mains = xs.filter(isMain); // not a side on its own
+      return mains.find((r) => r.tier !== 4) || mains[0] || xs[0];
     };
     if (!(await next())) return toast('No recipes are marked good for dinner yet');
     const all = { ids: [], added: [], merged: [], from_fridge: [] };
@@ -4096,7 +4095,7 @@ async function planSheet({ date, recipe, leftoverId }) {
   }).catch(() => { $('#p-lores', s.el).innerHTML = '<li class="muted">Couldn\'t load My kitchen.</li>'; });
   if (recipe) { $('#p-go', s.el).onclick = () => add(recipe.id); return; }
   const ideas = await GET('/api/ideas?limit=-1'); // every recipe, so the search finds any of them
-  const show = (q) => { $('#p-res', s.el).innerHTML = ideas.filter((r) => (!state.tryNew || !r.times) && r.title.toLowerCase().includes(q.toLowerCase())).slice(0, 50).map((r) => `<li data-r="${r.id}" style="cursor:pointer"><div class="grow">${esc(r.title)}<div class="sub">${[esc(r.category), haveText(r), r.last_eaten ? 'last eaten ' + fmtDay(r.last_eaten) : ''].filter(Boolean).join(' · ')}</div></div>${icon('plus')}</li>`).join(''); };
+  const show = (q) => { $('#p-res', s.el).innerHTML = (!q && state.tryNew ? mainsFirst(ideas.filter((r) => !r.times)) : ideas.filter((r) => r.title.toLowerCase().includes(q.toLowerCase()))).slice(0, 50).map((r) => `<li data-r="${r.id}" style="cursor:pointer"><div class="grow">${esc(r.title)}<div class="sub">${[esc(r.category), haveText(r), r.last_eaten ? 'last eaten ' + fmtDay(r.last_eaten) : ''].filter(Boolean).join(' · ')}</div></div>${icon('plus')}</li>`).join(''); };
   show('');
   $('#p-q', s.el).oninput = (e) => show(e.target.value);
   $('[data-trynew]', s.el).onclick = (e) => {
