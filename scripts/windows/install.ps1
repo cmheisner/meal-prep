@@ -3,10 +3,10 @@
 #     powershell -ExecutionPolicy Bypass -File scripts\windows\install.ps1
 #
 # Creates three scheduled tasks (same approach as SmartCamperAPI):
-#   MealPrepAPI     - the FastAPI server on port 8770, at logon, restarts on failure
-#   MealPrepTunnel  - cloudflared quick tunnel + Gist URL publisher, at logon
+#   MealPrepAPI     - the FastAPI server on port 8770, at boot, restarted if it exits
+#   MealPrepTunnel  - cloudflared quick tunnel + Gist URL publisher, at boot
 #   MealPrepBackup  - nightly 3:15 AM backup, uploaded to Google Drive with rclone (setup_drive.ps1)
-# Tasks run in your logged-in session (so they can see the Google Drive folder).
+# Tasks run as you, whether or not anyone is signed in, so a reboot needs no one at the PC.
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
@@ -44,8 +44,8 @@ if (-not $rcloneHit) {
 $user = "$env:USERDOMAIN\$env:USERNAME"
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
     -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero) -StartWhenAvailable
-# Interactive: runs in your logged-in session so it can see the Google Drive (G:) folder.
-$principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
+# S4U: runs without a sign-in and without storing a password (no mapped network drives).
+$principal = New-ScheduledTaskPrincipal -UserId $user -LogonType S4U -RunLevel Limited
 
 function Register($name, $action, $trigger) {
     Unregister-ScheduledTask -TaskName $name -Confirm:$false -ErrorAction SilentlyContinue
@@ -57,10 +57,10 @@ Write-Host "==> Registering scheduled tasks"
 # conhost --headless: no console window. With Windows Terminal as the default terminal (Windows 11),
 # -WindowStyle Hidden is ignored and an empty window stays open; closing it stops the task.
 $api = New-ScheduledTaskAction -Execute "conhost.exe" -Argument "--headless powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$root\scripts\windows\run_api.ps1`"" -WorkingDirectory $root
-Register "MealPrepAPI" $api (New-ScheduledTaskTrigger -AtLogOn -User $user)
+Register "MealPrepAPI" $api (New-ScheduledTaskTrigger -AtStartup)
 
 $tun = New-ScheduledTaskAction -Execute "conhost.exe" -Argument "--headless powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$root\scripts\windows\tunnel.ps1`"" -WorkingDirectory $root
-Register "MealPrepTunnel" $tun (New-ScheduledTaskTrigger -AtLogOn -User $user)
+Register "MealPrepTunnel" $tun (New-ScheduledTaskTrigger -AtStartup)
 
 $bak = New-ScheduledTaskAction -Execute "conhost.exe" -Argument "--headless `"$venvPy`" server\backup.py" -WorkingDirectory $root
 Register "MealPrepBackup" $bak (New-ScheduledTaskTrigger -Daily -At 3:15am)

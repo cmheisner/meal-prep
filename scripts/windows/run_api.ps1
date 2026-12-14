@@ -11,10 +11,20 @@ if (Test-Path $envFile) {
     $m = Select-String -Path $envFile -Pattern '^\s*PORT\s*=\s*(\d+)' | Select-Object -First 1
     if ($m) { $port = $m.Matches[0].Groups[1].Value }
 }
-# Stopping the scheduled task kills only this wrapper, not uvicorn, so an old server can keep the
-# port and the new one fails to bind. Stop any earlier copy of this server before starting.
+# Stopping the scheduled task may leave this wrapper or uvicorn running, so an old server can keep the
+# port and the new one fails to bind. Stop any earlier copy before starting (wrapper first, or its
+# loop would start the server again).
+Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" |
+    Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like "*-File*$PSCommandPath*" } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 Get-CimInstance Win32_Process -Filter "Name='python.exe'" |
     Where-Object { $_.CommandLine -like "*uvicorn server.app:app*--port $port*" } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 Start-Sleep -Seconds 1
-& $python -m uvicorn server.app:app --host 0.0.0.0 --port $port >> (Join-Path $root "data\server.log") 2>&1
+# Task Scheduler's restart-on-failure doesn't see uvicorn exiting, so restart it here.
+$log = Join-Path $root "data\server.log"
+while ($true) {
+    & $python -m uvicorn server.app:app --host 0.0.0.0 --port $port >> $log 2>&1
+    "$(Get-Date -Format s)  server exited ($LASTEXITCODE); restarting in 10s" >> $log
+    Start-Sleep -Seconds 10
+}

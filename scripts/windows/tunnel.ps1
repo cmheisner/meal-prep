@@ -1,7 +1,7 @@
 # tunnel.ps1 - Runs a cloudflared quick tunnel to the Meal Prep server and keeps the
 # public URL in a GitHub Gist up to date, so the website can always find the PC.
 #
-# Started at logon by the "MealPrepTunnel" scheduled task (install.ps1).
+# Started when the PC boots by the "MealPrepTunnel" scheduled task (install.ps1).
 # Needs in .env:  GIST_ID, GITHUB_TOKEN (classic token with only the "gist" scope)
 # Optional:       GIST_FILENAME (default mealprep-url.txt), PORT (8770),
 #                 CLOUDFLARED_METRICS_PORT (20243; SmartCamper's tunnel uses 20242)
@@ -40,6 +40,16 @@ function Publish($url) {
         return $true
     } catch { Log "gist update failed: $($_.Exception.Message)"; return $false }
 }
+
+# Stopping the task can leave the old wrapper or cloudflared running; a leftover would keep the
+# metrics port and its old address could be published again.
+Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" |
+    Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like "*-File*$PSCommandPath*" } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+Get-CimInstance Win32_Process -Filter "Name='cloudflared.exe'" |
+    Where-Object { $_.CommandLine -like "*--metrics localhost:$metricsPort*" } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+Start-Sleep -Seconds 1
 
 while ($true) {
     Log "starting cloudflared -> http://localhost:$port"

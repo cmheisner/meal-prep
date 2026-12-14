@@ -26,6 +26,8 @@ on the PC and it does sections 1 and 2 for you.
    `powershell -ExecutionPolicy Bypass -File scripts\windows\setup_drive.ps1` and sign in when the
    browser opens. It creates the rclone remotes `gdrive` and `gdrive-mealprep` (→ `My Drive\Meal Prep Backups`)
    in `%APPDATA%\rclone\rclone.conf` and sets `RCLONE_REMOTE` in `.env`.
+   The server and tunnel start when the PC boots, with no sign-in needed. To have the PC turn
+   itself back on after a power cut, set the BIOS option **Restore on AC power loss** to **Power On**.
 6. Check: http://localhost:8770/app/ opens the site straight from the PC, and `data\tunnel.log`
    shows `published https://....trycloudflare.com to gist` within about 30 seconds.
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-14: Server comes back after a reboot on its own
+
+- The server, tunnel and backup tasks now run without anyone signed in; the server and tunnel start when the PC boots.
+- The server is restarted if it stops, and restarting either task first clears out leftover copies.
+- To apply on the PC: run `scripts\windows\install.ps1` again (admin PowerShell).
+
 ## 2026-12-13: Amount in Edit food
 
 - **Edit food** in the diary now has **Measure** and **How many**, as in Log food. Changing either works out the

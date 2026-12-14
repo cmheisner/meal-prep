@@ -108,7 +108,7 @@ Copy `.env.example` to `.env` and set:
   `data\backup.log` shows `uploaded mealprep_*.db` and `rclone ls gdrive-mealprep:db` lists it.
 
 ### 10. Survive a reboot
-- The tasks start at logon. If I'm OK with a reboot, **ASK ME** first, then reboot, log back in,
+- The tasks start at boot. If I'm OK with a reboot, **ASK ME** first, then reboot,
   and repeat step 7. Otherwise stop and start both tasks
   (`Stop-ScheduledTask`/`Start-ScheduledTask` on `MealPrepAPI` and `MealPrepTunnel`) and repeat step 7.
 
