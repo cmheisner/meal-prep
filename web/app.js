@@ -312,6 +312,10 @@ function toast(msg, ms = 2400, action = null) {
 }
 function fail(e) { console.error(e); toast(e.message || String(e), 3500); }
 
+// Puts the cursor in a text box so typing can start right away. Not on phones, where it would pop up
+// the keyboard over the sheet.
+function autofocus(el) { if (el && matchMedia('(min-width: 700px)').matches) el.focus(); }
+const TEXT_FIELDS = 'input:not([type]), input[type=text], input[type=search], input[type=url], input[type=password], textarea';
 // sticky: only its own buttons close it (no tap outside, Escape or phone Back), for sheets holding
 // work that would be lost, like a photo scan review.
 function sheet(html, { wide = false, cls = '', onClose = null, sticky = false } = {}) {
@@ -343,8 +347,7 @@ function sheet(html, { wide = false, cls = '', onClose = null, sticky = false } 
   scrim.addEventListener('click', (e) => { if ((e.target === scrim && !sticky) || e.target.closest('[data-close]')) close(); });
   document.addEventListener('keydown', onKey);
   const el = scrim.firstElementChild;
-  const first = el.querySelector('input, select, textarea');
-  if (first && matchMedia('(min-width: 700px)').matches) first.focus();
+  autofocus($$(TEXT_FIELDS, el).find((x) => x.getClientRects().length && !x.disabled && !x.readOnly));
   return { el, close };
 }
 // While a sticky sheet is open, the phone's Back gesture stays on the page (an extra history entry
@@ -387,9 +390,21 @@ const viewingOther = () => viewedId() !== profileId();
 function profileChips() {
   if (state.profiles.length < 2) return '';
   const pick = `<label class="whopick"><select class="chip on" data-who aria-label="Whose day to look at">${state.profiles.map((p) => `<option value="${p.id}" ${p.id === viewedId() ? 'selected' : ''}>${esc(p.name)}${p.id === profileId() ? ' (you)' : ''}</option>`).join('')}</select>${icon('down')}</label>`;
+  return pick + viewingBanner();
+}
+function viewingBanner() {
   const v = viewingOther() && viewedProfile();
-  return pick + (v ?`<p class="banner row" style="margin-top:10px;gap:8px"><span class="grow">Viewing <b>${esc(v.name)}</b> (view only). Anything you log goes in your own diary.</span>
-    <button class="btn sm" data-viewme>Back to me</button></p>` : '');
+  return v ?`<p class="banner row" style="margin-top:10px;gap:8px"><span class="grow">Viewing <b>${esc(v.name)}</b> (view only). Anything you log goes in your own diary.</span>
+    <button class="btn sm" data-viewme>Back to me</button></p>` : '';
+}
+// The name in the diary's greeting, itself the dropdown: an unseen select over the text, so the
+// heading stays only as wide as the name shown.
+function nameInTitle() {
+  const v = viewedProfile();
+  if (!v) return '';
+  const first = esc(v.name.split(' ')[0]);
+  if (state.profiles.length < 2) return first;
+  return `<span class="namepick">${first}${icon('down')}<select data-who aria-label="Whose day to look at">${state.profiles.map((p) => `<option value="${p.id}" ${p.id === v.id ? 'selected' : ''}>${esc(p.name)}${p.id === profileId() ? ' (you)' : ''}</option>`).join('')}</select></span>`;
 }
 function bindProfileChips(root) {
   $$('[data-who]', root).forEach((s) => s.onchange = () => { const id = Number(s.value); viewPid = id === profileId() ? null : id; render(); });
@@ -752,9 +767,9 @@ function calorieCard(p, entries, { cheer = false } = {}) {
   const line = !cheer ? '' : !t.kcal ? 'A fresh start. Log your first bite!' : left < 0 ? 'A little over today, and that\'s okay.'
     : pct >= 85 ? 'Nearly there. Room for something light.' : pct >= 50 ? 'Halfway there. Nicely done!' : 'Plenty of room left. Enjoy!';
   const mbar = (cls, label, v, goal) => `<div class="macro ${cls}"><div class="row"><span class="grow">${label}</span><span class="muted">${round(v)} of ${goal} g</span></div><div class="bar"><i style="width:${Math.min(100, (v / goal) * 100)}%"></i></div></div>`;
-  return `<div class="card kcal-card"><div class="row" style="gap:20px;align-items:center">
+  return `<div class="card kcal-card"><div class="row kcal-row">
       <div class="ring ${left < 0 ? 'over' : ''}" style="--p:${pct}"><div><span><b>${n(Math.abs(left))}</b><small>${left < 0 ? 'kcal over' : 'kcal to go'}</small></span></div></div>
-      <div class="grow stack" style="gap:9px;min-width:170px">
+      <div class="grow stack kcal-macros">
         ${line ? `<div class="cheer">${line}</div>` : ''}
         <div class="muted" style="font-size:.88rem">${n(t.kcal)} eaten · goal ${n(st.target_kcal)}</div>
         ${mbar('prot', 'Protein', t.protein, st.protein_g)}${mbar('carb', 'Carbs', t.carbs, st.carbs_g)}${mbar('fat', 'Fat', t.fat, st.fat_g)}
@@ -1104,7 +1119,7 @@ function foodPortion(body, f, save, back, foot) {
     ${f.package ? `<div class="sub muted">Typical package: ${esc(f.package)}</div>` : ''}</div>
     ${portions.length > 1 ? `<label class="f"><span>Measure</span><select id="fp-p">${portions.map((p, i) => `<option value="${i}">${esc(p.label)}${p.label === '100 g' ? '' : ` (${Math.round(p.g)} g)`}</option>`).join('')}</select></label>` : ''}
     <div class="modserv"><div class="grow"><b>How many</b><div class="sub muted" id="fp-l"></div></div><div class="stepper"><button id="m" aria-label="Less">−</button>${stepInp('sv', 'How many')}<button id="p" aria-label="More">+</button></div></div>
-    <div><div class="modsec">Nutrition</div><table id="fp-n" class="nutri"></table></div>
+    <details class="mods"><summary><span class="grow"><b>Nutrition</b></span>${icon('down')}</summary><table id="fp-n" class="nutri"></table></details>
     ${FOOD_CREDIT[f.source] ? `<div class="sub muted">Nutrition: ${FOOD_CREDIT[f.source]}.</div>` : ''}</div>`;
   const upd = () => {
     $('#fp-l', body).textContent = `× ${label()}`;
@@ -1628,6 +1643,7 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
         }
         save({ text: t, ...nut, note: $('#c-n', body).value });
       }, back);
+      autofocus($('#c-t', body));
     } else {
       await search();
     }
@@ -1647,6 +1663,7 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
         <div class="chips filt" id="l-kind"><span class="muted chips-l">Show</span>${[['all', 'Everything'], ['recipes', 'Recipes'], ['foods', 'Foods']].map(([k, l]) => `<button type="button" class="chip" data-k="${k}">${l}</button>`).join('')}</div>
         <select id="fg" aria-label="Browse restaurant meals and snacks" hidden></select></div>
       <ul class="list picklist" id="res" style="max-height:56vh"></ul>`;
+    autofocus($('#q', body));
     let foods = [], pending = false, loading = false, t;
     const view = () => (cooking ? 'recipes' : group ? 'foods' : kind);
     const row = (attr, title, sub) => `<li ${attr} style="cursor:pointer"><div class="grow"><b>${title}</b><div class="sub">${sub}</div></div>${icon('right')}</li>`;
@@ -4523,7 +4540,7 @@ async function viewDiary(main, [routeDay] = []) {
   const day = /^\d{4}-\d\d-\d\d$/.test(routeDay || '') ? routeDay : today;
   const isToday = day === today;
   const pid = viewedId(), other = viewingOther();
-  const p = viewedProfile(), me = currentProfile();
+  const p = viewedProfile();
   const from = addDays(day, -29);
   const [entries, hist, plan2, fridge, ideas] = await Promise.all([
     pid ? GET(`/api/diary?profile_id=${pid}&start=${day}`) : [],
@@ -4544,9 +4561,10 @@ async function viewDiary(main, [routeDay] = []) {
   const byDay = {}; hist.forEach((e) => (byDay[e.date] = (byDay[e.date] || 0) + (+e.kcal || 0)));
   const logged = (x) => (x.recipe_id ? entries.some((e) => e.recipe_id === x.recipe_id && e.slot === x.slot)
     : !!x.note && entries.some((e) => !e.recipe_id && e.slot === x.slot && (e.text || '').toLowerCase().startsWith((x.note || '').toLowerCase())));
-  const longDay = fmtDay(day, { weekday: 'long', month: 'long', day: 'numeric' });
-  const title = isToday ? `${greeting()}${me && !other ? ', ' + esc(me.name.split(' ')[0]) : ''} <span aria-hidden="true">👋</span>` : longDay;
-  const sub = isToday ? `${longDay} · ${other ? `looking at ${esc(p.name)}'s day` : "here's your day"}` : dayWords(day);
+  const who = nameInTitle();
+  const wave = '<span aria-hidden="true">👋</span>';
+  const title = who ? `${greeting()}, <span class="nowrap">${who} ${wave}</span>` : `${greeting()} ${wave}`;
+  const sub = !isToday ? dayWords(day) : other ? `looking at ${esc(p.name)}'s day` : "here's your day";
   // What's planned for the day: Made it takes it out of the kitchen; Log it puts a serving in the diary.
   const menu = plan.map((x) => `<li class="pitem ${catClass(x.category)} ${x.made_at ? 'made' : ''}"><div class="grow">${x.recipe_id ? `<a href="#/recipe/${x.recipe_id}">${esc(x.recipe_title)}</a>` : esc(x.note || '')}
       <div class="sub">${SLOT_EMOJI[x.slot] || ''} ${esc(x.slot)}${loTag(x)} · ${fmtNum(x.servings)} serving${x.servings == 1 ? '' : 's'}${x.kcal_per_serving ? ` · ${round(x.kcal_per_serving)} kcal each` : ''}${frozenLo(x) ? ' · still frozen' : ''}</div></div>
@@ -4554,8 +4572,10 @@ async function viewDiary(main, [routeDay] = []) {
       ${x.made_at ? `<span class="tag green">${icon('check')}${x.leftover ? 'eaten' : 'cooked'}</span>` : x.leftover ? `<button class="btn sm" data-made="${x.id}" title="Take it out of the leftovers">${icon('check')}<span class="wide-only">Ate it</span></button>` : `<button class="btn sm" data-made="${x.id}" title="Take what it used out of the kitchen">${icon('check')}<span class="wide-only">Made it</span></button>`}
       ${other || !(x.recipe_id || x.note) ? '' : logged(x) ? '<span class="tag">logged</span>' : `<button class="btn sm" data-logplan="${x.id}">${icon('plus')}Log it</button>`}
       ${other || x.made_at || logged(x) ? '' : `<button class="btn sm icon ghost" title="Didn't have it: take it off this day's plan" aria-label="Take it off this day's plan" data-skipplan="${x.id}">${icon('x')}</button>`}</li>`).join('');
-  main.innerHTML = topbar(title) + `<p class="hello-sub">${sub}</p>${profileChips()}
-    <div class="row daynav"><button class="btn icon" id="dp" aria-label="Previous day">${icon('left')}</button><input type="date" id="dd" value="${day}" aria-label="Day"><button class="btn icon" id="dn" aria-label="Next day">${icon('right')}</button>${isToday ? '' : '<button class="btn sm" id="dt">Back to today</button>'}<span class="spacer"></span>${other ? '' : `<button class="btn primary" id="log">${icon('plus')}Log food</button>`}</div>
+  main.innerHTML = topbar(title) + `<div class="row daynav"><span>${fmtDay(day, { weekday: 'long' })}</span>
+      <span class="daypick"><button class="btn icon" id="dp" aria-label="Previous day">${icon('left')}</button><input type="date" id="dd" value="${day}" aria-label="Day"><button class="btn icon" id="dn" aria-label="Next day">${icon('right')}</button></span>
+      <span>${sub}</span>${isToday ? '' : '<button class="btn sm" id="dt">Back to today</button>'}${other ? '' : `<button class="btn primary" id="log">${icon('plus')}Log food</button>`}</div>
+    ${viewingBanner()}
     <div class="cols">
       <div class="stack">${calorieCard(p, entries, { cheer: isToday && !other })}${diaryDay(entries, p, isToday, !other, pics)}</div>
       <div class="stack">

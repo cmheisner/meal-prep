@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-17: Diary header, typing straight into sheets
+
+- On a computer, opening a sheet with a text box puts the cursor in it, so you can type right away (**Log food**'s search too).
+- The Food diary's greeting is now the person picker: tap the name. The date picker sits in the line under it
+  ("Thursday, date, here's your day"), and other days keep the same greeting.
+- On a phone the calorie ring sits beside protein, carbs and fat, and **Log food** is centered.
+- **Log food**'s nutrition table starts closed.
+
 ## 2026-12-14: Server comes back after a reboot on its own
 
 - The server, tunnel and backup tasks now run without anyone signed in; the server and tunnel start when the PC boots.
