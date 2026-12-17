@@ -41,8 +41,9 @@ Proposed design:
 - **Leftovers (recommendation)**: they stay one shared kitchen meal row and belong to nobody, as now. Whoever
   eats them logs it at that time, through Ate it or Log food, which already deducts the kitchen row. Splitting
   leftovers up front guesses who eats what later and goes wrong once someone else takes a portion.
-- **Open question**: item 2 (real accounts) changes how people are modeled. Build this first as a small step on
-  today's profiles, or design item 2 first?
+- **Order (decided 2026-12-17)**: item 2 (real accounts) gets overhauled first; build this after. Re-check the
+  design above against the new account model then, especially "people without the app", the upgrade/Invite step
+  and the `_require_me` exception.
 
 ## 2. Real user accounts
 
@@ -51,5 +52,7 @@ Proposed design:
 - Starting point: today's access is household keys and per-person tokens (`architecture.md`, "Households").
 - To decide: sign-in method (email + password, passkeys, Google), account recovery, how existing households and
   data move over, and whether the app will be open to the public (that changes hosting and privacy needs).
-- Do this as its own project with a security review. It probably should be designed before item 1, since both
+- Do this as its own project with a security review. It comes before item 1 (decided 2026-12-17), since both
   change how people and households are modeled.
+- Item 1 needs from it: a person in a household with no sign-in (name only, others can log for them) who can later
+  claim that profile and keep its diary.

@@ -43,6 +43,7 @@
 - Backlog: added item 3, tracking sugar against a daily allowance (natural vs. added). No app changes.
 - Backlog item 1 (2026-12-17): decisions recorded (no account needed for family) and a proposed design for "who
   ate it", people without the app, guests and leftovers. No app changes.
+- Backlog: real user accounts (item 2) now comes before item 1, with what item 1 needs from it. No app changes.
 
 ## 2026-12-13: Ready-made meals
 
