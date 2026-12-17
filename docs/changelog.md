@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-17: Backlog
+
+- Backlog: added item 3, a description on every item. No app changes.
+
 ## 2026-12-17: Sugar: natural vs added, with a daily limit
 
 - The Food diary's calorie card has an **Added sugar** bar against a daily limit: 25 g for women, 36 g for men

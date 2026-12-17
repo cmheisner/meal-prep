@@ -1,6 +1,6 @@
 # Backlog
 
-Saved ideas, not started. Read `architecture.md` and plan with the user before building either one.
+Saved ideas, not started. Read `architecture.md` and plan with the user before building any of them.
 
 ## 1. Cooking for more than yourself (family and guests)
 
@@ -56,3 +56,13 @@ Proposed design:
   change how people and households are modeled.
 - Item 1 needs from it: a person in a household with no sign-in (name only, others can log for them) who can later
   claim that profile and keep its diary.
+
+## 3. A description on every item
+
+> Add description to all items (meals/recipes, drinks, ingredients, etc).
+
+- Covers recipes and meals, drinks, ingredients, catalog foods and other items in the app.
+- Starting point: no item table in `server/app.py` has a description field. Recipes have `notes` (a recipe
+  import puts the page's description there), and kitchen and grocery rows have `note`. Catalog foods have neither.
+- To decide: which items count, whether the description is separate from those notes, who writes it (typed,
+  imported or filled in for existing items) and where it shows.
