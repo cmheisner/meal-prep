@@ -9,6 +9,8 @@
 - New `docs/legal/`: drafts of the privacy policy, terms of use and credits page, with placeholders for the LLC.
 - Photo finder: Wikimedia Commons pictures are only kept if their licence allows commercial use (CC0, public
   domain, CC BY, CC BY-SA). All stored pictures already qualify, so nothing changes in the app today.
+- Decided: subscription only for paid scanning; TheMealDB pictures will be replaced by AI-generated pictures
+  made on the PC (backlog items 5 and 6).
 - Photo finder: the TheMealDB key is now a setting, `MEALDB_KEY` in `.env` (empty = the free key, as before).
 
 ## 2026-12-17: Recipes page redesign for phones

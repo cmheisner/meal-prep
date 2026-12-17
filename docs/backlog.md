@@ -83,7 +83,7 @@ server (not kept only on each phone), because households share data and photo sc
 | Own domain | ~$12/year | Needed for the store wrapper (`/.well-known/assetlinks.json` must be at the domain root, which `cmheisner.github.io/meal-prep` can't do). Point it at GitHub Pages or the server. Also gives a business email for the policies. |
 | Hosting | ~$5–10/month | Small VPS (Hetzner or similar) running the same FastAPI + SQLite. Litestream for continuous backup to object storage. |
 | Photo storage | ~$0–2/month at first | Cloudflare R2 (no download fees). |
-| TheMealDB supporter key | One-time payment | Their free key is for development/personal use only; a store release needs a supporter key in `MEALDB_KEY`. Or replace those pictures (item 5). |
+| TheMealDB supporter key | Not needed | Decided to replace their pictures with our own AI-generated ones (item 5). |
 | Anthropic API | ~$0.001 per scan | Set a monthly spend cap in the Anthropic console before launch. |
 | Error reporting | $0 (Sentry free tier) | |
 | Policy review | $0–few hundred | Lawyer or policy-generator check of `docs/legal/`. |
@@ -110,8 +110,18 @@ What was checked (2026-12-17), and what's left:
   - The starter library ships with "source" set to the app, not to the original sites.
 - **Photos**: 550 Wikimedia Commons covers all have licences that allow commercial use, credited under the
   picture. Done in code: the photo finder now skips non-commercial / no-derivative / unknown licences. Left to do:
-  595 TheMealDB pictures (62 covers, 533 single-food pictures). Either buy their supporter key (item 4) and credit
-  them, or replace them with Commons/own photos.
+  595 TheMealDB pictures (62 covers, 533 single-food pictures).
+  **Decided (2026-12-17): replace them with AI-generated pictures made free on the PC.**
+  - Model: FLUX.1 [schnell] (Apache 2.0 licence, so the pictures can be used commercially), run locally on the
+    PC's RTX 3070 Ti (8 GB) with a quantized model via ComfyUI or `diffusers`. Roughly 10–30 s a picture, so a
+    few hours for all of them, run overnight. No online image service.
+  - Look: realistic, not glossy or odd. Covers: the plated dish, natural light, overhead or 45°, plain table.
+    Single foods: one food on a plain light background, matching the style of the current item pictures.
+  - The owner reviews every picture before it replaces the old one (a contact-sheet page with keep / redo).
+  - Credit caption "AI-generated image", so users know (transparency, item 8).
+  - The online hosted server will have no graphics card, so before leaving the PC, pre-make pictures for the
+    whole single-food list (about 1,000 names), and stop the TheMealDB lookups. New foods outside the list get
+    a Commons picture or none.
 - **In the app**: Settings → About with Privacy policy, Terms and Credits; a "not medical advice" line at sign-up
   and on Health → Daily targets; "estimate, check it" on scan results; account deletion in the app and on the web
   (Play requirement).
@@ -132,10 +142,10 @@ What was checked (2026-12-17), and what's left:
   the server, per account, never on the phone.
 - Billing must be Google Play Billing (Digital Goods API inside the store wrapper). The server checks purchases
   with Google's Play Developer API before allowing scans.
-- **Subscription vs packs (to decide)**: a subscription (~$1.99/month, renews until cancelled, includes e.g. 150
+- **Decided (2026-12-17): subscription only.** Packs maybe later if people ask. Background: a subscription (~$1.99/month, renews until cancelled, includes e.g. 150
   scans/month) is one yes/no check on the server and gives steady income. Packs (e.g. 50 scans for $0.99, used up
   when spent) need a scan balance per account plus handling for refunds and chargebacks, but suit people who scan
-  rarely. Recommendation: start with the subscription only; add packs later if people ask for them.
+  rarely.
 - AI photo estimates are shown as estimates, and the person checks them before saving (already the case).
 
 ## 7. Growth plan: when users pass what we expected
