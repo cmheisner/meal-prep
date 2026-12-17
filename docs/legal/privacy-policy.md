@@ -1,0 +1,103 @@
+# Privacy Policy (DRAFT, not yet in effect)
+
+Last updated: [DATE]
+
+[APP NAME] ("the app") is run by [COMPANY NAME LLC], [BUSINESS ADDRESS] ("we", "us"). This policy explains
+what information the app collects, why, who it is shared with, and how you can delete it. Questions:
+[CONTACT EMAIL].
+
+## What we collect
+
+**Account.** Your email address or Google account ID, the name you choose to show, and a password hash if you
+use one. We never see your Google password.
+
+**Profile and health information you enter.** Sex, birth date, height, weight, goal weight, activity level,
+your food diary (what you ate, when, calories, protein, carbs, fat, sugar) and your weight log. We use these
+only to calculate your targets and show your progress.
+
+**Kitchen and planning.** Recipes you create or save, grocery lists, the food in your kitchen with dates,
+meal plans and notes.
+
+**Photos.** Photos you add to recipes or diary entries are stored on our servers. Photos you send to
+**Scan a photo** are described below.
+
+**You don't have to give us any of it.** You can use the app without entering your sex, age, height or
+weight: pick a general profile (for example "adult, 35–54") or the standard 2,000-calorie day, and the
+app works from typical numbers instead of yours. You can switch between your own numbers and a general
+profile at any time.
+
+## Off until you turn it on
+
+Everything that uses or shares personal or health information starts **off**. You turn each one on
+yourself, and you can turn it back off at any time in Settings → Privacy, where every setting is listed in
+one place:
+
+- Sharing your diary, weight or profile with your household (each one separately).
+- Sharing recipes or photos with your household or with everyone. You can unshare or delete them later;
+  they then stop showing to others.
+- Photo scanning, which sends a photo to an AI service (see below).
+- Error reports.
+
+Turning something off stops it from then on. Deleting something removes it from our servers (see "How long
+we keep it").
+
+**Technical data.** Error reports (which screen, what went wrong, device model, app version) so we can fix
+bugs. We do not use advertising IDs and we do not track you across other apps or websites.
+
+**Payments.** Google Play handles payments. We receive only whether your purchase or subscription is
+active, never your card details.
+
+## What stays on your phone
+
+Receipts and nutrition labels are read on your phone. Those pictures are not sent to us. (The reading
+software is downloaded from a public code server, which sees your IP address, as any website would.)
+
+## Photo scanning (paid feature)
+
+When you use **Scan a photo**, the photo is sent to Anthropic, the company that makes the Claude AI
+model, along with your recipe titles and today's meal plan, so it can recognise the food. Anthropic
+processes it to return an answer and does not use it to train its models. We do not keep the scan photo
+unless you choose to attach it to a diary entry or recipe. AI results are estimates: check them before
+saving.
+
+## Other services that receive limited data
+
+| Service | What it receives | Why |
+|---|---|---|
+| Anthropic | Scan photos and recipe titles (see above) | Photo scanning |
+| Google Play | Purchase status | Payments |
+| USDA FoodData Central, Open Food Facts | The food name you search for | Online food search |
+| Wikimedia Commons, TheMealDB | Recipe and food names (never your data) | Finding pictures |
+| YouTube / Vimeo | Your IP address, when you play a recipe video | Recipe videos (privacy-enhanced mode) |
+| [HOSTING PROVIDER], [PHOTO STORAGE PROVIDER] | All of the above, stored for us | Running the service |
+| [ERROR REPORTING PROVIDER] | Error reports | Fixing bugs |
+
+We do not sell your information or share it for advertising.
+
+## How long we keep it
+
+As long as your account exists. When you delete your account, we delete your profile, diary, weight log,
+photos and private recipes within 30 days, and from backups within [90] days. Recipes you shared with your
+household stay with that household unless you delete them first.
+
+## Your choices and rights
+
+- See and change your information in the app at any time.
+- **Delete your account** in Settings → Account → Delete account, or at [WEB DELETION URL].
+- Ask us for a copy of your data or ask any question at [CONTACT EMAIL]. We answer within 30 days.
+- Depending on where you live (for example California or the EU), you may have further rights to access,
+  correct, delete or move your data. Contact us to use them.
+
+## Children
+
+The app is not for children under 13 (under 16 in the EU), and we do not knowingly collect their
+information. If you believe a child has given us information, contact us and we will delete it.
+
+## Security
+
+Data is sent over HTTPS, passwords are stored only as salted hashes, and each household can reach only
+its own data. No system is perfectly secure; if a breach affects you, we will tell you as the law requires.
+
+## Changes
+
+If we change this policy in a way that matters, we will tell you in the app before it takes effect.

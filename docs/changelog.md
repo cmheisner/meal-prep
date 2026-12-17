@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-17: Getting ready for a public release (planning and legal drafts)
+
+- Backlog: added items 4 (paid setup for the pre-release phase: LLC, Play account, domain, hosting), 5 (legal
+  cleanup of the starter recipe library and app), 6 (paid photo scanning: subscription vs packs), 7 (growth
+  plan with upgrade triggers), and 8 (privacy by default: everything personal is opt-in, with a "general
+  profile" option instead of exact numbers).
+- New `docs/legal/`: drafts of the privacy policy, terms of use and credits page, with placeholders for the LLC.
+- Photo finder: Wikimedia Commons pictures are only kept if their licence allows commercial use (CC0, public
+  domain, CC BY, CC BY-SA). All stored pictures already qualify, so nothing changes in the app today.
+- Photo finder: the TheMealDB key is now a setting, `MEALDB_KEY` in `.env` (empty = the free key, as before).
+
 ## 2026-12-17: Recipes page redesign for phones
 
 - The top button is now **Add recipe**. If you've typed a search, the new recipe starts with it as its name

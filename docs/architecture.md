@@ -220,6 +220,10 @@ Photos: `server/images.py` looks a recipe title up on TheMealDB, then Wikimedia 
 name must contain the title's words; drinks must say juice/smoothie/drink). Found images are
 stored like uploads (`kind='professional'`, `source_url`, credit in the caption). A background
 thread fills recipes with no photo, one every ~20 s, and waits 10 min on HTTP 429.
+Licences (for a public, paid app): Commons results are kept only if `OK_LICENCE` matches (CC0, public
+domain, CC BY / BY-SA); non-commercial, no-derivatives and unknown are skipped. TheMealDB uses
+`MEALDB_KEY` from `.env`; empty = their free key "1", which their terms allow for development and
+personal use only. The credit must stay visible (cover figcaption; `docs/legal/credits.md`).
 
 Item pictures (a single food: rice, milk): a photo with `item_key` set, the item's words singular
 with `DESCRIPTORS` removed (`item_key()`), so "White rice" rows share one picture and "fresh basil"

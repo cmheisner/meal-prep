@@ -9,6 +9,7 @@ The caption keeps the author and licence, which the CC licences ask for.
 from __future__ import annotations
 
 import json
+import os
 import re
 import urllib.parse
 import urllib.error
@@ -16,6 +17,12 @@ import urllib.request
 
 UA = "MealPrepHomeApp/1.0 (personal recipe app; image lookup)"
 API = "https://commons.wikimedia.org/w/api.php"
+# TheMealDB's free key "1" is for development and personal use only; a public app-store release needs a
+# supporter key (one-time payment) in MEALDB_KEY, and the app has to credit TheMealDB (docs/legal/credits.md).
+MEALDB = "https://www.themealdb.com/api/json/v1/" + (os.environ.get("MEALDB_KEY", "").strip() or "1") + "/"
+# Commons licences a paid app may use (with the credit shown). Non-commercial, no-derivatives, fair use
+# and unknown licences are skipped.
+OK_LICENCE = re.compile(r"^(cc0|public domain|pd\b|no restrictions|attribution$|cc by(-sa)? \d)", re.I)
 FILLER = {"easy", "best", "the", "a", "an", "my", "homemade", "simple", "quick", "with", "and", "or", "of", "in",
           "on", "for", "style", "healthy", "perfect", "ultimate", "favorite", "favourite", "classic", "recipe"}
 BAD = re.compile(r"mise|ingredient|uncooked|logo|map|festival|event|shop|store|market|book|archive|scan|page|\((1[6-8]\d\d|19[0-6]\d)\)|diagram|chart|label|packag|menu|sign|poster|icon|drawing|illustration|\.svg|\.pdf|\.tif",
@@ -88,6 +95,8 @@ def _commons(q: str, need: int, must: set[str] = frozenset()) -> list[dict]:
             continue
         meta = ii.get("extmetadata") or {}
         val = lambda k: re.sub(r"<[^>]+>", "", (meta.get(k) or {}).get("value", "")).strip()
+        if not OK_LICENCE.match(val("LicenseShortName")):  # see OK_LICENCE
+            continue
         out.append({
             "url": ii.get("thumburl") or ii.get("url"), "page": ii.get("descriptionurl", ""),
             "credit": ", ".join(x for x in (val("Artist")[:80] or "Wikimedia Commons", val("LicenseShortName")[:40]) if x),
@@ -98,7 +107,7 @@ def _commons(q: str, need: int, must: set[str] = frozenset()) -> list[dict]:
 def _mealdb(q: str, need: int, must: set[str] = frozenset()) -> list[dict]:
     if must:  # TheMealDB has meals, not drinks
         return []
-    data = json.loads(_get("https://www.themealdb.com/api/json/v1/1/search.php?" + urllib.parse.urlencode({"s": q})))
+    data = json.loads(_get(MEALDB + "search.php?" + urllib.parse.urlencode({"s": q})))
     want = _stems(q)
     return [{"url": m["strMealThumb"], "page": f"https://www.themealdb.com/meal/{m['idMeal']}", "credit": "TheMealDB"}
             for m in data.get("meals") or [] if m.get("strMealThumb") and len(want & _stems(m["strMeal"])) >= need]
@@ -132,7 +141,7 @@ def find_photo(title: str, category: str = "", exclude: set[str] = frozenset()) 
 # ---------------------------------------------------------------- single foods ("rice", "milk")
 # TheMealDB has a picture of each of its ~1000 ingredients on a plain background, at a fixed URL.
 # The list is fetched once per run; an item is matched by its words (see _item_match).
-MEALDB_INGREDIENTS = "https://www.themealdb.com/api/json/v1/1/list.php?i=list"
+MEALDB_INGREDIENTS = MEALDB + "list.php?i=list"
 _ingredients: list[str] | None = None
 
 
