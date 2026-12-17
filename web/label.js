@@ -10,7 +10,7 @@
     ['cholesterol_mg', /\bcholest/, 300, 'mg'],
     ['sodium_mg', /\bsodium/, 2300, 'mg'],
     ['fiber_g', /\b(dietary\s*)?fib(er|re)/, 28, 'g'],
-    ['added', /\badded\s*sugar|\bincl(udes|\.)/, 50, 'g'],
+    ['added_sugar_g', /\badded\s*sugar|\bincl(udes|\.)/, 50, 'g'],
     ['sugar_g', /\b(total\s*)?sugars?\b/, null, 'g'],
     ['carbs_g', /\b(total\s*)?carb/, 275, 'g'],
     ['protein_g', /\bprotein/, 50, 'g'],
@@ -77,10 +77,11 @@
         break;
       }
     });
-    delete out.trans; delete out.added;
+    delete out.trans;
     for (const k of Object.keys(out)) if (typeof out[k] === 'number') out[k] = round1(out[k]);
     // Sanity: sugar and fiber can't be more than the carbs, saturated fat not more than the fat.
     if (out.carbs_g != null) { if (out.sugar_g > out.carbs_g) out.sugar_g = null; if (out.fiber_g > out.carbs_g) out.fiber_g = null; }
+    if (out.added_sugar_g != null && !(out.added_sugar_g <= (out.sugar_g ?? Infinity))) out.added_sugar_g = null; // part of the sugars
     if (out.fat_g != null && out.sat_fat_g > out.fat_g) out.sat_fat_g = null;
     out.found = ['kcal', 'fat_g', 'carbs_g', 'protein_g', 'sodium_mg'].filter((k) => out[k] != null).length;
     return out;

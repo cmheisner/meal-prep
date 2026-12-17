@@ -269,6 +269,15 @@ ingredient takes the heading above it (an empty heading = no section, so any ord
 `sortable()` reorders rows with pointer events on a handle (touch-action:none), `pickOrType()` is a
 dropdown whose Other… becomes a text box and always offers the current value.
 
+Sugar: `sugar_g` = all of it, `added_sugar_g` = the added part (natural = the rest). On `foods` (and in `per100`),
+`diary`, recipes' typed columns and `est_sugar_g`/`est_added_sugar_g`; they're in `_NUTRI`, `TYPED_COLS`/`EST_COLS`,
+`LABEL_KEYS`, so estimates, `mods_delta` and logging carry them. Foods that give only the total (USDA SR Legacy, old labels,
+typed-in) get the added part from `server/sugar.py` (`added_share(name, group)`: keyword and food-group rules, 0 / 0.5 / 1;
+`fill()` sets the column and `per100`): `_sugar_foods` at every start (so a USDA re-import is covered), and on
+`/api/foods/label`, `POST/PUT /api/foods`, `/api/foods/online`. Online: FDC nutrient 539, OFF `added-sugars`. The label
+reader keeps "Includes Xg Added Sugars". `_backfill_estimates` re-estimated every recipe once (meta `sugar_v1`). The limit is
+`stats.added_sugar_g` (AHA: 25 g women, 36 g men; set even when the profile is incomplete); the diary card's `sbar`.
+
 Recipe nutrition estimate (`estimate_nutrition`): `GET /api/recipes/{id}` adds `calc` (per-serving
 kcal/macros, `used` matches with grams, `missed` items). Each ingredient is matched with `_match_foods`
 (cut/shape words like filet/crown dropped, a few aliases (`_ALIAS`) such as flour → all-purpose and Monterey Jack →

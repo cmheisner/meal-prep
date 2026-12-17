@@ -69,7 +69,7 @@ GROUPS = {
 # they're repeated here so the import also works before the API has been restarted.
 NEW_COLUMNS = {
     "source": "TEXT DEFAULT ''", "source_id": "TEXT DEFAULT ''", "serving_g": "REAL",
-    "fiber_g": "REAL", "sugar_g": "REAL", "sat_fat_g": "REAL", "sodium_mg": "REAL",
+    "fiber_g": "REAL", "sugar_g": "REAL", "added_sugar_g": "REAL", "sat_fat_g": "REAL", "sodium_mg": "REAL",
     "cholesterol_mg": "REAL", "potassium_mg": "REAL",
     "per100": "TEXT DEFAULT ''", "portions": "TEXT DEFAULT ''", "package": "TEXT DEFAULT ''",
     "edited": "INTEGER DEFAULT 0",

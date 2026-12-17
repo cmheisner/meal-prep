@@ -750,7 +750,8 @@ function viewMore(main) {
 
 // ------------------------------------------------------------------ diary pieces (the Food diary page is under DIARY)
 function totals(entries) {
-  return entries.reduce((t, e) => ({ kcal: t.kcal + (+e.kcal || 0), protein: t.protein + (+e.protein_g || 0), carbs: t.carbs + (+e.carbs_g || 0), fat: t.fat + (+e.fat_g || 0) }), { kcal: 0, protein: 0, carbs: 0, fat: 0 });
+  return entries.reduce((t, e) => ({ kcal: t.kcal + (+e.kcal || 0), protein: t.protein + (+e.protein_g || 0), carbs: t.carbs + (+e.carbs_g || 0), fat: t.fat + (+e.fat_g || 0),
+    sugar: t.sugar + (+e.sugar_g || 0), added: t.added + (+e.added_sugar_g || 0) }), { kcal: 0, protein: 0, carbs: 0, fat: 0, sugar: 0, added: 0 });
 }
 // The day's calories as a ring, with a friendly line and one coloured bar per macro.
 // cheer: say something encouraging (today, your own diary).
@@ -766,13 +767,16 @@ function calorieCard(p, entries, { cheer = false } = {}) {
   const left = st.target_kcal - t.kcal;
   const line = !cheer ? '' : !t.kcal ? 'A fresh start. Log your first bite!' : left < 0 ? 'A little over today, and that\'s okay.'
     : pct >= 85 ? 'Nearly there. Room for something light.' : pct >= 50 ? 'Halfway there. Nicely done!' : 'Plenty of room left. Enjoy!';
+  // Added sugar is a limit, not a target: its bar turns red past it. Natural sugar (fruit, milk) has no limit, so it's only a number.
+  const sbar = () => { const lim = st.added_sugar_g, over = t.added > lim;
+    return `<div class="macro sugar ${over ? 'over' : ''}"><div class="row"><span class="grow">Added sugar</span><span class="muted">${round(t.added)} of ${lim} g max</span></div><div class="bar"><i style="width:${Math.min(100, (t.added / lim) * 100)}%"></i></div><div class="sub muted">Natural sugar: ${round(Math.max(0, t.sugar - t.added))} g</div></div>`; };
   const mbar = (cls, label, v, goal) => `<div class="macro ${cls}"><div class="row"><span class="grow">${label}</span><span class="muted">${round(v)} of ${goal} g</span></div><div class="bar"><i style="width:${Math.min(100, (v / goal) * 100)}%"></i></div></div>`;
   return `<div class="card kcal-card"><div class="row kcal-row">
       <div class="ring ${left < 0 ? 'over' : ''}" style="--p:${pct}"><div><span><b>${n(Math.abs(left))}</b><small>${left < 0 ? 'kcal over' : 'kcal to go'}</small></span></div></div>
       <div class="grow stack kcal-macros">
         ${line ? `<div class="cheer">${line}</div>` : ''}
         <div class="muted" style="font-size:.88rem">${n(t.kcal)} eaten · goal ${n(st.target_kcal)}</div>
-        ${mbar('prot', 'Protein', t.protein, st.protein_g)}${mbar('carb', 'Carbs', t.carbs, st.carbs_g)}${mbar('fat', 'Fat', t.fat, st.fat_g)}
+        ${mbar('prot', 'Protein', t.protein, st.protein_g)}${mbar('carb', 'Carbs', t.carbs, st.carbs_g)}${mbar('fat', 'Fat', t.fat, st.fat_g)}${st.added_sugar_g ? sbar() : ''}
       </div></div></div>`;
 }
 // What one serving of a recipe is. The recipe's own serving size ("1 sandwich") if it has one, else
@@ -1044,7 +1048,7 @@ async function entryAmount(s, e) {
   const isAmt = !!read && (read.counted || /^[\d½¼¾]/.test(read.label) || (!!food && (read.label === food.serving || portions.some((p) => p.label === read.label))));
   const label = isAmt ? read.label : '1 serving';
   let amt = isAmt && read.amt > 0 ? read.amt : 1, mi = 0, suffix = isAmt ? e.text.slice(read.name.length) : '';
-  const keys = ['kcal', 'protein_g', 'carbs_g', 'fat_g'];
+  const keys = ENTRY_KEYS;
   const field = (k) => $('#de-' + k, s.el);
   // Each measure has its values for one of it; the logged one comes from the boxes, so corrections are kept.
   const own = { label, g: portions.find((p) => p.label === label)?.g, unit: {} };
@@ -1069,6 +1073,7 @@ async function entryAmount(s, e) {
   $('#de-more', s.el).onclick = () => { amt += 0.25; show(); apply(); };
   what();
 }
+const ENTRY_KEYS = ['kcal', 'protein_g', 'carbs_g', 'fat_g', 'sugar_g', 'added_sugar_g'];
 // Diary: change a logged food that isn't a recipe (name, meal, amount, calories, note).
 function entrySheet(e) {
   const num = (k, label) => `<label class="f"><span>${label}</span><input type="number" inputmode="decimal" id="de-${k}" value="${e[k] ?? ''}"></label>`;
@@ -1076,7 +1081,7 @@ function entrySheet(e) {
     <label class="f"><span>What did you eat?</span><input type="text" id="de-text" value="${esc(e.text)}"></label>
     ${slotPick(e)}
     <div class="stack" id="de-amt"></div>
-    <div class="grid2">${num('kcal', 'Calories')}${num('protein_g', 'Protein (g)')}${num('carbs_g', 'Carbs (g)')}${num('fat_g', 'Fat (g)')}</div>
+    <div class="grid2">${num('kcal', 'Calories')}${num('protein_g', 'Protein (g)')}${num('carbs_g', 'Carbs (g)')}${num('fat_g', 'Fat (g)')}${num('sugar_g', 'Sugar (g)')}${num('added_sugar_g', 'Added sugar (g)')}</div>
     <label class="f"><span>Note</span><input type="text" id="de-note" value="${esc(e.note)}"></label>
     <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" id="de-save">Save</button></div></div>`);
   hydratePhotos(s.el);
@@ -1086,7 +1091,7 @@ function entrySheet(e) {
     const btn = ev.currentTarget;
     const text = $('#de-text', s.el).value.trim(); if (!text) return toast('Type what you ate');
     const body = { text, slot: $('#de-slot', s.el).value, note: $('#de-note', s.el).value.trim() };
-    for (const k of ['kcal', 'protein_g', 'carbs_g', 'fat_g']) { const v = $('#de-' + k, s.el).value; body[k] = v === '' ? null : Number(v); }
+    for (const k of ENTRY_KEYS) { const v = $('#de-' + k, s.el).value; body[k] = v === '' ? null : Number(v); }
     btn.disabled = true;
     try {
       if (pic.picked) body.photo_id = await pic.upload(text);
@@ -1100,7 +1105,7 @@ function entrySheet(e) {
 const FOOD_CREDIT = { usda: 'USDA FoodData Central (SR Legacy)', fdc: 'USDA FoodData Central (from the maker’s label)', off: 'Open Food Facts (entered by volunteers: check it against your package)' };
 function parseJSON(t, d) { try { return t ? JSON.parse(t) : d; } catch { return d; } }
 const NUTR_ROWS = [['kcal', 'Calories', ''], ['protein_g', 'Protein', 'g'], ['carbs_g', 'Carbs', 'g'], ['fiber_g', 'Fiber', 'g'],
-  ['sugar_g', 'Sugars', 'g'], ['fat_g', 'Fat', 'g'], ['sat_fat_g', 'Saturated fat', 'g'], ['cholesterol_mg', 'Cholesterol', 'mg'],
+  ['sugar_g', 'Sugars', 'g'], ['added_sugar_g', 'Added sugars', 'g'], ['fat_g', 'Fat', 'g'], ['sat_fat_g', 'Saturated fat', 'g'], ['cholesterol_mg', 'Cholesterol', 'mg'],
   ['sodium_mg', 'Sodium', 'mg'], ['potassium_mg', 'Potassium', 'mg']];
 function foodPortion(body, f, save, back, foot) {
   const per100 = parseJSON(f.per100, null);
@@ -1137,7 +1142,7 @@ function foodPortion(body, f, save, back, foot) {
   foot(() => {
     const n = nutr();
     const r = (x) => x == null ? null : Math.round(x * 10) / 10;
-    save({ text: f.name + amountSuffix(amt, label()), kcal: r(n.kcal), carbs_g: r(n.carbs_g), protein_g: r(n.protein_g), fat_g: r(n.fat_g) });
+    save({ text: f.name + amountSuffix(amt, label()), kcal: r(n.kcal), carbs_g: r(n.carbs_g), protein_g: r(n.protein_g), fat_g: r(n.fat_g), sugar_g: r(n.sugar_g), added_sugar_g: r(n.added_sugar_g) });
   }, back);
 }
 
@@ -1627,16 +1632,17 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
     } else if (step === 'custom') {
       body.innerHTML = `<div class="stack"><label class="f"><span>What did you eat?</span><input type="text" id="c-t" placeholder="e.g. Greek yogurt with berries" value="${esc(typedName)}"></label>
         <div class="grid2"><label class="f"><span>Calories</span><input type="number" inputmode="decimal" id="c-k"></label><label class="f"><span>Protein (g)</span><input type="number" inputmode="decimal" id="c-p"></label>
-        <label class="f"><span>Carbs (g)</span><input type="number" inputmode="decimal" id="c-c"></label><label class="f"><span>Fat (g)</span><input type="number" inputmode="decimal" id="c-f"></label></div>
+        <label class="f"><span>Carbs (g)</span><input type="number" inputmode="decimal" id="c-c"></label><label class="f"><span>Fat (g)</span><input type="number" inputmode="decimal" id="c-f"></label>
+        <label class="f"><span>Sugar (g)</span><input type="number" inputmode="decimal" id="c-s"></label><label class="f"><span>Added sugar (g)</span><input type="number" inputmode="decimal" id="c-a"></label></div>
         <label class="f"><span>Note</span><input type="text" id="c-n"></label>
         <label class="usualchk" style="margin:0"><input type="checkbox" id="c-keep" checked><span>Save to the food list, so it can be searched next time (everyone sees it)</span></label></div>`;
       // Filled from the screenshot; corrections are kept if the person searches and comes back.
-      for (const [id, k] of [['#c-k', 'kcal'], ['#c-p', 'protein_g'], ['#c-c', 'carbs_g'], ['#c-f', 'fat_g']]) if (custom?.[k] != null) { $(id, body).value = custom[k]; $(id, body).oninput = (e) => { custom[k] = e.target.value; }; }
+      for (const [id, k] of [['#c-k', 'kcal'], ['#c-p', 'protein_g'], ['#c-c', 'carbs_g'], ['#c-f', 'fat_g'], ['#c-s', 'sugar_g'], ['#c-a', 'added_sugar_g']]) if (custom?.[k] != null) { $(id, body).value = custom[k]; $(id, body).oninput = (e) => { custom[k] = e.target.value; }; }
       if (custom?.kcal != null || custom?.found >= 2) body.insertAdjacentHTML('afterbegin', '<p class="muted" style="margin-top:0">Read from your screenshot: check the numbers. A label’s are for one serving.</p>');
       const num = (id) => { const v = $(id, body).value; return v === '' ? null : Number(v); };
       foot(async () => {
         const t = $('#c-t', body).value.trim(); if (!t) return toast('Type what you ate');
-        const nut = { kcal: num('#c-k'), protein_g: num('#c-p'), carbs_g: num('#c-c'), fat_g: num('#c-f') };
+        const nut = { kcal: num('#c-k'), protein_g: num('#c-p'), carbs_g: num('#c-c'), fat_g: num('#c-f'), sugar_g: num('#c-s'), added_sugar_g: num('#c-a') };
         // Kept as one serving of what was eaten. The same name again updates its numbers. No calories, nothing to keep.
         if ($('#c-keep', body).checked && nut.kcal != null) {
           try { await POST('/api/foods/label', { ...nut, name: t, serving: '1 serving', typed: true }); } catch (e) { return fail(e); }
@@ -1935,7 +1941,7 @@ async function viewRecipe(main, [id, sub]) {
   // Typed-in numbers win; the server's estimate from the ingredients (r.calc) fills any that are missing.
   const calc = r.calc || {};
   const nut = {}; let est = false;
-  for (const k of ['kcal', 'protein_g', 'carbs_g', 'fat_g']) {
+  for (const k of ['kcal', 'protein_g', 'carbs_g', 'fat_g', 'sugar_g', 'added_sugar_g']) {
     const v = r[k === 'kcal' ? 'kcal_per_serving' : k];
     if (v != null && v !== '') nut[k] = Number(v); else if (calc[k] != null) { nut[k] = calc[k]; est = true; }
   }
@@ -1986,6 +1992,7 @@ async function viewRecipe(main, [id, sub]) {
           <div>${icon('bolt')}<b>${nv('protein_g')} g</b><span>protein</span></div>
           <div class="sm2"><b>${nv('carbs_g')} g</b><span>carbs</span></div>
           <div class="sm2"><b>${nv('fat_g')} g</b><span>fat</span></div>
+          ${nut.sugar_g != null ? `<div class="sm2"><b>${nv('sugar_g')} g</b><span>sugar${nut.added_sugar_g != null ? ` · ${nv('added_sugar_g')} added` : ''}</span></div>` : ''}
         </div>
         ${r.serving_size || portion || est || !kcalPer ? `<div class="card slim">
         ${r.serving_size ? `<p style="margin:0">One serving is <b>${esc(r.serving_size)}</b>. Makes ${fmtNum(base)}.</p>` : ''}
@@ -3101,7 +3108,7 @@ function recipeEditor(main, r, opts = {}) {
   const cats = [...new Set([...CATEGORIES, ...(state.catNames || []), r.category].filter(Boolean))];
   const timeOpts = TIME_OPTS.map((n) => [n, minsLabel(n)]);
   const tags = (r.tags || '').split(',').map((t) => t.trim()).filter(Boolean);
-  const typedNut = ['kcal_per_serving', 'protein_g', 'carbs_g', 'fat_g'].some((k) => r[k] != null && r[k] !== '');
+  const typedNut = ['kcal_per_serving', 'protein_g', 'carbs_g', 'fat_g', 'sugar_g', 'added_sugar_g'].some((k) => r[k] != null && r[k] !== '');
   const nutField = (name, label, ck) => `<label class="f"><span>${label}</span><input type="number" inputmode="decimal" name="${name}" value="${esc(r[name])}" placeholder="${calc[ck] != null ? '~' + round(calc[ck]) + ' est.' : ''}"></label>`;
   // The cover: a photo picked here (uploaded on Save), else the recipe's own cover, else the imported page's picture.
   const curCover = (r.photos || []).find((x) => x.id === r.cover_photo_id) || (r.photos || [])[0];
@@ -3133,7 +3140,7 @@ function recipeEditor(main, r, opts = {}) {
       </div>
       <details class="card nut" ${typedNut ? 'open' : ''}><summary><b>Nutrition per serving</b> <small class="muted" id="nutsum"></small></summary>
         <p class="muted" style="margin:10px 0">Optional. Leave a box empty and it's worked out from the ingredients${calc.kcal != null ? ` (about ${round(calc.kcal)} kcal now)` : ''}.</p>
-        <div class="grid2 g4">${nutField('kcal_per_serving', 'Calories', 'kcal')}${nutField('protein_g', 'Protein g', 'protein_g')}${nutField('carbs_g', 'Carbs g', 'carbs_g')}${nutField('fat_g', 'Fat g', 'fat_g')}</div></details>
+        <div class="grid2 g4">${nutField('kcal_per_serving', 'Calories', 'kcal')}${nutField('protein_g', 'Protein g', 'protein_g')}${nutField('carbs_g', 'Carbs g', 'carbs_g')}${nutField('fat_g', 'Fat g', 'fat_g')}${nutField('sugar_g', 'Sugar g', 'sugar_g')}${nutField('added_sugar_g', 'Added sugar g', 'added_sugar_g')}</div></details>
       ${Varieties.GROUPS.map((g) => `<datalist id="vk-${g.key.replace(/ /g, '-')}">${g.kinds.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>`).join('')}
       <div class="card"><div class="section-title" style="margin-top:0"><h2>Ingredients</h2><small class="muted" id="ingn"></small></div>
         <div id="ings" class="sortlist">${ingHTML}</div>
@@ -3189,7 +3196,7 @@ function recipeEditor(main, r, opts = {}) {
   tagbox.addEventListener('click', (e) => { const x = e.target.closest('.tchip button'); if (x) { x.parentElement.remove(); drawIdeas(); } else if (e.target === tagbox) tagin.focus(); });
   $('#tagideas').addEventListener('click', (e) => { const b = e.target.closest('[data-addtag]'); if (b) addTag(b.dataset.addtag); });
   drawIdeas();
-  const nutSum = () => { const f = form.elements, v = [['kcal_per_serving', ' kcal'], ['protein_g', ' g protein'], ['carbs_g', ' g carbs'], ['fat_g', ' g fat']].filter(([k]) => f[k].value).map(([k, u]) => f[k].value + u); $('#nutsum').textContent = v.length ? v.join(' · ') : (calc.kcal != null ? `estimated ~${round(calc.kcal)} kcal` : 'estimated from the ingredients'); };
+  const nutSum = () => { const f = form.elements, v = [['kcal_per_serving', ' kcal'], ['protein_g', ' g protein'], ['carbs_g', ' g carbs'], ['fat_g', ' g fat'], ['sugar_g', ' g sugar'], ['added_sugar_g', ' g added sugar']].filter(([k]) => f[k].value).map(([k, u]) => f[k].value + u); $('#nutsum').textContent = v.length ? v.join(' · ') : (calc.kcal != null ? `estimated ~${round(calc.kcal)} kcal` : 'estimated from the ingredients'); };
   $('.nut').addEventListener('input', nutSum); nutSum();
 
   // ---- ingredients
@@ -3295,7 +3302,7 @@ function recipeEditor(main, r, opts = {}) {
     return {
       title: f.title.value.trim(), category: potValue($('.pot:has([name=category])', form)) || 'Mains', good_for: $$('#ed-good [data-g].on', form).map((b) => b.dataset.g).join(','), servings: num(f.servings.value) || 1,
       serving_size: amtValue($('#r-ss', form)),
-      kcal_per_serving: num(f.kcal_per_serving.value), protein_g: num(f.protein_g.value), carbs_g: num(f.carbs_g.value), fat_g: num(f.fat_g.value),
+      kcal_per_serving: num(f.kcal_per_serving.value), protein_g: num(f.protein_g.value), carbs_g: num(f.carbs_g.value), fat_g: num(f.fat_g.value), sugar_g: num(f.sugar_g.value), added_sugar_g: num(f.added_sugar_g.value),
       prep_min: num(potValue($('.pot:has([name=prep_min])', form))), cook_min: num(potValue($('.pot:has([name=cook_min])', form))),
       tags: curTags().join(', '), notes: f.notes.value, reheat: f.reheat.value.trim(), source: f.source.value, meal_prep: f.meal_prep.checked ? 1 : 0,
       video_url: f.video_url.value.trim(),
@@ -4119,7 +4126,7 @@ async function receiptImport() {
 // then saved to the food catalog (POST /api/foods/label) so recipe estimates use the package's numbers.
 // pre = { name, qty, unit } from what was typed; onAdd({ qty, unit, item }).
 const LABEL_FIELDS = [['kcal', 'Calories', ''], ['fat_g', 'Fat', 'g'], ['sat_fat_g', 'Saturated fat', 'g'], ['carbs_g', 'Carbs', 'g'],
-  ['fiber_g', 'Fiber', 'g'], ['sugar_g', 'Sugars', 'g'], ['protein_g', 'Protein', 'g'], ['sodium_mg', 'Sodium', 'mg'],
+  ['fiber_g', 'Fiber', 'g'], ['sugar_g', 'Sugars', 'g'], ['added_sugar_g', 'Added sugars', 'g'], ['protein_g', 'Protein', 'g'], ['sodium_mg', 'Sodium', 'mg'],
   ['cholesterol_mg', 'Cholesterol', 'mg'], ['potassium_mg', 'Potassium', 'mg']];
 async function labelFood(pre, onAdd) {
   const file = await pickPhoto(false);
@@ -4693,7 +4700,7 @@ async function viewHealth(main) {
         <div class="card">${st.complete ? `<h2>Daily targets</h2>
           <div class="kv"><div><b>${st.target_kcal}</b><span>kcal / day to ${st.direction < 0 ? 'lose' : st.direction > 0 ? 'gain' : 'maintain'}</span></div>
             <div><b>${st.tdee}</b><span>maintenance kcal</span></div><div><b>${st.bmr}</b><span>resting burn (BMR)</span></div>
-            <div><b>${st.protein_g} g</b><span>protein</span></div><div><b>${st.carbs_g} g</b><span>carbs</span></div><div><b>${st.fat_g} g</b><span>fat</span></div>
+            <div><b>${st.protein_g} g</b><span>protein</span></div><div><b>${st.carbs_g} g</b><span>carbs</span></div><div><b>${st.fat_g} g</b><span>fat</span></div><div><b>${st.added_sugar_g} g</b><span>added sugar at most</span></div>
             <div><b>${st.bmi}</b><span>BMI</span></div><div><b>${st.water_oz} oz</b><span>water</span></div>
             ${st.weeks_to_goal ? `<div><b>${st.weeks_to_goal}</b><span>weeks to goal</span></div>` : ''}</div>
           <h3 style="margin-top:14px">Per meal</h3><div class="kv">${Object.entries(st.per_meal).map(([k, v]) => `<div><b>${v}</b><span>${k}</span></div>`).join('')}</div>

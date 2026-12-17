@@ -288,6 +288,7 @@ def parse(page: str, url: str) -> dict:
         "protein_g": _number(nut.get("proteinContent")) if nut else None,
         "carbs_g": _number(nut.get("carbohydrateContent")) if nut else None,
         "fat_g": _number(nut.get("fatContent")) if nut else None,
+        "sugar_g": _number(nut.get("sugarContent")) if nut else None,
         "tags": ", ".join(dict.fromkeys(k.lower() for k in keywords if len(k) < 30)),
         "notes": _text(r.get("description")),
         "source": url,

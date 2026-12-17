@@ -23,6 +23,7 @@ OFF_FIELDS = "product_name,brands,serving_size,serving_quantity,nutriments"
 NUTRIENTS = {
     "kcal": ("208", "energy-kcal", 1), "protein_g": ("203", "proteins", 1), "carbs_g": ("205", "carbohydrates", 1),
     "fat_g": ("204", "fat", 1), "fiber_g": ("291", "fiber", 1), "sugar_g": ("269", "sugars", 1),
+    "added_sugar_g": ("539", "added-sugars", 1),
     "sat_fat_g": ("606", "saturated-fat", 1), "sodium_mg": ("307", "sodium", 1000),
     "cholesterol_mg": ("601", "cholesterol", 1000), "potassium_mg": ("306", "potassium", 1000),
 }

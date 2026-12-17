@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-17: Sugar: natural vs added, with a daily limit
+
+- The Food diary's calorie card has an **Added sugar** bar against a daily limit: 25 g for women, 36 g for men
+  (American Heart Association). It turns red past the limit. **Natural sugar** (fruit, milk) shows as a number, with
+  no limit. Health → Daily targets lists the limit.
+- Sugar and added sugar are worked out for recipes, catalog foods and meal changes, like calories. Log food's typed-in
+  entry, Edit food, the recipe editor and the label reader (its "Includes Xg Added Sugars" line) have both fields.
+- Most foods only list total sugar. The app works out the added part from what the food is: sweeteners (honey and
+  syrups too), sweets, liqueurs and sodas count as added; fruit, vegetables, plain milk and 100% juice count as
+  natural; fruit in syrup, flavored yogurt and restaurant dishes count as half. Diary entries from before today have
+  no sugar.
+
 ## 2026-12-17: Diary header, typing straight into sheets
 
 - On a computer, opening a sheet with a text box puts the cursor in it, so you can type right away (**Log food**'s search too).
@@ -29,6 +41,8 @@
 
 - Added `docs/backlog.md`: cooking for family and guests, and real user accounts. No app changes.
 - Backlog: added item 3, tracking sugar against a daily allowance (natural vs. added). No app changes.
+- Backlog item 1 (2026-12-17): decisions recorded (no account needed for family) and a proposed design for "who
+  ate it", people without the app, guests and leftovers. No app changes.
 
 ## 2026-12-13: Ready-made meals
 

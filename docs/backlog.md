@@ -13,7 +13,36 @@ Saved ideas, not started. Read `architecture.md` and plan with the user before b
 - Guests: servings that leave the kitchen and go in no diary.
 - Starting point: households and people already exist (`architecture.md`, "Households"). Check what they and
   the cooking / Log food flow already do before adding anything.
-- To decide: do family members without the app need a profile? How are leftovers split?
+- Decided (2026-12-17): family members don't need an account. If someone already tracks what they eat, it should
+  be easy for them to turn into an app user later. Leftovers: Claude's recommendation below.
+
+What already works: **Made it** takes the whole recipe out of the kitchen, each person logs their own diary, and
+`leftoversSheet` offers to save the servings made minus one per person in the household as a kitchen meal.
+What's missing: logging for people who don't use the app, guests, and an accurate leftover count.
+
+Proposed design:
+
+- **People without the app**: a profile with just a name (no password), added under Settings → People, with
+  optional height, weight and goals for a calorie target. It lives in the household only. Anyone signed in to the
+  household may write to the diary of a person with no password (`_require_me` exception). Diaries of people with a
+  password stay theirs alone.
+- **Easy upgrade**: that person later picks their name in Join and sets a password. The first sign-in already sets
+  one (`/api/login`), and the diary they already have stays theirs. Settings → People gets an **Invite** button on
+  each person without the app that shares a join link with their name filled in. Once they have a password, others
+  can no longer log for them.
+- **Who ate it** (replaces the guess in `leftoversSheet` after Made it): one row per household person, with
+  servings (0, ½, 1, 1½...). The cook starts at 1 and the others start at what they had last time. A **Guests**
+  row shows a count only. The **Leftovers** line works itself out: made − eaten − guests, and you can change it.
+  - The cook's servings go in their diary, as Log food does with the person's usual mods.
+  - People without the app: their servings go in their diary.
+  - People with the app: no diary entry. Their next Log food puts "*Cook* made *recipe* today" at the top, so they
+    log it in one tap. Nobody writes another app user's diary.
+  - Guests: nothing is logged; the servings just leave the kitchen.
+- **Leftovers (recommendation)**: they stay one shared kitchen meal row and belong to nobody, as now. Whoever
+  eats them logs it at that time, through Ate it or Log food, which already deducts the kitchen row. Splitting
+  leftovers up front guesses who eats what later and goes wrong once someone else takes a portion.
+- **Open question**: item 2 (real accounts) changes how people are modeled. Build this first as a small step on
+  today's profiles, or design item 2 first?
 
 ## 2. Real user accounts
 
@@ -24,15 +53,3 @@ Saved ideas, not started. Read `architecture.md` and plan with the user before b
   data move over, and whether the app will be open to the public (that changes hosting and privacy needs).
 - Do this as its own project with a security review. It probably should be designed before item 1, since both
   change how people and households are modeled.
-
-## 3. Track sugar (daily sugar allowance)
-
-> Need to track sugar as well for daily sugar allowance. Natural and unnatural sugars make a difference in our health.
-
-- Track a daily sugar total in the diary and against a daily allowance, alongside calories and macros.
-- Split natural sugars (fruit, milk, and so on) from added sugars (sweets, syrups, and so on), since they affect
-  health differently.
-- Starting point: the nutrition fields that foods, recipes, and diary entries already carry (`architecture.md`).
-  Check how calories and macros are stored and entered before adding a field.
-- To decide: where the allowance number comes from (a fixed guideline or set per person), and whether natural and
-  added sugar each get their own allowance or only added sugar does.

@@ -34,7 +34,7 @@ from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.security.api_key import APIKeyHeader
 from fastapi.staticfiles import StaticFiles
 
-from server import images, online_foods, recipe_import, shelf_life, units, vision
+from server import images, online_foods, recipe_import, shelf_life, sugar, units, vision
 
 try:
     from dotenv import load_dotenv
@@ -223,8 +223,11 @@ def _add_column(con, table: str, col: str, decl: str) -> None:
         con.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
 
 
-EST_COLS = {"kcal": "est_kcal", "protein_g": "est_protein_g", "carbs_g": "est_carbs_g", "fat_g": "est_fat_g"}
-TYPED_COLS = {"kcal": "kcal_per_serving", "protein_g": "protein_g", "carbs_g": "carbs_g", "fat_g": "fat_g"}
+# sugar_g is all sugar, added_sugar_g the part of it that was added (natural = the rest; see server/sugar.py)
+EST_COLS = {"kcal": "est_kcal", "protein_g": "est_protein_g", "carbs_g": "est_carbs_g", "fat_g": "est_fat_g",
+            "sugar_g": "est_sugar_g", "added_sugar_g": "est_added_sugar_g"}
+TYPED_COLS = {"kcal": "kcal_per_serving", "protein_g": "protein_g", "carbs_g": "carbs_g", "fat_g": "fat_g",
+              "sugar_g": "sugar_g", "added_sugar_g": "added_sugar_g"}
 
 
 def with_estimate(r: dict) -> dict:
@@ -238,7 +241,7 @@ def with_estimate(r: dict) -> dict:
 
 FOOD_COLUMNS = {
     "source": "TEXT DEFAULT ''", "source_id": "TEXT DEFAULT ''", "serving_g": "REAL",
-    "fiber_g": "REAL", "sugar_g": "REAL", "sat_fat_g": "REAL", "sodium_mg": "REAL",
+    "fiber_g": "REAL", "sugar_g": "REAL", "added_sugar_g": "REAL", "sat_fat_g": "REAL", "sodium_mg": "REAL",
     "cholesterol_mg": "REAL", "potassium_mg": "REAL",
     "per100": "TEXT DEFAULT ''", "portions": "TEXT DEFAULT ''", "package": "TEXT DEFAULT ''",
     "edited": "INTEGER DEFAULT 0",  # changed by hand (Edit food): the USDA importer leaves it alone
@@ -292,6 +295,17 @@ def _good_for(v) -> str:
     """'lunch, breakfast' or a list -> 'Breakfast,Lunch' (known meals only, in day order)."""
     have = {str(x).strip().lower() for x in (v if isinstance(v, list) else str(v or "").split(","))}
     return ",".join(m for m in GOOD_FOR if m.lower() in have)
+
+
+def _sugar_foods(con) -> None:
+    """Catalog foods that know their sugar but not how much was added (USDA, older labels): work it out
+    (sugar.fill), in the column and in per100. Runs at every start, so a USDA re-import is covered too."""
+    todo = con.execute("SELECT id, name, food_group, sugar_g, added_sugar_g, per100 FROM foods WHERE sugar_g IS NOT NULL "
+                       "AND (added_sugar_g IS NULL OR (per100 LIKE '%\"sugar_g\"%' AND per100 NOT LIKE '%added_sugar_g%'))")
+    for r in todo.fetchall():
+        f = dict(r)
+        if sugar.fill(f):
+            con.execute("UPDATE foods SET added_sugar_g=?, per100=? WHERE id=?", (f["added_sugar_g"], f["per100"], f["id"]))
 
 
 def _kinds_migrate(con) -> None:
@@ -358,6 +372,10 @@ def init_db() -> None:
     _add_column(con, "plan", "repeat_id", "INTEGER")  # made by a plan_repeat (every day)
     _add_column(con, "diary", "photo_id", "INTEGER")
     _add_column(con, "diary", "mods", "TEXT DEFAULT ''")  # skipped / swapped / extra ingredients (JSON)
+    # Sugar (all of it, and the part that was added): diary rows and typed-in recipe values; NULL = not known
+    for t in ("diary", "recipes"):
+        _add_column(con, t, "sugar_g", "REAL")
+        _add_column(con, t, "added_sugar_g", "REAL")
     _add_column(con, "recipes", "serving_size", "TEXT DEFAULT ''")  # what one serving is, e.g. "1 cup"
     _add_column(con, "steps", "phase", "TEXT DEFAULT ''")  # prep / cook / finish; '' = the app guesses
     # A step's picture or uploaded clip (photos row, kind 'step', no recipe_id so it never becomes a
@@ -401,6 +419,7 @@ def init_db() -> None:
     _households_migrate(con)
     _units_migrate(con)
     _kinds_migrate(con)
+    _sugar_foods(con)
     if not con.execute("SELECT 1 FROM profiles LIMIT 1").fetchone():
         # First run: people from DEFAULT_PROFILES in .env, e.g. "Alex:female,Jordan:male"
         for entry in os.environ.get("DEFAULT_PROFILES", "Me:female").split(","):
@@ -636,7 +655,9 @@ ACTIVITY = {"sedentary": 1.2, "light": 1.375, "moderate": 1.55, "active": 1.725,
 
 def compute_stats(p: dict) -> dict:
     """Mifflin-St Jeor BMR x activity factor, adjusted for the goal rate."""
-    out: dict[str, Any] = {"complete": False}
+    # Added sugar limit, American Heart Association: 36 g a day for men, 25 g for women. It needs only the sex.
+    out: dict[str, Any] = {"complete": False,
+                           "added_sugar_g": 36 if (p.get("sex") or "").lower().startswith("m") else 25}
     try:
         h_cm = float(p["height_in"]) * 2.54
         w_kg = float(p["weight_lb"]) * 0.453592
@@ -889,6 +910,7 @@ def add_weight(pid: int, body: dict, request: Request):
 # ---------------------------------------------------------------- recipes
 
 RECIPE_COLS = {"title", "category", "servings", "serving_size", "kcal_per_serving", "protein_g", "carbs_g", "fat_g",
+               "sugar_g", "added_sugar_g",
                "prep_min", "cook_min", "notes", "source", "tags", "favorite", "meal_prep", "good_for",
                "cover_photo_id", "video_url", "reheat"}
 
@@ -2228,7 +2250,7 @@ def made_undo(body: dict):
 # ---------------------------------------------------------------- diary
 
 DIARY_COLS = {"profile_id", "date", "slot", "recipe_id", "text", "servings", "kcal", "protein_g",
-              "carbs_g", "fat_g", "note", "photo_id", "mods"}
+              "carbs_g", "fat_g", "sugar_g", "added_sugar_g", "note", "photo_id", "mods"}
 
 
 @app.get("/api/diary", dependencies=auth)
@@ -2661,10 +2683,14 @@ def foods_online(q: str = ""):
     if len(q) < 2:
         return []
     try:
-        return online_foods.search(q)
+        found = online_foods.search(q)
     except (OSError, ValueError):
         # not 502/503: the app reads those as "the PC is offline"
         raise HTTPException(424, "The online food search isn't answering. Try again in a minute, or use Custom.")
+    found = [dict(f) for f in found]  # search() is cached: don't change its copies
+    for f in found:
+        sugar.fill(f)
+    return found
 
 
 @app.get("/api/foods/groups", dependencies=auth, summary="The groups of restaurant meals and snacks, to browse")
@@ -2676,9 +2702,10 @@ def food_groups():
 
 @app.post("/api/foods", dependencies=auth)
 def add_food(body: dict):
+    data = _clean(body, {"name", "food_group", "serving", "kcal", "carbs_g", "protein_g", "fat_g", *FOOD_COLUMNS})
+    sugar.fill(data)
     with db(True) as con:
-        return {"id": _insert(con, "foods", _clean(body, {"name", "food_group", "serving", "kcal", "carbs_g",
-                                                           "protein_g", "fat_g", *FOOD_COLUMNS}))}
+        return {"id": _insert(con, "foods", data)}
 
 
 # Recipe nutrition estimate: when a recipe has no kcal/macros typed in, each ingredient is matched to
@@ -2697,7 +2724,7 @@ _FORM_WORDS = set("filet fillet crown floret head bunch stalk stick sprig piece 
 _CONTAINERS = {"can": "can", "jar": "jar", "bag": "bag", "pkg": "pkg", "package": "pkg", "box": "box",
                "bottle": "bottle", "packet": "pkg"}
 _WEIGHT = re.compile(r"(\d+(?:\.\d+)?|\d+/\d+)\s*-?\s*(oz|ounces?|lbs?|pounds?|g|grams?)\b", re.I)
-_NUTRI = ("kcal", "protein_g", "carbs_g", "fat_g")
+_NUTRI = ("kcal", "protein_g", "carbs_g", "fat_g", "sugar_g", "added_sugar_g")
 # USDA group names put first: 'Fish, salmon, raw' is salmon
 _CATEGORIES = {"fish", "spices", "nuts", "seeds", "beverages", "leavening agents", "game meat", "crustaceans",
                "mollusks", "sweeteners", "candies", "cereals", "snacks", "alcoholic beverage", "fast foods"}
@@ -3073,13 +3100,17 @@ def save_estimate(rid: int, calc: Optional[dict] = None) -> None:
 
 
 def _backfill_estimates() -> None:
-    """At start: estimate every recipe that has none saved yet."""
+    """At start: estimate every recipe that has none saved yet, and once (meta sugar_v1) every recipe, for sugar."""
     try:
         with db() as con:
-            ids = [r[0] for r in con.execute("SELECT id FROM recipes WHERE est_kcal IS NULL AND EXISTS "
+            again = not con.execute("SELECT 1 FROM meta WHERE key='sugar_v1'").fetchone()
+            ids = [r[0] for r in con.execute(f"SELECT id FROM recipes WHERE {'1' if again else 'est_kcal IS NULL'} AND EXISTS "
                                              "(SELECT 1 FROM ingredients i WHERE i.recipe_id=recipes.id)")]
         for rid in ids:
             save_estimate(rid)
+        if again:
+            with db(True) as con:
+                con.execute("INSERT OR IGNORE INTO meta(key, value) VALUES('sugar_v1', '1')")
     except Exception as e:  # never take the server down over an estimate
         print(f"estimate backfill: {e}", flush=True)
 
@@ -3764,7 +3795,7 @@ async def scan_photo(request: Request, file: UploadFile = File(...), mode: str =
 
 
 # Nutrition read from a package label on the device (web/label.js), per serving
-LABEL_KEYS = ("kcal", "protein_g", "carbs_g", "fat_g", "fiber_g", "sugar_g", "sat_fat_g", "sodium_mg",
+LABEL_KEYS = ("kcal", "protein_g", "carbs_g", "fat_g", "fiber_g", "sugar_g", "added_sugar_g", "sat_fat_g", "sodium_mg",
               "cholesterol_mg", "potassium_mg")
 
 
@@ -3811,6 +3842,7 @@ def add_label_food(body: dict):
         "portions": json.dumps(([{"label": serving, "g": g}] if serving and g else []) + ([{"label": "100 g", "g": 100}] if g else [])),
         **nut,
     }
+    sugar.fill(row)  # a label from before 2020 has no added sugars line: worked out from the total
     with db(True) as con:
         old = one(con.execute("SELECT id FROM foods WHERE source=? AND source_id=?", (src, row["source_id"])))
         if old:
@@ -3873,6 +3905,9 @@ def edit_food(fid: int, body: dict):
         pkg = " · ".join(dict.fromkeys(_label_package(s) or s[:60] for s in sizes))
         row = {"name": name, "serving": label, "serving_g": g, "package": pkg, "per100": json.dumps(per100) if per100 else "",
                "portions": json.dumps(portions) if portions else "", "edited": 1, **nut}
+        full = {**f, **row}
+        if sugar.fill(full):  # added sugar left empty: worked out from the total
+            row.update(added_sugar_g=full["added_sugar_g"], per100=full["per100"])
         con.execute(f"UPDATE foods SET {', '.join(f'{k}=?' for k in row)} WHERE id=?", (*row.values(), fid))
         return _food_public({**f, **row})
 

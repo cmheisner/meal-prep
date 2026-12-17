@@ -1059,6 +1059,8 @@ button.calrow:hover, button.calrow.sel { background: color-mix(in srgb, currentC
 .macro .row { font-size: .86rem; font-weight: 700; }
 .macro .muted { font-weight: 600; }
 .macro.prot { --mc: var(--c-dessert); } .macro.carb { --mc: var(--c-breakfast); } .macro.fat { --mc: var(--c-lunch); }
+.macro.sugar { --mc: var(--c-baking); } .macro.over { --mc: var(--danger); } .macro.over .row .muted { color: var(--danger); }
+.macro .sub { font-size: .78rem; margin-top: 3px; }
 .macro .bar > i { background: linear-gradient(90deg, color-mix(in srgb, var(--mc) 65%, #fff), var(--mc)); }
 .macro .row .grow::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--mc); margin-right: 7px; }
 .meal { padding: 14px 16px 12px; border-left: 5px solid color-mix(in srgb, var(--cc) 70%, transparent); }
