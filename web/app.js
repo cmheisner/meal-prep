@@ -76,6 +76,7 @@ const ICONS = {
   dice: '<rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8.5" cy="8.5" r="1.2" fill="currentColor"/><circle cx="15.5" cy="15.5" r="1.2" fill="currentColor"/><circle cx="15.5" cy="8.5" r="1.2" fill="currentColor"/><circle cx="8.5" cy="15.5" r="1.2" fill="currentColor"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
   filter: '<path d="M3 5h18l-7 8v5l-4 2v-7z"/>',
+  sliders: '<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>',
   sort: '<path d="M3 6h18M6 12h12M10 18h4"/>',
   play: '<path d="M7 4.5v15l12-7.5z"/>',
   lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
@@ -1862,66 +1863,131 @@ function sortRecipes(xs, how) {
   }[how] || (() => 0);
   return [...xs].sort(by);
 }
+const capFirst = (s) => (s ? s[0].toUpperCase() + s.slice(1) : '');
+function filterRecipes(xs, { cat, meal, fs }) {
+  if (cat === '★') xs = xs.filter((r) => r.favorite); else if (cat) xs = xs.filter((r) => r.category === cat);
+  if (meal) xs = xs.filter((r) => goodFor(r).includes(meal));
+  for (const [k, , , test] of RFILTERS) if (fs.includes(k)) xs = xs.filter(test);
+  return xs;
+}
+// Recipes list: search, one swipeable chip row (Filters, then the categories), a summary line with the active
+// filters, and a floating Pick for me. Sort, Good for and the quick filters live in the Filters & sort sheet.
 async function viewRecipes(main) {
-  const q = S.get('recipeQ', ''), sort = S.get('recipeSort', 'new');
-  let cat = S.get('recipeCat', ''), meal = S.get('recipeGood', '');
+  const q = S.get('recipeQ', '');
+  let cat = S.get('recipeCat', '');
   const [list, cats] = await Promise.all([GET('/api/recipes'), GET('/api/categories')]);
   if (cat && cat !== '★' && !cats.some((x) => x.category === cat)) S.set('recipeCat', cat = ''); // renamed or gone
   const catNames = [...new Set([...cats.map((c) => c.category), ...CATEGORIES.filter((c) => cats.some((x) => x.category === c))])];
   state.catNames = catNames;
   state.allTags = [...new Set(list.flatMap((r) => (r.tags || '').split(',').map((t) => t.trim().toLowerCase()).filter(Boolean)))];
-  main.innerHTML = topbar('Recipes', `${list.length ? `<button class="btn" id="dice" title="Pick a recipe for me">${icon('dice')}<span class="wide-only">Surprise me</span></button>` : ''}<a class="btn primary" href="#/recipe/new">${icon('plus')}<span>New</span></a>`) + `
-    <div class="rtools"><label class="searchbox">${icon('search')}<input type="search" id="rq" placeholder="Search recipes or ingredients" value="${esc(q)}"><button type="button" class="sclear" id="rqx" aria-label="Clear search" ${q ? '' : 'hidden'}>${icon('x')}</button></label>
-      <label class="sortbox" title="Sort">${icon('sort')}<select id="rsort" aria-label="Sort">${RSORTS.map(([k, l]) => `<option value="${k}" ${k === sort ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
-    <div class="chips" id="cats"><button class="chip ${!cat ? 'on' : ''}" data-c="">All <b>${list.length}</b></button><button class="chip ${cat === '★' ? 'on' : ''}" data-c="★">${icon('heart')}Favorites</button>
-      ${catNames.map((c) => `<button class="chip ${catClass(c)} ${cat === c ? 'on' : ''}" data-c="${esc(c)}"><i class="cdot"></i>${esc(c)} <b>${(cats.find((x) => x.category === c) || {}).n || 0}</b></button>`).join('')}</div>
-    <div class="chips filt" id="good"><span class="muted chips-l">Good for</span>${GOOD_FOR.map((m) => `<button class="chip ${catClass(m)} ${meal === m ? 'on' : ''}" data-g="${m}" aria-pressed="${meal === m}"><i class="cdot"></i>${m}</button>`).join('')}</div>
-    <div class="chips filt" id="filt">${RFILTERS.map(([k, ic, l]) => `<button class="chip ${(S.get('recipeFilt', []) || []).includes(k) ? 'on' : ''}" data-f="${k}" aria-pressed="${(S.get('recipeFilt', []) || []).includes(k)}">${icon(ic)}${l}</button>`).join('')}</div>
-    <div class="muted rcount" id="rcount"></div>
-    <div class="rgrid" id="grid"></div>`;
-  let shown = [];
-  const draw = async () => {
-    const qq = $('#rq').value.trim(), c = S.get('recipeCat', ''), fs = S.get('recipeFilt', []) || [];
-    let xs = qq ? await GET('/api/recipes?q=' + encodeURIComponent(qq)) : list;
-    if (c === '★') xs = xs.filter((r) => r.favorite); else if (c) xs = xs.filter((r) => r.category === c);
-    if (meal) xs = xs.filter((r) => goodFor(r).includes(meal));
-    for (const [k, , , test] of RFILTERS) if (fs.includes(k)) xs = xs.filter(test);
-    shown = sortRecipes(xs, S.get('recipeSort', 'new'));
-    $('#rcount').textContent = qq || c || meal || fs.length ? `${shown.length} recipe${shown.length === 1 ? '' : 's'}` : '';
-    $('#grid').innerHTML = shown.map(recipeCard).join('') || (list.length
-      ? '<div class="empty">Nothing matches. Try fewer filters.</div>'
-      : `<div class="empty rempty">${icon('book')}<h2>Your cookbook is empty</h2><p>Paste a link to any recipe page and it fills itself in.</p><a class="btn primary" href="#/recipe/new">${icon('spark')}Import a recipe</a></div>`);
+  const opts = () => ({ cat: S.get('recipeCat', ''), meal: S.get('recipeGood', ''), fs: S.get('recipeFilt', []) || [], sort: S.get('recipeSort', 'new') });
+  const plural = (n) => `${n} recipe${n === 1 ? '' : 's'}`;
+  main.innerHTML = topbar('Recipes', `<a class="btn primary" href="#/recipe/new" id="radd">${icon('plus')}<span>Add recipe</span></a>`) + `
+    <div class="rtools"><label class="searchbox">${icon('search')}<input type="search" id="rq" placeholder="Search recipes or ingredients" value="${esc(q)}"><button type="button" class="sclear" id="rqx" aria-label="Clear search" ${q ? '' : 'hidden'}>${icon('x')}</button></label></div>
+    <div class="chips rchips" id="cats"><button type="button" class="chip fchip" id="rfilt" aria-label="Filters and sort">${icon('sliders')}Filters<b class="fbadge" id="rfn" hidden></b></button><span class="chipsep" aria-hidden="true"></span>
+      <button type="button" class="chip" data-c="">All <b>${list.length}</b></button><button type="button" class="chip" data-c="★">${icon('heart')}Favorites</button>
+      ${catNames.map((c) => `<button type="button" class="chip ${catClass(c)}" data-c="${esc(c)}"><i class="cdot"></i>${esc(c)} <b>${(cats.find((x) => x.category === c) || {}).n || 0}</b></button>`).join('')}</div>
+    <div class="rsum" id="rsum"></div>
+    <div class="rgrid" id="grid"></div>
+    <button type="button" class="pickfab" id="rpick" hidden>${icon('dice')}Pick for me</button>`;
+  // base = the recipes the search found (all of them with no search); paint() filters and sorts it.
+  let base = list, shown = [], seq = 0;
+  const typed = () => $('#rq').value.trim();
+  const paint = () => {
+    const o = opts(), n = (o.meal ? 1 : 0) + o.fs.length, qq = typed();
+    $('#rfilt').classList.toggle('dark', n > 0); $('#rfn').textContent = n || ''; $('#rfn').hidden = !n;
+    $$('#cats [data-c]').forEach((x) => x.classList.toggle('on', x.dataset.c === o.cat));
+    shown = sortRecipes(filterRecipes(base, o), o.sort);
+    const act = [...(o.meal ? [['good', o.meal]] : []), ...RFILTERS.filter(([k]) => o.fs.includes(k)).map(([k, , l]) => [k, l])];
+    $('#rsum').innerHTML = list.length ? `<span><b>${plural(shown.length)}</b> · ${(RSORTS.find(([k]) => k === o.sort) || RSORTS[0])[1]}</span>`
+      + act.map(([k, l]) => `<button type="button" class="rsx" data-x="${k}" aria-label="Remove filter ${esc(l)}">${esc(l)}${icon('x')}</button>`).join('')
+      + (n ? '<button type="button" class="linkbtn" data-clear>Clear all</button>' : '') : '';
+    $('#grid').innerHTML = shown.map(recipeCard).join('') || (!list.length
+      ? `<div class="empty rempty">${icon('book')}<h2>Your cookbook is empty</h2><p>Paste a link to any recipe page and it fills itself in.</p><a class="btn primary" href="#/recipe/new">${icon('spark')}Import a recipe</a></div>`
+      : qq && !base.length // the search found nothing at all: offer to add it
+        ? `<div class="empty rempty">${icon('book')}<h2>No “${esc(qq)}” yet</h2><p>Add it now. The name is filled in from your search.</p><button type="button" class="btn primary" data-addq>${icon('plus')}Add “${esc(capFirst(qq))}”</button></div>`
+        : `<div class="empty rempty"><h2>Nothing matches</h2><p>Try fewer filters.</p><button type="button" class="btn" data-clear>Clear all filters</button></div>`);
+    $('#rpick').hidden = !shown.length;
     hydratePhotos($('#grid'));
   };
-  $('#cats').onclick = (e) => { const b = e.target.closest('[data-c]'); if (!b) return; S.set('recipeCat', b.dataset.c); $$('#cats .chip').forEach((x) => x.classList.toggle('on', x === b)); draw(); };
-  $('#good').onclick = (e) => { // one meal at a time; tap it again to clear
-    const b = e.target.closest('[data-g]'); if (!b) return;
-    meal = meal === b.dataset.g ? '' : b.dataset.g; S.set('recipeGood', meal);
-    $$('#good [data-g]').forEach((x) => { const on = x.dataset.g === meal; x.classList.toggle('on', on); x.setAttribute('aria-pressed', String(on)); });
-    draw();
+  const draw = async () => {
+    const my = ++seq, qq = typed();
+    const xs = qq ? await GET('/api/recipes?q=' + encodeURIComponent(qq)) : list;
+    if (my !== seq) return;
+    base = xs; paint();
   };
-  $('#filt').onclick = (e) => {
-    const b = e.target.closest('[data-f]'); if (!b) return;
-    const fs = new Set(S.get('recipeFilt', []) || []); fs.has(b.dataset.f) ? fs.delete(b.dataset.f) : fs.add(b.dataset.f);
-    S.set('recipeFilt', [...fs]); b.classList.toggle('on'); b.setAttribute('aria-pressed', String(fs.has(b.dataset.f))); draw();
+  const clearAll = () => { S.set('recipeGood', ''); S.set('recipeFilt', []); S.set('recipeCat', ''); paint(); };
+  const addFromSearch = () => { state.newTitle = capFirst(typed()) || null; };
+  $('#radd').onclick = addFromSearch;
+  $('#cats').onclick = (e) => {
+    if (e.target.closest('#rfilt')) return filtersSheet();
+    const b = e.target.closest('[data-c]'); if (!b) return;
+    S.set('recipeCat', b.dataset.c); paint();
   };
-  $('#rsort').onchange = (e) => { S.set('recipeSort', e.target.value); draw(); };
+  $('#rsum').onclick = (e) => {
+    if (e.target.closest('[data-clear]')) return clearAll();
+    const b = e.target.closest('[data-x]'); if (!b) return;
+    if (b.dataset.x === 'good') S.set('recipeGood', '');
+    else S.set('recipeFilt', (S.get('recipeFilt', []) || []).filter((k) => k !== b.dataset.x));
+    paint();
+  };
+  $('#grid').onclick = (e) => {
+    if (e.target.closest('[data-clear]')) clearAll();
+    else if (e.target.closest('[data-addq]')) { addFromSearch(); location.hash = '#/recipe/new'; }
+  };
   let t; $('#rq').oninput = (e) => { S.set('recipeQ', e.target.value); $('#rqx').hidden = !e.target.value; clearTimeout(t); t = setTimeout(draw, 250); };
   $('#rqx').onclick = () => { $('#rq').value = ''; S.set('recipeQ', ''); $('#rqx').hidden = true; $('#rq').focus(); clearTimeout(t); draw(); };
-  // Surprise me: the cards light up one after another, then it lands on one and opens it.
-  if ($('#dice')) $('#dice').onclick = () => {
-    const pool = shown.length ? shown : list; if (!pool.length) return;
-    const pick = pool[Math.floor(Math.random() * pool.length)];
-    const cards = $$('#grid .rcard');
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches || cards.length < 2) { location.hash = `#/recipe/${pick.id}`; return; }
-    let n = 0; const hops = Math.min(14, 6 + cards.length);
-    const hop = () => {
-      cards.forEach((c) => c.classList.remove('lit'));
-      const c = n < hops ? cards[Math.floor(Math.random() * cards.length)] : $(`#grid .rcard[data-rid="${pick.id}"]`);
-      if (c) { c.classList.add('lit'); c.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
-      if (n++ < hops) setTimeout(hop, 60 + n * 12); else setTimeout(() => { location.hash = `#/recipe/${pick.id}`; }, 650);
+
+  // Filters & sort: works on a copy, so Cancel (or tapping outside, or Escape) leaves everything as it was.
+  const filtersSheet = () => {
+    const o = opts(), d = { sort: o.sort, meal: o.meal, fs: [...o.fs] };
+    const s = sheet(`<div class="shead"><h2>Filters &amp; sort</h2><button type="button" class="linkbtn" id="freset">Reset</button></div>
+      <h3 class="flabel">Sort by</h3><div class="chips wrap" id="fsort"></div>
+      <h3 class="flabel">Good for</h3><div class="chips wrap" id="fgood"></div>
+      <h3 class="flabel">Only show</h3><div class="fonly" id="fonly"></div>
+      <div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary" id="fshow"></button></div>`, { cls: 'fsheet' });
+    const chip = (on, attr, inner, cls = '') => `<button type="button" class="chip ${cls} ${on ? 'on' : ''}" ${attr} aria-pressed="${on}">${inner}</button>`;
+    const mark = () => {
+      $('#fsort', s.el).innerHTML = RSORTS.map(([k, l]) => chip(d.sort === k, `data-s="${k}"`, l)).join('');
+      $('#fgood', s.el).innerHTML = GOOD_FOR.map((m) => chip(d.meal === m, `data-g="${m}"`, `<i class="cdot"></i>${m}`, catClass(m))).join('');
+      $('#fonly', s.el).innerHTML = RFILTERS.map(([k, ic, l]) => chip(d.fs.includes(k), `data-f="${k}"`, `${icon(ic)}${l}`)).join('');
+      const n = filterRecipes(base, { cat: S.get('recipeCat', ''), meal: d.meal, fs: d.fs }).length;
+      $('#fshow', s.el).textContent = n ? `Show ${plural(n)}` : 'No matches';
     };
-    hop();
+    s.el.onclick = (e) => {
+      const b = e.target.closest('button'); if (!b) return;
+      if (b.dataset.s) d.sort = b.dataset.s;
+      else if (b.dataset.g) d.meal = d.meal === b.dataset.g ? '' : b.dataset.g; // one meal at a time; tap again to clear
+      else if (b.dataset.f) d.fs = d.fs.includes(b.dataset.f) ? d.fs.filter((k) => k !== b.dataset.f) : [...d.fs, b.dataset.f];
+      else if (b.id === 'freset') Object.assign(d, { sort: 'new', meal: '', fs: [] });
+      else if (b.id === 'fshow') { S.set('recipeSort', d.sort); S.set('recipeGood', d.meal); S.set('recipeFilt', d.fs); s.close(); paint(); return; }
+      else return;
+      mark();
+    };
+    mark();
+  };
+
+  // Pick for me: a random recipe from what's shown. Another skips the one on screen.
+  $('#rpick').onclick = () => {
+    const pool = shown; if (!pool.length) return;
+    let cur = null;
+    const s = sheet(`<div class="shead"><h2>Picked for you</h2><span class="muted">${pool.length < list.length ? `from ${pool.length} matching` : `from all ${pool.length}`}</span></div>
+      <div id="pcard"></div>
+      <div class="row end"><button class="btn" data-close>Close</button>${pool.length > 1 ? `<button type="button" class="btn" id="pagain">${icon('dice')}Another</button>` : ''}<button type="button" class="btn primary" id="popen">Open recipe</button></div>`, { cls: 'picksheet' });
+    const open = () => { s.close(); location.hash = `#/recipe/${cur.id}`; };
+    const roll = () => {
+      const others = pool.filter((r) => r !== cur); cur = others[Math.floor(Math.random() * others.length)] || pool[0];
+      const photo = cur.cover_photo_id || cur.first_photo_id, m = totalMin(cur);
+      const meta = [cur.category, m ? minsLabel(m) : '', cur.kcal_per_serving ? `${cur.kcal_est ? '~' : ''}${round(cur.kcal_per_serving)} kcal` : '', cur.protein_g ? `${round(cur.protein_g)} g protein` : ''].filter(Boolean).map(esc).join(' · ');
+      $('#pcard', s.el).innerHTML = `<a class="rcard pickcard ${catClass(cur.category)}" href="#/recipe/${cur.id}"><div class="ph">${photo ? `<img data-photo="${photo}" alt="">` : `<span class="mono">${esc((cur.title || '?').trim()[0])}</span>`}</div>
+        <div class="body"><span class="t">${esc(cur.title)}</span>${meta ? `<span class="m">${meta}</span>` : ''}</div></a>`;
+      hydratePhotos(s.el);
+    };
+    s.el.onclick = (e) => {
+      if (e.target.closest('#pagain')) roll();
+      else if (e.target.closest('#popen, .pickcard')) { e.preventDefault(); open(); }
+    };
+    roll();
   };
   draw();
 }

@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-12-17: Recipes page redesign for phones
+
+- The top button is now **Add recipe**. If you've typed a search, the new recipe starts with it as its name
+  (first letter capitalized).
+- Under the search there's one row of chips you can swipe: **Filters** (with a count of the filters that are on; it
+  turns dark when any are), then the categories as before.
+- Sort, Good for and the quick filters (Under 30 min, Meal prep, High protein, Under 500 kcal) moved into a
+  **Filters & sort** sheet. Its button shows how many recipes match as you tap ("Show 4 recipes"). Cancel, tapping
+  outside or Escape leaves everything as it was. Reset sets the sheet back to Newest with no filters.
+- A line under the chips says how many recipes are shown and how they're sorted, with each filter as a chip you can
+  tap to remove, and **Clear all**, which clears the filters and the category but keeps your search.
+- **Surprise me** is now a floating **Pick for me** button above the tab bar. It opens a **Picked for you** sheet
+  straight away: the recipe, how many it was picked from, and Close / Another / Open recipe. It's hidden when nothing
+  is shown.
+- A search that finds nothing says **No "lasagna" yet** with an **Add "Lasagna"** button.
+
 ## 2026-12-17: Backlog
 
 - Backlog: added item 3, a description on every item. No app changes.
