@@ -34,7 +34,7 @@ from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.security.api_key import APIKeyHeader
 from fastapi.staticfiles import StaticFiles
 
-from server import images, online_foods, recipe_import, shelf_life, sugar, units, vision
+from server import images, mailer, online_foods, recipe_import, shelf_life, sugar, units, vision
 
 try:
     from dotenv import load_dotenv
@@ -49,6 +49,11 @@ DB_PATH = DATA_DIR / "mealprep.db"
 PHOTO_DIR = DATA_DIR / "photos"
 API_KEY = os.environ.get("API_KEY", "")
 ADMIN_PIN = os.environ.get("ADMIN_PIN", "").strip()  # approves devices for photo scanning
+# Accounts (email + password). LEGACY_AUTH keeps the old household key + per-person token working while
+# people link an account; it is switched off (and the code removed) once everyone has.
+LEGACY_AUTH = os.environ.get("LEGACY_AUTH", "1").strip() != "0" and bool(API_KEY)
+OPERATOR_EMAILS = {e.strip().lower() for e in os.environ.get("OPERATOR_EMAILS", "").split(",") if e.strip()}
+REQUIRE_EMAIL_VERIFY = os.environ.get("REQUIRE_EMAIL_VERIFY", "0").strip() == "1"
 ALLOWED_ORIGINS = [
     o.strip()
     for o in os.environ.get(
@@ -165,6 +170,28 @@ CREATE TABLE IF NOT EXISTS sessions (
   token_hash TEXT PRIMARY KEY, profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
   created_at TEXT, last_used TEXT
 );
+-- Accounts: the credential (email + password). A profile (a person in a household) points at one through
+-- profiles.account_id; NULL = a person without the app. See "accounts" below.
+CREATE TABLE IF NOT EXISTS accounts (
+  id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE, pass_hash TEXT NOT NULL, email_verified_at TEXT,
+  scan_allowed INTEGER DEFAULT 0, created_at TEXT, last_login TEXT
+);
+CREATE TABLE IF NOT EXISTS auth_sessions (
+  token_hash TEXT PRIMARY KEY, account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  created_at TEXT, last_used TEXT, expires_at TEXT NOT NULL, label TEXT DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS ix_auth_sessions_account ON auth_sessions(account_id);
+CREATE TABLE IF NOT EXISTS auth_codes (
+  id INTEGER PRIMARY KEY, account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  purpose TEXT NOT NULL, code_hash TEXT NOT NULL, expires_at TEXT NOT NULL, tries INTEGER DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS rate_limits (key TEXT NOT NULL, at REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS ix_rate_limits_key ON rate_limits(key, at);
+CREATE TABLE IF NOT EXISTS invites (
+  id INTEGER PRIMARY KEY, household_id INTEGER NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+  code_hash TEXT NOT NULL UNIQUE, made_by INTEGER, profile_id INTEGER REFERENCES profiles(id) ON DELETE CASCADE,
+  expires_at TEXT NOT NULL, used_at TEXT, created_at TEXT
+);
 CREATE TABLE IF NOT EXISTS recipe_fav (
   household_id INTEGER NOT NULL, recipe_id INTEGER NOT NULL REFERENCES recipes(id) ON DELETE CASCADE,
   PRIMARY KEY (household_id, recipe_id)
@@ -214,6 +241,18 @@ def db(write: bool = False):
                 con.commit()
         else:
             yield con
+    finally:
+        con.close()
+
+
+@contextmanager
+def db_quiet():
+    """A write that is not a data change (sessions, rate limits, codes): no version bump, so no client refreshes."""
+    con = connect()
+    try:
+        with _lock:
+            yield con
+            con.commit()
     finally:
         con.close()
 
@@ -417,6 +456,9 @@ def init_db() -> None:
         _add_column(con, "recipes", col, "REAL")
     _add_column(con, "recipes", "good_for", "TEXT DEFAULT ''")  # meals it suits: 'Breakfast,Lunch'
     _households_migrate(con)
+    _add_column(con, "profiles", "account_id", "INTEGER")  # the account that signs in as this person
+    con.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_profiles_account ON profiles(account_id) "
+                "WHERE account_id IS NOT NULL")
     _units_migrate(con)
     _kinds_migrate(con)
     _sugar_foods(con)
@@ -437,7 +479,7 @@ init_db()
 _api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 
 
-# The household making this request. Set by require_key (async, so the value reaches the endpoint,
+# The household making this request. Set by require_auth (async, so the value reaches the endpoint,
 # which runs in a worker thread with a copy of this context). hh() fails closed when it isn't set.
 _HH: contextvars.ContextVar[Optional[int]] = contextvars.ContextVar("household", default=None)
 
@@ -446,20 +488,26 @@ def _token_hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+# The account and the person (profile) making this request, set by the auth dependencies. Both None on the
+# legacy key path (the person is then found from X-Person-Token, see _me).
+_ACCT: contextvars.ContextVar[Optional[int]] = contextvars.ContextVar("account", default=None)
+_ME: contextvars.ContextVar[Optional[int]] = contextvars.ContextVar("me", default=None)
+
+
 def _household_for(key: Optional[str]) -> Optional[int]:
-    """API_KEY = the owner's household (1); another household's key = that household."""
-    if key and API_KEY and secrets.compare_digest(key, API_KEY):
+    """Legacy only: API_KEY = the owner's household (1); another household's key = that household.
+    Anything else is nobody: it fails closed (an empty API_KEY used to mean household 1)."""
+    if not (LEGACY_AUTH and key):
+        return None
+    if secrets.compare_digest(key, API_KEY):
         return 1
-    if key:
-        con = connect()
-        try:
-            h = con.execute("SELECT id FROM households WHERE id<>1 AND key_hash<>'' AND key_hash=?",
-                            (_token_hash(key),)).fetchone()
-        finally:
-            con.close()
-        if h:
-            return h["id"]
-    return None if API_KEY else 1
+    con = connect()
+    try:
+        h = con.execute("SELECT id FROM households WHERE id<>1 AND key_hash<>'' AND key_hash=?",
+                        (_token_hash(key),)).fetchone()
+    finally:
+        con.close()
+    return h["id"] if h else None
 
 
 # Which household's rows a request uses for each shared list (see _scope_for).
@@ -483,18 +531,64 @@ def _scope_for(hid: int) -> dict:
             "recipes": 1 if in_circle else hid, "rgroup": circle if in_circle else (hid,)}
 
 
-async def require_key(api_key: Optional[str] = Depends(_api_key_header)):
+SESSION_DAYS = 180
+
+
+def _session_account(token: str) -> Optional[dict]:
+    """The account, its person and household for a Bearer token, or None (unknown or expired)."""
+    th = _token_hash(token)
+    with db() as con:
+        r = one(con.execute(
+            "SELECT s.token_hash, s.last_used, a.id AS account_id, a.email_verified_at, p.id AS profile_id, "
+            "p.household_id FROM auth_sessions s JOIN accounts a ON a.id=s.account_id "
+            "LEFT JOIN profiles p ON p.account_id=a.id WHERE s.token_hash=? AND s.expires_at>?", (th, now())))
+    if r and (r["last_used"] or "") < (datetime.now() - timedelta(hours=1)).isoformat(timespec="seconds"):
+        with db_quiet() as con:  # slide the expiry, at most once an hour
+            con.execute("UPDATE auth_sessions SET last_used=?, expires_at=? WHERE token_hash=?",
+                        (now(), (datetime.now() + timedelta(days=SESSION_DAYS)).isoformat(timespec="seconds"), th))
+    return r
+
+
+def _authenticate(request: Request, api_key: Optional[str], need_household: bool) -> None:
+    """Sets the request's account / person / household. 401 = sign in; 403 = a wrong household key (legacy);
+    412 'no_household' / 'verify_email' = signed in but not ready (only account routes allow that)."""
+    h = request.headers.get("authorization") or ""
+    if h[:7].lower() == "bearer ":
+        r = _session_account(h[7:].strip())
+        if not r:
+            raise HTTPException(401, "Sign in again.")
+        _ACCT.set(r["account_id"])
+        _ME.set(r["profile_id"])
+        _HH.set(r["household_id"])
+        if need_household:
+            if REQUIRE_EMAIL_VERIFY and not r["email_verified_at"]:
+                raise HTTPException(412, "verify_email")
+            if r["household_id"] is None:
+                raise HTTPException(412, "no_household")
+            _SCOPE.set(_scope_for(r["household_id"]))
+        return
+    if not api_key:
+        raise HTTPException(401, "Sign in.")
     hid = _household_for(api_key)
     if hid is None:
         raise HTTPException(status_code=403, detail="Invalid or missing API key")
     _HH.set(hid)
     _SCOPE.set(_scope_for(hid))
-    return hid
+
+
+async def require_auth(request: Request, api_key: Optional[str] = Depends(_api_key_header)):
+    """Every data route: a signed-in account that belongs to a household, else (while LEGACY_AUTH) the old key."""
+    _authenticate(request, api_key, True)
+
+
+async def require_account(request: Request, api_key: Optional[str] = Depends(_api_key_header)):
+    """Account routes: a signed-in account is enough (it may not be in a household yet)."""
+    _authenticate(request, api_key, False)
 
 
 def hh() -> int:
     v = _HH.get()
-    if v is None:
+    if v is None:  # a route that needs a household was given an account without one
         raise RuntimeError("no household for this request")
     return v
 
@@ -534,18 +628,18 @@ def _scope_of(table: str) -> int:
     return kh() if table == "fridge" else gh() if table == "grocery" else hh()
 
 
-if not API_KEY:
-    print("WARNING: API_KEY is empty, so anyone who finds the tunnel URL can read and change the data. "
-          "Set API_KEY in .env.", flush=True)
+if not LEGACY_AUTH:
+    print("Legacy household-key sign-in is off: only accounts can sign in.", flush=True)
 
 app = FastAPI(title="Meal Prep API", version="1.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
     allow_methods=["*"],
-    allow_headers=["X-API-Key", "X-Scan-Token", "X-Person-Token", "Content-Type"],
+    allow_headers=["Authorization", "X-API-Key", "X-Scan-Token", "X-Person-Token", "Content-Type"],
 )
-auth = [Depends(require_key)]
+auth = [Depends(require_auth)]
+auth_account = [Depends(require_account)]
 
 
 def rows(cur) -> list[dict]:
@@ -711,12 +805,12 @@ def compute_stats(p: dict) -> dict:
 # to the app). A person with no password yet (from before sign-in existed) sets it at first sign-in.
 
 MIN_PASSWORD = 4
-_login_fails: dict[str, list[float]] = {}
+PBKDF2_ROUNDS = 600_000  # hashes made with fewer rounds still verify and are redone at the next sign-in
 
 
 def _hash_password(pw: str) -> str:
     salt = secrets.token_bytes(16)
-    n = 200_000
+    n = PBKDF2_ROUNDS
     return f"pbkdf2${n}${salt.hex()}${hashlib.pbkdf2_hmac('sha256', pw.encode(), salt, n).hex()}"
 
 
@@ -745,6 +839,8 @@ def _new_session(con, pid: int) -> str:
 
 def _me(request: Request) -> Optional[int]:
     """The signed-in person on this device (in this household), or None."""
+    if _ACCT.get() is not None:  # an account's request: the person is the account's profile
+        return _ME.get()
     t = request.headers.get("X-Person-Token")
     if not t:
         return None
@@ -758,14 +854,15 @@ def _require_me(request: Request, pid=None) -> int:
     """The signed-in person; with pid, it must be them (you can only act as yourself)."""
     me = _me(request)
     if me is None:
-        raise HTTPException(428, "Sign in again (your name and password).")
+        raise HTTPException(428, "Sign in again.")
     if pid is not None and int(pid) != me:
         raise HTTPException(409, "You can only change your own diary and details.")
     return me
 
 
 def _public(p: dict) -> dict:
-    p = {k: v for k, v in p.items() if k != "pass_hash"} | {"has_password": bool(p.get("pass_hash"))}
+    p = {k: v for k, v in p.items() if k not in ("pass_hash", "account_id")} | {
+        "has_password": bool(p.get("pass_hash")), "has_account": bool(p.get("account_id"))}
     p["stats"] = compute_stats(p)
     return p
 
@@ -806,21 +903,24 @@ def create_profile(body: dict):
 def login(body: dict):
     name = str(body.get("name") or "").strip()
     pw = str(body.get("password") or "")
-    key = f"{hh()}:{name.lower()}"
-    t = time.time()
-    fails = _login_fails[key] = [x for x in _login_fails.get(key, []) if t - x < 600]
-    if len(fails) >= 5:
-        raise HTTPException(429, "Too many wrong passwords. Wait 10 minutes.")
+    key = f"legacy-login:{hh()}:{name.lower()}"
+    _rate_check(key, 5, 600, "Too many wrong passwords. Wait 10 minutes.")
     with db(True) as con:
-        p = one(con.execute("SELECT id, name, pass_hash FROM profiles WHERE household_id=? AND lower(trim(name))=lower(?)",
-                            (hh(), name)))
-        if p and not p["pass_hash"]:  # first sign-in since passwords: this sets it
+        p = one(con.execute("SELECT id, name, pass_hash, account_id FROM profiles "
+                            "WHERE household_id=? AND lower(trim(name))=lower(?)", (hh(), name)))
+        if p and p["account_id"]:  # has an account: signs in with it, not with a household name
+            p = None
+        elif p and not p["pass_hash"]:  # first sign-in since passwords: this sets it
             con.execute("UPDATE profiles SET pass_hash=? WHERE id=?", (_hash_password(_check_new_password(pw)), p["id"]))
             return {"id": p["id"], "name": p["name"], "token": _new_session(con, p["id"]), "password_set": True}
         if p and _password_ok(pw, p["pass_hash"]):
-            _login_fails.pop(key, None)
-            return {"id": p["id"], "name": p["name"], "token": _new_session(con, p["id"])}
-    fails.append(t)
+            out = {"id": p["id"], "name": p["name"], "token": _new_session(con, p["id"])}
+        else:
+            out = None
+    if out:  # (not inside the write lock above: the rate helpers take it too)
+        _rate_clear(key)
+        return out
+    _rate_add(key)
     time.sleep(1)
     raise HTTPException(401, "That name and password don't match.")
 
@@ -846,6 +946,519 @@ def change_password(request: Request, body: dict):
         con.execute("DELETE FROM sessions WHERE profile_id=? AND token_hash<>?",
                     (me, _token_hash(request.headers.get("X-Person-Token") or "")))
     return {"ok": True}
+
+
+# ---------------------------------------------------------------- accounts
+# An account is an email + password. It signs in (POST /api/auth/login) and gets a random token, sent as
+# `Authorization: Bearer`; only its hash is stored (auth_sessions, 180 days sliding). A person (profile) belongs
+# to one household and points at its account through profiles.account_id; NULL = a person without the app.
+# An account with no person yet can reach only the account routes (require_account) until it starts or joins a
+# household. Passwords: PBKDF2-SHA256, 8+ characters. Forgotten password: a 6-digit code by email (server/mailer.py:
+# mail.log until an SMTP service is set). Failed tries are counted in `rate_limits` (a table, so more than one
+# server could share it).
+
+EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]+\.[^@\s]{2,}$")
+ACCT_MIN_PASSWORD = 8
+CODE_MINUTES, CODE_TRIES, INVITE_DAYS, MAX_OPEN_INVITES = 15, 5, 7, 20
+_dummy_hash: list[str] = []
+
+
+def _ip(request: Request) -> str:
+    """The caller's address. Behind cloudflared on this PC the socket is loopback and the real address is in
+    CF-Connecting-IP; that header is believed only from loopback."""
+    host = request.client.host if request.client else ""
+    if host in ("127.0.0.1", "::1"):
+        fwd = request.headers.get("cf-connecting-ip")
+        if fwd:
+            return fwd.strip()[:64]
+    return host or "?"
+
+
+def _rate_check(key: str, limit: int, window: int, msg: str = "Too many tries. Wait a while and try again.") -> None:
+    t = time.time()
+    with db_quiet() as con:
+        con.execute("DELETE FROM rate_limits WHERE at<?", (t - 86400,))
+        n = con.execute("SELECT COUNT(*) FROM rate_limits WHERE key=? AND at>?", (key, t - window)).fetchone()[0]
+    if n >= limit:
+        raise HTTPException(429, msg)
+
+
+def _rate_add(key: str) -> None:
+    with db_quiet() as con:
+        con.execute("INSERT INTO rate_limits(key, at) VALUES(?,?)", (key, time.time()))
+
+
+def _rate_hit(key: str, limit: int, window: int, msg: str = "Too many tries. Wait a while and try again.") -> None:
+    """Count this try, and refuse once there have been `limit` in `window` seconds."""
+    _rate_check(key, limit, window, msg)
+    _rate_add(key)
+
+
+def _rate_clear(key: str) -> None:
+    with db_quiet() as con:
+        con.execute("DELETE FROM rate_limits WHERE key=?", (key,))
+
+
+def _norm_email(v) -> str:
+    e = str(v or "").strip().lower()
+    if len(e) > 254 or not EMAIL_RE.match(e):
+        raise HTTPException(400, "That doesn't look like an email address.")
+    return e
+
+
+def _check_account_password(pw) -> str:
+    pw = str(pw or "")
+    if len(pw) < ACCT_MIN_PASSWORD:
+        raise HTTPException(400, f"Pick a password of at least {ACCT_MIN_PASSWORD} characters.")
+    if len(pw) > 256:
+        raise HTTPException(400, "That password is too long (256 characters at most).")
+    return pw
+
+
+def _stale_hash(stored: str) -> bool:
+    try:
+        return int(stored.split("$")[1]) < PBKDF2_ROUNDS
+    except (ValueError, IndexError):
+        return True
+
+
+def _new_auth_session(con, aid: int, label: str = "") -> str:
+    token = secrets.token_urlsafe(32)
+    con.execute("INSERT INTO auth_sessions(token_hash, account_id, created_at, last_used, expires_at, label) "
+                "VALUES(?,?,?,?,?,?)",
+                (_token_hash(token), aid, now(), now(),
+                 (datetime.now() + timedelta(days=SESSION_DAYS)).isoformat(timespec="seconds"), label[:80]))
+    return token
+
+
+def _label(request: Request, body: dict) -> str:
+    return str((body or {}).get("label") or request.headers.get("user-agent") or "")[:80]
+
+
+def _current_token_hash(request: Request) -> str:
+    h = request.headers.get("authorization") or ""
+    return _token_hash(h[7:].strip()) if h[:7].lower() == "bearer " else ""
+
+
+def _make_code(con, aid: int, purpose: str) -> str:
+    code = f"{secrets.randbelow(10 ** 6):06d}"
+    con.execute("DELETE FROM auth_codes WHERE account_id=? AND purpose=?", (aid, purpose))
+    con.execute("INSERT INTO auth_codes(account_id, purpose, code_hash, expires_at) VALUES(?,?,?,?)",
+                (aid, purpose, _token_hash(f"{aid}:{purpose}:{code}"),
+                 (datetime.now() + timedelta(minutes=CODE_MINUTES)).isoformat(timespec="seconds")))
+    return code
+
+
+def _use_code(con, aid: int, purpose: str, code) -> bool:
+    """True once for the right, unexpired code; a wrong one counts a try, and CODE_TRIES wrong ones kill it."""
+    r = one(con.execute("SELECT id, code_hash, expires_at, tries FROM auth_codes WHERE account_id=? AND purpose=?",
+                        (aid, purpose)))
+    if not r or r["expires_at"] <= now():
+        return False
+    if r["tries"] >= CODE_TRIES:
+        con.execute("DELETE FROM auth_codes WHERE id=?", (r["id"],))
+        return False
+    if not secrets.compare_digest(r["code_hash"], _token_hash(f"{aid}:{purpose}:{str(code or '').strip()}")):
+        con.execute("UPDATE auth_codes SET tries=tries+1 WHERE id=?", (r["id"],))
+        return False
+    con.execute("DELETE FROM auth_codes WHERE id=?", (r["id"],))
+    return True
+
+
+def _mail_code(email: str, purpose: str, code: str) -> None:
+    what = "reset your password" if purpose == "reset" else "confirm your email address"
+    mailer.send(email, "Your Meal Prep code", f"Use this code to {what}: {code}\n\nIt works for {CODE_MINUTES} "
+                f"minutes. If you didn't ask for it, ignore this message.", DATA_DIR)
+
+
+def _is_operator(aid) -> bool:
+    if aid is None:
+        return False
+    with db() as con:
+        r = one(con.execute("SELECT email, email_verified_at FROM accounts WHERE id=?", (aid,)))
+    return bool(r and r["email"] in OPERATOR_EMAILS and r["email_verified_at"])  # a squatter can't verify it
+
+
+def _account_json(con, aid: int) -> dict:
+    a = one(con.execute("SELECT id, email, email_verified_at, scan_allowed FROM accounts WHERE id=?", (aid,)))
+    p = one(con.execute("SELECT p.id, p.name, p.household_id, h.name AS household_name FROM profiles p "
+                        "JOIN households h ON h.id=p.household_id WHERE p.account_id=?", (aid,)))
+    return {"account": {"id": a["id"], "email": a["email"], "email_verified": bool(a["email_verified_at"]),
+                        "scan_allowed": bool(a["scan_allowed"]),
+                        "operator": a["email"] in OPERATOR_EMAILS and bool(a["email_verified_at"])},
+            "profile": {"id": p["id"], "name": p["name"]} if p else None,
+            "household": {"id": p["household_id"], "name": p["household_name"]} if p else None}
+
+
+def _signed_in(con, aid: int, request: Request, body: dict) -> dict:
+    return {"token": _new_auth_session(con, aid, _label(request, body)), **_account_json(con, aid)}
+
+
+@app.post("/api/auth/signup", summary="Create an account (email + password); signs this device in")
+def auth_signup(request: Request, body: dict):
+    email = _norm_email(body.get("email"))
+    pw = _check_account_password(body.get("password"))
+    _rate_hit(f"signup-ip:{_ip(request)}", 10, 3600, "Too many sign-ups from here. Try again in an hour.")
+    _rate_hit(f"signup-email:{email}", 5, 3600)
+    ph = _hash_password(pw)  # slow: before taking the write lock
+    code = None
+    with db_quiet() as con:
+        try:
+            aid = con.execute("INSERT INTO accounts(email, pass_hash, created_at, last_login) VALUES(?,?,?,?)",
+                              (email, ph, now(), now())).lastrowid
+        except sqlite3.IntegrityError:
+            raise HTTPException(409, "That email already has an account. Sign in, or reset the password.")
+        out = _signed_in(con, aid, request, body)
+        if REQUIRE_EMAIL_VERIFY:
+            code = _make_code(con, aid, "verify")
+    if code:
+        _mail_code(email, "verify", code)
+    return out
+
+
+@app.post("/api/auth/login", summary="Sign in with email + password")
+def auth_login(request: Request, body: dict):
+    email = str(body.get("email") or "").strip().lower()[:254]
+    pw = str(body.get("password") or "")[:256]
+    ek, ik = f"login-email:{email}", f"login-ip:{_ip(request)}"
+    _rate_check(ek, 5, 600, "Too many wrong passwords. Wait 10 minutes.")
+    _rate_check(ik, 30, 600, "Too many wrong passwords from here. Wait 10 minutes.")
+    with db() as con:
+        a = one(con.execute("SELECT id, pass_hash FROM accounts WHERE email=?", (email,)))
+    if a:
+        ok = _password_ok(pw, a["pass_hash"])
+    else:  # same work for an unknown email, so timing doesn't say which emails exist
+        if not _dummy_hash:
+            _dummy_hash.append(_hash_password("not a real password"))
+        _password_ok(pw, _dummy_hash[0])
+        ok = False
+    if not ok:
+        _rate_add(ek)
+        _rate_add(ik)
+        raise HTTPException(401, "That email and password don't match.")
+    _rate_clear(ek)
+    newh = _hash_password(pw) if _stale_hash(a["pass_hash"]) else None
+    with db_quiet() as con:
+        if newh:
+            con.execute("UPDATE accounts SET pass_hash=? WHERE id=?", (newh, a["id"]))
+        con.execute("UPDATE accounts SET last_login=? WHERE id=?", (now(), a["id"]))
+        return _signed_in(con, a["id"], request, body)
+
+
+@app.post("/api/auth/logout", dependencies=auth_account, summary="Sign this device out")
+def auth_logout(request: Request):
+    with db_quiet() as con:
+        con.execute("DELETE FROM auth_sessions WHERE token_hash=?", (_current_token_hash(request),))
+    return {"ok": True}
+
+
+def _need_account() -> int:
+    aid = _ACCT.get()
+    if aid is None:
+        raise HTTPException(401, "Sign in with your account.")
+    return aid
+
+
+@app.get("/api/auth/me", dependencies=auth_account, summary="The signed-in account, its person and household")
+def auth_me():
+    aid = _need_account()
+    with db() as con:
+        return _account_json(con, aid)
+
+
+@app.post("/api/auth/forgot", summary="Email a 6-digit code to reset the password (same answer for any address)")
+def auth_forgot(request: Request, body: dict):
+    email = _norm_email(body.get("email"))
+    _rate_hit(f"forgot-ip:{_ip(request)}", 10, 3600)
+    _rate_hit(f"forgot-email:{email}", 3, 3600)
+    code = None
+    with db_quiet() as con:
+        a = one(con.execute("SELECT id FROM accounts WHERE email=?", (email,)))
+        if a:
+            code = _make_code(con, a["id"], "reset")
+    if code:
+        _mail_code(email, "reset", code)
+    return {"ok": True}
+
+
+@app.post("/api/auth/reset", summary="Set a new password with the emailed code; signs out every other device")
+def auth_reset(request: Request, body: dict):
+    email = _norm_email(body.get("email"))
+    pw = _check_account_password(body.get("password"))
+    _rate_hit(f"reset-email:{email}", 10, 3600)
+    _rate_hit(f"reset-ip:{_ip(request)}", 30, 3600)
+    ph = _hash_password(pw)
+    with db_quiet() as con:
+        a = one(con.execute("SELECT id FROM accounts WHERE email=?", (email,)))
+        ok = bool(a) and _use_code(con, a["id"], "reset", body.get("code"))
+        if not ok:
+            out = None
+        else:  # the code proves the mailbox is theirs
+            con.execute("UPDATE accounts SET pass_hash=?, email_verified_at=COALESCE(email_verified_at, ?) WHERE id=?",
+                        (ph, now(), a["id"]))
+            con.execute("DELETE FROM auth_sessions WHERE account_id=?", (a["id"],))
+            out = _signed_in(con, a["id"], request, body)
+    if out is None:
+        raise HTTPException(400, "That code didn't work. Ask for a new one.")
+    return out
+
+
+@app.post("/api/auth/password", dependencies=auth_account, summary="Change the password (other devices are signed out)")
+def auth_password(request: Request, body: dict):
+    aid = _need_account()
+    new = _check_account_password(body.get("new"))
+    _rate_hit(f"pw-account:{aid}", 10, 3600)
+    with db() as con:
+        a = one(con.execute("SELECT pass_hash FROM accounts WHERE id=?", (aid,)))
+    if not _password_ok(str(body.get("old") or "")[:256], a["pass_hash"]):
+        raise HTTPException(401, "Your current password is wrong.")
+    ph = _hash_password(new)
+    with db_quiet() as con:
+        con.execute("UPDATE accounts SET pass_hash=? WHERE id=?", (ph, aid))
+        con.execute("DELETE FROM auth_sessions WHERE account_id=? AND token_hash<>?", (aid, _current_token_hash(request)))
+    return {"ok": True}
+
+
+@app.post("/api/auth/email", dependencies=auth_account, summary="Change the email address (needs the password)")
+def auth_email(body: dict):
+    aid = _need_account()
+    email = _norm_email(body.get("email"))
+    _rate_hit(f"email-account:{aid}", 10, 3600)
+    with db() as con:
+        a = one(con.execute("SELECT pass_hash FROM accounts WHERE id=?", (aid,)))
+    if not _password_ok(str(body.get("password") or "")[:256], a["pass_hash"]):
+        raise HTTPException(401, "Your password is wrong.")
+    code = None
+    with db_quiet() as con:
+        try:
+            con.execute("UPDATE accounts SET email=?, email_verified_at=NULL WHERE id=?", (email, aid))
+        except sqlite3.IntegrityError:
+            raise HTTPException(409, "That email already has an account.")
+        if REQUIRE_EMAIL_VERIFY:
+            code = _make_code(con, aid, "verify")
+    if code:
+        _mail_code(email, "verify", code)
+    return {"ok": True}
+
+
+@app.post("/api/auth/verify/send", dependencies=auth_account, summary="Email a code to confirm the address")
+def auth_verify_send():
+    aid = _need_account()
+    _rate_hit(f"verify-send:{aid}", 5, 3600)
+    with db_quiet() as con:
+        a = one(con.execute("SELECT email, email_verified_at FROM accounts WHERE id=?", (aid,)))
+        code = None if a["email_verified_at"] else _make_code(con, aid, "verify")
+    if code:
+        _mail_code(a["email"], "verify", code)
+    return {"ok": True}
+
+
+@app.post("/api/auth/verify", dependencies=auth_account, summary="Confirm the address with the emailed code")
+def auth_verify(body: dict):
+    aid = _need_account()
+    _rate_hit(f"verify-try:{aid}", 20, 3600)
+    with db_quiet() as con:
+        ok = _use_code(con, aid, "verify", body.get("code"))
+        if ok:
+            con.execute("UPDATE accounts SET email_verified_at=? WHERE id=?", (now(), aid))
+    if not ok:
+        raise HTTPException(400, "That code didn't work. Ask for a new one.")
+    return {"ok": True}
+
+
+@app.get("/api/auth/sessions", dependencies=auth_account, summary="Devices signed in to this account")
+def auth_sessions(request: Request):
+    aid = _need_account()
+    cur = _current_token_hash(request)
+    with db() as con:
+        rs = rows(con.execute("SELECT token_hash, label, created_at, last_used FROM auth_sessions WHERE account_id=? "
+                              "ORDER BY last_used DESC", (aid,)))
+    return [{"id": r["token_hash"][:16], "label": r["label"], "created_at": r["created_at"],
+             "last_used": r["last_used"], "current": r["token_hash"] == cur} for r in rs]
+
+
+@app.delete("/api/auth/sessions/{sid}", dependencies=auth_account, summary="Sign one device out")
+def auth_session_end(sid: str):
+    aid = _need_account()
+    if not re.fullmatch(r"[0-9a-f]{16}", sid):
+        raise HTTPException(404, "device not found")
+    with db_quiet() as con:
+        n = con.execute("DELETE FROM auth_sessions WHERE account_id=? AND substr(token_hash,1,16)=?", (aid, sid)).rowcount
+    if not n:
+        raise HTTPException(404, "device not found")
+    return {"ok": True}
+
+
+@app.post("/api/auth/logout-all", dependencies=auth_account, summary="Sign out every device (keep_current: not this one)")
+def auth_logout_all(request: Request, body: dict):
+    aid = _need_account()
+    keep = _current_token_hash(request) if body.get("keep_current") else ""
+    with db_quiet() as con:
+        con.execute("DELETE FROM auth_sessions WHERE account_id=? AND token_hash<>?", (aid, keep))
+    return {"ok": True}
+
+
+@app.post("/api/auth/link", dependencies=auth,
+          summary="Moving over: a person signed in the old way (household key + name) gets an account")
+def auth_link(request: Request, body: dict):
+    if _ACCT.get() is not None:
+        raise HTTPException(409, "You already have an account.")
+    me = _require_me(request)
+    email = _norm_email(body.get("email"))
+    pw = _check_account_password(body.get("password"))
+    _rate_hit(f"signup-ip:{_ip(request)}", 10, 3600, "Too many sign-ups from here. Try again in an hour.")
+    ph = _hash_password(pw)
+    with db(True) as con:
+        p = _own(con, "profiles", me, "person")
+        if p["account_id"]:
+            raise HTTPException(409, "This person already has an account.")
+        try:
+            aid = con.execute("INSERT INTO accounts(email, pass_hash, created_at, last_login) VALUES(?,?,?,?)",
+                              (email, ph, now(), now())).lastrowid
+        except sqlite3.IntegrityError:
+            raise HTTPException(409, "That email already has an account.")
+        con.execute("UPDATE profiles SET account_id=?, pass_hash='account' WHERE id=?", (aid, me))
+        con.execute("DELETE FROM sessions WHERE profile_id=?", (me,))  # the old sign-in ends; the account replaces it
+        return _signed_in(con, aid, request, body)
+
+
+# ---- households and invites
+
+def _claim_or_add_person(con, aid: int, hid: int, name: str, claim: Optional[int]) -> int:
+    if claim:  # a person already in the household without the app: the account takes over their profile
+        cur = con.execute("UPDATE profiles SET account_id=?, pass_hash='account' WHERE id=? AND household_id=? "
+                          "AND account_id IS NULL", (aid, claim, hid))
+        if cur.rowcount != 1:
+            raise HTTPException(409, "That person has already been claimed.")
+        con.execute("DELETE FROM sessions WHERE profile_id=?", (claim,))
+        return claim
+    if one(con.execute("SELECT id FROM profiles WHERE household_id=? AND lower(trim(name))=lower(?)", (hid, name))):
+        raise HTTPException(409, f"There's already a {name} in this household. Add a last initial.")
+    return con.execute("INSERT INTO profiles(name, pass_hash, household_id, account_id) VALUES(?,?,?,?)",
+                       (name, "account", hid, aid)).lastrowid
+
+
+def _person_name(body: dict) -> str:
+    name = str(body.get("name") or "").strip()[:60]
+    if not name:
+        raise HTTPException(400, "Your name is needed.")
+    return name
+
+
+@app.post("/api/household", dependencies=auth_account, summary="Start a household (you are its first person)")
+def household_create(request: Request, body: dict):
+    aid = _need_account()
+    name = _person_name(body)
+    _rate_hit(f"hh-start-ip:{_ip(request)}", 5, 86400, "Too many households started from here today.")
+    with db(True) as con:
+        if one(con.execute("SELECT id FROM profiles WHERE account_id=?", (aid,))):
+            raise HTTPException(409, "You're already in a household.")
+        hname = str(body.get("household_name") or "").strip()[:60] or f"{name[:48]}'s household"
+        hid = con.execute("INSERT INTO households(name, key_hash, created_at) VALUES(?, '', ?)", (hname, now())).lastrowid
+        _claim_or_add_person(con, aid, hid, name, None)
+        return _account_json(con, aid)
+
+
+@app.put("/api/household", dependencies=auth, summary="Rename your household")
+def household_rename_mine(request: Request, body: dict):
+    _require_me(request)
+    name = str(body.get("name") or "").strip()[:60]
+    if not name:
+        raise HTTPException(400, "name required")
+    with db(True) as con:
+        con.execute("UPDATE households SET name=? WHERE id=?", (name, hh()))
+    return {"ok": True}
+
+
+@app.post("/api/household/invites", dependencies=auth,
+          summary="Make a single-use invite code (7 days); with profile_id it lets a person without the app claim that profile")
+def invite_make(request: Request, body: dict):
+    me = _require_me(request)
+    pid = body.get("profile_id")
+    code = secrets.token_urlsafe(16)
+    with db(True) as con:
+        if pid is not None:
+            if not one(con.execute("SELECT id FROM profiles WHERE id=? AND household_id=? AND account_id IS NULL",
+                                   (pid, hh()))):
+                raise HTTPException(404, "That person isn't here, or already has an account.")
+        if con.execute("SELECT COUNT(*) FROM invites WHERE household_id=? AND used_at IS NULL AND expires_at>?",
+                       (hh(), now())).fetchone()[0] >= MAX_OPEN_INVITES:
+            raise HTTPException(429, "Too many open invites. Cancel some first.")
+        exp = (datetime.now() + timedelta(days=INVITE_DAYS)).isoformat(timespec="seconds")
+        iid = con.execute("INSERT INTO invites(household_id, code_hash, made_by, profile_id, expires_at, created_at) "
+                          "VALUES(?,?,?,?,?,?)", (hh(), _token_hash(code), me, pid, exp, now())).lastrowid
+    return {"id": iid, "code": code, "expires_at": exp, "profile_id": pid}
+
+
+@app.get("/api/household/invites", dependencies=auth, summary="Open invites of your household (never the codes)")
+def invite_list():
+    with db() as con:
+        return rows(con.execute(
+            "SELECT i.id, i.profile_id, p.name AS person, i.expires_at, i.created_at FROM invites i "
+            "LEFT JOIN profiles p ON p.id=i.profile_id WHERE i.household_id=? AND i.used_at IS NULL AND i.expires_at>? "
+            "ORDER BY i.id DESC", (hh(), now())))
+
+
+@app.delete("/api/household/invites/{iid}", dependencies=auth, summary="Cancel an invite")
+def invite_cancel(iid: int):
+    with db(True) as con:
+        n = con.execute("DELETE FROM invites WHERE id=? AND household_id=?", (iid, hh())).rowcount
+    if not n:
+        raise HTTPException(404, "invite not found")
+    return {"ok": True}
+
+
+@app.post("/api/invites/join", dependencies=auth_account,
+          summary="Join a household with an invite code (a name is needed unless the invite names a person)")
+def invite_join(request: Request, body: dict):
+    aid = _need_account()
+    ik = f"join-fail:{_ip(request)}"
+    _rate_check(ik, 20, 3600, "Too many wrong invite codes. Try again in an hour.")
+    th = _token_hash(str(body.get("code") or "").strip())
+    with db() as con:  # a wrong guess changes nothing (no version bump for everyone's app)
+        known = one(con.execute("SELECT id FROM invites WHERE code_hash=? AND used_at IS NULL AND expires_at>?", (th, now())))
+    if not known:
+        _rate_add(ik)
+        raise HTTPException(404, "That invite doesn't work. Ask for a new one.")
+    with db(True) as con:
+        inv = one(con.execute("SELECT * FROM invites WHERE id=? AND used_at IS NULL AND expires_at>?", (known["id"], now())))
+        if not inv:
+            raise HTTPException(409, "That invite was just used.")
+        if one(con.execute("SELECT id FROM profiles WHERE account_id=?", (aid,))):
+            raise HTTPException(409, "You're already in a household.")
+        name = "" if inv["profile_id"] else _person_name(body)
+        _claim_or_add_person(con, aid, inv["household_id"], name, inv["profile_id"])
+        if con.execute("UPDATE invites SET used_at=? WHERE id=? AND used_at IS NULL", (now(), inv["id"])).rowcount != 1:
+            raise HTTPException(409, "That invite was just used.")
+        return _account_json(con, aid)
+
+
+# ---- operator (an account in OPERATOR_EMAILS with a verified email, plus ADMIN_PIN; sees no household's data)
+
+@app.post("/api/operator/accounts/scan", dependencies=auth_account,
+          summary="Operator (with ADMIN_PIN): allow or stop photo scanning for an account")
+def operator_scan(body: dict):
+    _owner(body)
+    email = _norm_email(body.get("email"))
+    with db_quiet() as con:
+        n = con.execute("UPDATE accounts SET scan_allowed=? WHERE email=?", (int(bool(body.get("allowed", True))), email)).rowcount
+    if not n:
+        raise HTTPException(404, "no account with that email")
+    return {"ok": True}
+
+
+@app.post("/api/operator/accounts/reset-code", dependencies=auth_account,
+          summary="Operator (with ADMIN_PIN): a one-time password reset code for an account, to pass on by hand")
+def operator_reset_code(body: dict):
+    _owner(body)
+    email = _norm_email(body.get("email"))
+    with db_quiet() as con:
+        a = one(con.execute("SELECT id FROM accounts WHERE email=?", (email,)))
+        if not a:
+            raise HTTPException(404, "no account with that email")
+        code = _make_code(con, a["id"], "reset")
+    return {"code": code, "minutes": CODE_MINUTES}
+
 
 
 @app.put("/api/profiles/{pid}", dependencies=auth)
@@ -3449,18 +4062,12 @@ def item_photos(name: str, request: Request):
 # needs ADMIN_PIN from the PC's .env and hands the device its own token (sent as X-Scan-Token);
 # only a hash is stored. The shared API key alone can't scan, and switching profiles doesn't help.
 
-_pin_fails: list[float] = []
-
-
 def _check_pin(pin) -> None:
     if not ADMIN_PIN:
         raise HTTPException(412, "Set ADMIN_PIN in the PC's .env first (then restart MealPrepAPI).")
-    now_t = time.time()
-    _pin_fails[:] = [t for t in _pin_fails if now_t - t < 600]
-    if len(_pin_fails) >= 5:
-        raise HTTPException(429, "Too many wrong PINs. Wait 10 minutes.")
+    _rate_check("pin", 5, 600, "Too many wrong PINs. Wait 10 minutes.")
     if not secrets.compare_digest(str(pin or "").strip().encode(), ADMIN_PIN.encode()):
-        _pin_fails.append(now_t)
+        _rate_add("pin")
         time.sleep(1)
         raise HTTPException(401, "Wrong PIN")
 
@@ -3599,7 +4206,12 @@ def _set_sharing(con, hid: int, body: dict) -> None:
 
 
 def _owner(body: dict) -> None:
-    if hh() != 1:
+    """Operator actions: an operator account (OPERATOR_EMAILS, email verified) with the ADMIN_PIN; on the
+    legacy key path, the owner's household with the PIN. Being an operator opens no household's data."""
+    if _ACCT.get() is not None:
+        if not _is_operator(_ACCT.get()):
+            raise HTTPException(409, "Only the operator can do that.")
+    elif hh() != 1:
         raise HTTPException(409, "Only the owner's household can manage households.")
     _check_pin((body or {}).get("pin"))
 
@@ -3611,7 +4223,7 @@ def _other_household(con, hid: int) -> dict:
     return h
 
 
-@app.post("/api/households/list", dependencies=auth, summary="Owner (with ADMIN_PIN): all households")
+@app.post("/api/households/list", dependencies=auth_account, summary="Owner (with ADMIN_PIN): all households")
 def households_list(body: dict):
     _owner(body)
     with db() as con:
@@ -3619,6 +4231,8 @@ def households_list(body: dict):
                               "(SELECT COUNT(*) FROM profiles p WHERE p.household_id=h.id) AS people "
                               "FROM households h ORDER BY h.id"))
         ps = rows(con.execute("SELECT id, name, household_id, pass_hash<>'' AS has_password FROM profiles ORDER BY id"))
+    if _ACCT.get() is not None:  # an operator account sees counts only: no household or person names
+        return [{"id": h["id"], "created_at": h["created_at"], "people": h["people"]} for h in hs]
     for h in hs:
         h["members"] = [{k: p[k] for k in ("id", "name", "has_password")} for p in ps if p["household_id"] == h["id"]]
     return hs

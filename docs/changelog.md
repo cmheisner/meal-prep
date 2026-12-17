@@ -1,5 +1,28 @@
 # Changelog
 
+## 2026-12-17: Accounts, step 1 of 7 (server only; nothing changes in the app yet)
+
+First step of backlog items 2 and 8 (real accounts, privacy by default). Plan: step 1 server accounts, 2 app
+sign-in, 3 household 1 made ordinary + isolation fixes, 4 privacy switches and target choices, 5 delete / export,
+6 retire the household-key sign-in, 7 security review.
+
+- New: sign up and sign in with email + password (`/api/auth/*`), sessions per device with a list and sign-out,
+  password change (other devices signed out), forgotten password by a 6-digit emailed code, email change and
+  confirmation. Wrong tries are limited per email and per address, and kept in the database.
+- Email: `server/mailer.py` sends by SMTP when `SMTP_HOST` is set in `.env`; otherwise codes are written to
+  `data/mail.log` for the operator to pass on. Nothing was set up.
+- Households and invites: an account can start a household or join one with a single-use 7-day invite code. An
+  invite can name a person who has no sign-in, so they claim their profile (and diary) when they join.
+- Moving over: `/api/auth/link` gives a person who is signed in the old way an account on the same profile.
+  Their old sign-in ends, and their name can no longer be used with the household key.
+- The old household key + name sign-in still works for everyone not yet moved (`LEGACY_AUTH=1`). A wrong or missing
+  key no longer means household 1 when `API_KEY` is empty.
+- Operators: `OPERATOR_EMAILS` (email must be confirmed) plus `ADMIN_PIN`. They see household counts only, and can
+  allow scanning for an account or make a reset code. New settings are in `.env.example`.
+- Fixed while here: the PIN and the old sign-in's wrong-try counters moved from memory into the database.
+- Tested on a scratch copy at port 8771: sign-up/in, rate limits, reset, sessions, invites, claiming, isolation
+  between two new households, the old sign-in and a second start with no changes.
+
 ## 2026-12-17: Getting ready for a public release (planning and legal drafts)
 
 - Backlog: added items 4 (paid setup for the pre-release phase: LLC, Play account, domain, hosting), 5 (legal

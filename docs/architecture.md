@@ -57,6 +57,25 @@ the household is allowed (view only). In the app, `mp.profileId` + `mp.personTok
 `profileId()` is null (→ `#/join`) without a token or if that person is gone. The name dropdown sets `viewPid` (memory
 only): `viewedId()` is shown, logging always uses `profileId()`.
 
+Accounts (backlog 2, being built in steps; the household-key sign-in above stays until step 6): `accounts` (email
+lowercased + PBKDF2 hash, 600,000 rounds; older hashes are redone at the next sign-in), `auth_sessions` (SHA-256 of a
+random token sent as `Authorization: Bearer`, 180 days, slides once an hour), `auth_codes` (6-digit reset / email
+codes: 15 minutes, 5 tries, one per purpose), `rate_limits` (key + time: sign-up, sign-in, forgot, join, PIN; a table
+so several servers could share it) and `invites`. `profiles.account_id` (unique) says which account signs in as a
+person; NULL = a person without the app (item 1). `require_auth` (every data route, `auth`) resolves Bearer → account
+→ person → household into `_ACCT`/`_ME`/`_HH`; 401 = sign in, 412 `no_household` / `verify_email` = signed in but not
+ready (`require_account`, `auth_account`, is enough for the account and household-setup routes). Without a Bearer it
+falls back to the old `X-API-Key` while `LEGACY_AUTH` (`_household_for` fails closed: an empty `API_KEY` no longer
+means household 1). `_me`/`_require_me` use the account's person on the Bearer path. `/api/auth/*`: `signup`, `login`,
+`logout`, `me`, `forgot` + `reset` (the code proves the mailbox, ends every session), `password`, `email`, `verify`,
+`sessions`, `logout-all`, and `link` (a person signed in the old way, with `X-Person-Token`, gets an account; their old
+sessions end and the household-name sign-in is refused for that person). Households: `POST /api/household` (start one),
+`PUT` (rename), `/api/household/invites` (single-use 7-day codes, only the hash stored; with `profile_id` the joiner
+claims that person-without-the-app), `POST /api/invites/join`. Mail: `server/mailer.py` (SMTP if `SMTP_HOST`, else
+`data/mail.log`). Operators: accounts in `OPERATOR_EMAILS` **with a verified email** plus `ADMIN_PIN` (`_owner`); the
+household list gives them counts only. Never call `_rate_*` or `db_quiet()` inside `db(True)`: both take `_lock`,
+which isn't reentrant.
+
 Tables: `profiles`, `weight_log`, `recipes`, `ingredients` (qty text, unit, item, prep, section,
 `is_alt` for "OR" substitutes), `steps`, `photos`, `grocery`, `diary`, `plan`, `foods` (calorie
 reference table), `notes`, `fridge` (bought food: location fridge/freezer/pantry, purchased_at,
