@@ -2291,6 +2291,18 @@ def _own_diary(con, did: int) -> dict:
     return d
 
 
+def _diary_sugar(con, data: dict, old: Optional[dict] = None) -> None:
+    """Sugar the client didn't send: a recipe entry logged with its own calories (a photo scan) takes it from the
+    recipe; a total with no added part (typed in) gets it from what the food is, as catalog foods do."""
+    cur = {**(old or {}), **data}
+    if old is None and cur.get("recipe_id") and data.get("sugar_g") is None:
+        n = _recipe_nutrition(con, cur["recipe_id"], float(cur.get("servings") or 1), cur.get("mods"))
+        data.update({k: n[k] for k in ("sugar_g", "added_sugar_g") if n.get(k) is not None})
+        cur.update(data)
+    if cur.get("sugar_g") is not None and cur.get("added_sugar_g") is None and ("sugar_g" in data or "added_sugar_g" in data):
+        data["added_sugar_g"] = round(float(cur["sugar_g"]) * sugar.added_share(cur.get("text") or ""), 1)
+
+
 @app.post("/api/diary", dependencies=auth)
 def add_diary(body: dict, request: Request):
     data = _clean(body, DIARY_COLS)
@@ -2310,6 +2322,7 @@ def add_diary(body: dict, request: Request):
     data["created_at"] = now()
     with db(True) as con:
         _diary_checks(con, data)
+        _diary_sugar(con, data)
         return {"id": _insert(con, "diary", data)}
 
 
@@ -2328,6 +2341,7 @@ def update_diary(did: int, body: dict, request: Request):
         if old["recipe_id"] and ("mods" in data or "servings" in data) and "kcal" not in data:
             data.update(_recipe_nutrition(con, old["recipe_id"], float(data.get("servings", old["servings"]) or 1),
                                           data.get("mods", old.get("mods"))))
+        _diary_sugar(con, data, old)
         _update(con, "diary", did, data)
         gone = []  # a replaced meal photo goes, unless another entry uses it (a shared one isn't 'meal' any more)
         if data.get("photo_id") and old.get("photo_id") not in (None, data["photo_id"]):

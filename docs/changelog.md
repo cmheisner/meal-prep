@@ -11,6 +11,8 @@
   syrups too), sweets, liqueurs and sodas count as added; fruit, vegetables, plain milk and 100% juice count as
   natural; fruit in syrup, flavored yogurt and restaurant dishes count as half. Diary entries from before today have
   no sugar.
+- A typed-in sugar total with no added part is split the same way, and a photo-scanned meal of a recipe takes its
+  sugar from the recipe.
 
 ## 2026-12-17: Diary header, typing straight into sheets
 

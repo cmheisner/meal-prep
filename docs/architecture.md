@@ -277,6 +277,8 @@ typed-in) get the added part from `server/sugar.py` (`added_share(name, group)`:
 `/api/foods/label`, `POST/PUT /api/foods`, `/api/foods/online`. Online: FDC nutrient 539, OFF `added-sugars`. The label
 reader keeps "Includes Xg Added Sugars". `_backfill_estimates` re-estimated every recipe once (meta `sugar_v1`). The limit is
 `stats.added_sugar_g` (AHA: 25 g women, 36 g men; set even when the profile is incomplete); the diary card's `sbar`.
+`_diary_sugar` (add/update diary): a new recipe entry sent with its own calories (photo scan) takes sugar from the recipe;
+a sugar total with no added part gets `added_share(text)`.
 
 Recipe nutrition estimate (`estimate_nutrition`): `GET /api/recipes/{id}` adds `calc` (per-serving
 kcal/macros, `used` matches with grams, `missed` items). Each ingredient is matched with `_match_foods`
