@@ -4205,11 +4205,11 @@ function pickPhoto(camera = true) {
 const TOUCH = matchMedia('(pointer: coarse)').matches;
 function chooseImage(inp) {
   const open = (cam) => { if (cam) inp.setAttribute('capture', 'environment'); else inp.removeAttribute('capture'); inp._pk = true; inp.click(); inp._pk = false; };
-  if (!TOUCH) return open(false);
+  if (!TOUCH && !inp._find) return open(false); // desktops go straight to the file picker, unless there is a find-online choice
   const s = sheet(`<h2>Add a picture</h2><div class="row" style="flex-direction:column;align-items:stretch;gap:8px">
-      <button class="btn primary" id="pk-cam">${icon('camera')}Take a photo</button><button class="btn" id="pk-gal">${icon('image')}Choose from photos</button>${inp._find ? `<button class="btn" id="pk-web">${icon('search')}Find another online</button>` : ''}</div>
+      ${TOUCH ? `<button class="btn primary" id="pk-cam">${icon('camera')}Take a photo</button>` : ''}<button class="btn ${TOUCH ? '' : 'primary'}" id="pk-gal">${icon('image')}${TOUCH ? 'Choose from photos' : 'Choose a file'}</button>${inp._find ? `<button class="btn" id="pk-web">${icon('search')}Find another online</button>` : ''}</div>
     <div class="row end" style="margin-top:12px"><button class="btn" data-close>Cancel</button></div>`);
-  $('#pk-cam', s.el).onclick = () => { s.close(true); open(true); };
+  if (TOUCH) $('#pk-cam', s.el).onclick = () => { s.close(true); open(true); };
   $('#pk-gal', s.el).onclick = () => { s.close(true); open(false); };
   if (inp._find) $('#pk-web', s.el).onclick = async (e) => {
     const b = e.currentTarget; b.disabled = true; b.lastChild.textContent = 'Looking...';
@@ -4231,7 +4231,7 @@ async function foundFile(find) {
 // "Upload my own", recipe cover, step picture: the same choice for every one-picture input on the page.
 document.addEventListener('click', (e) => {
   const inp = e.target;
-  if (!TOUCH || !(inp instanceof HTMLInputElement) || inp.type !== 'file' || inp._pk || inp.multiple || inp.accept !== 'image/*') return;
+  if (!(inp instanceof HTMLInputElement) || inp.type !== 'file' || inp._pk || inp.multiple || inp.accept !== 'image/*' || (!TOUCH && !inp._find)) return;
   e.preventDefault(); chooseImage(inp);
 }, true);
 // Phone photos are 3-12 MB; 1568 px on the long side is all the model uses, and uploads fast.
