@@ -1607,7 +1607,8 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
   const s = sheet(`<h2>${cooking ? 'What are you making?' : `Log food for ${esc(currentProfile().name)}`}</h2>
     ${shot ? `<img class="bigphoto" src="${shot}" alt="Your picture" style="margin-bottom:8px;max-height:150px;object-fit:cover">
       <label class="usualchk" id="l-tie" style="margin:0 0 8px" hidden><input type="checkbox" id="l-tie-c" checked><span></span></label>` : ''}
-    <div class="grid2" id="l-when" style="margin:4px 0 10px" hidden><label class="f"><span>Meal</span><select id="l-slot">${SLOTS.map((x) => `<option ${x === slot ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
+    <div class="stack" id="l-when" style="margin:4px 0 10px" hidden><div class="chips filt wrap" id="l-slots" role="group" aria-label="Meal"><span class="muted chips-l">Put it under</span>${SLOTS.map((x) => `<button type="button" class="chip" data-s="${x}">${x}</button>`).join('')}</div>
+      <select id="l-slot" hidden>${SLOTS.map((x) => `<option ${x === slot ? 'selected' : ''}>${x}</option>`).join('')}</select>
       <label class="f"><span>Date</span><input type="date" id="l-date" value="${date}"></label></div>
     <div id="l-body"></div>
     <div class="row"><button class="btn" id="l-back">Back</button><span class="m-kc" id="l-kc"></span><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="l-go">Log it</button></div>`, { onClose: () => shot && URL.revokeObjectURL(shot) });
@@ -1649,8 +1650,10 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
     await save(payload);
   };
   const back = () => { step = 'search'; chosen = food = null; mods = undefined; draw(); };
+  const syncSlots = () => $$('#l-slots .chip', s.el).forEach((b) => { const on = b.dataset.s === $('#l-slot', s.el).value; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
   const draw = async () => {
     $('#l-when', s.el).hidden = step === 'search';
+    syncSlots();
     const tl = $('#l-tie', s.el);
     if (tl) {
       tl.hidden = step === 'search';
@@ -1856,7 +1859,8 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
     }
     load();
   };
-  $('#l-slot', s.el).onchange = () => { slotFixed = true; resuggest?.(); };
+  $('#l-slot', s.el).onchange = () => { slotFixed = true; syncSlots(); resuggest?.(); };
+  $('#l-slots', s.el).onclick = (e) => { const b = e.target.closest('[data-s]'); if (!b) return; $('#l-slot', s.el).value = b.dataset.s; $('#l-slot', s.el).onchange(); };
   draw();
 }
 

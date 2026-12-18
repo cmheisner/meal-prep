@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-18: Log food: pick the meal with one tap
+
+- After choosing an item in Log food, the Meal dropdown is now a row of buttons (Breakfast, Lunch, Dinner, Snack,
+  Drinks) under "Put it under", above the date, so the meal is chosen before **Log it**. It still starts on the
+  usual meal for that food and the suggested portion follows the pick. Web only.
+
 ## 2026-12-18: Log food: take the nutrition label with the picture; pictures tie to the item
 
 - Log food → Take a picture now asks "Nutrition label too?". **Take the label** photographs the Nutrition Facts panel,
