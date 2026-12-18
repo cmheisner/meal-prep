@@ -235,6 +235,15 @@ buttons, spreadsheet column letters, row numbers and header row; stops at Keep's
 second cell that's an amount becomes ", qty"; "Ib" → lb; a word one letter off a `VOCAB` word is fixed
 ("Mik" → milk). The lines go into the Add a list box for editing; nothing is sent until Add.
 
+Background readers (`bgRead` in `web/app.js`): every photo reader (`labelRead`/`labelFood`, `receiptImport`, `logScreenshot`,
+`snapPhoto` via `scanCall`/`scanResult`, the grocery list screenshot) is a job `{ kind, title, run(progress), review(result), onFail,
+entryId }` on one serial queue (a text read is heavy, so one at a time). `#bgtray` (fixed above the tab bar) shows the running job
+and a "Check it" chip per finished one, so a later toast can't lose a result; the toast is only the first nudge, and a review
+never opens by itself. Jobs live in page memory (a reload drops them; hash routing keeps them). Log food's label photo logs a
+placeholder diary entry first (`labelQuick`: name + meal, front picture tied by `uploadEntryPhoto`, no kcal); `labelCheck` later
+PUTs the numbers on that entry. `mp.pendingReads` (localStorage, `pendSet/pendDel/pendText`) marks such entries: a live job reads
+"Reading the label…", none "Label not read" (Edit food then offers Read the label again). Receipts and grocery scans have no placeholder.
+
 Photos: `server/images.py` looks a recipe title up on Wikimedia Commons (the file
 name must contain the title's words; drinks must say juice/smoothie/drink). Found images are
 stored like uploads (`kind='professional'`, `source_url`, credit in the caption). A background
