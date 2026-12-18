@@ -164,7 +164,7 @@ shortened letter by letter, down to 4, and the search runs again. The diary's Fo
 chooser (measure × how many) with the full nutrition table. `source='restaurant'` rows (restaurant meals, and
 everyday snacks: `food_group` "Restaurant · <Cuisine>" / "Snack · <Kind>") never match an ingredient; the Food
 list's picker browses them by group (`GET /api/foods/groups`, `GET /api/foods?group=`).
-Log food (`logSheet`) is one search (`step` 'search') over recipes (title, in the browser) and `/api/foods`, with
+Log food (`logSheet`) is one search (`step` 'search') over recipes (title, in the browser) and `/api/foods` (both also match with spaces and punctuation ignored: `titleHas`, the squashed-name pass in `foods()`), with
 rows for Search online, typing it in (`custom`) and a new recipe; the filter button holds Show (Everything /
 Recipes / Foods) and the restaurant / snack groups. A typed-in entry with calories is also posted to
 `POST /api/foods/label` with `typed: true` (`source='typed'`, one '1 serving', never an ingredient's match) unless

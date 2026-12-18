@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-18: Log food search ignores spacing; Creamed Chipped Beef (SOS) recipe
+
+- Log food: 'cheesesteak eggrolls' now finds 'Cheese steak egg rolls' (and the other way round). Foods
+  (`/api/foods`) also match with spaces and punctuation taken out of both the typed words and the name, tried when
+  the normal word match finds fewer than 5; recipes in the same search do the same in the browser (`titleHas`).
+  Plain word matches still rank first. Needs a `MealPrepAPI` restart; app cache bumped to v129.
+- New recipe (added on the PC, not in the repo): Creamed Chipped Beef (SOS), 4 servings, all ingredients matched
+  for the calorie estimate.
+
 ## 2026-12-17: Accounts, step 1 of 7 (server only; nothing changes in the app yet)
 
 First step of backlog items 2 and 8 (real accounts, privacy by default). Plan: step 1 server accounts, 2 app

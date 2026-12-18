@@ -1466,6 +1466,16 @@ function withCount(c, n) {
   return `${n}${w ? ' ' + w : ''}`;
 }
 
+// Spacing-blind title match: 'cheesesteak eggrolls' finds 'Cheese Steak Egg Rolls'. Every typed word (or all of
+// them run together) must appear in the title with spaces and punctuation ignored; a plain substring also counts.
+const squash = (t) => String(t).toLowerCase().replace(/[^a-z0-9]/g, '');
+function titleHas(title, typed) {
+  const t = String(title).toLowerCase(), q = typed.trim().toLowerCase();
+  if (!q || t.includes(q)) return true;
+  const st = squash(t), ws = q.split(/\s+/).map((w) => squash(w.length > 3 ? w.replace(/s$/, '') : w)).filter(Boolean);
+  return ws.length > 0 && (ws.every((w) => st.includes(w)) || st.includes(ws.join('')));
+}
+
 // Log food: a picture, a screenshot, or typed in. Diary only; a recipe's own "Log it" goes straight to logSheet.
 function logChooser({ date, slot }) {
   if (!profileId()) return toast('Add a person in Health first');
@@ -1683,7 +1693,7 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
     };
     const paint = () => {
       const typed = q.trim(), v = view();
-      const hits = v === 'foods' ? [] : all.filter((r) => r.title.toLowerCase().includes(typed.toLowerCase()));
+      const hits = v === 'foods' ? [] : all.filter((r) => titleHas(r.title, typed));
       // Searching everything: a few recipes, so the foods below aren't buried
       const few = hits.slice(0, v === 'all' && typed ? 6 : 40);
       const recipes = few.map((r) => `<li data-r="${r.id}" style="cursor:pointer"><div class="grow">${esc(r.title)}<div class="sub">${menu.has(r.id) ? 'On today’s menu · ' : ''}Recipe · ${esc(r.category)}${r.kcal_per_serving ? ' · ' + round(r.kcal_per_serving) + ' kcal/serving' : ''}</div></div>${icon('right')}</li>`).join('')

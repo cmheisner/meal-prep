@@ -3268,6 +3268,23 @@ def foods(q: str = "", limit: int = 100, group: str = ""):
     where = " AND ".join("lower(name) LIKE ?" for _ in stems) or "1"
     with db() as con:
         found = rows(con.execute(f"SELECT * FROM foods WHERE {where}", [f"%{s}%" for s in stems]))
+        if len(found) < 5 and stems:
+            # Spacing: 'cheesesteak eggrolls' finds 'Cheese steak egg rolls' (and 'egg roll' finds 'eggrolls'):
+            # compare with the spaces and punctuation taken out of both sides
+            squash = "lower(name)"
+            for ch in " ,-'()/.&%":
+                squash = f"replace({squash},char({ord(ch)}),'')"
+            keys = [re.sub(r"[^a-z0-9]", "", s) for s in stems]
+            keys = [k for k in keys if k]
+            tries = [keys, ["".join(keys)]] if len(keys) > 1 else [keys]
+            have = {f["id"] for f in found}
+            for ks in tries:
+                if not ks:
+                    continue
+                more = rows(con.execute("SELECT * FROM foods WHERE " + " AND ".join(f"{squash} LIKE ?" for _ in ks),
+                                        [f"%{k}%" for k in ks]))
+                found += [f for f in more if f["id"] not in have]
+                have |= {f["id"] for f in more}
         if not found and stems:
             # Jumbled letters ('begal'): a word found nowhere becomes a catalog word with the same first
             # letter and the same letters
@@ -3294,6 +3311,9 @@ def foods(q: str = "", limit: int = 100, group: str = ""):
         name = f["name"].lower()
         head = name.split(",")[0]
         score = sum(2 * bool(p.search(head)) + bool(p.search(name)) for p in pats)
+        if not score:  # found by the spacing-blind match: still better than nothing
+            sq = re.sub(r"[^a-z0-9]", "", name)
+            score = 0.5 * sum(re.sub(r"[^a-z0-9]", "", s) in sq for s in stems)
         score += bool(re.search(r"\b(raw|fresh)\b", name))  # plain eggs before dried egg powder
         # restaurant dishes rank with USDA, by match: 'chicken' finds chicken first, 'pad thai' the dish
         return (f.get("source") in ("usda", "restaurant"), -score, len(name), name)
