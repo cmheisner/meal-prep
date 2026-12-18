@@ -223,8 +223,8 @@ Weight lines (`2.31 lb @`) and multiples (`2 @ 3.99`) become the qty. Only the n
 then the same review sheet as Snap calls `POST /api/fridge/bulk` with `date` (bought on; `_stock`
 dates purchase, freezing and use-by from it). Works on every device, not only scan-enabled ones.
 To test the parser in Node: `require('./web/receipt.js').parseReceipt(text)`.
-Log food (diary button and meal-card Add) opens `logChooser`: camera → `snapPhoto('meal')` on scan-enabled
-devices, else `logSheet` with the photo attached; "Make it now" (today) → `logSheet({cooking})`, whose
+Log food (diary button and meal-card Add) opens `logChooser`: camera → `labelOffer` ("Nutrition label too?"): Skip → `logFront` = `snapPhoto('meal')` on scan-enabled
+devices, else `logSheet` with the photo attached; Take the label → `labelMeal` (`Label.readLabel` on the device, check sheet, `POST /api/foods/label` with `typed: true`, then `logSheet({ food, photo })` on a client-built food object; the label image isn't stored). `logSheet` ties its attached picture on save (`#l-tie-c` ticked): recipe → `kind='personal'` + `recipe_id` (household-only), food/typed → `kind='personal'` + `item=<name>` (a shared food picture), else `kind='meal'`; only `kind='meal'` photos are deleted with the entry; "Make it now" (today) → `logSheet({cooking})`, whose
 recipe step switches Already made / Cooking it: cooking runs `startCooking` (no diary row or deduction; a plan row
 with `shop: false, have: true` (`have` sets `shopped`, so `/api/plan/shop` skips it), or the existing unmade one, then cook mode, where Made it / Log it are as usual); screenshot → `Label.readShot` (same reader, `parseShot`:
 panels go to `parseLabel`, app/menu text in either word order) pre-filling the Custom tab, falling back to
@@ -235,21 +235,28 @@ buttons, spreadsheet column letters, row numbers and header row; stops at Keep's
 second cell that's an amount becomes ", qty"; "Ib" → lb; a word one letter off a `VOCAB` word is fixed
 ("Mik" → milk). The lines go into the Add a list box for editing; nothing is sent until Add.
 
-Photos: `server/images.py` looks a recipe title up on TheMealDB, then Wikimedia Commons (the file
+Photos: `server/images.py` looks a recipe title up on Wikimedia Commons (the file
 name must contain the title's words; drinks must say juice/smoothie/drink). Found images are
 stored like uploads (`kind='professional'`, `source_url`, credit in the caption). A background
 thread fills recipes with no photo, one every ~20 s, and waits 10 min on HTTP 429.
 Licences (for a public, paid app): Commons results are kept only if `OK_LICENCE` matches (CC0, public
-domain, CC BY / BY-SA); non-commercial, no-derivatives and unknown are skipped. TheMealDB uses
-`MEALDB_KEY` from `.env`; empty = their free key "1", which their terms allow for development and
-personal use only. The credit must stay visible (cover figcaption; `docs/legal/credits.md`).
+domain, CC BY / BY-SA); non-commercial, no-derivatives and unknown are skipped. The credit must stay visible (cover
+figcaption; `docs/legal/credits.md`). Nothing is looked up on TheMealDB any more.
+AI pictures (replaced TheMealDB's): made on the PC with FLUX.1 schnell (Apache 2.0, NF4, `tools/imagegen/`, own
+`.venv`, not the server's). `gen.py` makes 62 covers (title + main ingredients, 1024x576) and ~1,050 single foods
+(one food on a light background, 640x640) into `data/aigen/` (git-ignored; resumes; `--redo-marked`);
+`review.py` is the keep / redo page (127.0.0.1:8772, writes `decisions.json`); `swap.py --apply` backs up the DB
+and old files to `data/backups/pre-aigen-*`, then points each kept picture's existing photo row at the new file
+(same id, so votes and covers stay), caption "AI-generated image", `source_url` `ai:flux1-schnell` (the app
+shows no link for a non-http source), and copies the food pictures to `data/itempics/` + `index.json`.
 
 Item pictures (a single food: rice, milk): a photo with `item_key` set, the item's words singular
 with `DESCRIPTORS` removed (`item_key()`), so "White rice" rows share one picture and "fresh basil"
 = "basil". GET grocery, fridge and recipe add `photo_id` to each row; `/api/photos` leaves item
-pictures out. `images.find_item` matches the words to TheMealDB's ingredient list (exact, then a
-shorter name ending in the same word, then the name run together; "Find another" also tries any
-name ending in the same word) and stores the `-Small.png`. A background thread (`_autofill_items`,
+pictures out. `images.find_item` matches the words to the names in `data/itempics/index.json` (the pre-made AI
+library: exact, then a shorter name ending in the same word, then the name run together; "Find another" also
+tries any name ending in the same word) and stores a copy of the .jpg (`source_url` `ai:<name>`). No picture in
+the library = none (the key is marked tried). A background thread (`_autofill_items`,
 started by those GETs) fills grocery/fridge names (not Household) and the ingredients of opened
 recipes, 2 s apart. Removing the last picture marks the key tried so it isn't refilled.
 

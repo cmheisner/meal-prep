@@ -676,7 +676,7 @@ function viewSettings(main) {
       <p style="margin:0" id="scan-st">${canScan() ? 'On for this device.' : 'Off for this device.'}</p>
       <div class="row">${canScan() ? '<button class="btn" id="scan-off">Turn off here</button>' : '<button class="btn primary" id="scan-on">Turn on for this device</button>'}<button class="btn" id="scan-man">Manage devices</button></div></div>
     <div class="card stack"><h2>Look</h2><div class="seg" id="theme">${[['auto', 'Match my device'], ['light', 'Light'], ['dark', 'Dark']].map(([k, l]) => `<button data-th="${k}" class="${S.get('theme', 'auto') === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
-    <div class="card stack"><h2>Food photos</h2><p class="muted">Recipes without a photo get one found online automatically (free-licence photos from Wikimedia Commons and TheMealDB, saved on the PC). On a recipe you can swap a wrong match or upload your own.</p>
+    <div class="card stack"><h2>Food photos</h2><p class="muted">Recipes without a photo get one found online automatically (free-licence photos from Wikimedia Commons, saved on the PC; single foods get a pre-made AI-generated picture). On a recipe you can swap a wrong match or upload your own.</p>
       <div class="row"><button class="btn" id="autoph">${icon('image')}Find photos now</button><span class="muted" id="autoph-msg"></span></div></div>
     <div class="card stack"><h2>Backup</h2><p class="muted">The PC backs the database and photos up to Google Drive every night. You can also download everything as a file.</p>
       <div><button class="btn" id="export">Download data (JSON)</button></div></div>
@@ -1485,11 +1485,79 @@ function logChooser({ date, slot }) {
     <div class="row end" style="margin-top:12px"><button class="btn" data-close>Cancel</button></div>`);
   const from = (camera, run) => async () => { const picked = pickPhoto(camera); s.close(true); const file = await picked; if (file) run(file); };
   // Meal photos are recognised by the scan where it's turned on; elsewhere the photo goes on a typed entry.
-  $('#lc-cam', s.el).onclick = from(true, async (file) => (canScan() ? snapPhoto('meal', { date, slot, file })
-    : logSheet({ date, slot, custom: { photo: await scanImage(file) } })));
+  $('#lc-cam', s.el).onclick = from(true, (file) => labelOffer(file, { date, slot }));
   $('#lc-shot', s.el).onclick = from('gallery', (file) => logScreenshot(file, { date, slot }));
   $('#lc-man', s.el).onclick = () => { s.close(true); logSheet({ date, slot }); };
   if ($('#lc-cook', s.el)) $('#lc-cook', s.el).onclick = () => { s.close(true); logSheet({ date, slot, cooking: true }); };
+}
+// The front picture is taken: the scan recognises it where that's on, else it goes on a typed entry.
+async function logFront(file, { date, slot }) {
+  return canScan() ? snapPhoto('meal', { date, slot, file }) : logSheet({ date, slot, custom: { photo: await scanImage(file) } });
+}
+// After the front picture: also photograph the Nutrition Facts panel (a packaged food or drink), read on this device
+// (web/label.js, no AI) so the numbers fill in. Skip keeps the plain flow.
+function labelOffer(front, opts) {
+  const s = sheet(`<h2>Nutrition label too?</h2><p class="muted" style="margin-top:0">Got the picture. If this has a Nutrition Facts panel on the back, take a picture of that too and the numbers fill in by themselves.</p>
+    <div class="row end" style="margin-top:12px"><button class="btn" data-close>Cancel</button><button class="btn" id="lo-skip">Skip</button><button class="btn primary" id="lo-go">${icon('camera')}Take the label</button></div>`);
+  $('#lo-skip', s.el).onclick = () => { s.close(true); logFront(front, opts); };
+  $('#lo-go', s.el).onclick = async () => {
+    s.close(true);
+    const label = await pickPhoto(true);
+    if (!label) return labelOffer(front, opts);
+    labelMeal(front, label, opts);
+  };
+}
+// Read the label, let the person check it and name the food, save it to the food list (so recipes and
+// the search use it), then Log food opens on that food with the front picture attached.
+async function labelMeal(front, labelFile, { date, slot }) {
+  const busy = sheet(`<div class="row" style="gap:12px"><span class="spinner"></span><h2 style="margin:0" id="lm-msg">Reading the label...</h2></div>
+    <p class="muted" style="margin-bottom:0">The first time takes a little longer while the text reader downloads.</p>`, { sticky: true });
+  let r;
+  try {
+    r = await Label.readLabel(labelFile, (p) => { const m = $('#lm-msg', busy.el); if (m) m.textContent = `Reading the label... ${Math.round(p * 100)}%`; });
+  } catch (e) { busy.close(); return fail(e); }
+  // Names to pick from: ready-made meals in the kitchen (Factor, CookUnity...) and recipe titles. Best effort.
+  const [fr, rc] = await Promise.all([GET('/api/fridge').catch(() => []), GET('/api/recipes').catch(() => [])]);
+  busy.close();
+  const names = [...new Set([...fr.filter((x) => x.meal).map((x) => x.name), ...rc.map((x) => x.title)])].filter(Boolean).slice(0, 300);
+  const shot = URL.createObjectURL(front);
+  const nf = ([k, l, u]) => `<label class="f"><span>${l}${u ? ' ' + u : ''}</span><input type="number" inputmode="decimal" step="any" min="0" data-k="${k}" value="${r[k] ?? ''}"></label>`;
+  const s = sheet(`<h2>Food from a label</h2>
+    <img class="bigphoto" src="${shot}" alt="Your picture" style="margin-bottom:8px;max-height:150px;object-fit:cover">
+    <p class="muted" style="margin-top:0">${r.found ? 'Check the numbers against the label: the reader can misread one.' : 'Couldn’t read a Nutrition Facts panel there. Type the numbers in, or go back and try a closer, straighter photo of just the panel.'}</p>
+    <div class="stack">
+      <div class="grid2"><label class="f"><span>Food</span><input type="text" id="lm-n" list="lm-nl" placeholder="e.g. Birch beer" autocomplete="off"><datalist id="lm-nl">${names.map((n) => `<option value="${esc(n)}">`).join('')}</datalist></label>
+        <label class="f"><span>Brand (optional)</span><input type="text" id="lm-b"></label></div>
+      <div class="grid2"><label class="f"><span>Serving size</span>${amtField(r.serving, { id: 'lm-s' })}</label>
+        <label class="f"><span>Serving weight g</span><input type="number" inputmode="decimal" step="any" min="0" id="lm-g" placeholder="55" value="${r.serving_g ?? ''}"></label></div>
+      <b>Per serving</b>
+      <div class="grid2 g4">${LABEL_FIELDS.map(nf).join('')}</div>
+      <small class="muted">Saved to the food list so you can find it again. Next you choose how many servings you had.</small>
+      ${r.text ? `<details><summary class="muted">What the reader saw</summary><pre style="white-space:pre-wrap;font-size:12px">${esc(r.text)}</pre></details>` : ''}
+      <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn" id="lm-again">${icon('camera')}Retake label</button><button type="button" class="btn primary" id="lm-go">Next</button></div></div>`,
+  { onClose: () => URL.revokeObjectURL(shot) });
+  const el = s.el, v = (id) => $('#' + id, el).value.trim();
+  $('#lm-n', el).focus();
+  $('#lm-again', el).onclick = async () => { s.close(true); URL.revokeObjectURL(shot); const f = await pickPhoto(true); if (f) labelMeal(front, f, { date, slot }); else labelOffer(front, { date, slot }); };
+  $('#lm-go', el).onclick = async (ev) => {
+    const name = v('lm-n');
+    if (!name) { toast('Give the food a name'); $('#lm-n', el).focus(); return; }
+    const body = { name, brand: v('lm-b'), serving: amtValue($('#lm-s', el)), serving_g: v('lm-g') || null, typed: true };
+    $$('[data-k]', el).forEach((i) => { body[i.dataset.k] = i.value === '' ? null : Number(i.value); });
+    if (body.kcal == null) { toast('Type the calories'); return; }
+    ev.currentTarget.disabled = true;
+    let saved;
+    try { saved = await POST('/api/foods/label', body); } catch (e) { ev.currentTarget.disabled = false; return fail(e); }
+    // The same shape the food list gives, so Log food's portion chooser works without a second request.
+    const g = Number(body.serving_g) || null, sv = body.serving || '1 serving';
+    const per = {};
+    if (g) for (const [k] of LABEL_FIELDS) if (body[k] != null) per[k] = Math.round(body[k] * 100 / g * 1000) / 1000;
+    const food = { id: saved.id, name, brand: body.brand, source: 'typed', serving: sv, serving_g: g, package: '',
+      ...Object.fromEntries(LABEL_FIELDS.map(([k]) => [k, body[k]])),
+      per100: g ? JSON.stringify(per) : '', portions: JSON.stringify(g ? [{ label: sv, g }, { label: '100 g', g: 100 }] : []) };
+    s.close(true); URL.revokeObjectURL(shot);
+    logSheet({ date, slot, food, photo: { file: await scanImage(front) } });
+  };
 }
 // Cooking it now, not eating yet: nothing is logged or taken from the kitchen. The meal goes on today's menu
 // (so Made it and Log it are waiting there) without shopping for it, and cook mode opens.
@@ -1525,17 +1593,20 @@ async function logScreenshot(file, { date, slot }) {
 }
 
 // custom = { kcal, protein_g, carbs_g, fat_g, photo } from logChooser: opens on Custom, filled in.
+// photo = { file }: a picture to keep with whatever gets logged (custom.photo does the same, on Custom).
 // cooking = opened by "Make it now": recipes only, with Cooking it picked.
-async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0 }) {
+async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0, photo }) {
   const pid = profileId();
   if (!pid) return toast('Add a person in Health first');
   // A tapped meal card (or a planned meal's slot) or one the person picks wins; otherwise usualSlot().
   let slotFixed = !!slot;
   const last = await lastSlots(pid);
   slot = slot || usualSlot(recipe, last);
-  const shot = custom?.photo ? URL.createObjectURL(custom.photo) : '';
+  const pic = custom?.photo || photo?.file || null;
+  const shot = pic ? URL.createObjectURL(pic) : '';
   const s = sheet(`<h2>${cooking ? 'What are you making?' : `Log food for ${esc(currentProfile().name)}`}</h2>
-    ${shot ? `<img class="bigphoto" src="${shot}" alt="Your picture" style="margin-bottom:8px">` : ''}
+    ${shot ? `<img class="bigphoto" src="${shot}" alt="Your picture" style="margin-bottom:8px;max-height:150px;object-fit:cover">
+      <label class="usualchk" id="l-tie" style="margin:0 0 8px" hidden><input type="checkbox" id="l-tie-c" checked><span></span></label>` : ''}
     <div class="grid2" id="l-when" style="margin:4px 0 10px" hidden><label class="f"><span>Meal</span><select id="l-slot">${SLOTS.map((x) => `<option ${x === slot ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
       <label class="f"><span>Date</span><input type="date" id="l-date" value="${date}"></label></div>
     <div id="l-body"></div>
@@ -1553,9 +1624,16 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
   };
   const save = async (payload) => {
     try {
-      if (custom?.photo) {
+      if (pic) {
+        // The picture goes with what was logged: a recipe's own photos (just this household's), or the food's
+        // picture (found by name, so the kitchen, grocery list and ingredients show it too; every household sees
+        // food pictures). Unticked, or nothing to tie to: a private diary photo, deleted with the entry.
+        const tie = $('#l-tie-c', s.el)?.checked !== false;
         const fd = new FormData();
-        fd.append('file', custom.photo, 'meal.jpg'); fd.append('kind', 'meal'); fd.append('caption', payload.text || ''); // private: not in the gallery
+        fd.append('file', pic, 'meal.jpg'); fd.append('caption', payload.text || '');
+        if (tie && payload.recipe_id) { fd.append('kind', 'personal'); fd.append('recipe_id', payload.recipe_id); }
+        else if (tie && (food ? shortFood(food) : payload.text)) { fd.append('kind', 'personal'); fd.append('item', food ? shortFood(food) : payload.text); }
+        else fd.append('kind', 'meal');
         payload.photo_id = (await api('/api/photos', { method: 'POST', body: fd, timeout: 60000 })).id;
       }
       await POST('/api/diary', { profile_id: pid, date: $('#l-date', s.el).value, slot: $('#l-slot', s.el).value, ...payload }); s.close(); toast('Logged'); render();
@@ -1573,6 +1651,12 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
   const back = () => { step = 'search'; chosen = food = null; mods = undefined; draw(); };
   const draw = async () => {
     $('#l-when', s.el).hidden = step === 'search';
+    const tl = $('#l-tie', s.el);
+    if (tl) {
+      tl.hidden = step === 'search';
+      $('span', tl).textContent = step === 'recipe' ? 'Keep this picture with the recipe’s photos (only your household sees it)'
+        : 'Use it as this food’s picture (everyone sees food pictures)';
+    }
     foot(null, null);
     resuggest = null;
     $('#l-date', s.el).onchange = null;
@@ -2057,7 +2141,7 @@ async function viewRecipe(main, [id, sub]) {
     <div class="cols">
       <div class="stack">
         <div class="herowrap">
-        ${cover ? `<figure class="hero ${catClass(r.category)}" ${r.mine || (coverPh && coverPh.votable) ? `id="hero" title="${r.mine ? 'Change photo' : 'Vote on photos'}"` : ''}><img data-photo="${cover}" alt="${esc(r.title)}">${coverPh && coverPh.votes ? `<span class="hvotes" title="Most votes">${icon('star')}Top pick · ${voteN(coverPh.votes)}</span>` : ''}${coverPh && coverPh.source_url ? `<figcaption><a href="${esc(coverPh.source_url)}" target="_blank" rel="noopener">${esc(coverPh.caption || 'Photo source')}</a></figcaption>` : ''}</figure>`
+        ${cover ? `<figure class="hero ${catClass(r.category)}" ${r.mine || (coverPh && coverPh.votable) ? `id="hero" title="${r.mine ? 'Change photo' : 'Vote on photos'}"` : ''}><img data-photo="${cover}" alt="${esc(r.title)}">${coverPh && coverPh.votes ? `<span class="hvotes" title="Most votes">${icon('star')}Top pick · ${voteN(coverPh.votes)}</span>` : ''}${coverPh && coverPh.source_url ? `<figcaption>${/^https?:/.test(coverPh.source_url) ? `<a href="${esc(coverPh.source_url)}" target="_blank" rel="noopener">${esc(coverPh.caption || 'Photo source')}</a>` : esc(coverPh.caption || '')}</figcaption>` : ''}</figure>`
     : `<figure class="hero empty ${catClass(r.category)}" ${r.mine ? `id="hero"><span>${icon('image')}Add a photo</span>` : '>'}</figure>`}
           <button type="button" class="favbtn big ${r.favorite ? 'on' : ''}" data-fav="${r.id}" aria-pressed="${!!r.favorite}" aria-label="Favorite" title="Favorite">${icon('heart')}</button>
         </div>
@@ -2610,8 +2694,8 @@ function wireVotes(box, r) {
 // On your own recipe (r.mine) you can also take anyone's photo off it.
 function photoVoteSheet(p, onChange, r = null) {
   if (!p) return;
-  const src = p.source_url ? `<a href="${esc(p.source_url)}" target="_blank" rel="noopener">${esc(p.caption || 'Photo source')}</a>` : esc(p.caption || '');
-  const s = sheet(`<h2>${p.by ? `${esc(p.by)}’s photo` : p.source_url ? 'Found online' : 'Photo'}</h2><div class="stack">
+  const src = /^https?:/.test(p.source_url || '') ? `<a href="${esc(p.source_url)}" target="_blank" rel="noopener">${esc(p.caption || 'Photo source')}</a>` : esc(p.caption || '');
+  const s = sheet(`<h2>${p.by ? `${esc(p.by)}’s photo` : /^ai:/.test(p.source_url || '') ? 'AI-generated' : p.source_url ? 'Found online' : 'Photo'}</h2><div class="stack">
     <img data-photo="${p.id}" alt="" class="bigphoto">
     ${src ? `<p class="muted" style="margin:0">${src}</p>` : ''}
     ${p.votable ? `<p style="margin:0"><b>${voteN(p.votes)}</b>${p.my_vote ? ' · your favourite' : ''}</p>`

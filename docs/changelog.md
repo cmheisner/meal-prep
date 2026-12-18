@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-18: Log food: take the nutrition label with the picture; pictures tie to the item
+
+- Log food → Take a picture now asks "Nutrition label too?". **Take the label** photographs the Nutrition Facts panel,
+  which is read on the phone (no AI, nothing uploaded). A check sheet shows the front picture, the name (pick from
+  ready-made meals in the kitchen and recipe titles, or type it), brand, serving and every number. **Next** saves it to
+  the food list and opens Log food on that food, so How many servings sets the calories. **Skip** is the old flow.
+- A picture taken for Log food now ties itself to what was logged. A recipe: it joins that recipe's own photos (only
+  your household sees it). A food (from a label, the food list, ready-made meals, typed in): it becomes the food's
+  picture by name, so the kitchen, grocery list and ingredients show it. Everyone sees food pictures, so the sheet has
+  a ticked box to turn that off; unticked it stays a private diary photo as before. A tied picture is no longer
+  deleted with the diary entry.
+- The label photo itself is not kept, only the numbers. No server change (no restart); app cache v130.
+
 ## 2026-12-18: Log food search ignores spacing; Creamed Chipped Beef (SOS) recipe
 
 - Log food: 'cheesesteak eggrolls' now finds 'Cheese steak egg rolls' (and the other way round). Foods
