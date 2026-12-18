@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-12-18: Receipt reader: sideways photos and co-op style receipts
+
+- A receipt photographed sideways read as nothing. The reader now takes a wide photo of a receipt as sideways,
+  looks at it small both ways round and reads the way that gives real words; any reader (labels, lists) that
+  gets almost nothing back also tries the photo turned.
+- Dark-mode screenshots are now told apart by the text itself (light strokes on dark), not by how dark the whole
+  picture is, so a slightly dim photo of a receipt on a dark table no longer gets flipped into white-on-black.
+- Receipts that print the code first with squashed names (a co-op's "A2MilkWhole59oz", wrapped onto a second line)
+  now read as whole names: "kerrygold butter sticks salted", "cascadian mixed berry cereal", "organic dark
+  chocolate espresso beans". "2 @ 4.99" after its item (even with the @ misread) sets the count; "Reg. Price /
+  You Saved", "20% OFF", "2/$5" and "Non-Profit Round Up" lines are no longer read as food. Brand words in
+  normal-case names stay as printed instead of being "corrected" (Valley no longer becomes value). New shorthand:
+  OG, DK, MXD, BRY, BTTRMLK, SHPHRD, SLTD, FD, HIM, BULK. Giant receipts read as before.
+- Each read item now carries its line price (not stored yet; groundwork for comparing store prices).
+- App cache v133. No server change.
+
 ## 2026-12-18: Photo and label readers run in the background
 
 - Reading a photo no longer holds the app: the nutrition label, receipt, grocery-list screenshot, food screenshot,

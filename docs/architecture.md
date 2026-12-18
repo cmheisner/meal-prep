@@ -214,11 +214,21 @@ An invite link can carry a `scan` token. PIN guesses: 1 s delay, lockout after 5
 
 Receipt import (`web/receipt.js`, My kitchen → Receipt): no AI. Tesseract.js (loaded from jsDelivr on
 first use, pinned 7.0.0) reads a photo or screenshot on the device after `binarize` (adaptive threshold,
-so shadows and the table behind the paper turn white), page mode 4. `parseReceipt` takes the lines
+so shadows and the table behind the paper turn white; dark mode is told by stroke polarity, not average
+brightness, since paper on a dark table is dark on average), page mode 4. A sideways photo reads as nothing:
+`readText(file, p, tall)` with `tall` (receipts) takes a wide photo as sideways and reads it small turned both
+ways (`turnPixels`, scored by `textScore`); any read that comes back thin tries the other turns. `parseReceipt` takes the lines
 between the date/time line and the totals, skips payment/savings/tax lines, cuts the item code and
 price off each name, expands shorthand (`ABBR`: GNT, BNLS, CHKN...) and repairs words against `VOCAB`
 (one or two letters off, lost first letters, or cut short at the receipt's name width: "TUR" → turkey).
-Weight lines (`2.31 lb @`) and multiples (`2 @ 3.99`) become the qty. Only the names go to the PC:
+Weight lines (`2.31 lb @`, also read as `Ib`/`1b`) and multiples (`2 @ 3.99`) become the qty; a multiple
+after its item (or with the @ read as 0/8: `204.99`) is taken when count × unit = that item's line price.
+Code-first receipts (co-op style: `813267020007  A2MilkWhole59oz  9.98 E`, 3+ such lines) join a following
+line with no code and no price onto the name (no space when the name filled the column), and squashed
+mixed-case names are split (`splitSquashed`) with their size dropped; mixed-case words get only one-letter
+repairs, so brand words stay. `Reg. Price`/`You Saved`, `20% OFF -2.21`, `2/$5` are skipped; the items end
+at `Non-Profit Round Up` or at a line costing about the sum so far (a misread TOTAL). Each item carries
+`price` (the line price; nothing stores it yet). Only the read items go to the PC, never the photo:
 `POST /api/fridge/preview` drops non-food and fills location/use-by previews (from the receipt date),
 then the same review sheet as Snap calls `POST /api/fridge/bulk` with `date` (bought on; `_stock`
 dates purchase, freezing and use-by from it). Works on every device, not only scan-enabled ones.

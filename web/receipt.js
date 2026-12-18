@@ -1,7 +1,9 @@
 // Grocery receipt -> item list, with no AI: Tesseract.js reads the text on the device
 // (readReceipt), then plain rules pick out the bought lines (parseReceipt). Tuned on Giant receipts:
 // "GNT LG WHITE EGGS 2.79 B", weight lines "2.31 lb @ 0.59 /lb", "2 @ 3.99" multiples, savings lines
-// ending in "-". Also loads in Node (module.exports) so the parser can be tested on its own.
+// ending in "-". Also co-op style receipts with the code first and squashed names that wrap:
+// "813267020007  A2MilkWhole59oz  9.98 E" / "2 @ 4.99" (after its item) / "Reg. Price:6.99 You Saved:3.00".
+// Also loads in Node (module.exports) so the parser can be tested on its own.
 (function (root) {
   const OCR_URL = 'https://cdn.jsdelivr.net/npm/tesseract.js@7.0.0/dist/tesseract.min.js';
 
@@ -51,6 +53,8 @@
     WTR: 'water', SPRKLG: 'sparkling', SPRK: 'sparkling', CFE: 'coffee', COF: 'coffee', COFF: 'coffee', GRND_: 'ground',
     BCN: 'bacon', HM: 'ham', TKYBRST: 'turkey breast', DLI: 'deli', HOTDG: 'hot dogs', FRNKS: 'franks', MEATBL: 'meatballs',
     PIZ: 'pizza', PIZZ: 'pizza', ICE: 'ice', ICECRM: 'ice cream', 'ICE CRM': 'ice cream', WFL: 'waffles', WAFF: 'waffles',
+    OG: 'organic', DK: 'dark', MXD: 'mixed', BRY: 'berry', BRRY: 'berry', BTTRMLK: 'buttermilk', BTRMLK: 'buttermilk',
+    SHPHRD: 'shepherd', SLTD: 'salted', UNSLTD: 'unsalted', FD: 'freeze-dried', HIM: 'himalayan', BULK: '',
     W: 'with', 'W/': 'with', '&': 'and', PKG: '', PK_: '', CT: '', EA: '', OZ: '', LB: '', BTL: '', CN: '', BX: '', BG: '', BAG: '', JAR: '', CAN: '',
   };
   // Size/count tokens to drop from names: 16OZ, 12CT, 1GAL, 2LB, 6PK, 32 FL.
@@ -73,8 +77,23 @@
     + 'chickpeas peanut almond jelly jam syrup cereal oats oatmeal granola crackers chips pretzels popcorn cookies '
     + 'chocolate coffee tea juice water soda sparkling seltzer frozen pizza ice waffles fries vegetables large white brown '
     + 'wheat whole grain organic fresh sliced shredded diced crushed chopped boneless thick thin cut lean extra natural '
-    + 'unsalted salted plain vanilla strawberry original classic family pack value').split(' ');
+    + 'unsalted salted plain vanilla strawberry original classic family pack value espresso berry mixed flapjack '
+    + 'pancake mix flavor extract navel sticks buttermilk dried dark').split(' ');
   const VSET = new Set(VOCAB);
+  // Misread shorthand one letter off ("CHAC" -> CHOC): same length and first letter, one key only.
+  const AKEYS = Object.keys(ABBR).filter((k) => /^[A-Z]{4,}$/.test(k));
+  function abbrNear(w) {
+    const hits = AKEYS.filter((k) => k.length === w.length && k[0] === w[0] && dist(w, k) === 1);
+    return hits.length === 1 ? ABBR[hits[0]] : null;
+  }
+  // Squashed mixed-case names ("A2MilkWhole59oz", "KerrygoldButterSticksSltd8oz") -> words, without the
+  // size at the end (also misread: "S90z" for 59oz, "Boz" for 8oz). All-caps names pass through unchanged.
+  function splitSquashed(s) {
+    s = s.replace(/[\s,]*(?:[\dSB.]*\d[\dSB.]*|[SBb])\s?[o0O][zZ]\.?$/, '');
+    if (!/[a-z]/.test(s)) return s;
+    return s.replace(/([A-Za-z])\.(?=[A-Za-z\d])/g, '$1 .').replace(/([a-z])([A-Z])/g, '$1 $2')
+      .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').replace(/(\d)([A-Z][a-z])/g, '$1 $2').replace(/([A-Za-z]{2,})(\d)/g, '$1 $2');
+  }
   function dist(a, b) { // edit distance
     const d = Array.from({ length: a.length + 1 }, (_, i) => [i]);
     for (let j = 1; j <= b.length; j++) d[0][j] = j;
@@ -82,10 +101,13 @@
       d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
     return d[a.length][b.length];
   }
-  function fixWord(w, last) {
+  // strict: the name was printed in mixed case (not shorthand), so brand words ("Back", "Valley") stay as they
+  // are: only one-letter misreads are fixed.
+  function fixWord(w, last, strict) {
     if (VSET.has(w) || w.length < 2) return w;
     if (last) { const f = VOCAB.find((v) => v.startsWith(w) && v.length > w.length); if (f) return f; } // cut short
     if (w.length < 4) return w;
+    if (strict) return w.length >= 5 && VOCAB.find((v) => Math.abs(v.length - w.length) <= 1 && dist(w, v) === 1) || w;
     // One letter off, or two when the first letter agrees (OCR rarely gets every letter of a word wrong).
     let best = null, bd = 3;
     for (const v of VOCAB) {
@@ -113,7 +135,8 @@
     return n.join(' ');
   }
   function cleanName(raw) {
-    let s = ' ' + raw.toUpperCase().replace(/[^A-Z0-9%&/'. -]/g, ' ').replace(/\s+/g, ' ') + ' ';
+    const strict = /[a-z]{2}/.test(raw);
+    let s = ' ' + splitSquashed(raw.trim()).toUpperCase().replace(/[^A-Z0-9%&/'. -]/g, ' ').replace(/\s+/g, ' ') + ' ';
     // two-word shorthands first
     for (const k of Object.keys(ABBR)) if (k.includes(' ')) s = s.replace(new RegExp(' ' + k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ' ', 'g'), ' ' + ABBR[k] + ' ');
     const toks = s.trim().split(' ').filter(Boolean);
@@ -122,10 +145,14 @@
       const key = w.replace(/[.']+$/, '').replace(/^[.'/-]+/, '');
       if (Object.prototype.hasOwnProperty.call(ABBR, key)) return ABBR[key] ? [ABBR[key]] : [];
       if (/^\d/.test(w) && !/%$/.test(w)) return []; // stray numbers / item codes
+      if (/\d/.test(key) && /Z$/.test(key)) return []; // a misread size ("B50Z")
+      const lk = key.toLowerCase();
+      const ak = /^[A-Z]{4,}$/.test(key) && !VOCAB.some((v) => Math.abs(v.length - lk.length) <= 1 && dist(lk, v) <= 1) ? abbrNear(key) : null;
+      if (ak !== null) return ak ? [ak] : [];
       const lw = key.toLowerCase().replace(/[^a-z%&'-]/g, '').replace(/^[^a-z0-9]+/, '');
       const last = i === toks.length - 1;
       if (lw.length < 2 || (lw.length < 3 && !last && !VSET.has(lw))) return []; // OCR crumbs ("&NN")
-      return [fixWord(lw, last)];
+      return [fixWord(lw, last, strict)];
     });
     const out = [];
     for (const w of words) if (!out.includes(w)) out.push(w);
@@ -141,25 +168,43 @@
     return `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
   }
 
-  const TOTALS = /\b(SUB ?TOTAL|SUB ?\/ ?T|SUBTTL|S\/?TTL|TTL|TOTAL|TOTA|BALANCE|BAL DUE|AMOUNT DUE)/;
+  const TOTALS = /\b(SUB ?TOTAL|SUB ?\/ ?T|SUBTTL|S\/?TTL|TTL|TOTAL|TOTA|BALANCE|BAL DUE|AMOUNT DUE|ROUND ?UP|NON-?PRO)/;
+  const PRICE_END = /\s\$?(\d{1,4}[.,]\d{2})\s*[A-Z*#]{0,3}$/;
+  const CODE_FIRST = /^\W{0,3}\d{4,}\s+\S*[A-Za-z]/; // "813267020007  A2MilkWhole59oz  9.98 E"
   function parseReceipt(text) {
-    const lines = text.split(/\r?\n/).map((l) => l.replace(/[|_~`“”‘’"«»¢©®{}\[\]]/g, ' ').replace(/\s+/g, ' ').trim()).filter(Boolean);
+    const lines = text.split(/\r?\n/).map((l) => l
+      .replace(/([A-Za-z]) ?\| ?(?=[a-z])/g, '$1l').replace(/^\| ?(?=[a-z])/, 'l') // "Mi |kWhole" -> "MilkWhole"
+      .replace(/(\d)\s*[Il1|]b\b/g, '$1 lb')                                          // "0.41 Ib @", "0.42 1b @"
+      .replace(/[|_~`“”‘’"«»¢©®{}\[\]]/g, ' ').replace(/\s+/g, ' ').trim()).filter(Boolean);
     // Items sit between the header (store, address, date/time line) and the totals.
     let start = lines.findIndex((l, i) => i < lines.length * 0.6 && (/\d{1,2}[/-]\d{1,2}[/-]\d{2}/.test(l) || /\d{1,2}[:.]\d{2} ?[AP]M/i.test(l)));
     start = start < 0 ? 0 : start + 1;
     while (start < lines.length && !/[A-Za-z]{3}/.test(lines[start])) start++;
     // Without a date line, the first line that looks like an item (name + price or code) starts them.
     if (start === 0) { const f = lines.findIndex((l) => /[A-Za-z]{3}.*\s(\d{4,}|\$?\d+[.,]\d{2})\b/.test(l)); if (f > 0) start = f; }
+    const body = lines.slice(start);
+    // Code-first receipts wrap long names onto the next line, which has no code and no price.
+    const codeFirst = body.filter((l) => CODE_FIRST.test(l)).length >= 3;
     const items = [];
     let pending = null; // a name line with no price yet (weighed produce: price comes on the next line)
     let mult = '';      // "2 @ 3.99" seen before its item line
+    let after = false;  // the line before was an item line (or its wrapped rest)
+    let sum = 0;        // the line prices so far
     const add = (name, qty, raw) => {
-      const n = cleanName(nameOf(name));
-      if (n && /[a-z]{3}/.test(n)) items.push({ name: n, qty, raw });
+      const base = nameOf(name), n = cleanName(base), p = (raw.toUpperCase().match(PRICE_END) || [])[1];
+      if (n && /[a-z]{3}/.test(n)) {
+        const it = { name: n, qty, raw, base };
+        if (p) { it.price = money(p); sum += it.price; }
+        items.push(it);
+      }
       return n;
     };
-    for (const line of lines.slice(start)) {
-      const U = line.toUpperCase();
+    const last = () => items[items.length - 1];
+    // "2 @ 4.99" after an item whose line price is 9.98 belongs to that item.
+    const fitsLast = (n, unit) => items.length && !last().qty && last().price && unit && Math.abs(n * unit - last().price) < 0.015;
+    for (let i = 0; i < body.length; i++) {
+      const line = body[i], U = line.toUpperCase(), was = after;
+      after = false;
       if (TOTALS.test(U) && !/[A-Z]{3,}.*\s\d{4,}\s/.test(U)) { if (items.length) break; else continue; } // items are above the totals
       const weight = U.match(/(\d+[.,]\d+)\s*(LB|LBS|KG)\b\s*@/);
       if (weight) {
@@ -167,25 +212,46 @@
         const before = line.slice(0, weight.index).trim();
         if (/[A-Za-z]{3}/.test(before)) add(before, q, line);
         else if (pending) add(pending, q, pending + ' / ' + line);
-        else if (items.length && !items[items.length - 1].qty) items[items.length - 1].qty = q;
+        else if (items.length && !last().qty) last().qty = q;
         pending = null; continue;
       }
       const multi = U.match(/^(\d+)\s*@\s*\$?\d/) || U.match(/\b(\d+)\s*@\s*\$?\d+[.,]\d{2}/);
       if (multi && !/[A-Z]{3}/.test(U.slice(0, multi.index))) {
         // "2 @ 3.99   7.98": the line total is on it, so it belongs to the name above; a bare
-        // "2 @ 3.99" comes before its item.
+        // "2 @ 3.99" comes before its item, unless the item above costs exactly that much.
         const n = Number(multi[1]), total = /\d[.,]\d{2}.*\s\$?\d+[.,]\d{2}\s*[A-Z*]{0,2}$/.test(U);
+        const unit = money((U.match(/@\s*\$?(\d+[.,]\d{2})/) || [])[1] || 0);
         if (pending) { add(pending, String(n), pending + ' / ' + line); pending = null; }
-        else if (total && items.length && !items[items.length - 1].qty && items[items.length - 1].multiOk) items[items.length - 1].qty = String(n);
+        else if (fitsLast(n, unit)) last().qty = String(n);
+        else if (total && items.length && !last().qty && last().multiOk) last().qty = String(n);
         else mult = String(n);
         continue;
       }
-      if (/\d-\s*[A-Z]{0,2}$/.test(U) || /^-/.test(U)) { pending = null; continue; } // savings / refunds
-      if (SKIP.test(U) || !/[A-Z]{3}/.test(U)) { pending = null; continue; }
+      // "2 @ 4.99" with the @ read as 0 or 8: "204.99", "28250". Only taken when the sum fits.
+      const mis = U.match(/^(\d)\s?[08]\s?\$?(\d{1,3})[.,]?(\d{2})$/);
+      if (mis && fitsLast(Number(mis[1]), money(mis[2] + '.' + mis[3]))) { last().qty = mis[1]; continue; }
+      if (/\d-\s*[A-Z]{0,2}$/.test(U) || /^-/.test(U) || /\s-\$?\d+[.,]\d{2}\b/.test(U) || /\d\s*%\s*OFF\b/.test(U)) { pending = null; continue; } // savings / refunds
+      if (/PRICE/.test(U) || /\b\d+\s*\/\s*[$%S]\d/.test(U)) { pending = null; continue; } // "Reg. Price:6.99 You Saved:3.00", "2/$5"
+      if (SKIP.test(U)) { pending = null; continue; }
+      // The rest of a wrapped name: "CascadianNSMxdBryCerea" + "l12oz", "Bulk Org Dk Choc" + "Espresso Beans".
+      // Not when a priced weight line follows (Giant prints a weighed item's name, then "2.31 lb @ 0.59 /lb 1.36").
+      if (codeFirst && was && !CODE_FIRST.test(line) && !PRICE_END.test(U) && /[A-Za-z]/.test(line) && /^[A-Za-z0-9.,' -]+$/.test(line)
+        && !(body[i + 1] && /\bLBS?\b\s*@/i.test(body[i + 1]) && PRICE_END.test(body[i + 1].toUpperCase()))) {
+        const it = last(), tail = it.base.split(' ').pop();
+        it.base += (tail.length >= 12 ? '' : ' ') + line;
+        it.raw += ' / ' + line;
+        const n = cleanName(it.base);
+        if (n) it.name = n;
+        after = true; continue;
+      }
+      if (!/[A-Z]{3}/.test(U)) { pending = null; continue; }
       if (DEPTS.has(U.replace(/[^A-Z/& ]/g, '').trim())) { pending = null; continue; }
-      const priced = /\s\$?\d{1,4}[.,]\d{2}\s*[A-Z*#]{0,3}$/.test(U), coded = /[A-Z]{2,}.*\s\d{4,}(\s|$)/.test(U);
-      if (priced || coded || start > 0) {
-        if (add(line, mult, line) && items.length) items[items.length - 1].multiOk = !mult;
+      const price = U.match(PRICE_END), coded = /[A-Z]{2,}.*\s\d{4,}(\s|$)/.test(U) || CODE_FIRST.test(line);
+      // The totals, even when the word itself is misread: a line costing about as much as everything above.
+      if (price && !coded && items.length >= 3 && Math.abs(money(price[1]) - sum) <= Math.max(1.5, sum * 0.12)) break;
+      if (price || coded || start > 0) {
+        const n = add(line, mult, line);
+        if (n && items.length && last().raw === line) { last().multiOk = !mult; after = true; }
         mult = ''; pending = null; continue;
       }
       // A product name on its own line (price on the next). Ignore short junk and header text.
@@ -194,10 +260,12 @@
     // Same product twice on a receipt (scanned two at a time): one row with the count added up.
     const merged = [];
     for (const it of items) {
-      delete it.multiOk;
+      delete it.multiOk; delete it.base;
       const same = merged.find((m) => m.name === it.name);
-      if (same && /^\d*$/.test(same.qty) && /^\d*$/.test(it.qty)) same.qty = String((Number(same.qty) || 1) + (Number(it.qty) || 1));
-      else merged.push(it);
+      if (same && /^\d*$/.test(same.qty) && /^\d*$/.test(it.qty)) {
+        same.qty = String((Number(same.qty) || 1) + (Number(it.qty) || 1));
+        if (same.price != null && it.price != null) same.price = Math.round((same.price + it.price) * 100) / 100;
+      } else merged.push(it);
     }
     return { date: parseDate(text), items: merged };
   }
@@ -219,37 +287,64 @@
   // turns white instead of into black blobs that the reader takes for letters.
   function binarize(px, w, h, k = 0.15) {
     const gray = new Float64Array(w * h);
-    let total = 0;
-    for (let i = 0; i < w * h; i++) total += gray[i] = 0.299 * px[i * 4] + 0.587 * px[i * 4 + 1] + 0.114 * px[i * 4 + 2];
-    if (total / (w * h) < 110) for (let i = 0; i < w * h; i++) gray[i] = 255 - gray[i]; // dark mode: light text on dark
+    for (let i = 0; i < w * h; i++) gray[i] = 0.299 * px[i * 4] + 0.587 * px[i * 4 + 1] + 0.114 * px[i * 4 + 2];
     const sum = new Float64Array((w + 1) * (h + 1)); // integral image
     for (let y = 0; y < h; y++) {
       let row = 0;
       for (let x = 0; x < w; x++) { row += gray[y * w + x]; sum[(y + 1) * (w + 1) + x + 1] = sum[y * (w + 1) + x + 1] + row; }
     }
     const r = Math.max(8, Math.round(Math.min(w, h) / 40));
-    for (let y = 0; y < h; y++) {
-      const y0 = Math.max(0, y - r), y1 = Math.min(h, y + r + 1);
-      for (let x = 0; x < w; x++) {
-        const x0 = Math.max(0, x - r), x1 = Math.min(w, x + r + 1);
-        const mean = (sum[y1 * (w + 1) + x1] - sum[y0 * (w + 1) + x1] - sum[y1 * (w + 1) + x0] + sum[y0 * (w + 1) + x0]) / ((x1 - x0) * (y1 - y0));
-        const v = gray[y * w + x] < mean * (1 - k) ? 0 : 255, i = (y * w + x) * 4;
-        px[i] = px[i + 1] = px[i + 2] = v; px[i + 3] = 255;
-      }
+    const meanAt = (x, y) => {
+      const x0 = Math.max(0, x - r), x1 = Math.min(w, x + r + 1), y0 = Math.max(0, y - r), y1 = Math.min(h, y + r + 1);
+      return (sum[y1 * (w + 1) + x1] - sum[y0 * (w + 1) + x1] - sum[y1 * (w + 1) + x0] + sum[y0 * (w + 1) + x0]) / ((x1 - x0) * (y1 - y0));
+    };
+    // Dark mode (light text on dark) when strokes brighter than their surroundings outnumber darker ones.
+    // Not by overall brightness: a photo of white paper on a dark table is dark on average too.
+    let lighter = 0, darker = 0;
+    for (let y = 0; y < h; y += 3) for (let x = 0; x < w; x += 3) {
+      const d = gray[y * w + x] - meanAt(x, y);
+      if (d > 40) lighter++; else if (d < -40) darker++;
+    }
+    const inv = lighter > darker * 1.5;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const g = inv ? 255 - gray[y * w + x] : gray[y * w + x], mean = inv ? 255 - meanAt(x, y) : meanAt(x, y);
+      const v = g < mean * (1 - k) ? 0 : 255, i = (y * w + x) * 4;
+      px[i] = px[i + 1] = px[i + 2] = v; px[i + 3] = 255;
     }
   }
-  // Scaled so letters are ~30 px tall (Tesseract's sweet spot), then black and white.
-  async function prepImage(file) {
-    const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
-    const k = Math.min(2, bmp.width < 1400 ? 1400 / bmp.width : bmp.width > 2400 ? 2400 / bmp.width : 1);
+  // Quarter turns clockwise of RGBA pixels -> { px, w, h }.
+  function turnPixels(px, w, h, q) {
+    q = ((q % 4) + 4) % 4;
+    if (!q) return { px, w, h };
+    const W = q % 2 ? h : w, H = q % 2 ? w : h, out = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const nx = q === 1 ? h - 1 - y : q === 2 ? w - 1 - x : y, ny = q === 1 ? x : q === 2 ? h - 1 - y : w - 1 - x;
+      const s = (y * w + x) * 4, d = (ny * W + nx) * 4;
+      out[d] = px[s]; out[d + 1] = px[s + 1]; out[d + 2] = px[s + 2]; out[d + 3] = px[s + 3];
+    }
+    return { px: out, w: W, h: H };
+  }
+  // How much real text came back: words of 3+ letters, more for grocery words. A photo read sideways
+  // gives nothing or a few crumbs ("ods", "Fo").
+  function textScore(text) {
+    return (String(text).match(/[A-Za-z]{3,}/g) || []).reduce((n, w) => n + (VSET.has(w.toLowerCase()) || ABBR[w.toUpperCase()] ? 3 : 1), 0);
+  }
+  // Turned q quarter turns, scaled so letters are ~30 px tall (Tesseract's sweet spot; shrink < 1 for a
+  // quick look), then black and white.
+  function prepImage(bmp, q = 0, shrink = 1) {
+    const side = q % 2 ? bmp.height : bmp.width; // the width once turned
+    const k = Math.min(2, side < 1400 ? 1400 / side : side > 2400 ? 2400 / side : 1) * shrink;
+    const w = Math.round(bmp.width * k), h = Math.round(bmp.height * k);
     const c = document.createElement('canvas');
-    c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+    c.width = w; c.height = h;
     const g = c.getContext('2d', { willReadFrequently: true });
-    g.drawImage(bmp, 0, 0, c.width, c.height);
-    const d = g.getImageData(0, 0, c.width, c.height);
-    binarize(d.data, c.width, c.height);
-    g.putImageData(d, 0, 0);
-    return c;
+    g.drawImage(bmp, 0, 0, w, h);
+    const t = turnPixels(g.getImageData(0, 0, w, h).data, w, h, q);
+    binarize(t.px, t.w, t.h);
+    const o = document.createElement('canvas');
+    o.width = t.w; o.height = t.h;
+    o.getContext('2d').putImageData(new ImageData(t.px, t.w, t.h), 0, 0);
+    return o;
   }
   // A written list (Google Keep, a spreadsheet, notes app) -> one item per line, in the grocery
   // Paste format ("Chicken breasts, 2 lb"). Checkboxes, bullets, numbering, spreadsheet row numbers
@@ -288,15 +383,36 @@
     return out;
   }
 
-  async function readText(file, onProgress) {
+  // A photo taken sideways (or upside down) reads as nothing, so when a read comes back thin, the other ways
+  // round are looked at small and the best is read again. tall (receipts): a photo wider than tall is taken
+  // as sideways and looked at both ways round first.
+  async function readText(file, onProgress, tall = false) {
     const T = await loadOcr();
-    const img = await prepImage(file).catch(() => file);
+    const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => null);
+    let base = 0, span = 1; // which part of the progress bar the current read fills
     const worker = await T.createWorker('eng', 1, {
-      logger: (m) => { if (onProgress && m.status === 'recognizing text') onProgress(m.progress); },
+      logger: (m) => { if (onProgress && m.status === 'recognizing text') onProgress(base + m.progress * span); },
     });
     try {
       await worker.setParameters({ preserve_interword_spaces: '1', tessedit_pageseg_mode: '4' });
-      return (await worker.recognize(img)).data.text;
+      const read = async (img, b, s) => { base = b; span = s; return (await worker.recognize(img)).data.text; };
+      if (!bmp) return await read(file, 0, 1);
+      const look = async (turns, b, s) => {
+        let best = { q: turns[0], score: -1 };
+        for (let i = 0; i < turns.length; i++) {
+          const score = textScore(await read(prepImage(bmp, turns[i], 0.6), b + (s * i) / turns.length, s / turns.length));
+          if (score > best.score) best = { q: turns[i], score };
+        }
+        return best;
+      };
+      const sideways = tall && bmp.width > bmp.height * 1.15;
+      const q = sideways ? (await look([1, 3], 0, 0.3)).q : 0;
+      const text = await read(prepImage(bmp, q), sideways ? 0.3 : 0, sideways ? 0.7 : 1);
+      const score = textScore(text);
+      if (score >= 12) return text;
+      const other = await look([0, 1, 2, 3].filter((t) => t !== q && !(sideways && t % 2)), 0.5, 0.25);
+      if (other.score <= score) return text;
+      return await read(prepImage(bmp, other.q), 0.75, 0.25);
     } finally { worker.terminate(); }
   }
   // Hard photos (a panel on curved glass, light print on a dark label) come out differently with each setting, so
@@ -330,10 +446,10 @@
   async function readList(file, onProgress) { return parseList(await readText(file, onProgress)); }
 
   async function readReceipt(file, onProgress) {
-    const text = await readText(file, onProgress);
+    const text = await readText(file, onProgress, true);
     return { text, ...parseReceipt(text) };
   }
-  const api = { parseReceipt, parseList, cleanName, parseDate, readReceipt, readText, readPasses, readList, binarize };
+  const api = { parseReceipt, parseList, cleanName, parseDate, readReceipt, readText, readPasses, readList, binarize, turnPixels, textScore };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Receipt = api;
 })(typeof window !== 'undefined' ? window : globalThis);
