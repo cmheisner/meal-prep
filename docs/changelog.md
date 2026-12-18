@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-18: Label reader: reads hard bottle labels several ways
+
+- A Nutrition Facts panel on a curved, shiny glass bottle (white print on black, tilted) read as nothing. The reader
+  is chaotic there: a number can read at one photo width and vanish at 10% less. `Label.readLabel` now reads the
+  photo once as before, and when fewer than 5 key numbers come out it reads again at ten widths (inverted, scattered-
+  text mode, plus three line-by-line passes: `Receipt.readPasses`) and `mergeLabels` keeps what any pass found (most
+  common value when they differ; junk serving text dropped). The Birch Beer bottle now gives calories, fat, carbs and
+  sodium; sugars, protein and serving size still need typing. Slower on a phone (shows progress). A clear label still
+  takes one reading. The check sheet says when only some of it was read. App cache v131. No server change.
+
 ## 2026-12-18: Log food: pick the meal with one tap
 
 - After choosing an item in Log food, the Meal dropdown is now a row of buttons (Breakfast, Lunch, Dinner, Snack,

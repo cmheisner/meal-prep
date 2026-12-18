@@ -299,13 +299,41 @@
       return (await worker.recognize(img)).data.text;
     } finally { worker.terminate(); }
   }
+  // Hard photos (a panel on curved glass, light print on a dark label) come out differently with each setting, so
+  // the caller reads the whole photo several ways and merges what each one found. passes = [{ invert, psm, width }].
+  // Each pass has its own width: the reader is touchy about size (calories read at one width and vanished at 10% less).
+  // Returns the texts.
+  async function readPasses(file, onProgress, passes) {
+    const T = await loadOcr();
+    const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    const worker = await T.createWorker('eng', 1);
+    const texts = [];
+    try {
+      for (let i = 0; i < passes.length; i++) {
+        const { invert, psm, width } = passes[i], k = width / bmp.width;
+        const c = document.createElement('canvas');
+        c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+        const g = c.getContext('2d', { willReadFrequently: true });
+        g.drawImage(bmp, 0, 0, c.width, c.height);
+        if (invert) {
+          const d = g.getImageData(0, 0, c.width, c.height);
+          for (let j = 0; j < d.data.length; j += 4) { d.data[j] = 255 - d.data[j]; d.data[j + 1] = 255 - d.data[j + 1]; d.data[j + 2] = 255 - d.data[j + 2]; }
+          g.putImageData(d, 0, 0);
+        }
+        await worker.setParameters({ preserve_interword_spaces: '1', tessedit_pageseg_mode: String(psm) });
+        texts.push((await worker.recognize(c)).data.text);
+        if (onProgress) onProgress((i + 1) / passes.length);
+      }
+    } finally { worker.terminate(); }
+    return texts;
+  }
   async function readList(file, onProgress) { return parseList(await readText(file, onProgress)); }
 
   async function readReceipt(file, onProgress) {
     const text = await readText(file, onProgress);
     return { text, ...parseReceipt(text) };
   }
-  const api = { parseReceipt, parseList, cleanName, parseDate, readReceipt, readText, readList, binarize };
+  const api = { parseReceipt, parseList, cleanName, parseDate, readReceipt, readText, readPasses, readList, binarize };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Receipt = api;
 })(typeof window !== 'undefined' ? window : globalThis);

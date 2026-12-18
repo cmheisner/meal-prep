@@ -1525,7 +1525,7 @@ async function labelMeal(front, labelFile, { date, slot }) {
   const nf = ([k, l, u]) => `<label class="f"><span>${l}${u ? ' ' + u : ''}</span><input type="number" inputmode="decimal" step="any" min="0" data-k="${k}" value="${r[k] ?? ''}"></label>`;
   const s = sheet(`<h2>Food from a label</h2>
     <img class="bigphoto" src="${shot}" alt="Your picture" style="margin-bottom:8px;max-height:150px;object-fit:cover">
-    <p class="muted" style="margin-top:0">${r.found ? 'Check the numbers against the label: the reader can misread one.' : 'Couldn’t read a Nutrition Facts panel there. Type the numbers in, or go back and try a closer, straighter photo of just the panel.'}</p>
+    <p class="muted" style="margin-top:0">${r.found >= 5 ? 'Check the numbers against the label: the reader can misread one.' : r.found ? 'Read some of it. Fill in the empty boxes from the label and check the rest: a curved or shiny label is hard to read. “Retake label” with a closer, straighter photo may get more.' : 'Couldn’t read a Nutrition Facts panel there. Type the numbers in from the label, or “Retake label” with a closer, straighter photo of just the panel.'}</p>
     <div class="stack">
       <div class="grid2"><label class="f"><span>Food</span><input type="text" id="lm-n" list="lm-nl" placeholder="e.g. Birch beer" autocomplete="off"><datalist id="lm-nl">${names.map((n) => `<option value="${esc(n)}">`).join('')}</datalist></label>
         <label class="f"><span>Brand (optional)</span><input type="text" id="lm-b"></label></div>

@@ -109,12 +109,39 @@
   }
   async function readShot(file, onProgress) { return parseShot(await root.Receipt.readText(file, onProgress)); }
 
+  // Several readings of one hard photo -> one result: each field takes the value most readings agree on (a tie
+  // goes to the earlier reading), so a number one pass missed or misread ("397") is filled or outvoted by the others.
+  function mergeLabels(texts) {
+    const parsed = texts.map(parseLabel);
+    const out = { text: texts.join('\n-----\n') };
+    for (const k of Object.keys(parsed[0])) {
+      if (k === 'found') continue;
+      const vals = parsed.map((p) => p[k]).filter((v) => v != null && v !== '');
+      const count = (v) => vals.filter((x) => x === v).length;
+      out[k] = vals.length ? vals.reduce((best, v) => (count(v) > count(best) ? v : best)) : parsed[0][k];
+    }
+    if (out.serving && !(/\d/.test(out.serving) && /[a-z]{3,}/i.test(out.serving))) out.serving = ''; // "1 te (5m)": noise
+    if (out.carbs_g != null) { if (out.sugar_g > out.carbs_g) out.sugar_g = null; if (out.fiber_g > out.carbs_g) out.fiber_g = null; }
+    if (out.added_sugar_g != null && !(out.added_sugar_g <= (out.sugar_g ?? Infinity))) out.added_sugar_g = null;
+    if (out.fat_g != null && out.sat_fat_g > out.fat_g) out.sat_fat_g = null;
+    out.found = ['kcal', 'fat_g', 'carbs_g', 'protein_g', 'sodium_mg'].filter((k) => out[k] != null).length;
+    return out;
+  }
+  // The reader is chaotic on curved, shiny or light-on-dark labels: a number may read at one photo width and not at
+  // 10% more or less. So the photo is read at many widths (scattered-text mode is quick), inverted for light print
+  // on dark, plus line-by-line passes; mergeLabels keeps whatever any of them found.
+  const EXTRA_PASSES = [1000, 1150, 1300, 1450, 1600, 1750, 1900].map((width) => ({ invert: true, psm: 11, width }))
+    .concat([{ invert: true, psm: 6, width: 1300 }, { invert: true, psm: 6, width: 1650 }, { invert: true, psm: 6, width: 2000 }]);
+
   async function readLabel(file, onProgress) {
-    const text = await root.Receipt.readText(file, onProgress);
-    return { text, ...parseLabel(text) };
+    const text = await root.Receipt.readText(file, (p) => onProgress && onProgress(p * 0.4));
+    const first = parseLabel(text);
+    if (first.found >= 5) return { text, ...first }; // a clear label: one reading is enough
+    const more = await root.Receipt.readPasses(file, (p) => onProgress && onProgress(0.4 + p * 0.6), EXTRA_PASSES);
+    return mergeLabels([text, ...more]);
   }
 
-  const api = { parseLabel, readLabel, parseShot, readShot };
+  const api = { parseLabel, mergeLabels, readLabel, parseShot, readShot };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Label = api;
 })(typeof window !== 'undefined' ? window : globalThis);
