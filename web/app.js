@@ -1003,9 +1003,10 @@ const slotPick = (e) => `<label class="f"><span>Meal</span><select id="de-slot">
 const entryPhoto = (e) => `<div class="stack" id="de-pic">${e.photo_id ? `<img class="bigphoto" data-photo="${e.photo_id}" alt="">` : ''}
   <label class="btn sm" style="align-self:flex-start">${icon('camera')}<span id="de-piclbl">${e.photo_id ? 'Change photo' : 'Add a photo'}</span><input type="file" accept="image/*" hidden></label>${PASTE_HINT}</div>`;
 // The picked (or pasted) picture is only previewed; save() uploads it, so Cancel leaves nothing behind.
-function entryPhotoPick(s) {
+function entryPhotoPick(s, name) {
   let file = null;
   const box = $('#de-pic', s.el);
+  $('input', box)._find = () => foundFile(() => api('/api/items/photo', { method: 'POST', body: { name: name() }, timeout: 60000 }));
   const pick = (f) => {
     file = f;
     const img = new Image(), url = URL.createObjectURL(f);
@@ -1086,7 +1087,7 @@ function entrySheet(e) {
     <label class="f"><span>Note</span><input type="text" id="de-note" value="${esc(e.note)}"></label>
     <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" id="de-save">Save</button></div></div>`);
   hydratePhotos(s.el);
-  const pic = entryPhotoPick(s);
+  const pic = entryPhotoPick(s, () => { const x = $('#de-text', s.el).value.trim(); return (readAmount(x) || {}).name || x; });
   entryAmount(s, e);
   $('#de-save', s.el).onclick = async (ev) => {
     const btn = ev.currentTarget;
@@ -2373,7 +2374,7 @@ async function editMealSheet(e) {
   $('#em-m', s.el).onclick = () => step(-0.25);
   $('#em-p', s.el).onclick = () => step(0.25);
   hydratePhotos(s.el);
-  const pic = entryPhotoPick(s);
+  const pic = entryPhotoPick(s, () => r.title);
   $('#em-view', s.el).onclick = () => s.close(true);
   // A diary meal photo onto its recipe, where everyone can see it and vote (it then stays when the entry goes).
   if ($('#em-share', s.el)) $('#em-share', s.el).onclick = async (ev) => {
@@ -3323,6 +3324,7 @@ function recipeEditor(main, r, opts = {}) {
   const form = $('#ed'), ings = $('#ings'), steps = $('#steps');
   bindPickOrType(form);
   hydratePhotos($('.ed-photo', form));
+  if (r.id) $('#ed-file')._find = () => foundFile(() => api(`/api/recipes/${r.id}/find-photo`, { method: 'POST', body: {}, timeout: 90000 }));
   $('#ed-file').onchange = (e) => {
     const file = e.target.files[0]; if (!file) return;
     if (!file.type.startsWith('image/')) { toast('That isn’t a picture'); return; }
@@ -4205,10 +4207,26 @@ function chooseImage(inp) {
   const open = (cam) => { if (cam) inp.setAttribute('capture', 'environment'); else inp.removeAttribute('capture'); inp._pk = true; inp.click(); inp._pk = false; };
   if (!TOUCH) return open(false);
   const s = sheet(`<h2>Add a picture</h2><div class="row" style="flex-direction:column;align-items:stretch;gap:8px">
-      <button class="btn primary" id="pk-cam">${icon('camera')}Take a photo</button><button class="btn" id="pk-gal">${icon('image')}Choose from photos</button></div>
+      <button class="btn primary" id="pk-cam">${icon('camera')}Take a photo</button><button class="btn" id="pk-gal">${icon('image')}Choose from photos</button>${inp._find ? `<button class="btn" id="pk-web">${icon('search')}Find another online</button>` : ''}</div>
     <div class="row end" style="margin-top:12px"><button class="btn" data-close>Cancel</button></div>`);
   $('#pk-cam', s.el).onclick = () => { s.close(true); open(true); };
   $('#pk-gal', s.el).onclick = () => { s.close(true); open(false); };
+  if (inp._find) $('#pk-web', s.el).onclick = async (e) => {
+    const b = e.currentTarget; b.disabled = true; b.lastChild.textContent = 'Looking...';
+    try {
+      const file = await inp._find();
+      s.close(true);
+      const dt = new DataTransfer(); dt.items.add(file); inp.files = dt.files; inp.dispatchEvent(new Event('change'));
+    } catch (err) { b.disabled = false; b.lastChild.textContent = 'Find another online'; fail(err); }
+  };
+}
+// Find a picture online, then hold it as a plain file (so it is only saved when the form is) and drop the server's copy.
+async function foundFile(find) {
+  const res = await find();
+  try {
+    const blob = await api(`/api/photos/${res.id}/file`, { blob: true });
+    return new File([blob], 'found.jpg', { type: blob.type || 'image/jpeg' });
+  } finally { DEL(`/api/photos/${res.id}`).catch(() => {}); }
 }
 // "Upload my own", recipe cover, step picture: the same choice for every one-picture input on the page.
 document.addEventListener('click', (e) => {
