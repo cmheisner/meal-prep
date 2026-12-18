@@ -44,7 +44,7 @@
     STRAWB: 'strawberries', STRWB: 'strawberries', STRBRY: 'strawberries', BLUEB: 'blueberries', BLBRY: 'blueberries', RASPB: 'raspberries',
     LMN: 'lemon', LIM: 'lime', ORNG: 'orange', OJ: 'orange juice', JC: 'juice', JCE: 'juice', JUC: 'juice', GRP: 'grapes', GRPS: 'grapes',
     MUSH: 'mushrooms', MSHRM: 'mushrooms', MSHRMS: 'mushrooms', CRN: 'corn', PEAS: 'peas', GRNBN: 'green beans',
-    CRL: 'cereal', CER: 'cereal', OATS: 'oats', OATML: 'oatmeal', GRAN: 'granola', CRKR: 'crackers', CRKRS: 'crackers', CHPS_: 'chips',
+    CRL: 'cereal', CER: 'cereal', CERL: 'cereal', OATS: 'oats', OATML: 'oatmeal', GRAN: 'granola', CRKR: 'crackers', CRKRS: 'crackers', CHPS_: 'chips',
     SNK: 'snack', BAR: 'bars', BARS: 'bars', CKY: 'cookies', CKIE: 'cookies', COOK: 'cookies', CHOC: 'chocolate', CHOCO: 'chocolate',
     SGR: 'sugar', SUG: 'sugar', FLR: 'flour', FLOR: 'flour', AP: 'all-purpose', BKG: 'baking', SDA: 'soda', PWD: 'powder', PWDR: 'powder',
     SLT: 'salt', SPC: 'spice', CINN: 'cinnamon', VAN: 'vanilla', VNLA: 'vanilla', HNY: 'honey', SYR: 'syrup', SYRP: 'syrup',
@@ -168,6 +168,16 @@
     return `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
   }
 
+  // The store's name: the first header line that reads like a name (not the address, phone or web site).
+  function storeOf(head) {
+    for (const l of head) {
+      const t = l.replace(/[^A-Za-z0-9&' .-]/g, ' ').replace(/\s+/g, ' ').trim();
+      if (!/[A-Za-z]{4}/.test(t) || /WWW|\.COM|\b(RD|ST|AVE|HWY|PIKE|BLVD|SUITE|PA|NJ|NY)\b|\d{3}-\d{3,4}|^\d/i.test(t)) continue;
+      if (t.replace(/[^A-Za-z]/g, '').length < t.length * 0.6) continue;
+      return t.replace(/[ .-]+$/, '');
+    }
+    return '';
+  }
   const TOTALS = /\b(SUB ?TOTAL|SUB ?\/ ?T|SUBTTL|S\/?TTL|TTL|TOTAL|TOTA|BALANCE|BAL DUE|AMOUNT DUE|ROUND ?UP|NON-?PRO)/;
   const PRICE_END = /\s\$?(\d{1,4}[.,]\d{2})\s*[A-Z*#]{0,3}$/;
   const CODE_FIRST = /^\W{0,3}\d{4,}\s+\S*[A-Za-z]/; // "813267020007  A2MilkWhole59oz  9.98 E"
@@ -189,12 +199,16 @@
     let pending = null; // a name line with no price yet (weighed produce: price comes on the next line)
     let mult = '';      // "2 @ 3.99" seen before its item line
     let after = false;  // the line before was an item line (or its wrapped rest)
+    let blk = false;    // still in the last item's lines (its weight, count, savings, regular price)
     let sum = 0;        // the line prices so far
     const add = (name, qty, raw) => {
       const base = nameOf(name), n = cleanName(base), p = (raw.toUpperCase().match(PRICE_END) || [])[1];
       if (n && /[a-z]{3}/.test(n)) {
         const it = { name: n, qty, raw, base };
         if (p) { it.price = money(p); sum += it.price; }
+        // The item's code: UPC first on co-op receipts, or a long code after the name.
+        const c = raw.match(/^\W{0,3}(\d{4,14})\s/) || raw.match(/\s(\d{11,13})(?=\s|$)/);
+        if (c) it.code = c[1];
         items.push(it);
       }
       return n;
@@ -212,7 +226,11 @@
         const before = line.slice(0, weight.index).trim();
         if (/[A-Za-z]{3}/.test(before)) add(before, q, line);
         else if (pending) add(pending, q, pending + ' / ' + line);
-        else if (items.length && !last().qty) last().qty = q;
+        else if (items.length && !last().qty) {
+          last().qty = q;
+          const p = U.match(PRICE_END); // Giant: the weighed item's price is on its weight line
+          if (p && last().price == null) { last().price = money(p[1]); sum += last().price; }
+        }
         pending = null; continue;
       }
       const multi = U.match(/^(\d+)\s*@\s*\$?\d/) || U.match(/\b(\d+)\s*@\s*\$?\d+[.,]\d{2}/);
@@ -230,9 +248,21 @@
       // "2 @ 4.99" with the @ read as 0 or 8: "204.99", "28250". Only taken when the sum fits.
       const mis = U.match(/^(\d)\s?[08]\s?\$?(\d{1,3})[.,]?(\d{2})$/);
       if (mis && fitsLast(Number(mis[1]), money(mis[2] + '.' + mis[3]))) { last().qty = mis[1]; continue; }
-      if (/\d-\s*[A-Z]{0,2}$/.test(U) || /^-/.test(U) || /\s-\$?\d+[.,]\d{2}\b/.test(U) || /\d\s*%\s*OFF\b/.test(U)) { pending = null; continue; } // savings / refunds
-      if (/PRICE/.test(U) || /\b\d+\s*\/\s*[$%S]\d/.test(U)) { pending = null; continue; } // "Reg. Price:6.99 You Saved:3.00", "2/$5"
-      if (SKIP.test(U)) { pending = null; continue; }
+      if (/\d-\s*[A-Z]{0,2}$/.test(U) || /^-/.test(U) || /\s-\$?\d+[.,]\d{2}\b/.test(U) || /\d\s*%\s*OFF\b/.test(U)) { // savings / refunds
+        // Taken off the item above ("20% OFF -2.21", "BONUS SAVINGS 1.00-"): what was paid is less, the line price was the regular one.
+        const m = U.match(/(\d+[.,]\d{2})-\s*[A-Z]{0,2}$/) || U.match(/-\s?\$?(\d+[.,]\d{2})\b/);
+        if (m && blk && last().price > money(m[1])) {
+          if (last().regular == null) last().regular = last().price;
+          last().price = Math.round((last().price - money(m[1])) * 100) / 100;
+        }
+        pending = null; continue;
+      }
+      if (/PRICE/.test(U) || /\b\d+\s*\/\s*[$%S]\d/.test(U)) { // "Reg. Price:6.99 You Saved:3.00", "2/$5"
+        const m = U.match(/REG\.?\s*PRICE\s*:?\s*\$?(\d+[.,]\d{2})/);
+        if (m && blk && last().price && money(m[1]) > last().price) last().regular = money(m[1]);
+        pending = null; continue;
+      }
+      if (SKIP.test(U)) { pending = null; blk = false; continue; }
       // The rest of a wrapped name: "CascadianNSMxdBryCerea" + "l12oz", "Bulk Org Dk Choc" + "Espresso Beans".
       // Not when a priced weight line follows (Giant prints a weighed item's name, then "2.31 lb @ 0.59 /lb 1.36").
       if (codeFirst && was && !CODE_FIRST.test(line) && !PRICE_END.test(U) && /[A-Za-z]/.test(line) && /^[A-Za-z0-9.,' -]+$/.test(line)
@@ -245,17 +275,18 @@
         after = true; continue;
       }
       if (!/[A-Z]{3}/.test(U)) { pending = null; continue; }
-      if (DEPTS.has(U.replace(/[^A-Z/& ]/g, '').trim())) { pending = null; continue; }
+      if (DEPTS.has(U.replace(/[^A-Z/& ]/g, '').trim())) { pending = null; blk = false; continue; }
       const price = U.match(PRICE_END), coded = /[A-Z]{2,}.*\s\d{4,}(\s|$)/.test(U) || CODE_FIRST.test(line);
       // The totals, even when the word itself is misread: a line costing about as much as everything above.
       if (price && !coded && items.length >= 3 && Math.abs(money(price[1]) - sum) <= Math.max(1.5, sum * 0.12)) break;
       if (price || coded || start > 0) {
         const n = add(line, mult, line);
-        if (n && items.length && last().raw === line) { last().multiOk = !mult; after = true; }
+        if (n && items.length && last().raw === line) { last().multiOk = !mult; after = blk = true; }
         mult = ''; pending = null; continue;
       }
       // A product name on its own line (price on the next). Ignore short junk and header text.
       pending = /^[A-Z0-9 %&/'.-]{4,}$/.test(U) && !/\d{3,}/.test(U) ? line : null;
+      blk = false;
     }
     // Same product twice on a receipt (scanned two at a time): one row with the count added up.
     const merged = [];
@@ -265,9 +296,10 @@
       if (same && /^\d*$/.test(same.qty) && /^\d*$/.test(it.qty)) {
         same.qty = String((Number(same.qty) || 1) + (Number(it.qty) || 1));
         if (same.price != null && it.price != null) same.price = Math.round((same.price + it.price) * 100) / 100;
+        if (same.regular != null || it.regular != null) same.regular = Math.round(((same.regular ?? same.price) + (it.regular ?? it.price ?? 0)) * 100) / 100;
       } else merged.push(it);
     }
-    return { date: parseDate(text), items: merged };
+    return { date: parseDate(text), store: storeOf(lines.slice(0, Math.max(0, start - 1)).slice(0, 6)), items: merged };
   }
 
   // Browser: load Tesseract.js once (from the CDN, ~3 MB the first time, then cached) and read the image.

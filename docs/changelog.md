@@ -1,5 +1,26 @@
 # Changelog
 
+## 2026-12-18: Prices: save receipt prices, compare stores, where to buy
+
+- Reading a receipt now saves what everything cost (every priced line, food or not) along with the store and
+  day. The review sheet has a Store field, filled from the top of the receipt and matched to a store you've
+  used before, and a "Save the prices" box. Reading the same receipt twice doesn't save its prices twice.
+- New Prices page (More → Prices): each item's latest price at each store, per pound for weighed food, sale
+  prices marked, the cheapest highlighted. Shared with everyone in the household (and with a household that
+  shares its grocery list). Tap an item for its price history, to rename it, delete a wrong price, put two
+  names together ("Same item as…", remembered for later receipts) or choose where to buy it.
+- The same product at two stores is matched by its barcode when the receipt prints one (a misread barcode is
+  caught by its check digit), else by name. Organic and regular produce codes stay apart.
+- Stores & picks: add, rename or remove stores, and for each aisle choose Cheapest, Just show prices, or
+  Always one store (e.g. your butcher for Meat & Seafood). Produce, meat and bread only show prices by
+  default, because quality differs; anything with a barcode is compared.
+- Grocery list: under each item, where to buy it and its prices ("Cheapest at Giant $3.99 · ... $4.49",
+  "Your store: ..."), and a By store button that groups the list by store.
+- The receipt reader also keeps each line's code, regular price and discounts (paid = line price less
+  "20% OFF -2.21"), and Giant's weighed produce gets its price from the weight line.
+- Cereal, granola, pancake mix, crackers and freeze-dried fruit now go to Pantry (were Produce or Dairy).
+- App cache v134. Server change: git pull and restart MealPrepAPI.
+
 ## 2026-12-18: Receipt reader: sideways photos and co-op style receipts
 
 - A receipt photographed sideways read as nothing. The reader now takes a wide photo of a receipt as sideways,

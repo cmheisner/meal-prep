@@ -42,6 +42,7 @@ const AISLES = ['Produce', 'Meat & Seafood', 'Dairy & Eggs', 'Bakery & Bread', '
 
 const P = 'M'; // svg path shorthand guard
 const ICONS = {
+  tag: '<path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
   home: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
   book: '<path d="M4 4.5A2.5 2.5 0 0 1 6.5 2H20v17H6.5A2.5 2.5 0 0 0 4 21.5z"/><path d="M4 21.5A2.5 2.5 0 0 1 6.5 19H20v3H6.5"/>',
   cart: '<circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M2 3h3l2.7 12.2a1 1 0 0 0 1 .8h9.6a1 1 0 0 0 1-.8L21 7H6"/>',
@@ -495,6 +496,7 @@ function md(text) {
 const SLOT_EMOJI = { Breakfast: '🍳', Lunch: '🥪', Dinner: '🍝', Snack: '🍎', Drinks: '🥤' };
 const NAV = [
   ['diary', 'Food diary', 'diary'], ['recipes', 'Recipes', 'book'], ['grocery', 'Grocery', 'cart'], ['fridge', 'My kitchen', 'fridge'], ['plan', 'Plan', 'cal'],
+  ['prices', 'Prices', 'tag'],
   ['health', 'Health', 'heart'], ['photos', 'Photos', 'photo'], ['notes', 'Ideas & notes', 'bulb'],
   ['settings', 'Settings', 'gear'],
 ];
@@ -575,7 +577,7 @@ async function render() {
     if (state.connected && state.profiles.length && profileId() == null && parts[0] !== 'settings') { location.hash = '#/join'; return; }
     const v = {
       recipes: viewRecipes, recipe: viewRecipe, grocery: viewGrocery, fridge: viewFridge, plan: viewPlan, diary: viewDiary,
-      health: viewHealth, photos: viewPhotos, notes: viewNotes, settings: viewSettings, more: viewMore,
+      health: viewHealth, photos: viewPhotos, notes: viewNotes, settings: viewSettings, more: viewMore, prices: viewPrices,
     }[parts[0]] || viewDiary;
     if (parts[0] !== 'fridge') fsel = null; // leaving the Fridge ends select mode
     if (parts[0] !== 'recipes' && S.get('recipeQ', '')) S.set('recipeQ', ''); // leaving Recipes clears its search
@@ -3661,19 +3663,26 @@ function kindInfo(name, variety, prefs = {}) {
   return { v, usual, implied, kind, show: kind && kind !== implied ? kind : '', isUsual: !!kind && kind === usual };
 }
 async function viewGrocery(main) {
-  const [items, prefs] = await Promise.all([GET('/api/grocery'), GET('/api/varieties/prefs').catch(() => ({}))]);
+  const [items, prefs, pg] = await Promise.all([GET('/api/grocery'), GET('/api/varieties/prefs').catch(() => ({})), GET('/api/prices/grocery').catch(() => ({}))]);
   const kinds = Object.fromEntries(items.map((i) => [i.id, kindInfo(i.name, i.variety, prefs)]));
   const open = items.filter((i) => !i.checked), done = items.filter((i) => i.checked);
   const byAisle = {};
   open.forEach((i) => (byAisle[i.aisle || 'Other'] = byAisle[i.aisle || 'Other'] || []).push(i));
   const order = [...AISLES, ...Object.keys(byAisle).filter((a) => !AISLES.includes(a))];
+  // By store: each item under the store it's suggested at (cheapest, or the household's pick), in aisle order.
+  const byStore = S.get('gByStore', false) && Object.keys(pg).length > 0;
+  const storeOf = (i) => (pg[i.id] && pg[i.id].suggest && pg[i.id].suggest.store) || '';
+  const sections = byStore
+    ? [...new Set(open.map(storeOf))].sort((a, b) => (!a) - (!b) || a.localeCompare(b)).map((st) => [st || 'Anywhere',
+      open.filter((i) => storeOf(i) === st).sort((a, b) => order.indexOf(a.aisle || 'Other') - order.indexOf(b.aisle || 'Other'))])
+    : order.filter((a) => byAisle[a]).map((a) => [a, byAisle[a]]);
   const li = (i) => `<li class="swipe" data-row="${i.id}" tabindex="0">${swipeBg('fridge', 'Got it')}<div class="swipe-in"><button class="check" data-chk="${i.id}" aria-label="Got ${esc(i.name)}: move to kitchen" title="Got it: move to the kitchen"></button>
-    ${ithumb(i.name, i.photo_id)}<div class="grow"><div>${esc(i.name)}${kinds[i.id].show ? ` <span class="tag kind" title="${kinds[i.id].isUsual ? 'Your usual kind' : 'Kind'}">${esc(kinds[i.id].show)}${kinds[i.id].isUsual ? ' ★' : ''}</span>` : ''}${i.qty ? ` <span class="muted">· ${esc(i.qty)}</span>` : ''}</div>${i.recipe_title || i.note ? `<div class="sub">${esc([i.note, i.recipe_title && 'for ' + i.recipe_title].filter(Boolean).join(' · '))}</div>` : ''}</div>
+    ${ithumb(i.name, i.photo_id)}<div class="grow"><div>${esc(i.name)}${kinds[i.id].show ? ` <span class="tag kind" title="${kinds[i.id].isUsual ? 'Your usual kind' : 'Kind'}">${esc(kinds[i.id].show)}${kinds[i.id].isUsual ? ' ★' : ''}</span>` : ''}${i.qty ? ` <span class="muted">· ${esc(i.qty)}</span>` : ''}</div>${i.recipe_title || i.note ? `<div class="sub">${esc([i.note, i.recipe_title && 'for ' + i.recipe_title].filter(Boolean).join(' · '))}</div>` : ''}${!i.checked ? priceHint(pg[i.id], byStore) : ''}</div>
 </div></li>`;
-  main.innerHTML = topbar('Grocery list', `<button class="btn sm" id="pasteg" title="Add many items at once: type, paste, or read a screenshot of a list">${icon('plus')}<span>Add</span></button><button class="btn sm" id="copy" title="Copy as text">${icon('copy')}<span>Copy</span></button>`) + `
+  main.innerHTML = topbar('Grocery list', `${Object.keys(pg).length ? `<button class="btn sm ${byStore ? 'primary' : ''}" id="bystore" title="Group the list by where to buy each item" aria-pressed="${byStore}">${icon('tag')}<span>By store</span></button>` : ''}<button class="btn sm" id="pasteg" title="Add many items at once: type, paste, or read a screenshot of a list">${icon('plus')}<span>Add</span></button><button class="btn sm" id="copy" title="Copy as text">${icon('copy')}<span>Copy</span></button>`) + `
     <form id="add" class="row" style="margin-bottom:12px;flex-wrap:nowrap"><input type="text" id="g-name" placeholder="Add an item" autocomplete="off" style="flex:3">${amtField('', { id: 'g-qty', cls: 'inl' })}<button class="btn primary icon" aria-label="Add">${icon('plus')}</button></form>
     ${open.length ? `<p class="muted hint">Tick an item (or swipe it right) once you have it and it moves to your <a href="#/fridge">kitchen</a>. Swipe left to remove. Tap for options, double tap to edit.</p>` : ''}
-    <div class="card">${open.length ? order.filter((a) => byAisle[a]).map((a) => `<div class="aisle">${esc(a)}</div><ul class="list">${byAisle[a].map(li).join('')}</ul>`).join('') : '<div class="empty">List is empty. Add items above or from a recipe or the meal plan.</div>'}</div>
+    <div class="card">${open.length ? sections.map(([h, list]) => `<div class="aisle">${esc(h)}</div><ul class="list">${list.map(li).join('')}</ul>`).join('') : '<div class="empty">List is empty. Add items above or from a recipe or the meal plan.</div>'}</div>
     ${done.length ? `<div class="section-title"><h2>Ticked earlier (${done.length})</h2><button class="btn sm" id="stockall">${icon('fridge')}Move to kitchen</button></div><div class="card"><ul class="list">${done.map(li).join('')}</ul></div>` : ''}
     ${items.length ? `<div class="row end" style="margin-top:14px"><button class="btn sm ghost danger" id="clearall">Clear whole list</button></div>` : ''}`;
   $('#add').onsubmit = async (e) => {
@@ -3760,10 +3769,169 @@ async function viewGrocery(main) {
     };
   };
   $('#pasteg').onclick = () => openList();
+  if ($('#bystore')) $('#bystore').onclick = () => { S.set('gByStore', !byStore); render(); };
   $('#copy').onclick = async () => {
     const txt = order.filter((a) => byAisle[a]).map((a) => `${a}\n` + byAisle[a].map((i) => `- ${i.name}${kinds[i.id].show ? ', ' + kinds[i.id].show : ''}${i.qty ? ' (' + i.qty + ')' : ''}`).join('\n')).join('\n\n');
     try { await navigator.clipboard.writeText(txt); toast('Copied'); } catch { toast('Copy not allowed here'); }
   };
+}
+// ------------------------------------------------------------------ prices (saved from receipts)
+// Each household's prices (shared with a shared grocery list). The server groups them by product: the
+// barcode / produce code when it checks out, else the name. Packaged food is compared; fresh food
+// (Produce, Meat & Seafood, Bakery & Bread) only shows prices unless a store is picked for it.
+const money = (n) => '$' + Number(n || 0).toFixed(2);
+const perUnit = (p) => (!p.unit || p.unit === 'ea' ? money(p.unit_price ?? p.paid) : `${money(p.unit_price)}/${p.unit}`);
+function priceDay(d) {
+  if (!d) return '';
+  const t = new Date(d + 'T00:00'), old = Date.now() - t > 300 * 864e5;
+  return t.toLocaleDateString(undefined, old ? { month: 'short', year: 'numeric' } : { month: 'short', day: 'numeric' });
+}
+function lev(a, b) {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++)
+    d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return d[a.length][b.length];
+}
+// The store name read off a receipt -> one already used, when a long word nearly matches ("Kimberton Whole Fo").
+function storeMatch(guess, known) {
+  const g = String(guess || '').trim().toLowerCase();
+  if (!g) return '';
+  const words = (s) => s.toLowerCase().match(/[a-z]{4,}/g) || [], gw = words(g);
+  return known.find((k) => k.toLowerCase() === g)
+    || known.find((k) => words(k).some((w) => gw.some((x) => lev(w, x) <= (w.length >= 7 ? 2 : 1)))) || '';
+}
+const PICK_LABEL = { cheapest: 'Cheapest', none: 'Just show prices' };
+const modeLabel = (m) => (m.startsWith('store:') ? m.slice(6) : PICK_LABEL[m] || m);
+const aisleDefault = (a, d) => (d.no_compare.includes(a) ? 'none' : 'cheapest');
+// Under a grocery row: where to buy it and what it cost. byStore: the heading names the store already.
+function priceHint(p, byStore) {
+  if (!p) return '';
+  const sg = p.suggest, rest = (p.prices || []).filter((x) => !sg || x.store !== sg.store).slice(0, 2).map((x) => `${esc(x.store)} ${perUnit(x)}`);
+  let head = '';
+  if (sg) {
+    const at = byStore ? '' : `<b>${esc(sg.store)}</b> `, pr = sg.unit_price != null ? perUnit(sg) : '';
+    head = sg.why === 'pick' ? `${byStore ? 'Your store' : `Your store: ${at}`}${pr ? ' ' + pr : ''}` : sg.why === 'cheapest' ? `Cheapest${byStore ? '' : ' at'} ${at}${pr}` : `${at}${pr}`;
+  }
+  const text = [head, ...rest].filter(Boolean).join(' · ');
+  return text ? `<div class="sub price-hint">${icon('tag')}${text}</div>` : '';
+}
+async function viewPrices(main) {
+  const d = await GET('/api/prices');
+  main.innerHTML = topbar('Prices', `<button class="btn sm" id="pr-set">${icon('sliders')}<span>Stores &amp; picks</span></button>`) + `
+    <p class="muted hint">Saved from your receipts (My kitchen → Receipt) and shared with your household. Packaged food is compared across stores; fresh food (produce, meat, bread) only shows its prices unless you pick a store for it in Stores &amp; picks.</p>
+    ${d.groups.length ? `<input type="search" id="pr-q" placeholder="Search items or stores" value="${esc(S.get('priceQ', ''))}" style="margin-bottom:12px">` : ''}
+    <div id="pr-list"></div>`;
+  const row = (g) => {
+    const sg = g.suggest, low = g.latest.length > 1 && g.latest[0].unit_price != null ? g.latest[0] : null;
+    const say = sg ? (sg.why === 'pick' ? `Your store: ${esc(sg.store)}` : sg.why === 'cheapest' ? `Cheapest at ${esc(sg.store)}` : '') : g.mode === 'none' && g.latest.length > 1 ? 'Prices only (fresh food)' : '';
+    const chips = g.latest.map((x) => `<span class="tag ${low && x === low ? 'best' : ''}" title="${esc(x.raw || '')}">${esc(x.store)} ${perUnit(x)}${x.regular > x.paid + 0.005 ? ' <i>sale</i>' : ''} <small class="muted">${priceDay(x.bought)}</small></span>`).join(' ');
+    return `<li data-k="${esc(g.key)}" tabindex="0" style="cursor:pointer"><div class="grow"><div>${esc(g.name)}${say ? ` <span class="muted">· ${say}</span>` : ''}</div><div class="sub price-chips">${chips}</div></div>${icon('right')}</li>`;
+  };
+  const draw = () => {
+    const q = ($('#pr-q')?.value || '').trim().toLowerCase();
+    const list = d.groups.filter((g) => !q || g.name.toLowerCase().includes(q) || g.latest.some((x) => x.store.toLowerCase().includes(q)));
+    const by = {};
+    list.forEach((g) => (by[g.aisle] = by[g.aisle] || []).push(g));
+    $('#pr-list').innerHTML = !d.groups.length ? `<div class="card"><div class="empty">No prices yet. Read a receipt (My kitchen → Receipt) and keep "Save the prices" ticked.</div></div>`
+      : !list.length ? '<div class="card"><div class="empty">Nothing matches.</div></div>'
+        : `<div class="card">${[...AISLES, ...Object.keys(by).filter((a) => !AISLES.includes(a))].filter((a) => by[a]).map((a) => `<div class="aisle">${esc(a)}</div><ul class="list">${by[a].map(row).join('')}</ul>`).join('')}</div>`;
+  };
+  draw();
+  if ($('#pr-q')) $('#pr-q').oninput = () => { S.set('priceQ', $('#pr-q').value); draw(); };
+  $('#pr-set').onclick = () => storesSheet(d);
+  main.onclick = (e) => {
+    const li = e.target.closest('li[data-k]');
+    if (li) priceItemSheet(d.groups.find((g) => g.key === li.dataset.k), d);
+  };
+  main.onkeydown = (e) => { if (e.key === 'Enter' && e.target.matches('li[data-k]')) e.target.click(); };
+}
+async function priceItemSheet(g, d) {
+  let hist;
+  try { hist = await GET('/api/prices/item?key=' + encodeURIComponent(g.key)); } catch (e) { return fail(e); }
+  const own = d.prefs[g.key] || '', aisleMode = d.prefs['aisle:' + g.aisle] || aisleDefault(g.aisle, d);
+  const opts = [['', `As set for ${g.aisle} (${modeLabel(aisleMode)})`], ['cheapest', 'Cheapest'], ['none', 'Just show prices'], ...d.stores.map((st) => ['store:' + st.name, `Always ${st.name}`])];
+  const s = sheet(`<h2>${esc(g.name)}</h2>
+    <p class="muted" style="margin-top:-6px">${esc(g.aisle)}${g.key.startsWith('upc:') ? ` · barcode ${esc(g.key.slice(4))}` : g.key.startsWith('plu:') ? ` · produce code ${esc(g.key.slice(4))}` : ''}</p>
+    <label class="f"><span>Where to buy it</span><select id="pi-m">${opts.map(([v, l]) => `<option value="${esc(v)}" ${v === own ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
+    <ul class="list" style="margin-top:10px">${hist.map((h) => `<li><div class="grow"><div><b>${esc(h.store)}</b> ${money(h.paid)}${h.unit !== 'ea' ? ` for ${h.qty} ${esc(h.unit)} (${money(h.unit_price)}/${esc(h.unit)})` : h.qty > 1 ? ` for ${h.qty} (${money(h.unit_price)} each)` : ''}${h.regular > h.paid + 0.005 ? ` <span class="muted">· regular ${money(h.regular)}</span>` : ''}</div>
+      <div class="sub">${priceDay(h.bought)}${h.raw ? ' · ' + esc(h.raw) : ''}</div></div><button class="btn sm ghost icon" data-del="${h.id}" aria-label="Delete this price">${icon('trash')}</button></li>`).join('')}</ul>
+    <div class="row" style="margin-top:12px"><button class="btn sm" id="pi-rn">${icon('edit')}Rename</button><button class="btn sm" id="pi-same" title="The same product under another name (another store's receipt)">Same item as…</button><span class="spacer"></span><button class="btn" data-close>Close</button></div>`, { onClose: () => render() });
+  $('#pi-m', s.el).onchange = async (e) => { try { await PUT('/api/prices/pref', { key: g.key, value: e.target.value }); toast('Saved'); } catch (err) { fail(err); } };
+  s.el.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-del]');
+    if (!b) return;
+    try { await DEL(`/api/prices/${b.dataset.del}`); b.closest('li').remove(); toast('Price deleted'); } catch (err) { fail(err); }
+  });
+  $('#pi-rn', s.el).onclick = () => {
+    const r = sheet(`<h2>Rename</h2><label class="f"><span>Name</span><input type="text" id="rn-n" value="${esc(g.name)}"></label>
+      <div class="row end" style="margin-top:12px"><button class="btn" data-close>Cancel</button><button class="btn primary" id="rn-ok">Save</button></div>`);
+    $('#rn-n', r.el).focus();
+    $('#rn-ok', r.el).onclick = async () => {
+      const name = $('#rn-n', r.el).value.trim(); if (!name) return;
+      try { await PUT('/api/prices/rename', { key: g.key, name }); r.close(); s.close(); toast('Renamed'); } catch (err) { fail(err); }
+    };
+  };
+  $('#pi-same', s.el).onclick = () => {
+    const others = d.groups.filter((x) => x.key !== g.key);
+    const m = sheet(`<h2>Same item as…</h2><p class="muted">Pick the same product as it's named on another receipt. Its prices are put together, and later receipts follow.</p>
+      <input type="search" id="sm-q" placeholder="Search" value="${esc(g.name.split(' ').slice(-1)[0] || '')}"><ul class="list" id="sm-l" style="margin-top:8px"></ul>
+      <div class="row end" style="margin-top:12px"><button class="btn" data-close>Cancel</button></div>`);
+    const fill = () => {
+      const q = $('#sm-q', m.el).value.trim().toLowerCase();
+      $('#sm-l', m.el).innerHTML = others.filter((x) => !q || x.name.toLowerCase().includes(q)).slice(0, 40)
+        .map((x) => `<li data-to="${esc(x.key)}" style="cursor:pointer"><div class="grow">${esc(x.name)}<div class="sub">${x.latest.map((p) => `${esc(p.store)} ${perUnit(p)}`).join(' · ')}</div></div></li>`).join('') || '<li class="muted">Nothing matches.</li>';
+    };
+    fill(); $('#sm-q', m.el).oninput = fill;
+    $('#sm-l', m.el).onclick = async (e) => {
+      const li = e.target.closest('[data-to]'); if (!li) return;
+      try { await POST('/api/prices/merge', { from: g.key, to: li.dataset.to }); m.close(); s.close(); toast('Put together'); } catch (err) { fail(err); }
+    };
+  };
+}
+// Stores (add, rename, remove) and where to buy each aisle: cheapest, just show prices, or always one store.
+function storesSheet(d) {
+  const sel = (a) => {
+    const cur = d.prefs['aisle:' + a] || aisleDefault(a, d);
+    return `<label class="f"><span>${esc(a)}</span><select data-aisle="${esc(a)}">${[['cheapest', 'Cheapest'], ['none', 'Just show prices'], ...d.stores.map((st) => ['store:' + st.name, `Always ${st.name}`])]
+      .map(([v, l]) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`;
+  };
+  const s = sheet(`<h2>Stores &amp; picks</h2>
+    <b>Your stores</b>
+    <ul class="list">${d.stores.map((st) => `<li data-st="${esc(st.name)}"><div class="grow">${esc(st.name)}<div class="sub">${st.n ? `${st.n} price${st.n === 1 ? '' : 's'} · last ${priceDay(st.last)}` : 'No prices yet'}</div></div>
+      <button class="btn sm ghost icon" data-rn aria-label="Rename ${esc(st.name)}">${icon('edit')}</button><button class="btn sm ghost icon danger" data-rm aria-label="Remove ${esc(st.name)}">${icon('trash')}</button></li>`).join('') || '<li class="muted">None yet: they\'re added when you save a receipt\'s prices, or here.</li>'}</ul>
+    <form id="st-add" class="row" style="margin:8px 0 14px;flex-wrap:nowrap"><input type="text" id="st-n" placeholder="Add a store, e.g. your butcher" style="flex:1"><button class="btn">Add</button></form>
+    <b>Where to buy</b>
+    <p class="muted" style="margin-top:4px">For each aisle: the cheapest store, just its prices (for food where quality matters more), or always one store. One item can differ: tap it on the Prices page.</p>
+    <div class="grid2">${AISLES.map(sel).join('')}</div>
+    <div class="row end" style="margin-top:12px"><button class="btn" data-close>Close</button></div>`, { wide: true, onClose: () => render() });
+  const reopen = async () => { s.close(); try { storesSheet(await GET('/api/prices')); } catch (e) { fail(e); } };
+  $('#st-add', s.el).onsubmit = async (e) => {
+    e.preventDefault();
+    const name = $('#st-n', s.el).value.trim(); if (!name) return;
+    try { await POST('/api/prices/stores', { name }); reopen(); } catch (err) { fail(err); }
+  };
+  s.el.addEventListener('change', async (e) => {
+    const a = e.target.dataset.aisle; if (!a) return;
+    const v = e.target.value;
+    try { await PUT('/api/prices/pref', { key: 'aisle:' + a, value: v === aisleDefault(a, d) ? '' : v }); d.prefs['aisle:' + a] = v; toast(`${a}: ${modeLabel(v)}`); } catch (err) { fail(err); }
+  });
+  s.el.addEventListener('click', async (e) => {
+    const li = e.target.closest('[data-st]'); if (!li) return;
+    const name = li.dataset.st;
+    if (e.target.closest('[data-rm]')) {
+      const st = d.stores.find((x) => x.name === name);
+      if (!(await confirmSheet(st.n ? `Remove ${name} and its ${st.n} saved price${st.n === 1 ? '' : 's'}?` : `Remove ${name}?`, 'Remove'))) return;
+      try { await POST('/api/prices/stores', { name, remove: true }); reopen(); } catch (err) { fail(err); }
+    } else if (e.target.closest('[data-rn]')) {
+      const r = sheet(`<h2>Rename store</h2><label class="f"><span>Name</span><input type="text" id="sr-n" value="${esc(name)}"></label>
+        <div class="row end" style="margin-top:12px"><button class="btn" data-close>Cancel</button><button class="btn primary" id="sr-ok">Save</button></div>`);
+      $('#sr-ok', r.el).onclick = async () => {
+        const nn = $('#sr-n', r.el).value.trim(); if (!nn) return;
+        try { await POST('/api/prices/stores', { old: name, name: nn }); r.close(); reopen(); } catch (err) { fail(err); }
+      };
+    }
+  });
 }
 function groceryEdit(it, prefs = {}) {
   const s = sheet(`<h2>Edit item</h2><div class="stack">
@@ -4416,13 +4584,13 @@ async function receiptImport() {
   const file = await pickPhoto(false);
   if (!file) return;
   bgRead({ kind: 'receipt', title: 'Receipt', review: ({ r, items }) => {
-    if (!items.length) {
+    if (!items.length && !r.items.some((i) => i.price)) {
       const s = sheet(`<h2>No groceries found</h2><p class="muted">Couldn't read any food items on that receipt. A straight, well-lit photo of just the receipt works best, or a screenshot of a digital receipt.</p>
         <div class="row end" style="margin-top:12px"><button class="btn" data-close>Close</button><button class="btn primary" id="rc-again">Try another</button></div>`);
       $('#rc-again', s.el).onclick = () => { s.close(); receiptImport(); };
       return;
     }
-    scanGrocerySheet(items, null, { receipt: true, date: r.date && r.date <= todayISO() ? r.date : todayISO() });
+    scanGrocerySheet(items, null, { receipt: true, date: r.date && r.date <= todayISO() ? r.date : todayISO(), prices: r.items.filter((i) => i.price), store: r.store || '' });
   }, run: async (progress) => {
     const r = await Receipt.readReceipt(file, progress);
     return { r, items: r.items.length ? (await POST('/api/fridge/preview', { items: r.items, date: r.date })).items : [] };
@@ -4476,13 +4644,17 @@ function labelFoodSheet(r, pre, onAdd) {
   };
 }
 function scanGrocerySheet(items, blob, opts) {
+  const prices = opts.prices || [];
+  const paidOf = (raw) => (prices.find((p) => p.raw === raw) || {}).price;
   const row = (it, i) => `<li class="scanrow" data-i="${i}"><input type="checkbox" class="sc-on" checked aria-label="Add ${esc(it.name)}">
     <div class="grow stack" style="gap:6px"><div class="grid2"><input type="text" class="sc-n" value="${esc(it.name)}" aria-label="Item">${amtField(it.qty, { cls: 'sc-q' })}</div>
     <div class="row" style="gap:8px"><select class="sc-l" style="width:auto">${LOCS.map(([k, l]) => `<option value="${k}" ${it.location === k ? 'selected' : ''}>${l}</option>`).join('')}</select><span class="muted sc-x" style="font-size:.8rem"></span></div>
-    ${it.raw ? `<small class="muted">On the receipt: ${esc(it.raw)}</small>` : ''}</div></li>`;
+    ${it.raw ? `<small class="muted">On the receipt: ${esc(it.raw)}${paidOf(it.raw) ? ` · <b>${money(paidOf(it.raw))}</b>` : ''}</small>` : ''}</div></li>`;
   const s = sheet(`<h2>${icon(opts.receipt ? 'cart' : 'camera')} Found ${items.length} item${items.length === 1 ? '' : 's'}${opts.receipt ? ' on the receipt' : ''}</h2>
     <p class="muted" style="margin-top:0">Untick anything wrong, fix names or amounts, then add.</p>
-    ${opts.receipt ? `<label class="f" style="margin-bottom:8px"><span>Bought on</span><input type="date" id="sc-date" value="${opts.date}" max="${todayISO()}" style="width:auto"></label>` : ''}
+    ${opts.receipt ? `<div class="grid2" style="margin-bottom:8px"><label class="f"><span>Bought on</span><input type="date" id="sc-date" value="${opts.date}" max="${todayISO()}"></label>
+      ${prices.length ? `<label class="f"><span>Store</span><input type="text" id="sc-store" list="sc-stores" value="${esc(opts.store)}" placeholder="e.g. Giant" autocomplete="off"><datalist id="sc-stores"></datalist></label>` : ''}</div>
+      ${prices.length ? `<label class="row" style="gap:8px;margin-bottom:8px"><input type="checkbox" id="sc-pr" checked><span>Save the prices of all ${prices.length} items (${money(prices.reduce((t, p) => t + p.price, 0))}) for <a href="#/prices">Prices</a></span></label>` : ''}` : ''}
     <ul class="list">${items.map(row).join('')}</ul>
     <div class="row" style="margin-top:12px">${opts.receipt ? '' : opts.prev ? backBtn('sc-meal') : `<button class="btn sm ghost" id="sc-meal">It's a meal</button>`}<span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="sc-add">Add to kitchen</button></div>`, { wide: true, sticky: true, onClose: () => opts.prev && opts.prev.close() });
   const upd = () => {
@@ -4491,19 +4663,38 @@ function scanGrocerySheet(items, blob, opts) {
       $('.sc-x', li).textContent = expInfo({ location: loc, expires_at: it.expires[loc] }).text;
       li.classList.toggle('off', !$('.sc-on', li).checked);
     });
-    const n = $$('.sc-on', s.el).filter((c) => c.checked).length;
-    $('#sc-add', s.el).textContent = n ? `Add ${n} to kitchen` : 'Nothing ticked';
-    $('#sc-add', s.el).disabled = !n;
+    const n = $$('.sc-on', s.el).filter((c) => c.checked).length, pr = $('#sc-pr', s.el)?.checked;
+    $('#sc-add', s.el).textContent = n ? `Add ${n} to kitchen` : pr ? 'Save prices' : 'Nothing ticked';
+    $('#sc-add', s.el).disabled = !n && !pr;
   };
   s.el.addEventListener('change', upd); upd();
+  // The store read off the receipt's top, matched to one already used ("Kimberton Whole Fo" -> the saved name).
+  if ($('#sc-store', s.el)) GET('/api/prices/stores').then((known) => {
+    $('#sc-stores', s.el).innerHTML = known.map((k) => `<option value="${esc(k)}">`).join('');
+    const m = storeMatch($('#sc-store', s.el).value, known);
+    if (m) $('#sc-store', s.el).value = m;
+  }).catch(() => {});
   if (!opts.receipt) bindSwitch(s, 'sc-meal', 'meal', opts, blob);
   $('#sc-add', s.el).onclick = async () => {
     const chosen = $$('.scanrow', s.el).filter((li) => $('.sc-on', li).checked)
       .map((li) => ({ name: $('.sc-n', li).value.trim(), qty: amtValue($('.sc-q', li)), location: $('.sc-l', li).value })).filter((x) => x.name);
+    const savePrices = $('#sc-pr', s.el)?.checked, store = $('#sc-store', s.el)?.value.trim();
+    if (savePrices && !store) { toast('Which store is the receipt from?'); $('#sc-store', s.el).focus(); return; }
     try {
+      let said = '';
+      if (savePrices) {
+        // Every priced line, food or not; a name fixed above is used for its line.
+        const named = Object.fromEntries($$('.scanrow', s.el).map((li) => [items[li.dataset.i].raw, $('.sc-n', li).value.trim()]));
+        const pr = await POST('/api/prices/receipt', { store, date: $('#sc-date', s.el).value, items: prices.map((p) => {
+          const q = String(p.qty || '').match(/^([\d.]+)\s*(lb|kg)$/), c = /^\d+$/.test(p.qty || '') ? Number(p.qty) : 1;
+          return { name: named[p.raw] || p.name, raw: p.raw, code: p.code || '', paid: p.price, regular: p.regular ?? null, qty: q ? Number(q[1]) : c, unit: q ? q[2] : 'ea' };
+        }) });
+        said = pr.saved ? `Saved ${pr.saved} price${pr.saved === 1 ? '' : 's'} at ${pr.store}` : pr.skipped ? 'Those prices were already saved' : '';
+      }
+      if (!chosen.length) { s.close(); toast(said || 'Nothing saved'); return render(); }
       const r = await POST('/api/fridge/bulk', { items: chosen, date: opts.receipt ? $('#sc-date', s.el).value : '' });
       s.close();
-      toast(`Added ${r.ids.length} to the kitchen`, 6000, { label: 'Undo', run: async () => { try { for (const id of r.ids) await DEL(`/api/fridge/${id}`); toast('Removed'); render(); } catch (e) { fail(e); } } });
+      toast(`Added ${r.ids.length} to the kitchen${said ? '. ' + said : ''}`, 6000, { label: 'Undo', run: async () => { try { for (const id of r.ids) await DEL(`/api/fridge/${id}`); toast('Removed from the kitchen'); render(); } catch (e) { fail(e); } } });
       render();
     } catch (e) { fail(e); }
   };

@@ -228,11 +228,26 @@ line with no code and no price onto the name (no space when the name filled the 
 mixed-case names are split (`splitSquashed`) with their size dropped; mixed-case words get only one-letter
 repairs, so brand words stay. `Reg. Price`/`You Saved`, `20% OFF -2.21`, `2/$5` are skipped; the items end
 at `Non-Profit Round Up` or at a line costing about the sum so far (a misread TOTAL). Each item carries
-`price` (the line price; nothing stores it yet). Only the read items go to the PC, never the photo:
+`price` (what was paid for the line: less a following `-2.21` / `1.00-` deduction), `regular` (from
+`Reg. Price:` or the line before a deduction), `code` (leading item code or an 11–13 digit one) and the parse
+returns `store` (first header line that reads like a name). Only the read items go to the PC, never the photo:
 `POST /api/fridge/preview` drops non-food and fills location/use-by previews (from the receipt date),
 then the same review sheet as Snap calls `POST /api/fridge/bulk` with `date` (bought on; `_stock`
 dates purchase, freezing and use-by from it). Works on every device, not only scan-enabled ones.
 To test the parser in Node: `require('./web/receipt.js').parseReceipt(text)`.
+Prices (`#/prices`, `viewPrices`): the receipt review sheet has a Store field (matched to saved stores by
+`storeMatch`, typos and cut-off names allowed) and "Save the prices" (on), which sends every priced line, food
+or not, to `POST /api/prices/receipt` (the same store + day + line + price is skipped, so a re-read adds
+nothing). Tables `prices`, `stores`, `price_alias`, `price_pref`, all per grocery household (`gh()`: a shared
+grocery list shares prices; turning sharing on moves them to household 1). `pkey` = `price_code` (UPC-A that
+passes its check digit, 11 digits get one, EAN-13 with a leading 0, produce PLUs; organic 9xxxx kept apart)
+else `n:` + the name's sorted words; "Same item as" (`/api/prices/merge`) joins two and records an alias for
+later receipts. Where to buy (`_price_mode`): the item's pick, else its aisle's (`aisle:<Aisle>`), else
+cheapest for anything with a barcode or outside `NO_COMPARE` (Produce, Meat & Seafood, Bakery & Bread), else
+just show prices; a pick is `store:<name>`. `_suggest` takes the lowest price per unit in the most common unit
+among each store's latest price. `GET /api/prices/grocery` matches each open grocery row to a priced item whose
+words contain the row's (fewest extra words; fresh food only within its aisle) and the grocery list shows
+`priceHint` under each row, plus a By store view (`mp.gByStore`). Store names are only in the DB, never in code.
 Log food (diary button and meal-card Add) opens `logChooser`: camera → `labelOffer` ("Nutrition label too?"): Skip → `logFront` = `snapPhoto('meal')` on scan-enabled
 devices, else `logSheet` with the photo attached; Take the label → `labelMeal` (`Label.readLabel` on the device, check sheet, `POST /api/foods/label` with `typed: true`, then `logSheet({ food, photo })` on a client-built food object; the label image isn't stored). `logSheet` ties its attached picture on save (`#l-tie-c` ticked): recipe → `kind='personal'` + `recipe_id` (household-only), food/typed → `kind='personal'` + `item=<name>` (a shared food picture), else `kind='meal'`; only `kind='meal'` photos are deleted with the entry; "Make it now" (today) → `logSheet({cooking})`, whose
 recipe step switches Already made / Cooking it: cooking runs `startCooking` (no diary row or deduction; a plan row

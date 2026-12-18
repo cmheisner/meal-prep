@@ -1050,7 +1050,7 @@ b, strong { font-weight: 800; }
 /* nav: every page has its own colour, shown in a little bubble behind the icon */
 .nav-diary { --nc: var(--c-dinner); } .nav-recipes { --nc: var(--c-breakfast); } .nav-grocery { --nc: var(--c-juice); }
 .nav-fridge { --nc: var(--c-lunch); } .nav-plan { --nc: var(--c-drink); } .nav-health { --nc: var(--c-dessert); }
-.nav-photos { --nc: var(--c-cocktail); } .nav-notes { --nc: var(--warm); } .nav-settings { --nc: var(--c-other); }
+.nav-prices { --nc: var(--c-other); } .nav-photos { --nc: var(--c-cocktail); } .nav-notes { --nc: var(--warm); } .nav-settings { --nc: var(--c-other); }
 .nic { display: grid; place-items: center; flex: none; }
 @media (min-width: 900px) {
   .shell { grid-template-columns: 256px 1fr; }
@@ -1190,3 +1190,10 @@ ol.howto li { line-height: 1.45; }
 .bgchip .bgt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bgchip .btn { flex: none; }
 @media (min-width: 900px) { .bgtray { bottom: 84px; } }
+
+/* Prices: where to buy hints on the grocery list, store chips on the Prices page */
+.price-hint { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.price-hint svg { width: 13px; height: 13px; flex: none; }
+.price-chips .tag { margin: 2px 4px 2px 0; }
+.price-chips .tag.best { outline: 2px solid var(--nc, currentColor); font-weight: 700; }
+.price-chips .tag i { font-style: normal; font-size: .75em; text-transform: uppercase; opacity: .8; }

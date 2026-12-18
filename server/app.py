@@ -211,6 +211,25 @@ CREATE TABLE IF NOT EXISTS photo_votes (
   created_at TEXT, PRIMARY KEY (profile_id, subject)
 );
 CREATE INDEX IF NOT EXISTS ix_photo_votes_photo ON photo_votes(photo_id);
+-- Prices read from receipts (the grocery list's household: shared lists share prices). pkey says which
+-- product: 'upc:<12 digits>' / 'plu:<code>' when the receipt printed a code that checks out, else
+-- 'n:<the name's words, sorted>'. price_alias remembers "same item as" merges for later receipts.
+CREATE TABLE IF NOT EXISTS prices (
+  id INTEGER PRIMARY KEY, household_id INTEGER NOT NULL, store TEXT NOT NULL, pkey TEXT NOT NULL,
+  code TEXT DEFAULT '', name TEXT NOT NULL, raw TEXT DEFAULT '', paid REAL NOT NULL, regular REAL,
+  qty REAL DEFAULT 1, unit TEXT DEFAULT 'ea', unit_price REAL, bought TEXT, created_at TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_prices_hh ON prices(household_id, pkey);
+CREATE TABLE IF NOT EXISTS price_alias (
+  household_id INTEGER NOT NULL, from_key TEXT NOT NULL, to_key TEXT NOT NULL, PRIMARY KEY (household_id, from_key)
+);
+CREATE TABLE IF NOT EXISTS stores (
+  household_id INTEGER NOT NULL, name TEXT NOT NULL, created_at TEXT, PRIMARY KEY (household_id, name)
+);
+-- Where to buy: key 'aisle:<aisle>' or a product's pkey; value 'cheapest' | 'none' | 'store:<name>'.
+CREATE TABLE IF NOT EXISTS price_pref (
+  household_id INTEGER NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (household_id, key)
+);
 CREATE INDEX IF NOT EXISTS ix_diary_profile_date ON diary(profile_id, date);
 CREATE INDEX IF NOT EXISTS ix_plan_date ON plan(date);
 """
@@ -1737,7 +1756,8 @@ AISLES = [
                   "detergent dish_soap soap sponge bleach cleaner shampoo conditioner toothpaste deodorant batteries "
                   "light_bulb dryer_sheet"),
     ("Pantry & Spices", "black_pepper ground_pepper peppercorn cayenne paprika chili_powder garlic_powder onion_powder "
-                        "ground_ginger dried_ginger ground_cinnamon maple_syrup sweet_corn canned_corn pretzel"),
+                        "ground_ginger dried_ginger ground_cinnamon maple_syrup sweet_corn canned_corn pretzel "
+                        "cereal granola pancake flapjack cracker freeze-dried freeze_dried"),
     ("Produce", "apple banana berry berries lemon lime orange pear grape kiwi mango pineapple melon cantaloupe "
                 "spinach kale lettuce romaine cabbage celery carrot cucumber tomato pepper jalapeno onion garlic "
                 "ginger parsley cilantro chives basil herb potato avocado broccoli zucchini squash beet mushroom "
@@ -4212,9 +4232,12 @@ def _set_sharing(con, hid: int, body: dict) -> None:
                 con.execute("INSERT OR IGNORE INTO item_pref(household_id, vkey, variety) "
                             "SELECT 1, vkey, variety FROM item_pref WHERE household_id=?", (hid,))
                 con.execute("DELETE FROM item_pref WHERE household_id=?", (hid,))
+                _prices_move(con, hid, 1)
             else:
                 con.execute("INSERT OR IGNORE INTO item_pref(household_id, vkey, variety) "
                             "SELECT ?, vkey, variety FROM item_pref WHERE household_id=1", (hid,))
+                for t, cols in PRICE_KEYED.items():  # its own stores and choices; the prices stay with the shared list
+                    con.execute(f"INSERT OR IGNORE INTO {t}(household_id, {cols}) SELECT ?, {cols} FROM {t} WHERE household_id=1", (hid,))
         else:
             if on:
                 con.execute("INSERT OR IGNORE INTO recipe_fav(household_id, recipe_id) "
@@ -4330,6 +4353,8 @@ def household_delete(hid: int, body: dict):
         con.execute("DELETE FROM item_use WHERE household_id=?", (hid,))
         con.execute("DELETE FROM plan_repeat WHERE household_id=?", (hid,))
         con.execute("DELETE FROM recipe_fav WHERE household_id=?", (hid,))
+        for t in ("prices", *PRICE_KEYED):
+            con.execute(f"DELETE FROM {t} WHERE household_id=?", (hid,))
         # Its recipes stay in the shared library (others may have planned them); covers and step
         # pictures go with them. Its other photos go.
         con.execute("UPDATE recipes SET household_id=1 WHERE household_id=?", (hid,))
@@ -4394,6 +4419,248 @@ def _day(s) -> date | None:
           summary="Names read from a receipt -> where each goes and its use-by date (non-food dropped). Saves nothing")
 def fridge_preview(body: dict):
     return {"items": _preview_items([i for i in (body.get("items") or []) if isinstance(i, dict)], _day(body.get("date")))}
+
+
+# ------------------------------------------------------------------ store prices (from receipts)
+# Prices are compared for packaged goods; fresh food (quality differs from store to store) only shows
+# its prices unless the household picks otherwise. A household can pick a store per aisle or per item.
+NO_COMPARE = {"Produce", "Meat & Seafood", "Bakery & Bread"}
+PRICE_KEYED = {"price_alias": "from_key, to_key", "stores": "name, created_at", "price_pref": "key, value"}
+
+
+def _prices_move(con, src: int, dst: int) -> None:
+    con.execute("UPDATE prices SET household_id=? WHERE household_id=?", (dst, src))
+    for t, cols in PRICE_KEYED.items():
+        con.execute(f"INSERT OR IGNORE INTO {t}(household_id, {cols}) SELECT ?, {cols} FROM {t} WHERE household_id=?", (dst, src))
+        con.execute(f"DELETE FROM {t} WHERE household_id=?", (src,))
+
+
+def _upc_check(d11: str) -> int:
+    s = sum(int(c) * (3 if i % 2 == 0 else 1) for i, c in enumerate(d11))
+    return (10 - s % 10) % 10
+
+
+def price_code(code: str) -> str:
+    """A receipt's item code -> a key that means the same product at any store, or '' (store-only or misread).
+    UPC-A must pass its check digit (OCR misreads one digit often); 11 digits = a UPC printed without it.
+    Produce PLUs: 4 digits 3xxx/4xxx, 9 + that for organic (kept apart from conventional)."""
+    c = re.sub(r"\D", "", code or "")
+    if len(c) == 13 and c[0] == "0":
+        c = c[1:]
+    if len(c) == 11:
+        c += str(_upc_check(c))
+    if len(c) == 12 and _upc_check(c[:11]) == int(c[11]):
+        return "upc:" + c
+    if (len(c) == 4 and c[0] in "34") or (len(c) == 5 and c[0] == "9" and c[1] in "34"):
+        return "plu:" + c
+    return ""
+
+
+def name_pkey(name: str) -> str:
+    w = sorted(set(_words(name)))
+    return "n:" + " ".join(w) if w else ""
+
+
+def _store_name(s) -> str:
+    return re.sub(r"\s+", " ", str(s or "")).strip()[:60]
+
+
+def _price_groups(con, hid: int) -> tuple[list[dict], dict]:
+    prefs = {r["key"]: r["value"] for r in con.execute("SELECT key, value FROM price_pref WHERE household_id=?", (hid,))}
+    groups: dict[str, dict] = {}
+    for r in con.execute("SELECT * FROM prices WHERE household_id=? ORDER BY bought DESC, id DESC", (hid,)):
+        g = groups.get(r["pkey"])
+        if not g:
+            g = groups[r["pkey"]] = {"key": r["pkey"], "name": r["name"], "code": r["code"], "aisle": guess_aisle(r["name"]),
+                                     "n": 0, "latest": {}}
+        g["n"] += 1
+        if r["store"] not in g["latest"]:  # newest per store
+            g["latest"][r["store"]] = {k: r[k] for k in ("id", "store", "paid", "regular", "qty", "unit", "unit_price", "bought", "raw")}
+    for g in groups.values():
+        g["mode"] = _price_mode(prefs, g["key"], g["aisle"])
+        g["suggest"] = _suggest(g["mode"], g["latest"])
+        g["latest"] = sorted(g["latest"].values(), key=lambda x: (x["unit_price"] is None, x["unit_price"] or 0))
+    return sorted(groups.values(), key=lambda g: g["name"].lower()), prefs
+
+
+def _price_mode(prefs: dict, key: str, aisle: str) -> str:
+    """The item's own pick, else its aisle's, else: compare (packaged: it has a barcode), but only show
+    prices for fresh food, whose quality differs between stores."""
+    return prefs.get(key) or prefs.get("aisle:" + aisle) or (
+        "cheapest" if key.startswith("upc:") or aisle not in NO_COMPARE else "none")
+
+
+def _suggest(mode: str, latest: dict) -> Optional[dict]:
+    """Where to buy it: the household's store for it, else the lowest price per unit (same unit only)."""
+    if mode.startswith("store:"):
+        st = mode[6:]
+        return {"store": st, "why": "pick", **({k: latest[st][k] for k in ("paid", "unit_price", "unit")} if st in latest else {})}
+    if mode != "cheapest" or not latest:
+        return None
+    units_ = [x["unit"] for x in latest.values() if x["unit_price"] is not None]
+    if not units_:
+        return None
+    unit = max(set(units_), key=units_.count)
+    best = min((x for x in latest.values() if x["unit"] == unit and x["unit_price"] is not None),
+               key=lambda x: (x["unit_price"], -(x["id"])))
+    return {"store": best["store"], "why": "cheapest" if len(latest) > 1 else "only",
+            "paid": best["paid"], "unit_price": best["unit_price"], "unit": unit}
+
+
+@app.post("/api/prices/receipt", dependencies=auth, summary="Save the prices read from a receipt (store + date + items)")
+def prices_receipt(body: dict):
+    store = _store_name(body.get("store"))
+    if not store:
+        raise HTTPException(400, "Which store is the receipt from?")
+    day = _day(body.get("date")) or date.today()
+    saved = skipped = 0
+    with db(True) as con:
+        alias = {r["from_key"]: r["to_key"] for r in con.execute("SELECT from_key, to_key FROM price_alias WHERE household_id=?", (gh(),))}
+        con.execute("INSERT OR IGNORE INTO stores(household_id, name, created_at) VALUES(?,?,?)", (gh(), store, now()))
+        for it in body.get("items") or []:
+            if not isinstance(it, dict):
+                continue
+            name = re.sub(r"\s+", " ", str(it.get("name") or "")).strip()[:120]
+            try:
+                paid = round(float(it.get("paid")), 2)
+                qty = float(it.get("qty") or 1) or 1
+                regular = round(float(it["regular"]), 2) if it.get("regular") not in (None, "") else None
+            except (TypeError, ValueError):
+                continue
+            key = price_code(it.get("code")) or name_pkey(name)
+            if not name or paid <= 0 or not key:
+                continue
+            key = alias.get(key, key)
+            raw = str(it.get("raw") or "")[:200]
+            if one(con.execute("SELECT 1 FROM prices WHERE household_id=? AND store=? AND bought=? AND raw=? AND paid=?",
+                               (gh(), store, day.isoformat(), raw, paid))):
+                skipped += 1  # the same receipt read again
+                continue
+            unit = "lb" if str(it.get("unit") or "").lower() in ("lb", "lbs") else "kg" if str(it.get("unit") or "").lower() == "kg" else "ea"
+            con.execute("INSERT INTO prices(household_id, store, pkey, code, name, raw, paid, regular, qty, unit, unit_price, bought, created_at) "
+                        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (gh(), store, key, re.sub(r"\D", "", str(it.get("code") or ""))[:14], name, raw, paid, regular, qty, unit,
+                         round(paid / qty, 2), day.isoformat(), now()))
+            saved += 1
+    return {"saved": saved, "skipped": skipped, "store": store}
+
+
+@app.get("/api/prices", dependencies=auth, summary="Every item's latest price at each store, and where to buy it")
+def prices_list():
+    with db() as con:
+        groups, prefs = _price_groups(con, gh())
+        stores = rows(con.execute(
+            "SELECT s.name, COUNT(p.id) AS n, MAX(p.bought) AS last FROM stores s LEFT JOIN prices p "
+            "ON p.household_id=s.household_id AND p.store=s.name WHERE s.household_id=? GROUP BY s.name ORDER BY s.name COLLATE NOCASE", (gh(),)))
+    return {"groups": groups, "stores": stores, "prefs": prefs, "aisles": [a for a in dict.fromkeys(a for a, _ in AISLES)],
+            "no_compare": sorted(NO_COMPARE)}
+
+
+@app.get("/api/prices/stores", dependencies=auth, summary="The household's stores (for the receipt sheet)")
+def prices_stores_list():
+    with db() as con:
+        return [r["name"] for r in con.execute(
+            "SELECT name FROM stores WHERE household_id=? UNION SELECT DISTINCT store FROM prices WHERE household_id=? "
+            "ORDER BY 1 COLLATE NOCASE", (gh(), gh()))]
+
+
+@app.get("/api/prices/item", dependencies=auth, summary="Every saved price of one item, newest first")
+def prices_item(key: str):
+    with db() as con:
+        return rows(con.execute("SELECT * FROM prices WHERE household_id=? AND pkey=? ORDER BY bought DESC, id DESC", (gh(), key)))
+
+
+@app.get("/api/prices/grocery", dependencies=auth, summary="For each open grocery row: its prices and where to buy it")
+def prices_grocery():
+    with db() as con:
+        groups, prefs = _price_groups(con, gh())
+        items = rows(con.execute("SELECT id, name, aisle FROM grocery WHERE household_id=? AND checked=0", (gh(),)))
+    gw = [(g, set(_words(g["name"]))) for g in groups]
+    out = {}
+    for it in items:
+        want = set(_words(item_key(it["name"]))) or set(_words(it["name"]))
+        aisle = it["aisle"] or guess_aisle(it["name"])
+        # the item's words all in a priced name ("eggs" -> "large white eggs"): fewest extra words, then newest.
+        # Fresh food only matches its own aisle (strawberries aren't the freeze-dried ones).
+        hits = [(len(w - want), -max(x["id"] for x in g["latest"]), g) for g, w in gw
+                if want and want <= w and (aisle not in NO_COMPARE or g["aisle"] == aisle)]
+        g = min(hits, key=lambda h: h[:2])[2] if hits else None
+        if g:
+            out[it["id"]] = {"key": g["key"], "name": g["name"], "mode": g["mode"], "suggest": g["suggest"], "prices": g["latest"]}
+        else:
+            mode = _price_mode(prefs, "", aisle)
+            if mode.startswith("store:"):
+                out[it["id"]] = {"key": "", "mode": mode, "suggest": {"store": mode[6:], "why": "pick"}, "prices": []}
+    return out
+
+
+@app.put("/api/prices/pref", dependencies=auth, summary="Where to buy an aisle or item: cheapest, none, store:<name>, or '' (default)")
+def prices_pref(body: dict):
+    key, value = str(body.get("key") or "").strip(), str(body.get("value") or "").strip()
+    if not key:
+        raise HTTPException(400, "key")
+    if value and value not in ("cheapest", "none") and not (value.startswith("store:") and _store_name(value[6:])):
+        raise HTTPException(400, "value")
+    with db(True) as con:
+        if value:
+            con.execute("INSERT INTO price_pref(household_id, key, value) VALUES(?,?,?) "
+                        "ON CONFLICT(household_id, key) DO UPDATE SET value=excluded.value", (gh(), key, value))
+            if value.startswith("store:"):
+                con.execute("INSERT OR IGNORE INTO stores(household_id, name, created_at) VALUES(?,?,?)", (gh(), _store_name(value[6:]), now()))
+        else:
+            con.execute("DELETE FROM price_pref WHERE household_id=? AND key=?", (gh(), key))
+    return {"ok": True}
+
+
+@app.post("/api/prices/merge", dependencies=auth, summary="Two price rows are the same item: 'from' joins 'to' (and later receipts follow)")
+def prices_merge(body: dict):
+    src, dst = str(body.get("from") or ""), str(body.get("to") or "")
+    if not src or not dst or src == dst:
+        raise HTTPException(400, "from and to")
+    with db(True) as con:
+        con.execute("UPDATE prices SET pkey=? WHERE household_id=? AND pkey=?", (dst, gh(), src))
+        con.execute("UPDATE price_alias SET to_key=? WHERE household_id=? AND to_key=?", (dst, gh(), src))
+        con.execute("INSERT INTO price_alias(household_id, from_key, to_key) VALUES(?,?,?) "
+                    "ON CONFLICT(household_id, from_key) DO UPDATE SET to_key=excluded.to_key", (gh(), src, dst))
+        con.execute("UPDATE OR IGNORE price_pref SET key=? WHERE household_id=? AND key=?", (dst, gh(), src))
+    return {"ok": True}
+
+
+@app.put("/api/prices/rename", dependencies=auth, summary="Rename an item on the Prices page (all its rows)")
+def prices_rename(body: dict):
+    key, name = str(body.get("key") or ""), re.sub(r"\s+", " ", str(body.get("name") or "")).strip()[:120]
+    if not key or not name:
+        raise HTTPException(400, "key and name")
+    with db(True) as con:
+        con.execute("UPDATE prices SET name=? WHERE household_id=? AND pkey=?", (name, gh(), key))
+    return {"ok": True}
+
+
+@app.delete("/api/prices/{pid}", dependencies=auth)
+def prices_delete(pid: int):
+    with db(True) as con:
+        con.execute("DELETE FROM prices WHERE id=? AND household_id=?", (pid, gh()))
+    return {"ok": True}
+
+
+@app.post("/api/prices/stores", dependencies=auth, summary="Add a store, or rename one (old -> name), or remove one (remove: true, with its prices)")
+def prices_stores(body: dict):
+    name, old = _store_name(body.get("name")), _store_name(body.get("old"))
+    with db(True) as con:
+        if body.get("remove"):
+            con.execute("DELETE FROM stores WHERE household_id=? AND name=?", (gh(), name))
+            con.execute("DELETE FROM prices WHERE household_id=? AND store=?", (gh(), name))
+            con.execute("DELETE FROM price_pref WHERE household_id=? AND value=?", (gh(), "store:" + name))
+            return {"ok": True}
+        if not name:
+            raise HTTPException(400, "name")
+        if old and old != name:
+            con.execute("UPDATE OR IGNORE stores SET name=? WHERE household_id=? AND name=?", (name, gh(), old))
+            con.execute("DELETE FROM stores WHERE household_id=? AND name=?", (gh(), old))
+            con.execute("UPDATE prices SET store=? WHERE household_id=? AND store=?", (name, gh(), old))
+            con.execute("UPDATE price_pref SET value=? WHERE household_id=? AND value=?", ("store:" + name, gh(), "store:" + old))
+        con.execute("INSERT OR IGNORE INTO stores(household_id, name, created_at) VALUES(?,?,?)", (gh(), name, now()))
+    return {"ok": True}
 
 
 @app.post("/api/scan", dependencies=auth,
