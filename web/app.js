@@ -4593,6 +4593,9 @@ async function receiptImport() {
     scanGrocerySheet(items, null, { receipt: true, date: r.date && r.date <= todayISO() ? r.date : todayISO(), prices: r.items.filter((i) => i.price), store: r.store || '' });
   }, run: async (progress) => {
     const r = await Receipt.readReceipt(file, progress);
+    // Lines this household named before (fixed in this sheet, or renamed on Prices) read the same way again.
+    const known = r.items.length ? await POST('/api/prices/names', { items: r.items.map((i) => ({ code: i.code || '', raw: i.raw })) }).catch(() => null) : null;
+    if (known) r.items.forEach((i, n) => { if (known.names[n]) { i.name = known.names[n]; i.known = true; } });
     return { r, items: r.items.length ? (await POST('/api/fridge/preview', { items: r.items, date: r.date })).items : [] };
   } });
 }
@@ -4646,12 +4649,13 @@ function labelFoodSheet(r, pre, onAdd) {
 function scanGrocerySheet(items, blob, opts) {
   const prices = opts.prices || [];
   const paidOf = (raw) => (prices.find((p) => p.raw === raw) || {}).price;
+  const knownOf = (raw) => (prices.find((p) => p.raw === raw) || {}).known;
   const row = (it, i) => `<li class="scanrow" data-i="${i}"><input type="checkbox" class="sc-on" checked aria-label="Add ${esc(it.name)}">
     <div class="grow stack" style="gap:6px"><div class="grid2"><input type="text" class="sc-n" value="${esc(it.name)}" aria-label="Item">${amtField(it.qty, { cls: 'sc-q' })}</div>
     <div class="row" style="gap:8px"><select class="sc-l" style="width:auto">${LOCS.map(([k, l]) => `<option value="${k}" ${it.location === k ? 'selected' : ''}>${l}</option>`).join('')}</select><span class="muted sc-x" style="font-size:.8rem"></span></div>
-    ${it.raw ? `<small class="muted">On the receipt: ${esc(it.raw)}${paidOf(it.raw) ? ` · <b>${money(paidOf(it.raw))}</b>` : ''}</small>` : ''}</div></li>`;
+    ${it.raw ? `<small class="muted">On the receipt: ${esc(it.raw)}${paidOf(it.raw) ? ` · <b>${money(paidOf(it.raw))}</b>` : ''}${knownOf(it.raw) ? ' · your name for it' : ''}</small>` : ''}</div></li>`;
   const s = sheet(`<h2>${icon(opts.receipt ? 'cart' : 'camera')} Found ${items.length} item${items.length === 1 ? '' : 's'}${opts.receipt ? ' on the receipt' : ''}</h2>
-    <p class="muted" style="margin-top:0">Untick anything wrong, fix names or amounts, then add.</p>
+    <p class="muted" style="margin-top:0">Untick anything wrong, fix names or amounts, then add.${prices.length ? ' A name you fix is remembered for the next receipt.' : ''}</p>
     ${opts.receipt ? `<div class="grid2" style="margin-bottom:8px"><label class="f"><span>Bought on</span><input type="date" id="sc-date" value="${opts.date}" max="${todayISO()}"></label>
       ${prices.length ? `<label class="f"><span>Store</span><input type="text" id="sc-store" list="sc-stores" value="${esc(opts.store)}" placeholder="e.g. Giant" autocomplete="off"><datalist id="sc-stores"></datalist></label>` : ''}</div>
       ${prices.length ? `<label class="row" style="gap:8px;margin-bottom:8px"><input type="checkbox" id="sc-pr" checked><span>Save the prices of all ${prices.length} items (${money(prices.reduce((t, p) => t + p.price, 0))}) for <a href="#/prices">Prices</a></span></label>` : ''}` : ''}
@@ -4686,8 +4690,9 @@ function scanGrocerySheet(items, blob, opts) {
         // Every priced line, food or not; a name fixed above is used for its line.
         const named = Object.fromEntries($$('.scanrow', s.el).map((li) => [items[li.dataset.i].raw, $('.sc-n', li).value.trim()]));
         const pr = await POST('/api/prices/receipt', { store, date: $('#sc-date', s.el).value, items: prices.map((p) => {
-          const q = String(p.qty || '').match(/^([\d.]+)\s*(lb|kg)$/), c = /^\d+$/.test(p.qty || '') ? Number(p.qty) : 1;
-          return { name: named[p.raw] || p.name, raw: p.raw, code: p.code || '', paid: p.price, regular: p.regular ?? null, qty: q ? Number(q[1]) : c, unit: q ? q[2] : 'ea' };
+          const q = String(p.qty || '').match(/^([\d.]+)\s*(lb|kg)$/), name = named[p.raw] || p.name;
+          return { name, raw: p.raw, code: p.code || '', paid: p.price, regular: p.regular ?? null, qty: q ? Number(q[1]) : p.count || 1, unit: q ? q[2] : 'ea',
+            fixed: !!named[p.raw] && named[p.raw] !== p.name };
         }) });
         said = pr.saved ? `Saved ${pr.saved} price${pr.saved === 1 ? '' : 's'} at ${pr.store}` : pr.skipped ? 'Those prices were already saved' : '';
       }

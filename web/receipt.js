@@ -78,7 +78,7 @@
     + 'chocolate coffee tea juice water soda sparkling seltzer frozen pizza ice waffles fries vegetables large white brown '
     + 'wheat whole grain organic fresh sliced shredded diced crushed chopped boneless thick thin cut lean extra natural '
     + 'unsalted salted plain vanilla strawberry original classic family pack value espresso berry mixed flapjack '
-    + 'pancake mix flavor extract navel sticks buttermilk dried dark').split(' ');
+    + 'pancake mix flavor extract navel sticks buttermilk dried dark flat flatbread multigrain pink himalayan nature back').split(' ');
   const VSET = new Set(VOCAB);
   // Misread shorthand one letter off ("CHAC" -> CHOC): same length and first letter, one key only.
   const AKEYS = Object.keys(ABBR).filter((k) => /^[A-Z]{4,}$/.test(k));
@@ -88,8 +88,27 @@
   }
   // Squashed mixed-case names ("A2MilkWhole59oz", "KerrygoldButterSticksSltd8oz") -> words, without the
   // size at the end (also misread: "S90z" for 59oz, "Boz" for 8oz). All-caps names pass through unchanged.
+  // The size at the end of a name, digits possibly misread as letters: "S90z" = 59 oz, "Boz" = 8 oz, "latboz" = 5 oz.
+  const SIZE_END = /[\s,]*((?:[\dSBbh.]*\d[\dSBbh.]*|[SBbh])\s?)[o0O][zZ]\.?$/;
+  function sizeOf(name) {
+    const m = String(name || '').match(SIZE_END);
+    if (!m) return '';
+    const n = m[1].trim().replace(/S/g, '5').replace(/B/g, '8').replace(/[bh]/g, '5').replace(/^\./, '0.').replace(/\.$/, '');
+    return /^\d+(\.\d+)?$/.test(n) && Number(n) > 0 && Number(n) < 1000 ? `${Number(n)} oz` : '';
+  }
+  // A squashed word with at most one misread letter -> two grocery words ("milkihole" -> "milk whole").
+  function segment(w) {
+    if (w.length < 7 || VSET.has(w)) return null;
+    const word = (p) => (VSET.has(p) ? [p, 0] : p.length >= 4 ? ((v) => (v ? [v, 1] : null))(VOCAB.find((v) => v.length === p.length && dist(p, v) === 1)) : null);
+    let best = null;
+    for (let i = 3; i <= w.length - 3; i++) {
+      const a = word(w.slice(0, i)), b = word(w.slice(i));
+      if (a && b && a[1] + b[1] <= 1 && (!best || a[1] + b[1] < best[2])) best = [a[0], b[0], a[1] + b[1]];
+    }
+    return best ? [best[0], best[1]] : null;
+  }
   function splitSquashed(s) {
-    s = s.replace(/[\s,]*(?:[\dSB.]*\d[\dSB.]*|[SBb])\s?[o0O][zZ]\.?$/, '');
+    s = s.replace(SIZE_END, '');
     if (!/[a-z]/.test(s)) return s;
     return s.replace(/([A-Za-z])\.(?=[A-Za-z\d])/g, '$1 .').replace(/([a-z])([A-Z])/g, '$1 $2')
       .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').replace(/(\d)([A-Z][a-z])/g, '$1 $2').replace(/([A-Za-z]{2,})(\d)/g, '$1 $2');
@@ -107,7 +126,7 @@
     if (VSET.has(w) || w.length < 2) return w;
     if (last) { const f = VOCAB.find((v) => v.startsWith(w) && v.length > w.length); if (f) return f; } // cut short
     if (w.length < 4) return w;
-    if (strict) return w.length >= 5 && VOCAB.find((v) => Math.abs(v.length - w.length) <= 1 && dist(w, v) === 1) || w;
+    if (strict) return VOCAB.find((v) => Math.abs(v.length - w.length) <= (w.length >= 5 ? 1 : 0) && dist(w, v) === 1) || w;
     // One letter off, or two when the first letter agrees (OCR rarely gets every letter of a word wrong).
     let best = null, bd = 3;
     for (const v of VOCAB) {
@@ -152,6 +171,8 @@
       const lw = key.toLowerCase().replace(/[^a-z%&'-]/g, '').replace(/^[^a-z0-9]+/, '');
       const last = i === toks.length - 1;
       if (lw.length < 2 || (lw.length < 3 && !last && !VSET.has(lw))) return []; // OCR crumbs ("&NN")
+      const seg = strict && !VSET.has(lw) && segment(lw);
+      if (seg) return seg;
       return [fixWord(lw, last, strict)];
     });
     const out = [];
@@ -291,6 +312,7 @@
     // Same product twice on a receipt (scanned two at a time): one row with the count added up.
     const merged = [];
     for (const it of items) {
+      it.size = sizeOf(it.base);
       delete it.multiOk; delete it.base;
       const same = merged.find((m) => m.name === it.name);
       if (same && /^\d*$/.test(same.qty) && /^\d*$/.test(it.qty)) {
@@ -298,6 +320,12 @@
         if (same.price != null && it.price != null) same.price = Math.round((same.price + it.price) * 100) / 100;
         if (same.regular != null || it.regular != null) same.regular = Math.round(((same.regular ?? same.price) + (it.regular ?? it.price ?? 0)) * 100) / 100;
       } else merged.push(it);
+    }
+    // The amount as the kitchen keeps it: "0.41 lb", "2 × 59 oz each", "1 each". count = how many were bought.
+    for (const it of merged) {
+      if (/\b(lb|kg)$/.test(it.qty)) { it.count = 1; continue; }
+      it.count = Number(it.qty) || 1;
+      it.qty = it.size ? `${it.count} × ${it.size} each` : `${it.count} each`;
     }
     return { date: parseDate(text), store: storeOf(lines.slice(0, Math.max(0, start - 1)).slice(0, 6)), items: merged };
   }

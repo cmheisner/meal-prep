@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-18: Receipts: amounts filled in, fixed names remembered
+
+- The receipt review sheet now fills in each item's amount and unit: the package size from the name with the
+  count ("2 × 59 oz each" for two 59 oz milks), the weight for weighed food ("0.41 lb"), else "1 each".
+  Sizes the reader misreads ("S90z", "Boz", "latboz") are still read as 59, 8 and 5 oz.
+- A name you fix in the review sheet, or rename on the Prices page, is remembered for that product (by its
+  barcode, or the receipt's wording when the barcode is misread) and used on the next receipt, marked
+  "your name for it".
+- Squashed names with one misread letter are split ("A2Milkihole" → milk whole); four-letter misreads like
+  "Ffat" → flat are fixed when the length matches, and "Back" (a brand word) is left alone.
+- App cache v135. Server change: git pull and restart MealPrepAPI.
+
 ## 2026-12-18: Prices: save receipt prices, compare stores, where to buy
 
 - Reading a receipt now saves what everything cost (every priced line, food or not) along with the store and

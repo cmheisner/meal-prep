@@ -226,6 +226,11 @@ CREATE TABLE IF NOT EXISTS price_alias (
 CREATE TABLE IF NOT EXISTS stores (
   household_id INTEGER NOT NULL, name TEXT NOT NULL, created_at TEXT, PRIMARY KEY (household_id, name)
 );
+-- Names the household gave a receipt line (fixed in the review sheet or renamed on Prices), so the next
+-- receipt reads it the same way: rkey = the product's code key, or 'raw:' + the line's letters.
+CREATE TABLE IF NOT EXISTS receipt_names (
+  household_id INTEGER NOT NULL, rkey TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY (household_id, rkey)
+);
 -- Where to buy: key 'aisle:<aisle>' or a product's pkey; value 'cheapest' | 'none' | 'store:<name>'.
 CREATE TABLE IF NOT EXISTS price_pref (
   household_id INTEGER NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (household_id, key)
@@ -4425,7 +4430,8 @@ def fridge_preview(body: dict):
 # Prices are compared for packaged goods; fresh food (quality differs from store to store) only shows
 # its prices unless the household picks otherwise. A household can pick a store per aisle or per item.
 NO_COMPARE = {"Produce", "Meat & Seafood", "Bakery & Bread"}
-PRICE_KEYED = {"price_alias": "from_key, to_key", "stores": "name, created_at", "price_pref": "key, value"}
+PRICE_KEYED = {"price_alias": "from_key, to_key", "stores": "name, created_at", "price_pref": "key, value",
+               "receipt_names": "rkey, name"}
 
 
 def _prices_move(con, src: int, dst: int) -> None:
@@ -4454,6 +4460,32 @@ def price_code(code: str) -> str:
     if (len(c) == 4 and c[0] in "34") or (len(c) == 5 and c[0] == "9" and c[1] in "34"):
         return "plu:" + c
     return ""
+
+
+def _rkeys(code, raw) -> list[str]:
+    """Where a receipt line's own name is remembered: its product code (when it checks out), and its letters
+    (the same store prints the same line the same way; a misread code still finds it)."""
+    letters = re.sub(r"[^a-z]", "", str(raw or "").lower())
+    return [k for k in (price_code(code), "raw:" + letters[:80] if len(letters) >= 4 else "") if k]
+
+
+def _remember_name(con, keys: list[str], name: str) -> None:
+    for k in keys:
+        con.execute("INSERT INTO receipt_names(household_id, rkey, name) VALUES(?,?,?) "
+                    "ON CONFLICT(household_id, rkey) DO UPDATE SET name=excluded.name", (gh(), k, name))
+
+
+@app.post("/api/prices/names", dependencies=auth, summary="Names this household gave these receipt lines before ([{code, raw}] -> names or null)")
+def prices_names(body: dict):
+    with db() as con:
+        known = {r["rkey"]: r["name"] for r in con.execute("SELECT rkey, name FROM receipt_names WHERE household_id=?", (gh(),))}
+        alias = {r["from_key"]: r["to_key"] for r in con.execute("SELECT from_key, to_key FROM price_alias WHERE household_id=?", (gh(),))}
+    out = []
+    for it in body.get("items") or []:
+        it = it if isinstance(it, dict) else {}
+        keys = _rkeys(it.get("code"), it.get("raw"))
+        out.append(next((known[k] for k in [alias.get(k, k) for k in keys] + keys if k in known), None))
+    return {"names": out}
 
 
 def name_pkey(name: str) -> str:
@@ -4536,6 +4568,8 @@ def prices_receipt(body: dict):
                                (gh(), store, day.isoformat(), raw, paid))):
                 skipped += 1  # the same receipt read again
                 continue
+            if it.get("fixed"):  # the household fixed this line's name: read it that way next time
+                _remember_name(con, _rkeys(it.get("code"), raw), name)
             unit = "lb" if str(it.get("unit") or "").lower() in ("lb", "lbs") else "kg" if str(it.get("unit") or "").lower() == "kg" else "ea"
             con.execute("INSERT INTO prices(household_id, store, pkey, code, name, raw, paid, regular, qty, unit, unit_price, bought, created_at) "
                         "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -4633,6 +4667,10 @@ def prices_rename(body: dict):
         raise HTTPException(400, "key and name")
     with db(True) as con:
         con.execute("UPDATE prices SET name=? WHERE household_id=? AND pkey=?", (name, gh(), key))
+        keys = [key] if key.startswith(("upc:", "plu:")) else []
+        for r in con.execute("SELECT DISTINCT code, raw FROM prices WHERE household_id=? AND pkey=?", (gh(), key)):
+            keys += _rkeys(r["code"], r["raw"])
+        _remember_name(con, list(dict.fromkeys(keys)), name)
     return {"ok": True}
 
 

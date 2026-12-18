@@ -248,6 +248,12 @@ just show prices; a pick is `store:<name>`. `_suggest` takes the lowest price pe
 among each store's latest price. `GET /api/prices/grocery` matches each open grocery row to a priced item whose
 words contain the row's (fewest extra words; fresh food only within its aisle) and the grocery list shows
 `priceHint` under each row, plus a By store view (`mp.gByStore`). Store names are only in the DB, never in code.
+Remembered names (`receipt_names`): a name fixed in the review sheet (`fixed: true` on that price line) or a
+Prices rename is stored under the line's code key and `raw:` + its letters (`_rkeys`); `receiptImport` asks
+`POST /api/prices/names` right after reading and uses them before the preview. Amounts: `parseReceipt` reads
+the size off the end of the name (`sizeOf`, misread digits S→5 B→8 b/h→5) and gives `qty` as the kitchen keeps
+it ("2 × 59 oz each", "0.41 lb", "1 each") with `count` = how many; squashed words with one misread letter
+are split against `VOCAB` (`segment`: "milkihole" → milk whole).
 Log food (diary button and meal-card Add) opens `logChooser`: camera → `labelOffer` ("Nutrition label too?"): Skip → `logFront` = `snapPhoto('meal')` on scan-enabled
 devices, else `logSheet` with the photo attached; Take the label → `labelMeal` (`Label.readLabel` on the device, check sheet, `POST /api/foods/label` with `typed: true`, then `logSheet({ food, photo })` on a client-built food object; the label image isn't stored). `logSheet` ties its attached picture on save (`#l-tie-c` ticked): recipe → `kind='personal'` + `recipe_id` (household-only), food/typed → `kind='personal'` + `item=<name>` (a shared food picture), else `kind='meal'`; only `kind='meal'` photos are deleted with the entry; "Make it now" (today) → `logSheet({cooking})`, whose
 recipe step switches Already made / Cooking it: cooking runs `startCooking` (no diary row or deduction; a plan row
