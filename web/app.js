@@ -313,6 +313,71 @@ function toast(msg, ms = 2400, action = null) {
 }
 function fail(e) { console.error(e); toast(e.message || String(e), 3500); }
 
+// Background readers. Reading a photo (a receipt, a label, a list, the AI scan) takes seconds, so it runs here while
+// the person keeps using the app. One at a time (each text read is heavy on a phone). When one is done a toast says
+// so, and a chip above the tab bar stays until it's opened: a later toast would otherwise wipe the only way back.
+// A review is never opened by itself, only from the toast or the chip. Jobs live in memory, so a reload drops them
+// (see the pending marks below). job = { kind, title, run(progress) -> result, review(result), onFail(e), entryId }.
+const bg = { jobs: [], running: false };
+function bgRead(job) {
+  Object.assign(job, { status: 'queued', pct: 0 });
+  bg.jobs.push(job);
+  bgPaint(); bgNext();
+  toast(`Reading the ${job.title.toLowerCase()} in the background. Keep going.`, 3500);
+  return job;
+}
+async function bgNext() {
+  if (bg.running) return;
+  const job = bg.jobs.find((j) => j.status === 'queued');
+  if (!job) return;
+  bg.running = true; job.status = 'running'; bgPaint();
+  try {
+    job.result = await job.run((p) => { job.pct = p; bgPaint(true); });
+    job.status = 'ready';
+    toast(`${job.title} is read`, 8000, { label: 'Check it', run: () => bgOpen(job) });
+  } catch (e) {
+    bg.jobs = bg.jobs.filter((j) => j !== job);
+    if (job.onFail) job.onFail(e); else fail(e);
+  }
+  bg.running = false; bgPaint(); bgNext();
+}
+function bgOpen(job) {
+  if (!bg.jobs.includes(job)) return;
+  bg.jobs = bg.jobs.filter((j) => j !== job);
+  bgPaint();
+  job.review(job.result);
+}
+function bgPaint(quick) {
+  let tray = $('#bgtray');
+  if (!tray) { tray = document.createElement('div'); tray.id = 'bgtray'; tray.className = 'bgtray'; tray.setAttribute('role', 'status'); document.body.appendChild(tray); }
+  const run = bg.jobs.find((j) => j.status === 'running'), queued = bg.jobs.filter((j) => j.status === 'queued').length;
+  if (quick && run) { const t = $('.bgrun .bgt', tray); if (t) { t.textContent = bgRunText(run, queued); return; } }
+  const ready = bg.jobs.filter((j) => j.status === 'ready');
+  tray.innerHTML = (run ? `<div class="bgchip bgrun"><span class="spinner"></span><span class="bgt">${esc(bgRunText(run, queued))}</span></div>` : '')
+    + ready.map((j, i) => `<div class="bgchip"><span class="bgt">${esc(j.title)} is read</span><button class="btn sm primary" data-bgopen="${i}">Check it</button><button class="btn sm ghost" data-bgdrop="${i}">Dismiss</button></div>`).join('');
+  $$('[data-bgopen]', tray).forEach((b) => b.onclick = () => bgOpen(ready[Number(b.dataset.bgopen)]));
+  $$('[data-bgdrop]', tray).forEach((b) => b.onclick = () => { bg.jobs = bg.jobs.filter((j) => j !== ready[Number(b.dataset.bgdrop)]); bgPaint(); pendRefresh(); });
+  pendRefresh();
+}
+const bgRunText = (j, queued) => `Reading the ${j.title.toLowerCase()}…${j.pct ? ` ${Math.round(j.pct * 100)}%` : ''}${queued ? ` (+${queued} waiting)` : ''}`;
+// A diary entry logged while its label is still being read has no calories yet. Which entries (on this device) are
+// waiting is kept in localStorage: with a live job the row says "Reading the label…", with none (the app was closed
+// or reloaded mid-read) "Label not read", and tapping it opens Edit food to type the numbers or read the label again.
+const pendMap = () => S.get('pendingReads', {});
+function pendSet(id, info) { const m = pendMap(); m[id] = info; S.set('pendingReads', m); }
+function pendDel(id) { const m = pendMap(); if (id in m) { delete m[id]; S.set('pendingReads', m); } }
+function pendText(id) {
+  if (!(id in pendMap())) return '';
+  const job = bg.jobs.find((j) => j.entryId === id);
+  return !job ? 'Label not read. Tap to type the numbers or read it again' : job.status === 'ready' ? 'Label read: tap the Check it chip' : 'Reading the label…';
+}
+function pendRefresh() {
+  $$('.drow[data-entry]').forEach((li) => {
+    const t = pendText(Number(li.dataset.entry)), sub = $('.sub', li);
+    if (t && sub) sub.textContent = t;
+  });
+}
+
 // Puts the cursor in a text box so typing can start right away. Not on phones, where it would pop up
 // the keyboard over the sheet.
 function autofocus(el) { if (el && matchMedia('(min-width: 700px)').matches) el.focus(); }
@@ -827,7 +892,7 @@ function diaryRow(e, canEdit, pics) {
   return `<li class="drow" data-entry="${e.id}">
     <span class="ithumb dpic ${photo ? 'cover' : 'none'}" aria-hidden="true" ${photo || e.recipe_id ? '' : `data-food="${esc(entryFood(e))}"`}>${photo ? `<img data-photo="${photo}" alt="" draggable="false">` : `<span>${esc((name || '?').trim()[0] || '?')}</span>`}</span>
     <div class="grow" ${tap ? `role="button" tabindex="0" aria-label="${canEdit ? 'Edit' : 'Open'} ${esc(name)}"` : ''}><div class="dname">${esc(name)}</div>
-      <div class="sub">${e.kcal != null ? round(e.kcal) + ' kcal' : 'no calories set'}${servings}</div>${modsEmpty(e.mods) ? '' : `<div class="sub mods">${esc(modsSummary(e.mods))}</div>`}</div>
+      <div class="sub">${pendText(e.id) || (e.kcal != null ? round(e.kcal) + ' kcal' : 'no calories set') + servings}</div>${modsEmpty(e.mods) ? '' : `<div class="sub mods">${esc(modsSummary(e.mods))}</div>`}</div>
     ${canEdit ? `<button class="btn sm icon ghost" title="Remove" aria-label="Remove ${esc(name)}" data-deldiary="${e.id}">${icon('x')}</button>` : ''}</li>`;
 }
 // Item pictures for foods logged without a photo (the lookup also queues ones not found yet).
@@ -996,7 +1061,7 @@ function bindDiary(root, canEdit) {
       try { await PUT(`/api/diary/${e.id}`, { slot }); toast('Moved to ' + slot); render(); } catch (err) { fail(err); }
     });
   });
-  $$('[data-deldiary]', root).forEach((b) => b.onclick = async () => { try { await DEL(`/api/diary/${b.dataset.deldiary}`); render(); } catch (e) { fail(e); } });
+  $$('[data-deldiary]', root).forEach((b) => b.onclick = async () => { try { await DEL(`/api/diary/${b.dataset.deldiary}`); pendDel(Number(b.dataset.deldiary)); bg.jobs = bg.jobs.filter((j) => j.entryId !== Number(b.dataset.deldiary)); bgPaint(); render(); } catch (e) { fail(e); } });
 }
 // The Meal picker and the meal photo, shared by the two diary edit sheets.
 const slotPick = (e) => `<label class="f"><span>Meal</span><select id="de-slot">${SLOTS.map((x) => `<option ${x === (e.slot || 'Snack') ? 'selected' : ''}>${x}</option>`).join('')}</select></label>`;
@@ -1089,6 +1154,16 @@ function entrySheet(e) {
   hydratePhotos(s.el);
   const pic = entryPhotoPick(s, () => { const x = $('#de-text', s.el).value.trim(); return (readAmount(x) || {}).name || x; });
   entryAmount(s, e);
+  // Left unread (the app was closed mid-read): read the label again from a new photo.
+  if (pendText(e.id) && !bg.jobs.some((j) => j.entryId === e.id)) {
+    $('#de-note', s.el).closest('label').insertAdjacentHTML('afterend', `<button type="button" class="btn sm" id="de-rl" style="align-self:flex-start">${icon('camera')}Read the label again</button>`);
+    $('#de-rl', s.el).onclick = async () => {
+      s.close(true);
+      const f = await pickPhoto(true); if (!f) return;
+      const img = e.photo_id ? await api(`/api/photos/${e.photo_id}/file`, { blob: true }).catch(() => null) : null;
+      labelRead({ front: img || new Blob([], { type: 'image/jpeg' }), labelFile: f, entryId: e.id, name: e.text });
+    };
+  }
   $('#de-save', s.el).onclick = async (ev) => {
     const btn = ev.currentTarget;
     const text = $('#de-text', s.el).value.trim(); if (!text) return toast('Type what you ate');
@@ -1505,59 +1580,98 @@ function labelOffer(front, opts) {
     s.close(true);
     const label = await pickPhoto(true);
     if (!label) return labelOffer(front, opts);
-    labelMeal(front, label, opts);
+    labelQuick(front, label, opts);
   };
 }
-// Read the label, let the person check it and name the food, save it to the food list (so recipes and
-// the search use it), then Log food opens on that food with the front picture attached.
-async function labelMeal(front, labelFile, { date, slot }) {
-  const busy = sheet(`<div class="row" style="gap:12px"><span class="spinner"></span><h2 style="margin:0" id="lm-msg">Reading the label...</h2></div>
-    <p class="muted" style="margin-bottom:0">The first time takes a little longer while the text reader downloads.</p>`, { sticky: true });
-  let r;
-  try {
-    r = await Label.readLabel(labelFile, (p) => { const m = $('#lm-msg', busy.el); if (m) m.textContent = `Reading the label... ${Math.round(p * 100)}%`; });
-  } catch (e) { busy.close(); return fail(e); }
+// Upload the picture for a logged entry and tie it to what was logged (recipe: that recipe's own photos, only this
+// household; food: the food's picture by name, which every household sees). tie=false or nothing to tie to: a private
+// diary photo, deleted with the entry. Returns the photo id.
+async function uploadEntryPhoto(file, { tie = true, recipe_id = null, item = '', caption = '' } = {}) {
+  const fd = new FormData();
+  fd.append('file', file, 'meal.jpg'); fd.append('caption', caption);
+  if (tie && recipe_id) { fd.append('kind', 'personal'); fd.append('recipe_id', recipe_id); }
+  else if (tie && item) { fd.append('kind', 'personal'); fd.append('item', item); }
+  else fd.append('kind', 'meal');
+  return (await api('/api/photos', { method: 'POST', body: fd, timeout: 60000 })).id;
+}
+// Front picture + label picture. Ask only what it is and when, log it at once with the front picture and no
+// calories yet, and read the label in the background (bgRead): "Check it" then fills the calories in.
+async function labelQuick(front, labelFile, { date, slot }) {
+  const pid = profileId();
+  if (!pid) return toast('Add a person in Health first');
   // Names to pick from: ready-made meals in the kitchen (Factor, CookUnity...) and recipe titles. Best effort.
   const [fr, rc] = await Promise.all([GET('/api/fridge').catch(() => []), GET('/api/recipes').catch(() => [])]);
-  busy.close();
   const names = [...new Set([...fr.filter((x) => x.meal).map((x) => x.name), ...rc.map((x) => x.title)])].filter(Boolean).slice(0, 300);
+  const shot = URL.createObjectURL(front);
+  const s = sheet(`<h2>What is it?</h2>
+    <img class="bigphoto" src="${shot}" alt="Your picture" style="margin-bottom:8px;max-height:150px;object-fit:cover">
+    <div class="stack"><label class="f"><span>Food</span><input type="text" id="lq-n" list="lq-nl" placeholder="e.g. Birch beer" autocomplete="off"><datalist id="lq-nl">${names.map((n) => `<option value="${esc(n)}">`).join('')}</datalist></label>
+      <div class="grid2"><label class="f"><span>Meal</span><select id="lq-slot">${SLOTS.map((x) => `<option ${x === (slot || usualSlot(null, {})) ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
+        <label class="f"><span>Date</span><input type="date" id="lq-date" value="${date}"></label></div>
+      <label class="usualchk" style="margin:0"><input type="checkbox" id="lq-tie" checked><span>Use the picture as this food’s picture (everyone sees food pictures)</span></label>
+      <small class="muted">It goes in your diary now. The label is read in the background, so keep using the app. When it’s done, tap Check it to fill in the calories.</small>
+      <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" id="lq-go">Log it</button></div></div>`,
+  { onClose: () => URL.revokeObjectURL(shot) });
+  const el = s.el;
+  $('#lq-n', el).focus();
+  $('#lq-go', el).onclick = async (ev) => {
+    const name = $('#lq-n', el).value.trim();
+    if (!name) { toast('Give the food a name'); $('#lq-n', el).focus(); return; }
+    ev.currentTarget.disabled = true;
+    try {
+      const pic = await scanImage(front);
+      const photo_id = await uploadEntryPhoto(pic, { tie: $('#lq-tie', el).checked, item: name, caption: name });
+      const day = $('#lq-date', el).value, meal = $('#lq-slot', el).value;
+      const { id } = await POST('/api/diary', { profile_id: pid, date: day, slot: meal, text: name, photo_id });
+      s.close(); URL.revokeObjectURL(shot);
+      pendSet(id, { name });
+      labelRead({ front: pic, labelFile, entryId: id, name });
+      render();
+    } catch (e) { ev.currentTarget.disabled = false; fail(e); }
+  };
+}
+// Read a label photo for a logged entry in the background; Check it opens labelCheck.
+function labelRead(ctx) {
+  bgRead({ kind: 'label', title: `${ctx.name} label`, entryId: ctx.entryId, run: (p) => Label.readLabel(ctx.labelFile, p),
+    review: (r) => labelCheck(r, ctx), onFail: (e) => fail(e) });
+}
+// The check sheet: what was read, fixable, with How many servings. Save puts the food on the food list and the
+// numbers on the entry that was logged.
+function labelCheck(r, { front, labelFile, entryId, name }) {
   const shot = URL.createObjectURL(front);
   const nf = ([k, l, u]) => `<label class="f"><span>${l}${u ? ' ' + u : ''}</span><input type="number" inputmode="decimal" step="any" min="0" data-k="${k}" value="${r[k] ?? ''}"></label>`;
   const s = sheet(`<h2>Food from a label</h2>
     <img class="bigphoto" src="${shot}" alt="Your picture" style="margin-bottom:8px;max-height:150px;object-fit:cover">
     <p class="muted" style="margin-top:0">${r.found >= 5 ? 'Check the numbers against the label: the reader can misread one.' : r.found ? 'Read some of it. Fill in the empty boxes from the label and check the rest: a curved or shiny label is hard to read. “Retake label” with a closer, straighter photo may get more.' : 'Couldn’t read a Nutrition Facts panel there. Type the numbers in from the label, or “Retake label” with a closer, straighter photo of just the panel.'}</p>
     <div class="stack">
-      <div class="grid2"><label class="f"><span>Food</span><input type="text" id="lm-n" list="lm-nl" placeholder="e.g. Birch beer" autocomplete="off"><datalist id="lm-nl">${names.map((n) => `<option value="${esc(n)}">`).join('')}</datalist></label>
+      <div class="grid2"><label class="f"><span>Food</span><input type="text" id="lm-n" value="${esc(name)}"></label>
         <label class="f"><span>Brand (optional)</span><input type="text" id="lm-b"></label></div>
       <div class="grid2"><label class="f"><span>Serving size</span>${amtField(r.serving, { id: 'lm-s' })}</label>
         <label class="f"><span>Serving weight g</span><input type="number" inputmode="decimal" step="any" min="0" id="lm-g" placeholder="55" value="${r.serving_g ?? ''}"></label></div>
       <b>Per serving</b>
       <div class="grid2 g4">${LABEL_FIELDS.map(nf).join('')}</div>
-      <small class="muted">Saved to the food list so you can find it again. Next you choose how many servings you had.</small>
+      <label class="f"><span>Servings you had</span><input type="number" inputmode="decimal" step="0.25" min="0.25" id="lm-sv" value="1"></label>
+      <small class="muted">Saved to the food list so you can find it again; your diary entry gets the numbers for the servings you had.</small>
       ${r.text ? `<details><summary class="muted">What the reader saw</summary><pre style="white-space:pre-wrap;font-size:12px">${esc(r.text)}</pre></details>` : ''}
-      <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn" id="lm-again">${icon('camera')}Retake label</button><button type="button" class="btn primary" id="lm-go">Next</button></div></div>`,
+      <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn" id="lm-again">${icon('camera')}Retake label</button><button type="button" class="btn primary" id="lm-go">Save</button></div></div>`,
   { onClose: () => URL.revokeObjectURL(shot) });
   const el = s.el, v = (id) => $('#' + id, el).value.trim();
-  $('#lm-n', el).focus();
-  $('#lm-again', el).onclick = async () => { s.close(true); URL.revokeObjectURL(shot); const f = await pickPhoto(true); if (f) labelMeal(front, f, { date, slot }); else labelOffer(front, { date, slot }); };
+  $('#lm-again', el).onclick = async () => { s.close(); const f = await pickPhoto(true); if (f) labelRead({ front, labelFile: f, entryId, name: v('lm-n') || name }); };
   $('#lm-go', el).onclick = async (ev) => {
-    const name = v('lm-n');
-    if (!name) { toast('Give the food a name'); $('#lm-n', el).focus(); return; }
-    const body = { name, brand: v('lm-b'), serving: amtValue($('#lm-s', el)), serving_g: v('lm-g') || null, typed: true };
+    const food = v('lm-n');
+    if (!food) { toast('Give the food a name'); $('#lm-n', el).focus(); return; }
+    const body = { name: food, brand: v('lm-b'), serving: amtValue($('#lm-s', el)), serving_g: v('lm-g') || null, typed: true };
     $$('[data-k]', el).forEach((i) => { body[i.dataset.k] = i.value === '' ? null : Number(i.value); });
     if (body.kcal == null) { toast('Type the calories'); return; }
+    const amt = Math.max(0.25, Number(v('lm-sv')) || 1);
+    const put = { text: food + (amt === 1 ? '' : amountSuffix(amt, body.serving || '1 serving')) };
+    for (const k of ENTRY_KEYS) put[k] = body[k] == null ? null : Math.round(body[k] * amt * 10) / 10;
     ev.currentTarget.disabled = true;
-    let saved;
-    try { saved = await POST('/api/foods/label', body); } catch (e) { ev.currentTarget.disabled = false; return fail(e); }
-    // The same shape the food list gives, so Log food's portion chooser works without a second request.
-    const g = Number(body.serving_g) || null, sv = body.serving || '1 serving';
-    const per = {};
-    if (g) for (const [k] of LABEL_FIELDS) if (body[k] != null) per[k] = Math.round(body[k] * 100 / g * 1000) / 1000;
-    const food = { id: saved.id, name, brand: body.brand, source: 'typed', serving: sv, serving_g: g, package: '',
-      ...Object.fromEntries(LABEL_FIELDS.map(([k]) => [k, body[k]])),
-      per100: g ? JSON.stringify(per) : '', portions: JSON.stringify(g ? [{ label: sv, g }, { label: '100 g', g: 100 }] : []) };
-    s.close(true); URL.revokeObjectURL(shot);
-    logSheet({ date, slot, food, photo: { file: await scanImage(front) } });
+    try {
+      await POST('/api/foods/label', body);
+      await PUT(`/api/diary/${entryId}`, put);
+    } catch (e) { ev.currentTarget.disabled = false; return fail(e); }
+    pendDel(entryId); s.close(); toast(`Added ${food} to your diary`); render();
   };
 }
 // Cooking it now, not eating yet: nothing is logged or taken from the kitchen. The meal goes on today's menu
@@ -1579,18 +1693,18 @@ async function startCooking(r, servings, mods, slot) {
 }
 // A screenshot (a food app, a menu, a label) is read on this device and fills in the Custom tab to check.
 // One with no numbers to read goes to the photo scan where that's on.
-async function logScreenshot(file, { date, slot }) {
-  const busy = sheet(`<div class="row" style="gap:12px"><span class="spinner"></span><h2 style="margin:0" id="ls-msg">Reading the screenshot...</h2></div>
-    <p class="muted" style="margin-bottom:0">The first time takes a little longer while the text reader downloads.</p>`, { sticky: true });
-  let r;
-  try {
-    r = await Label.readShot(file, (p) => { const m = $('#ls-msg', busy.el); if (m) m.textContent = `Reading the screenshot... ${Math.round(p * 100)}%`; });
-  } catch (e) { busy.close(); return fail(e); }
-  busy.close();
-  const found = r.kcal != null || r.found >= 2;
-  if (!found && canScan()) return snapPhoto('meal', { date, slot, file });
-  if (!found) toast('Couldn’t read any numbers there. Type them in.', 4000);
-  logSheet({ date, slot, custom: found ? r : {} });
+function logScreenshot(file, { date, slot }) {
+  bgRead({ kind: 'shot', title: 'Screenshot', run: async (progress) => {
+    const r = await Label.readShot(file, progress);
+    // No numbers to read: the photo scan, where that's on, in the same background job
+    if (!(r.kcal != null || r.found >= 2) && canScan()) return { r, scan: await scanCall(file, 'meal', date) };
+    return { r };
+  }, review: ({ r, scan }) => {
+    if (scan) return scanResult(scan.res, 'meal', { date, slot }, scan.blob);
+    const found = r.kcal != null || r.found >= 2;
+    if (!found) toast('Couldn’t read any numbers there. Type them in.', 4000);
+    logSheet({ date, slot, custom: found ? r : {} });
+  } });
 }
 
 // custom = { kcal, protein_g, carbs_g, fat_g, photo } from logChooser: opens on Custom, filled in.
@@ -1630,13 +1744,8 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
         // The picture goes with what was logged: a recipe's own photos (just this household's), or the food's
         // picture (found by name, so the kitchen, grocery list and ingredients show it too; every household sees
         // food pictures). Unticked, or nothing to tie to: a private diary photo, deleted with the entry.
-        const tie = $('#l-tie-c', s.el)?.checked !== false;
-        const fd = new FormData();
-        fd.append('file', pic, 'meal.jpg'); fd.append('caption', payload.text || '');
-        if (tie && payload.recipe_id) { fd.append('kind', 'personal'); fd.append('recipe_id', payload.recipe_id); }
-        else if (tie && (food ? shortFood(food) : payload.text)) { fd.append('kind', 'personal'); fd.append('item', food ? shortFood(food) : payload.text); }
-        else fd.append('kind', 'meal');
-        payload.photo_id = (await api('/api/photos', { method: 'POST', body: fd, timeout: 60000 })).id;
+        payload.photo_id = await uploadEntryPhoto(pic, { tie: $('#l-tie-c', s.el)?.checked !== false, recipe_id: payload.recipe_id,
+          item: food ? shortFood(food) : payload.text, caption: payload.text || '' });
       }
       await POST('/api/diary', { profile_id: pid, date: $('#l-date', s.el).value, slot: $('#l-slot', s.el).value, ...payload }); s.close(); toast('Logged'); render();
     } catch (e) { fail(e); }
@@ -3419,7 +3528,11 @@ function recipeEditor(main, r, opts = {}) {
     { query: (t) => RecipeParse.parseIngLine(t).item || t });
   $('#lblscan').onclick = () => {
     const p = qadd.value.trim() ? RecipeParse.parseIngLine(qadd.value) : {};
-    labelFood({ name: p.item || '', ...(({ qty, unit }) => ({ qty, unit }))(fixIng(p)) }, (ing) => { qadd.value = ''; addIng(ing); });
+    labelFood({ name: p.item || '', ...(({ qty, unit }) => ({ qty, unit }))(fixIng(p)) }, (ing) => {
+      // The read runs in the background: the editor may be gone by then (the food is already on the food list)
+      if (!qadd.isConnected) return toast(`Saved ${ing.item} to the food list. Add it from a recipe.`, 4000);
+      qadd.value = ''; addIng(ing);
+    });
   };
   const quickAdd = () => { if (!qadd.value.trim()) return; addLines(qadd.value); qadd.value = ''; qadd.focus(); };
   qadd.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); quickAdd(); } });
@@ -3629,22 +3742,24 @@ async function viewGrocery(main) {
       render();
     } catch (e) { fail(e); }
   }
-  $('#pasteg').onclick = () => {
-    const s = sheet(`<h2>Add a list</h2><p class="muted">One item per line. Put the amount after a comma, like "Chicken breasts, 2 lb". Headings or blank lines are fine to leave out. Or read a screenshot of a list (Google Keep, a spreadsheet, notes), then check it before adding.</p><textarea id="pg" style="min-height:220px"></textarea><div class="row" style="margin-top:10px"><button class="btn" id="pg-shot" title="Screenshot or photo of a list. Read on this device.">${icon('camera')}From a screenshot</button><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="ok">Add</button></div>`);
+  // initial = text already in the box (lines read from a screenshot in the background are put in it)
+  const openList = (initial = '') => {
+    const s = sheet(`<h2>Add a list</h2><p class="muted">One item per line. Put the amount after a comma, like "Chicken breasts, 2 lb". Headings or blank lines are fine to leave out. Or read a screenshot of a list (Google Keep, a spreadsheet, notes), then check it before adding.</p><textarea id="pg" style="min-height:220px">${esc(initial)}</textarea><div class="row" style="margin-top:10px"><button class="btn" id="pg-shot" title="Screenshot or photo of a list. Read on this device, in the background.">${icon('camera')}From a screenshot</button><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="ok">Add</button></div>`);
     $('#ok', s.el).onclick = () => addPasted($('#pg', s.el).value, s);
-    // Screenshot of a list: read on the device (web/receipt.js, no AI) into the box, for editing before Add.
+    // Screenshot of a list: read on the device (web/receipt.js, no AI) in the background; Check it reopens this
+    // sheet with the lines in the box, for editing before Add.
     $('#pg-shot', s.el).onclick = async () => {
       const file = await pickPhoto(false); if (!file) return;
-      const b = $('#pg-shot', s.el), ta = $('#pg', s.el), label = b.innerHTML;
-      b.disabled = true; b.innerHTML = '<span class="spinner"></span>Reading...';
-      try {
-        const lines = await Receipt.readList(file, (p) => { b.innerHTML = `<span class="spinner"></span>Reading... ${Math.round(p * 100)}%`; });
-        if (!lines.length) toast("Couldn't read a list in that picture", 4000);
-        else { ta.value = (ta.value.trim() ? ta.value.trimEnd() + '\n' : '') + lines.join('\n'); ta.focus(); toast(`Read ${lines.length} item${lines.length === 1 ? '' : 's'}. Check them, then Add.`, 4000); }
-      } catch (e) { fail(e); }
-      b.disabled = false; b.innerHTML = label;
+      const before = $('#pg', s.el).value;
+      s.close();
+      bgRead({ kind: 'list', title: 'List', run: (p) => Receipt.readList(file, p), review: (lines) => {
+        if (!lines.length) return toast("Couldn't read a list in that picture", 4000);
+        openList((before.trim() ? before.trimEnd() + '\n' : '') + lines.join('\n'));
+        toast(`Read ${lines.length} item${lines.length === 1 ? '' : 's'}. Check them, then Add.`, 4000);
+      } });
     };
   };
+  $('#pasteg').onclick = () => openList();
   $('#copy').onclick = async () => {
     const txt = order.filter((a) => byAisle[a]).map((a) => `${a}\n` + byAisle[a].map((i) => `- ${i.name}${kinds[i.id].show ? ', ' + kinds[i.id].show : ''}${i.qty ? ' (' + i.qty + ')' : ''}`).join('\n')).join('\n\n');
     try { await navigator.clipboard.writeText(txt); toast('Copied'); } catch { toast('Copy not allowed here'); }
@@ -4245,29 +4360,42 @@ async function scanImage(file, max = 1568) {
     return await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.85));
   } catch { return file; }
 }
-async function snapPhoto(mode = 'auto', opts = {}) {
-  const file = opts.blob || opts.file || await pickPhoto();
-  if (!file) return;
-  const blob = opts.blob || await scanImage(file);
-  const busy = sheet(`<div class="row" style="gap:12px"><span class="spinner"></span><h2 style="margin:0">Looking at your photo...</h2></div>`, { sticky: true });
+// The photo scan (AI, on the PC): the picture shrunk, sent with what it should look for. Returns { res, blob }.
+async function scanCall(file, mode, day, blob) {
+  blob = blob || await scanImage(file);
   const fd = new FormData();
-  fd.append('file', blob, 'photo.jpg'); fd.append('mode', mode); fd.append('day', opts.date || todayISO());
-  let res;
-  try { res = await api('/api/scan', { method: 'POST', body: fd, timeout: 90000 }); } catch (e) {
-    busy.close();
-    if (opts.prev) opts.prev.show();
+  fd.append('file', blob, 'photo.jpg'); fd.append('mode', mode); fd.append('day', day || todayISO());
+  try { return { res: await api('/api/scan', { method: 'POST', body: fd, timeout: 90000 }), blob }; } catch (e) {
     if (e.status === 401) { S.set('scanToken', null); render(); } // turned off by the owner
-    return fail(e);
+    throw e;
   }
-  busy.close();
+}
+// What the scan found: the meal or grocery review sheet, or "No food found" with a way to try the other kind.
+function scanResult(res, mode, opts, blob) {
   if (res.kind === 'meal' && res.meal) return scanMealSheet(res.meal, blob, opts);
   if (res.kind === 'groceries' && res.items.length) return scanGrocerySheet(res.items, blob, opts);
-  if (opts.prev) { opts.prev.show(); return toast(mode === 'meal' ? 'No meal found in that photo' : 'No groceries found in that photo', 3500); }
   const s = sheet(`<h2>No food found</h2><p class="muted">Couldn't spot any food in that photo.</p>
     <div class="row end" style="margin-top:12px"><button class="btn" id="as-g">It's groceries</button><button class="btn" id="as-m">It's a meal</button>${mode === 'meal' ? '<button class="btn" id="as-t">Enter manually</button>' : ''}<button class="btn primary" data-close>OK</button></div>`);
   if ($('#as-t', s.el)) $('#as-t', s.el).onclick = () => { s.close(); logSheet({ date: opts.date || todayISO(), slot: opts.slot, custom: { photo: blob } }); };
   $('#as-g', s.el).onclick = () => { s.close(); snapPhoto('groceries', { ...opts, blob }); };
   $('#as-m', s.el).onclick = () => { s.close(); snapPhoto('meal', { ...opts, blob }); };
+}
+async function snapPhoto(mode = 'auto', opts = {}) {
+  const file = opts.blob || opts.file || await pickPhoto();
+  if (!file) return;
+  const day = opts.date || todayISO();
+  // From the menu: in the background. Switching kind inside a review sheet (opts.prev) keeps its place, so it waits.
+  if (!opts.prev) {
+    return bgRead({ kind: 'scan', title: mode === 'meal' ? 'Meal photo' : mode === 'groceries' ? 'Grocery photo' : 'Photo',
+      run: () => scanCall(file, mode, day, opts.blob), review: ({ res, blob }) => scanResult(res, mode, opts, blob) });
+  }
+  const busy = sheet(`<div class="row" style="gap:12px"><span class="spinner"></span><h2 style="margin:0">Looking at your photo...</h2></div>`, { sticky: true });
+  let got;
+  try { got = await scanCall(file, mode, day, opts.blob); } catch (e) { busy.close(); opts.prev.show(); return fail(e); }
+  busy.close();
+  const { res, blob } = got;
+  if (!(res.kind === 'meal' && res.meal) && !(res.kind === 'groceries' && res.items.length)) { opts.prev.show(); return toast(mode === 'meal' ? 'No meal found in that photo' : 'No groceries found in that photo', 3500); }
+  scanResult(res, mode, opts, blob);
 }
 // "It's a meal" / "It's groceries" hides this sheet with its edits and asks again; the new sheet's
 // Back button brings it back as it was. Finishing or cancelling the new sheet discards the hidden one.
@@ -4287,22 +4415,18 @@ function bindSwitch(s, id, mode, opts, blob) {
 async function receiptImport() {
   const file = await pickPhoto(false);
   if (!file) return;
-  const busy = sheet(`<div class="row" style="gap:12px"><span class="spinner"></span><h2 style="margin:0" id="rc-msg">Reading the receipt...</h2></div>
-    <p class="muted" style="margin-bottom:0">The first time takes a little longer while the text reader downloads.</p>`, { sticky: true });
-  let r;
-  try {
-    r = await Receipt.readReceipt(file, (p) => { const m = $('#rc-msg', busy.el); if (m) m.textContent = `Reading the receipt... ${Math.round(p * 100)}%`; });
-  } catch (e) { busy.close(); return fail(e); }
-  let items = [];
-  try { if (r.items.length) items = (await POST('/api/fridge/preview', { items: r.items, date: r.date })).items; } catch (e) { busy.close(); return fail(e); }
-  busy.close();
-  if (!items.length) {
-    const s = sheet(`<h2>No groceries found</h2><p class="muted">Couldn't read any food items on that receipt. A straight, well-lit photo of just the receipt works best, or a screenshot of a digital receipt.</p>
-      <div class="row end" style="margin-top:12px"><button class="btn" data-close>Close</button><button class="btn primary" id="rc-again">Try another</button></div>`);
-    $('#rc-again', s.el).onclick = () => { s.close(); receiptImport(); };
-    return;
-  }
-  scanGrocerySheet(items, null, { receipt: true, date: r.date && r.date <= todayISO() ? r.date : todayISO() });
+  bgRead({ kind: 'receipt', title: 'Receipt', review: ({ r, items }) => {
+    if (!items.length) {
+      const s = sheet(`<h2>No groceries found</h2><p class="muted">Couldn't read any food items on that receipt. A straight, well-lit photo of just the receipt works best, or a screenshot of a digital receipt.</p>
+        <div class="row end" style="margin-top:12px"><button class="btn" data-close>Close</button><button class="btn primary" id="rc-again">Try another</button></div>`);
+      $('#rc-again', s.el).onclick = () => { s.close(); receiptImport(); };
+      return;
+    }
+    scanGrocerySheet(items, null, { receipt: true, date: r.date && r.date <= todayISO() ? r.date : todayISO() });
+  }, run: async (progress) => {
+    const r = await Receipt.readReceipt(file, progress);
+    return { r, items: r.items.length ? (await POST('/api/fridge/preview', { items: r.items, date: r.date })).items : [] };
+  } });
 }
 // Nutrition Facts label: read on this device (web/label.js, the receipt reader, no AI), checked in a sheet,
 // then saved to the food catalog (POST /api/foods/label) so recipe estimates use the package's numbers.
@@ -4313,13 +4437,9 @@ const LABEL_FIELDS = [['kcal', 'Calories', ''], ['fat_g', 'Fat', 'g'], ['sat_fat
 async function labelFood(pre, onAdd) {
   const file = await pickPhoto(false);
   if (!file) return;
-  const busy = sheet(`<div class="row" style="gap:12px"><span class="spinner"></span><h2 style="margin:0" id="lb-msg">Reading the label...</h2></div>
-    <p class="muted" style="margin-bottom:0">The first time takes a little longer while the text reader downloads.</p>`, { sticky: true });
-  let r;
-  try {
-    r = await Label.readLabel(file, (p) => { const m = $('#lb-msg', busy.el); if (m) m.textContent = `Reading the label... ${Math.round(p * 100)}%`; });
-  } catch (e) { busy.close(); return fail(e); }
-  busy.close();
+  bgRead({ kind: 'label', title: pre.name ? `${pre.name} label` : 'Label', run: (p) => Label.readLabel(file, p), review: (r) => labelFoodSheet(r, pre, onAdd) });
+}
+function labelFoodSheet(r, pre, onAdd) {
   const sv = (r.serving || '').match(/^([\d\s/.½¼¾⅓⅔]+)\s*(.*)$/), pk = (r.package || '').match(/^([\d.]+)\s*(fl oz|oz|lb|kg|g|ml|l)$/i);
   const amt0 = pre.qty || pre.unit ? { qty: pre.qty || '', unit: pre.unit || '' } : pk ? { qty: pk[1], unit: pk[2] } : r.package ? { qty: '1', unit: r.package }
     : sv ? { qty: sv[1].trim(), unit: sv[2] } : { qty: '', unit: '' };

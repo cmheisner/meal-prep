@@ -1181,3 +1181,12 @@ ol.howto li { line-height: 1.45; }
 .thawnote { display: flex; align-items: center; gap: 8px; margin-top: 10px; padding: 10px 12px; border-radius: 12px;
   background: color-mix(in srgb, #4a90c2 12%, var(--surface)); font-size: .9rem; }
 .thawnote > svg { width: 18px; height: 18px; flex: none; color: #4a90c2; }
+
+/* Background readers (photo / receipt / label reading): a small tray above the tab bar, left of the toast and button. */
+.bgtray { position: fixed; left: 12px; right: 12px; bottom: calc(var(--tabbar-h) + 76px + env(safe-area-inset-bottom)); z-index: 58; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; pointer-events: none; }
+.bgtray:empty { display: none; }
+.bgchip { pointer-events: auto; display: flex; align-items: center; gap: 10px; max-width: 100%; background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: 7px 8px 7px 14px; font-weight: 600; font-size: .9rem; box-shadow: 0 4px 16px rgba(0, 0, 0, .28); }
+.bgchip .spinner { flex: none; }
+.bgchip .bgt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bgchip .btn { flex: none; }
+@media (min-width: 900px) { .bgtray { bottom: 84px; } }

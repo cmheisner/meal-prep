@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-12-18: Photo and label readers run in the background
+
+- Reading a photo no longer holds the app: the nutrition label, receipt, grocery-list screenshot, food screenshot,
+  the recipe editor's Scan a label and the AI photo scan now run in the background while you keep using the app.
+  A chip above the tab bar shows "Reading the ... 40%"; when it's done a toast and the chip say "Check it", and
+  tapping opens the review sheet as before. Nothing opens by itself. Reads go one at a time (several can be queued),
+  and the chip stays until opened or dismissed, so another toast can't lose a result.
+- Log food → Take a picture → label: after both pictures a small sheet asks only the food name and meal. The entry is
+  in the diary at once with the front picture and "Reading the label…" instead of calories. Check it opens the label
+  sheet (with Servings you had) and fills the entry in. Closing or reloading the app mid-read leaves "Label not read":
+  tap it, then Edit food has Read the label again (or type the numbers).
+- Receipts and AI grocery scans add nothing until you review them (no placeholder rows), so unchecked guesses never
+  land in My kitchen. Switching a scan between meal and groceries inside its review sheet still waits for the answer.
+- App cache v132. No server change.
+
 ## 2026-12-18: Label reader: reads hard bottle labels several ways
 
 - A Nutrition Facts panel on a curved, shiny glass bottle (white print on black, tilted) read as nothing. The reader
