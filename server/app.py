@@ -4649,9 +4649,9 @@ def prices_pref(body: dict):
     if body.get("food"):
         key = food_pref_key(str(body["food"]))
     if not key:
-        raise HTTPException(400, "key")
+        raise HTTPException(400, "Which aisle, item or food is this store for?")
     if value and value not in ("cheapest", "none") and not (value.startswith("store:") and _store_name(value[6:])):
-        raise HTTPException(400, "value")
+        raise HTTPException(400, "Pick a store, Cheapest or Just show prices.")
     with db(True) as con:
         if value:
             con.execute("INSERT INTO price_pref(household_id, key, value) VALUES(?,?,?) "

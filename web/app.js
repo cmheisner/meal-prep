@@ -3952,7 +3952,11 @@ function storeFieldWire(el) {
 const storeNames = () => GET('/api/prices/stores').catch(() => []);
 async function saveFoodStore(name, p, value) {
   if (value === (p?.own || '')) return false;
-  await PUT('/api/prices/pref', { food: name, value });
+  try { await PUT('/api/prices/pref', { food: name, value }); } catch (e) {
+    // A server from before store picks (needs git pull + restart) answers 400 "key": it doesn't know `food`.
+    if (e.status === 400 && e.message === 'key') throw new ApiError("Couldn't save the store: the server on your PC needs updating. Run git pull there, then restart MealPrepAPI.", 400, false);
+    throw e;
+  }
   return true;
 }
 async function groceryStoreSheet(it, p) {
@@ -3963,7 +3967,7 @@ async function groceryStoreSheet(it, p) {
   const value = storeFieldWire(s.el);
   $('#gs-ok', s.el).onclick = async () => {
     const v = value(); if (v == null) return $('#gs-n', s.el).focus();
-    try { if (await saveFoodStore(it.name, p, v)) toast(v.startsWith('store:') ? `${it.name}: ${v.slice(6)}` : 'Saved'); s.close(); render(); } catch (e) { fail(e); }
+    try { if (await saveFoodStore(it.name, p, v)) toast(v.startsWith('store:') ? `${it.name}: ${v.slice(6)}` : 'Saved'); s.close(); render(); } catch (e) { console.error(e); toast(e.message || String(e), 8000); }
   };
 }
 function groceryEdit(it, prefs = {}, price = null) {

@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-19: Clearer message when a store pick can't be saved
+
+- Saving a grocery item's store on a PC server that hasn't been updated showed only "key". It now says the server
+  on the PC needs a git pull and a MealPrepAPI restart, and stays up long enough to read. The server's own
+  messages for a bad store pick are plain sentences too.
+- App cache v137. Server change: git pull and restart MealPrepAPI.
+
 ## 2026-12-19: Grocery list: pick a store for any item
 
 - Tap a grocery item → Set my store (or double tap → Edit item → My store for it) and pick a store, e.g. Eggs at
