@@ -231,7 +231,7 @@ CREATE TABLE IF NOT EXISTS stores (
 CREATE TABLE IF NOT EXISTS receipt_names (
   household_id INTEGER NOT NULL, rkey TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY (household_id, rkey)
 );
--- Where to buy: key 'aisle:<aisle>' or a product's pkey; value 'cheapest' | 'none' | 'store:<name>'.
+-- Where to buy: key 'aisle:<aisle>', a product's pkey, or 'food:<item_key>' (picked on the grocery list); value 'cheapest' | 'none' | 'store:<name>'.
 CREATE TABLE IF NOT EXISTS price_pref (
   household_id INTEGER NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (household_id, key)
 );
@@ -4614,23 +4614,40 @@ def prices_grocery():
     for it in items:
         want = set(_words(item_key(it["name"]))) or set(_words(it["name"]))
         aisle = it["aisle"] or guess_aisle(it["name"])
+        fkey = food_pref_key(it["name"])
+        own = prefs.get(fkey, "")  # picked on the grocery list for this food ("eggs" -> Frederick's); wins over the rest
         # the item's words all in a priced name ("eggs" -> "large white eggs"): fewest extra words, then newest.
         # Fresh food only matches its own aisle (strawberries aren't the freeze-dried ones).
         hits = [(len(w - want), -max(x["id"] for x in g["latest"]), g) for g, w in gw
                 if want and want <= w and (aisle not in NO_COMPARE or g["aisle"] == aisle)]
         g = min(hits, key=lambda h: h[:2])[2] if hits else None
         if g:
-            out[it["id"]] = {"key": g["key"], "name": g["name"], "mode": g["mode"], "suggest": g["suggest"], "prices": g["latest"]}
+            mode = own or g["mode"]
+            sg = _suggest(mode, {x["store"]: x for x in g["latest"]}) if own else g["suggest"]
+            out[it["id"]] = {"key": g["key"], "name": g["name"], "mode": mode, "suggest": sg, "prices": g["latest"],
+                             "food_key": fkey, "own": own}
         else:
-            mode = _price_mode(prefs, "", aisle)
+            mode = own or _price_mode(prefs, "", aisle)
             if mode.startswith("store:"):
-                out[it["id"]] = {"key": "", "mode": mode, "suggest": {"store": mode[6:], "why": "pick"}, "prices": []}
+                out[it["id"]] = {"key": "", "mode": mode, "suggest": {"store": mode[6:], "why": "pick"}, "prices": [],
+                                 "food_key": fkey, "own": own}
+            elif own:  # Cheapest / Just show prices picked, but no prices saved for it yet
+                out[it["id"]] = {"key": "", "mode": mode, "suggest": None, "prices": [], "food_key": fkey, "own": own}
     return out
 
 
-@app.put("/api/prices/pref", dependencies=auth, summary="Where to buy an aisle or item: cheapest, none, store:<name>, or '' (default)")
+def food_pref_key(name: str) -> str:
+    """Where a store picked on the grocery list is kept: the food itself (its words without sizes or
+    descriptors), so "Eggs", "eggs (dozen)" and next week's eggs all follow the same pick."""
+    k = item_key(name)
+    return "food:" + k if k else ""
+
+
+@app.put("/api/prices/pref", dependencies=auth, summary="Where to buy an aisle, item or food (food: a grocery item's name): cheapest, none, store:<name>, or '' (default)")
 def prices_pref(body: dict):
     key, value = str(body.get("key") or "").strip(), str(body.get("value") or "").strip()
+    if body.get("food"):
+        key = food_pref_key(str(body["food"]))
     if not key:
         raise HTTPException(400, "key")
     if value and value not in ("cheapest", "none") and not (value.startswith("store:") and _store_name(value[6:])):
