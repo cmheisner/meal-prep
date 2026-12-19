@@ -34,7 +34,7 @@ from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.security.api_key import APIKeyHeader
 from fastapi.staticfiles import StaticFiles
 
-from server import images, mailer, online_foods, recipe_import, shelf_life, sugar, units, vision
+from server import images, mailer, online_foods, packages, recipe_import, shelf_life, sugar, units, vision
 
 try:
     from dotenv import load_dotenv
@@ -449,6 +449,10 @@ def init_db() -> None:
     # Kind of an item (apples: 'Honeycrisp'); groups and kinds are in web/varieties.js. '' = no pick
     # (the grocery row then shows the household's usual kind from item_pref, or none).
     _add_column(con, "grocery", "variety", "TEXT DEFAULT ''")
+    # What planned meals need of a row bought in store packages ('1 cup' of rice for '1 × 2 lb bag'), so the
+    # next meal can share the bag; the same per meal in grocery_plan.need. '' = a row in plain amounts.
+    _add_column(con, "grocery", "need", "TEXT DEFAULT ''")
+    _add_column(con, "grocery_plan", "need", "TEXT DEFAULT ''")
     _add_column(con, "ingredients", "variety", "TEXT DEFAULT ''")  # the recipe's recommended kind
     # How much of it ends up in the food ('3 tbsp' of a quart of frying oil); '' = all of it (or the fry default).
     _add_column(con, "ingredients", "eaten", "TEXT DEFAULT ''")
@@ -1820,11 +1824,21 @@ def _fmt(x: float) -> str:
     return " ".join(p for p in (str(whole) if whole else "", best) if p) or "0"
 
 
+_PACKS = re.compile(r"^\s*(\d+)\s*×\s*(.+?)\s*$")  # '2 × 15 oz can': two of the same package
+
+
 def merge_qty(old: str, new: str) -> str:
-    """'1/8 teaspoon' + '1/2 tsp' -> '5/8 tsp'. Terms with different units stay as 'a + b'."""
+    """'1/8 teaspoon' + '1/2 tsp' -> '5/8 tsp'; '1 × 2 lb bag' + '1 × 2 lb bag' -> '2 × 2 lb bag'.
+    Terms with different units stay as 'a + b'."""
     terms = [t for t in (old or "").split(" + ") if t]
     if not new:
         return " + ".join(terms)
+    pm = _PACKS.match(new)
+    for i, t in enumerate(terms if pm else []):
+        tm = _PACKS.match(t)
+        if tm and tm.group(2).lower() == pm.group(2).lower():
+            terms[i] = f"{int(tm.group(1)) + int(pm.group(1))} × {tm.group(2)}"
+            return " + ".join(terms)
     m = _NUM.match(new)
     if m and m.group(2).lower() in UNIT_ALIASES:
         unit = UNIT_ALIASES[m.group(2).lower()]
@@ -1845,6 +1859,16 @@ def unmerge_qty(total: str, part: str) -> tuple[str, bool]:
     part = (part or "").strip()
     if not part:
         return " + ".join(terms), False
+    pm = _PACKS.match(part)
+    for i, t in enumerate(terms if pm else []):
+        tm = _PACKS.match(t)
+        if tm and tm.group(2).lower() == pm.group(2).lower():
+            left = int(tm.group(1)) - int(pm.group(1))
+            if left > 0:
+                terms[i] = f"{left} × {tm.group(2)}"
+            else:
+                del terms[i]
+            return " + ".join(terms), True
     m = _NUM.match(part)
     unit = UNIT_ALIASES.get(m.group(2).lower()) if m else None
     if unit is not None:
@@ -1875,34 +1899,78 @@ def grocery_list():
     return out
 
 
+def _count_note(note: str, words: str) -> str:
+    """The note with a count package's size ('10 count') as it is now, in place of the old one."""
+    note = re.sub(r"(,\s*)?\b\d+ count\b(,\s*)?", lambda m: ", " if m.group(1) and m.group(2) else "", note or "").strip(", ")
+    return units.note_with(note, [words]) if words else note
+
+
+def _pack_qty(packer: "_Packer", need: str) -> tuple[str, str]:
+    """(qty, words for the note) of the packages for this need; ('', '') when it can't be rounded."""
+    try:
+        q = packer.qty(need)
+    except Exception:  # an odd size or amount: list the exact amount rather than fail the plan
+        q = None
+    if not q:
+        return "", ""
+    qty, extra = units.norm_text(q)
+    return qty, ", ".join(extra)
+
+
 def _grocery_add(con, items: list[dict]) -> dict:
+    """Add rows (or more to an unticked row of the same item). An item with `need` (a meal's shortfall in the
+    recipe's amounts, with `row` = its ingredient row) is bought in store packages when its size is known:
+    `it["link_qty"]` / `it["link_need"]` then say what it added, for _shop's grocery_plan link."""
     ids, added, merged = [], [], []
     for it in items:
-        name = (it.get("name") or "").strip()
+        name, src = (it.get("name") or "").strip(), it
         if not name:
             continue
-        qty, extra = units.norm_text(it.get("qty"))
+        need = (it.get("need") or "").strip()
+        try:
+            packer = _Packer(con, name, it.get("row")) if need else None
+        except Exception:
+            packer = None
+        pq, pnote = _pack_qty(packer, need) if packer else ("", "")
+        qty, extra = units.norm_text(pq or it.get("qty"))
+        src["link_qty"], src["link_need"] = qty, need if pq else ""
+        if pnote:
+            extra = [pnote, *extra]
         if extra:
             it = {**it, "note": units.note_with(it.get("note"), extra)}
         variety = (it.get("variety") or "").strip()
         # Same item already on the list and not bought yet: combine quantities instead of a duplicate row.
         # A picked kind only joins a row of that same kind (Granny Smith for a pie doesn't turn the
         # snacking apples into Granny Smith); no kind joins any row of the item, a no-kind row first.
-        q = "SELECT id, qty, note FROM grocery WHERE household_id=? AND checked=0 AND lower(name)=lower(?)"
+        q = "SELECT id, qty, note, need FROM grocery WHERE household_id=? AND checked=0 AND lower(name)=lower(?)"
         dup = one(con.execute(q + " AND lower(COALESCE(variety,''))=lower(?)", (gh(), name, variety))) if variety else \
             one(con.execute(q + " ORDER BY COALESCE(variety,'')<>'', id", (gh(), name)))
         if dup:
-            merged_qty = merge_qty(dup["qty"], qty)
+            old_need = dup["need"] or ""
+            # Bought in packages by meals and not changed by hand: the packages for everything they need,
+            # so a second cup of rice shares the bag (an edited row only gets more added to it).
+            # A row with no amount (rice typed in) takes the packages and is worked out like a meal's from now on.
+            total = merge_qty(old_need, need) if pq and (old_need or not dup["qty"]) else ""
+            tq, tnote = _pack_qty(packer, total) if total and (not dup["qty"] or _pack_qty(packer, old_need)[0] == dup["qty"]) else ("", "")
+            if tq:
+                merged_qty, new_need = tq, total
+                if re.search(r"\d+ count\b", dup["note"] or "") or tnote:
+                    con.execute("UPDATE grocery SET note=? WHERE id=?", (_count_note(dup["note"], tnote), dup["id"]))
+                    dup = {**dup, "note": _count_note(dup["note"], tnote)}
+            else:
+                merged_qty, new_need = merge_qty(dup["qty"], qty), old_need
+                src["link_need"] = ""
             note = (it.get("note") or "").strip()
             if note and not dup["note"]:  # keep a description added with the second copy
                 con.execute("UPDATE grocery SET note=? WHERE id=?", (note, dup["id"]))
-            con.execute("UPDATE grocery SET qty=? WHERE id=?", (merged_qty, dup["id"]))
+            con.execute("UPDATE grocery SET qty=?, need=? WHERE id=?", (merged_qty, new_need, dup["id"]))
             ids.append(dup["id"])
-            merged.append({"id": dup["id"], "qty": dup["qty"]})
+            merged.append({"id": dup["id"], "qty": dup["qty"], "need": old_need})
             continue
         new_id = _insert(con, "grocery", {
             "name": name, "qty": qty, "aisle": it.get("aisle") or guess_aisle(name),
             "recipe_id": it.get("recipe_id"), "note": it.get("note", ""), "variety": variety, "created_at": now(),
+            "need": need if pq else "",
         })
         ids.append(new_id)
         added.append(new_id)
@@ -1923,6 +1991,8 @@ def undo_grocery(body: dict):
             con.execute("DELETE FROM grocery WHERE id=? AND household_id=?", (int(gid), gh()))
         for m in reversed(body.get("merged") or []):  # oldest quantity wins
             con.execute("UPDATE grocery SET qty=? WHERE id=? AND household_id=?", (m.get("qty") or "", int(m["id"]), gh()))
+            if "need" in m:
+                con.execute("UPDATE grocery SET need=? WHERE id=? AND household_id=?", (m.get("need") or "", int(m["id"]), gh()))
     return {"ok": True}
 
 
@@ -2616,7 +2686,8 @@ def _needs(r: dict, factor: float, mods=None) -> list[dict]:
         t = _term(" ".join(x for x in (str(i["qty"] or ""), i["unit"] or "") if x))
         if t and not i.get("extra"):
             t["amt"] *= factor
-        out.append({"name": name, "term": t, "variety": (i.get("variety") or "").strip(), "prefer": i.get("fridge_id")})
+        out.append({"name": name, "term": t, "variety": (i.get("variety") or "").strip(), "prefer": i.get("fridge_id"),
+                    "row": i, "factor": 1.0 if i.get("extra") else factor})
     return out
 
 
@@ -2683,6 +2754,168 @@ def _convert(con, it: dict, t: dict) -> tuple[Optional[float], Optional[dict]]:
     return k, {**to, "amt": t["amt"] * k}
 
 
+# Store packages. The grocery list says what to buy: rice comes in a bag, so a meal short of a cup of rice lists
+# '1 × 2 lb bag', and the next meal that needs a cup shares that bag. Sizes come from what the household bought
+# before (item_use.size), an edited catalog food, else the typical sizes in server/packages.py. A size that is a
+# guess ('~1-2.5 oz jar') only ever stands for one package. Nothing fits (eggs, '1 head', 'sold by weight'), or the
+# amount can't be compared with the package ('2 cups' of a food with no cup weight): the exact amount, as before.
+_PACK_CONT = {"bag": "bag", "jar": "jar", "bottle": "bottle", "can": "can", "box": "box", "tub": "tub",
+              "carton": "carton", "pouch": "pouch", "container": "container", "package": "package",
+              "packet": "packet", "pack": "package", "block": "package", "tray": "package", "clamshell": "package",
+              "wedge": "package", "roll": "package", "loaf": "package", "canister": "container", "cup": "container",
+              "jug": "bottle", "tin": "can", "envelope": "packet"}
+_PACK_UNIT = {"fl oz": "fl oz", "oz": "oz", "lb": "lb", "lbs": "lb", "g": "g", "kg": "kg", "ml": "ml", "l": "l",
+              "gal": "gallon", "qt": "quart", "pt": "pint"}
+_PACK_SIZE = re.compile(r"^(~)?\s*(\d+ \d+/\d+|\d+/\d+|\d+(?:\.\d+)?)(\s*-\s*\d+(?:\.\d+)?)?\s*-?\s*"
+                        r"(fl oz|oz|lbs?|kg|g|ml|l|gal|qt|pt)\b\.?\s*(.*)$", re.I)
+_PACK_COUNT = re.compile(r"^(~)?\s*(\d+)\s*-?\s*(?:count|ct)\b\s*(.*)$", re.I)
+# A variant word in an option ('(dry)', 'frozen bag') that the ingredient doesn't say: not that one.
+_PACK_FORMS = {"frozen", "canned", "fresh", "dry", "dried", "instant", "mix", "shredded", "grated", "minced",
+               "sliced", "refrigerated", "warehouse", "concentrate", "powder"}
+_COUNTISH = {"", "each", "whole", "large", "medium", "small", "piece", "count"}
+# The recipe's form of a food goes on the list: 'broccoli florets, frozen' is bought as frozen broccoli florets.
+_BUY_FORM = re.compile(r"(?<!\bif )(?<!\bor )\b(frozen|canned|fresh)\b(?! or\b)", re.I)
+
+
+def _buy_name(need: dict) -> str:
+    """The grocery name: the ingredient, with frozen / canned / fresh when the recipe says so only in a note
+    ('broccoli florets (frozen)', prep 'frozen, thawed'). A can in the unit already says canned."""
+    name, i = need["name"], need.get("row") or {}
+    said = [m.group(1).lower() for m in _BUY_FORM.finditer(f"{i.get('item') or ''}, {i.get('prep') or ''}")]
+    have = set(re.findall(r"[a-z]+", name.lower()))
+    add = [w for w in dict.fromkeys(said) if w not in have and not (w == "canned" and _container(i.get("unit")) == "can")]
+    if "frozen" in add and "fresh" in add:  # 'fresh or frozen' either way: say neither
+        add = [w for w in add if w not in ("frozen", "fresh")]
+    return " ".join([*add, name])
+
+
+def _pack_option(text: str, pos: int) -> Optional[dict]:
+    """One package option ('2 lb bag', '~1-2.5 oz jar', '10 count (~17 oz)') -> its size; None if it isn't one."""
+    text = re.sub(r"(\d)\s*½", r"\1 1/2", (text or "").replace("½", "1/2")).strip()
+    quals: set = set()
+    for par in re.findall(r"\(([^)]*)\)", text):  # '(dry)' is a variant, '(~17 oz)' only a size note
+        if not re.search(r"\d", par):
+            quals |= set(_words(par))
+    bare = re.sub(r"\s*\([^)]*\)", "", text).strip()
+    m = _PACK_SIZE.match(bare)
+    if m:
+        rest = _words(m.group(5))
+        cont = next((_PACK_CONT[w] for w in rest if w in _PACK_CONT), "")
+        unit = _PACK_UNIT.get(m.group(4).lower())
+        if not cont or not unit:
+            return None
+        t = _term(f"1 × {m.group(2)} {unit} {cont}")
+        if not t or not t.get("inner"):
+            return None
+        return {"key": t["key"], "amt": t["f"], "term": t, "cont": cont, "approx": bool(m.group(1) or m.group(3)),
+                "words": set(rest) - set(_PACK_CONT) | quals, "quals": quals, "pos": pos}
+    m = _PACK_COUNT.match(bare)
+    if m and int(m.group(2)) > 1:
+        rest = _words(m.group(3))
+        return {"key": "n", "amt": float(m.group(2)), "term": None, "cont": "package", "approx": bool(m.group(1)),
+                "words": set(rest) - set(_PACK_CONT) | quals, "quals": quals, "pos": pos}
+    return None
+
+
+def _pack_options(con, name: str, food: Optional[dict]) -> list[dict]:
+    texts = []
+    u = _use_of(con, name)
+    if u and u["size"]:  # what this household bought before: '1 × 4 oz jar'
+        texts.append(re.sub(r"^\s*1\s*×\s*", "", u["size"]))
+    if food and food.get("edited") and food.get("package"):
+        texts += re.split(r"\s*[·•\u00b7]\s*", food["package"])
+    texts += re.split(r"\s*·\s*", packages.typical(name))
+    if food and not food.get("edited") and food.get("package"):
+        texts += re.split(r"\s*[·•\u00b7]\s*", food["package"])
+    out, seen = [], set()
+    for i, x in enumerate(texts):
+        o = _pack_option(x, i)
+        if o and (o["key"], round(o["amt"], 2), o["cont"]) not in seen:
+            seen.add((o["key"], round(o["amt"], 2), o["cont"]))
+            o["own"] = bool(u and u["size"]) and i == 0
+            out.append(o)
+    return out
+
+
+class _Packer:
+    """Rounds what a food's meals need ('1 cup', '1 cup + 8 oz') up to store packages, for one grocery name."""
+
+    def __init__(self, con, name: str, row: Optional[dict] = None):
+        self.name = name
+        self.foods = _match_foods(name, (row or {}).get("prep", ""), (row or {}).get("unit", ""))
+        self.opts = _pack_options(con, name, self.foods[0] if self.foods else None)
+        u = _use_of(con, name)
+        self.g_tsp = u["g_per_tsp"] if u and u["g_per_tsp"] else None
+        self.words = set(_words(name)) | set(_words((row or {}).get("prep", ""))) | set(_words((row or {}).get("variety", "")))
+
+    def _grams(self, t: dict, text: str) -> Optional[float]:
+        if t["key"] == "wt":
+            return t["amt"]
+        if t["key"] == "vol" and self.g_tsp:
+            return t["amt"] * self.g_tsp
+        m = _NUM.match(text)
+        for f in self.foods:
+            g = _grams(m.group(1), m.group(2), f) if m else None
+            if g:
+                return g
+        return None
+
+    def _in(self, o: dict, need: str) -> Optional[float]:
+        """The need in the option's unit (grams, teaspoons, pieces); None if a part can't be compared."""
+        total = 0.0
+        for part in (need or "").split(" + "):
+            part = part.strip()
+            t = _term(part)
+            if not t or t.get("inner") or t["key"] in _CONTAINERS or _container(t["word"]):
+                return None  # no amount, or already a can / jar: nothing to round
+            if t["key"] == o["key"]:
+                total += t["amt"]
+                continue
+            count = t["key"] in _COUNTISH or set(_words(t["key"])) <= self.words
+            if o["key"] == "n" and count:
+                total += t["amt"]
+                continue
+            g = self._grams(t, part)
+            if g is None:
+                return None
+            if o["key"] == "wt":
+                total += g
+            elif o["key"] == "vol" and self.g_tsp:
+                total += g / self.g_tsp
+            elif o["key"] == "n" and self.foods:  # grams -> pieces through a piece's weight
+                one_g = next((x for f in self.foods if (x := _grams("1", "", f))), None)
+                if not one_g:
+                    return None
+                total += g / one_g
+            else:
+                return None
+        return total or None
+
+    def qty(self, need: str) -> Optional[str]:
+        """'1 cup' of rice -> '1 × 2 lb bag'; None = list the exact amount."""
+        best = None
+        for o in self.opts:
+            amt = self._in(o, need)
+            if not amt:
+                continue
+            n = max(1, -int(-(amt / o["amt"] - 1e-6) // 1))
+            if o["approx"] and n > 1:
+                continue
+            hit = len(o["words"] & self.words)
+            miss = len({w for w in o["words"] if w in _PACK_FORMS} - self.words) + len(o["quals"] - self.words - _PACK_FORMS)
+            key = (miss - 2 * hit - o.get("own", False), n, o["approx"], n * o["amt"], o["pos"])
+            if best is None or key < best[0]:
+                best = (key, o, n)
+        if not best:
+            return None
+        _, o, n = best
+        if o["key"] == "n":  # the count goes to the note: '1 package', '10 count'
+            return f"{n} pack{'s' if n > 1 else ''} ({int(o['amt'])} count)"
+        if o["approx"]:
+            return f"1 {o['cont']}"
+        return _fmt_term(o["term"], o["term"]["f"] * n)
+
+
 def _shop(con, rid: int, servings: Optional[float], plan_id: Optional[int] = None, mods=None) -> dict:
     """Choose a meal: set aside what the fridge has (for a planned meal) and list the rest to buy."""
     r = _full_recipe(con, rid)
@@ -2697,16 +2930,18 @@ def _shop(con, rid: int, servings: Optional[float], plan_id: Optional[int] = Non
                 _insert(con, "plan_use", {"plan_id": plan_id, "fridge_id": it["id"], "qty": _fmt_term(t, amt) if t else ""})
         if missing > 0:
             t = need["term"]
-            buy.append({"name": need["name"], "recipe_id": rid, "variety": need["variety"],
-                        "qty": _fmt_term(t, missing) if t else ""})
+            exact = _fmt_term(t, missing) if t else ""
+            # bought in store packages where the size is known ('1 × 2 lb bag'), else this exact amount
+            buy.append({"name": _buy_name(need), "recipe_id": rid, "variety": need["variety"], "qty": exact,
+                        "need": exact, "row": need["row"]})
     res = _grocery_add(con, buy)
     if plan_id:
         con.execute("UPDATE plan SET shopped=1 WHERE id=?", (plan_id,))
         # Remember what this meal put on the list, so taking it off the plan can take it back (_unshop).
         added = set(res["added"])
         for it, gid in zip(buy, res["ids"]):  # one id per item, in order (every name here is non-empty)
-            con.execute("INSERT INTO grocery_plan(grocery_id, plan_id, qty, added) VALUES(?, ?, ?, ?)",
-                        (gid, plan_id, it["qty"], int(gid in added)))
+            con.execute("INSERT INTO grocery_plan(grocery_id, plan_id, qty, added, need) VALUES(?, ?, ?, ?, ?)",
+                        (gid, plan_id, it["link_qty"], int(gid in added), it["link_need"]))
     return {**res, "from_fridge": from_fridge}
 
 
@@ -2723,6 +2958,30 @@ def _unshop(con, plan_id: int) -> dict:
             continue
         others = con.execute("SELECT COUNT(*) FROM grocery_plan WHERE grocery_id=? AND plan_id<>?",
                              (g["id"], plan_id)).fetchone()[0]
+        packer = None
+        if link.get("need") and g.get("need"):  # bought in packages: the packages for what the rest still need
+            try:
+                packer = _Packer(con, g["name"])
+            except Exception:
+                packer = None
+        if packer:
+            if _pack_qty(packer, g["need"])[0] == (g["qty"] or ""):
+                left = unmerge_qty(g["need"], link["need"])[0]
+                if not left and not others and link["added"]:
+                    con.execute("DELETE FROM grocery WHERE id=?", (g["id"],))
+                    removed.append(g["name"])
+                else:
+                    q, qnote = _pack_qty(packer, left) if left else ("", "")
+                    con.execute("UPDATE grocery SET qty=?, need=? WHERE id=?", (q or g["qty"], left, g["id"]))
+                    if q and re.search(r"\d+ count\b", g["note"] or ""):
+                        con.execute("UPDATE grocery SET note=? WHERE id=?", (_count_note(g["note"], qnote), g["id"]))
+                    if q != g["qty"]:
+                        reduced.append(g["name"])
+                    if link["added"] and others:
+                        con.execute("UPDATE grocery_plan SET added=1 WHERE id=(SELECT MIN(id) FROM grocery_plan "
+                                    "WHERE grocery_id=? AND plan_id<>?)", (g["id"], plan_id))
+                con.execute("DELETE FROM grocery_plan WHERE id=?", (link["id"],))
+                continue
         qty, hit = unmerge_qty(g["qty"], link["qty"])
         # Delete only a row this meal created and nothing else has added to since.
         if not others and link["added"] and (not qty if hit else (g["qty"] or "") == (link["qty"] or "")):
@@ -2732,6 +2991,8 @@ def _unshop(con, plan_id: int) -> dict:
             if hit:
                 con.execute("UPDATE grocery SET qty=? WHERE id=?", (qty, g["id"]))
                 reduced.append(g["name"])
+            if link.get("need") and g.get("need"):
+                con.execute("UPDATE grocery SET need=? WHERE id=?", (unmerge_qty(g["need"], link["need"])[0], g["id"]))
             if link["added"] and others:  # the row is now the next meal's to remove
                 con.execute("UPDATE grocery_plan SET added=1 WHERE id=(SELECT MIN(id) FROM grocery_plan "
                             "WHERE grocery_id=? AND plan_id<>?)", (g["id"], plan_id))

@@ -138,12 +138,25 @@ every-day meal uses `daily = {runout, days, uses}`: stock (converted through `g_
 today's unmade ones first. Running low (`_low_items`: `days <= LOW_DAYS`, checked in `_repeats_due` so the tick runs)
 or used up (`_consume` → `_list_used_up`, when no row of it is left) → `_list_low` adds one container to the grocery
 list unless it's already there, and sets `item_use.listed`; `_stock` clears it, so it's listed once per purchase.
-`grocery_plan` (grocery_id, plan_id, qty, added) records what each planned meal put on the list (`added` = it
+`grocery_plan` (grocery_id, plan_id, qty, added, need) records what each planned meal put on the list (`added` = it
 created the row rather than merging into one). `DELETE /api/plan/{id}` on a meal not yet made calls `_unshop`:
 for each unticked row it takes back that meal's amount (`unmerge_qty`), deletes the row only if the meal created
 it and nothing else added to it since, and passes `added` to the next meal on the row. `plan_use` cascades, so
 set-aside stock is freed. `GET /api/plan` gives `grocery_n` (unticked rows linked) for the app's confirm.
 Rows re-added by `_set_sharing` lose their links (they're then plain rows).
+Store packages (`_Packer`, `_grocery_add`): `_shop` passes each shortfall as `need` with its ingredient row, and
+the row is listed as whole packages when a size is known: `item_use.size` (what the household bought), an edited
+catalog food's `package`, `packages.typical(name)`, then the matched food's `package` (`_pack_option` reads
+'2 lb bag', '~1-2.5 oz jar', '10 count'). The need is compared in the package's unit, through grams
+(`item_use.g_per_tsp`, else the matched food's portions via `_grams`) when the units differ. Options are ranked by
+variant words ('frozen', '(dry)', 'of florets') against the ingredient, then fewest packages, then the smallest
+total; a guessed size ('~', a range) only stands for one package. Count packs are 'N packages' with 'N count' in the
+note. No size, no comparison, or an amount already in cans/jars: the exact amount, as before. `grocery.need` and
+`grocery_plan.need` hold the meals' amounts, so a second meal recomputes the packages for the total (a cup of rice
+shares the 2 lb bag) and `_unshop` recomputes them for what's left; a row whose qty was changed by hand (no longer
+the packages for its need) only has packages added and taken back (`merge_qty` / `unmerge_qty` add '1 × 2 lb bag'
+terms). `_buy_name` adds frozen / canned / fresh to the grocery name when the recipe says so only in a note or the
+prep ('broccoli florets (frozen)'), so the right product (and its package sizes) is listed.
 
 Food catalog (`foods`): the recipe sheet's 66 foods plus ~6,900 generic foods from USDA
 FoodData Central SR Legacy (public domain), loaded by `importer/import_usda.py`. The importer
