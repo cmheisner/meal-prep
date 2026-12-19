@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-19: Grocery list: buy whole packages, in the form the recipe calls for
+
+- What a planned meal is missing goes on the grocery list as store packages, not the recipe's exact amount: a
+  cup of rice is "1 × 2 lb bag", a pound of ground beef "1 × 1 lb package", 8 tortillas "1 package" (8 count).
+  The size is the one you bought before when the app knows it, else the typical store size. A second meal that
+  needs another cup of rice shares the same bag, and taking a meal off the plan works the packages out again.
+  The row also says what the meals need ("meals need 2 cups").
+- Things with no usual package (eggs, a head of lettuce, meat sold by weight) or that the app can't weigh still
+  show the exact amount, as before. A row you changed by hand keeps your amount; meals only add to it.
+- When a recipe says frozen, canned or fresh in its note ("broccoli florets, frozen"), the grocery item says so too
+  ("frozen broccoli florets"), with that form's package sizes.
+- App cache v138. Server change: git pull and restart MealPrepAPI.
+
 ## 2026-12-19: Clearer message when a store pick can't be saved
 
 - Saving a grocery item's store on a PC server that hasn't been updated showed only "key". It now says the server
