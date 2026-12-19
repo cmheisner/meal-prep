@@ -247,7 +247,11 @@ cheapest for anything with a barcode or outside `NO_COMPARE` (Produce, Meat & Se
 just show prices; a pick is `store:<name>`. `_suggest` takes the lowest price per unit in the most common unit
 among each store's latest price. `GET /api/prices/grocery` matches each open grocery row to a priced item whose
 words contain the row's (fewest extra words; fresh food only within its aisle) and the grocery list shows
-`priceHint` under each row, plus a By store view (`mp.gByStore`). Store names are only in the DB, never in code.
+`priceHint` under each row, plus a By store view (`mp.gByStore`). A store picked on the grocery list (tap an item →
+Set my store, or in Edit item) is kept per food as `food:<item_key>` (`food_pref_key`; `PUT /api/prices/pref` with
+`food: <name>`), so it follows the food onto later lists and wins over the product's and the aisle's picks; rows
+without prices get a `suggest` from it too, and each row returns `food_key` / `own`. Store names are only in the DB,
+never in code.
 Remembered names (`receipt_names`): a name fixed in the review sheet (`fixed: true` on that price line) or a
 Prices rename is stored under the line's code key and `raw:` + its letters (`_rkeys`); `receiptImport` asks
 `POST /api/prices/names` right after reading and uses them before the preview. Amounts: `parseReceipt` reads

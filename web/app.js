@@ -3715,7 +3715,8 @@ async function viewGrocery(main) {
   const actions = (it) => actionSheet(it.name, [it.qty && esc(it.qty), it.recipe_title && 'for ' + esc(it.recipe_title)].filter(Boolean).join(' · '), [
     { icon: 'fridge', label: 'Got it: move to the kitchen', run: () => gotIt(it.id) },
     { icon: 'upload', label: 'Share', run: () => shareItem(it.qty ? `${it.name} (${it.qty})` : it.name) },
-    { icon: 'edit', label: 'Edit details', run: () => groceryEdit(it, prefs) },
+    { icon: 'tag', label: pg[it.id]?.own?.startsWith('store:') ? `Store: ${pg[it.id].own.slice(6)}` : 'Set my store', run: () => groceryStoreSheet(it, pg[it.id]) },
+    { icon: 'edit', label: 'Edit details', run: () => groceryEdit(it, prefs, pg[it.id]) },
     { icon: 'trash', label: 'Remove from list', danger: true, run: () => remove(it) },
   ]);
   main.onclick = async (e) => {
@@ -3725,7 +3726,7 @@ async function viewGrocery(main) {
   };
   $$('li[data-row]', main).forEach((row) => {
     const it = items.find((i) => i.id === Number(row.dataset.row));
-    itemGestures(row, { left: () => remove(it), right: () => gotIt(it.id), tap: () => actions(it), dbl: () => groceryEdit(it, prefs) });
+    itemGestures(row, { left: () => remove(it), right: () => gotIt(it.id), tap: () => actions(it), dbl: () => groceryEdit(it, prefs, pg[it.id]) });
   });
   if ($('#stockall')) $('#stockall').onclick = async () => { try { for (const i of done) await POST(`/api/grocery/${i.id}/to-fridge`, { variety: kinds[i.id].kind }); toast(`Moved ${done.length} to the kitchen`); render(); } catch (e) { fail(e); } };
   if ($('#clearall')) $('#clearall').onclick = async () => { if (await confirmSheet('Clear the whole grocery list?', 'Clear')) { try { await POST('/api/grocery/clear', { all: true }); render(); } catch (e) { fail(e); } } };
@@ -3933,7 +3934,39 @@ function storesSheet(d) {
     }
   });
 }
-function groceryEdit(it, prefs = {}) {
+// A grocery item's own store, kept per food on the server ('food:' + its name's key), so "Eggs" set to
+// Frederick's stays Frederick's on next week's list too. '' = as Stores & picks / the Prices page say.
+function storeField(p, stores) {
+  const own = p?.own || '', now = !own && p?.suggest?.store ? ` (now ${p.suggest.store})` : '';
+  const opts = [['', `Not set${now}`], ...stores.map((n) => ['store:' + n, n]), ['cheapest', 'Cheapest store'], ['none', 'Just show prices']];
+  if (own && !opts.some(([v]) => v === own)) opts.push([own, modeLabel(own)]);
+  return `<label class="f"><span>My store for it</span><select id="gs-m">${opts.map(([v, l]) => `<option value="${esc(v)}" ${v === own ? 'selected' : ''}>${esc(l)}</option>`).join('')}<option value="__new">New store…</option></select></label>
+    <label class="f" id="gs-nl" hidden><span>Store name</span><input type="text" id="gs-n" placeholder="e.g. Frederick's Meats"></label>`;
+}
+function storeFieldWire(el) {
+  const sel = $('#gs-m', el);
+  sel.onchange = () => { $('#gs-nl', el).hidden = sel.value !== '__new'; if (sel.value === '__new') $('#gs-n', el).focus(); };
+  // The value to save, or null when "New store…" has no name yet.
+  return () => (sel.value !== '__new' ? sel.value : $('#gs-n', el).value.trim() ? 'store:' + $('#gs-n', el).value.trim() : null);
+}
+const storeNames = () => GET('/api/prices/stores').catch(() => []);
+async function saveFoodStore(name, p, value) {
+  if (value === (p?.own || '')) return false;
+  await PUT('/api/prices/pref', { food: name, value });
+  return true;
+}
+async function groceryStoreSheet(it, p) {
+  const s = sheet(`<h2>Where to buy ${esc(it.name)}</h2>
+    <p class="muted" style="margin-top:-6px">It stays with this item on later lists too, and shows under it and in By store.</p>
+    ${storeField(p, await storeNames())}
+    <div class="row end" style="margin-top:12px"><button class="btn" data-close>Cancel</button><button class="btn primary" id="gs-ok">Save</button></div>`);
+  const value = storeFieldWire(s.el);
+  $('#gs-ok', s.el).onclick = async () => {
+    const v = value(); if (v == null) return $('#gs-n', s.el).focus();
+    try { if (await saveFoodStore(it.name, p, v)) toast(v.startsWith('store:') ? `${it.name}: ${v.slice(6)}` : 'Saved'); s.close(); render(); } catch (e) { fail(e); }
+  };
+}
+function groceryEdit(it, prefs = {}, price = null) {
   const s = sheet(`<h2>Edit item</h2><div class="stack">
     <label class="f"><span>Item</span><input type="text" id="e-n" value="${esc(it.name)}"></label>
     <div id="e-kind" hidden><div class="grid2"><label class="f"><span>Kind</span><select id="e-k"></select></label>
@@ -3942,6 +3975,7 @@ function groceryEdit(it, prefs = {}) {
     <div class="grid2"><div class="f"><span>Qty</span>${amtField(it.qty, { id: 'e-q' })}</div>
     <label class="f"><span>Aisle</span><select id="e-a">${[...new Set([...AISLES, it.aisle])].map((a) => `<option ${a === it.aisle ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></label></div>
     <label class="f"><span>Description</span><input type="text" id="e-no" value="${esc(it.note)}" placeholder="e.g. Prego three cheese"></label>
+    ${it.checked ? '' : '<div id="e-st"></div>'}
     <div class="row"><button class="btn danger" id="e-d">${icon('trash')}Remove</button><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="e-s">Save</button></div></div>`);
   // Kind: "My usual (…)" / "Any kind" saves no kind on the row, so changing the usual one later follows.
   const sel = $('#e-k', s.el), other = $('#e-ko', s.el), box = $('#e-u', s.el);
@@ -3967,10 +4001,17 @@ function groceryEdit(it, prefs = {}) {
   other.oninput = syncUsual;
   let nt; $('#e-n', s.el).addEventListener('input', () => { clearTimeout(nt); nt = setTimeout(() => fillKinds(chosen()), 250); });
   fillKinds();
+  let store = () => price?.own || '';
+  if ($('#e-st', s.el)) storeNames().then((names) => { $('#e-st', s.el).innerHTML = storeField(price, names); store = storeFieldWire(s.el); });
   $('#e-s', s.el).onclick = async () => {
-    const variety = $('#e-kind', s.el).hidden ? '' : chosen();
+    const variety = $('#e-kind', s.el).hidden ? '' : chosen(), st = store();
+    if (st == null) return $('#gs-n', s.el).focus();
     try {
-      await PUT(`/api/grocery/${it.id}`, { name: $('#e-n', s.el).value.trim(), qty: amtValue($('#e-q', s.el)), aisle: $('#e-a', s.el).value, note: $('#e-no', s.el).value.trim(), variety });
+      const name = $('#e-n', s.el).value.trim();
+      await PUT(`/api/grocery/${it.id}`, { name, qty: amtValue($('#e-q', s.el)), aisle: $('#e-a', s.el).value, note: $('#e-no', s.el).value.trim(), variety });
+      // Renamed: the store moves to the new name only when one is chosen (the old food keeps its own).
+      if (name === it.name || !name) await saveFoodStore(it.name, price, st);
+      else if (st) await saveFoodStore(name, null, st);
       if (k?.v && variety && box.checked !== (variety === k.usual)) await PUT('/api/varieties/prefs', { key: k.v.group.key, variety: box.checked ? variety : '' });
       s.close(); render();
     } catch (e) { fail(e); }

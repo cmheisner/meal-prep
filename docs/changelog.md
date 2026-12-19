@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-19: Grocery list: pick a store for any item
+
+- Tap a grocery item → Set my store (or double tap → Edit item → My store for it) and pick a store, e.g. Eggs at
+  Frederick's Meats. "New store…" adds one on the spot. The item then shows "Your store: ..." and goes under that
+  store in By store.
+- The pick is kept for the food, not the one row: eggs added next week still go to Frederick's. It wins over the
+  aisle's pick and the Prices page's pick for that product; "Not set" goes back to those. Items that already had a
+  store from their aisle (bacon, ground beef) are unchanged.
+- App cache v136. Server change: git pull and restart MealPrepAPI.
+
 ## 2026-12-18: Receipts: amounts filled in, fixed names remembered
 
 - The receipt review sheet now fills in each item's amount and unit: the package size from the name with the
