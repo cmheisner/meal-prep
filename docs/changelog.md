@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-20: Accounts, step 4 of 7 (second part): privacy switches for your diary, weight and details
+
+- New Settings → Privacy: **My food diary**, **My weight log** and **My details and targets**, each shared with the
+  others in your household only when you turn it on. Turning one off hides it straight away.
+- Everything starts off, including for people already using the app: until someone turns a switch on, the others
+  in the household no longer see their diary, weights or details (the name picker only lists people who share
+  something). Names and colours still show.
+- The server checks it too: another person's diary, weights and usual recipe changes answer "keeps their ... private",
+  `/api/profiles` leaves out their details and targets, and Download data includes only your own and what others share.
+- Tested on a scratch server at 8771: the server checks with two people, and Settings → Privacy, the name picker
+  and the Health page in jsdom.
+- App cache v142. Server change: git pull and restart MealPrepAPI.
+
 ## 2026-12-20: Grocery list: tick into your cart, then let the receipt add to the kitchen
 
 - New choice at the top of the grocery list: "When I tick an item: Move it to my kitchen / Put it in my cart". It

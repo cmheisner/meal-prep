@@ -51,9 +51,14 @@ household 1. Item pictures, the food catalog, scan devices and `autophoto` stay 
 People sign in with name + password (`profiles.pass_hash`, PBKDF2; '' = not set, the first `/api/login` sets it;
 the owner's reset clears it). A sign-in creates a `sessions` row (token hash); the app sends `X-Person-Token`.
 `GET /api/diary` rows carry the recipe's `recipe_servings` and `serving_size`, so the app can say what "1 serving" is.
+What another person in the household may see follows their own switches (`profiles.share_diary`, `share_weight`,
+`share_profile`, all 0 until they turn one on in Settings → Privacy): `_need_visible` answers 409 for another's
+diary, `last-slots`, usual changes and weights; `_public(p, me)` leaves out another's details (`PRIVATE_COLS`) and
+targets unless they share them; `/api/export` keeps to `_visible`. The app's name picker lists only those
+(`lookable()`).
 `_require_me(request, pid)` lets only that person write their diary, weights and profile (428 = sign in, which the
 app answers by forgetting the token and opening `#/join`; 409 = someone else's). Reading another person's diary in
-the household is allowed (view only). In the app, `mp.profileId` + `mp.personToken` are the device's person;
+the household is allowed (view only) when they share it. In the app, `mp.profileId` + `mp.personToken` are the device's person;
 `profileId()` is null (→ `#/join`) without a token or if that person is gone. The name dropdown sets `viewPid` (memory
 only): `viewedId()` is shown, logging always uses `profileId()`.
 
