@@ -83,6 +83,7 @@ expires_at, expires_manual, frozen_at, kind, `meal` = homemade meal vs bought it
 `item_tried` (which single foods the item-picture finder tried, and which pictures it has shown),
 `item_pref` (usual kind per item group, see Item kinds).
 
+Cart mode (per device, `S` key `gTick` = 'cart'): a tick only sets `grocery.checked` ("In the cart"). The receipt review (`scanGrocerySheet`, `opts.cart`) pre-ticks cart rows whose words match a receipt line (`sameFoodName`) and sends them as `cart` to `POST /api/fridge/bulk`, which deletes those checked rows in the same transaction and returns them as `cleared`; `POST /api/grocery/restore` puts them back for Undo.
 Fridge: `POST /api/grocery/{id}/to-fridge` moves a ticked item in one transaction. The use-by date
 comes from `server/shelf_life.py` (keyword rules, then the grocery aisle); `POST /api/fridge/{id}/move`
 recalculates it when frozen, thawed or moved to the pantry. `package` adjusts the food's days (`shelf_life.with_package`: frozen pack 240 d freezer, can 730 d pantry, jar/box 365 d); `_stock` guesses it from the name or the Frozen aisle, and changing it to frozen in `_fridge_edit` moves the item to the freezer. Household items aren't stocked. A `meal` row

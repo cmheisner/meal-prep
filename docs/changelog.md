@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-20: Grocery list: tick into your cart, then let the receipt add to the kitchen
+
+- New choice at the top of the grocery list: "When I tick an item: Move it to my kitchen / Put it in my cart". It
+  is kept on each phone, and Move it to my kitchen stays the default, so nothing changes unless you switch.
+- Put it in my cart: ticking (or swiping right) only marks the item, and it moves to "In the cart" at the bottom.
+  Tap its tick to put it back on the list. "Scan receipt" there reads the receipt as My kitchen → Receipt does.
+- The receipt review now lists what's in your cart, with the items found on the receipt already ticked. Those come
+  off the grocery list and only the receipt's line goes in the kitchen, with the receipt's date and amount, so an
+  item is counted once. Items left unticked stay in the cart; "Move to kitchen" still adds them without a receipt.
+  Undo on the receipt puts the cart items back.
+- App cache v139. Server change: git pull and restart MealPrepAPI.
+
 ## 2026-12-19: Grocery list: buy whole packages, in the form the recipe calls for
 
 - What a planned meal is missing goes on the grocery list as store packages, not the recipe's exact amount: a
