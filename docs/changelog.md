@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-20: Accounts, step 4 of 7 (first part): pick how daily targets are worked out
+
+- Health → Daily targets has three choices: **Standard day** (the 2,000 kcal Daily Values on food labels; nothing
+  about you needed), **General profile** (sex or "prefer not to say", and an age band, with the typical US height
+  and weight from the CDC, moderate activity, keeping weight steady) and **My own numbers** (your details, as before).
+- Nothing changes for anyone with a height and weight: they stay on My own numbers. Someone without them now sees
+  Standard day targets instead of "Still needed".
+- New people no longer get "female" by default; the details sheet has "Prefer not to say", which uses figures
+  halfway between the men's and women's (calories, the calorie floor and the added-sugar limit).
+- Tested on a scratch server at 8771: the three choices in the Health page (jsdom) and the numbers for each.
+- App cache v141. Server change: git pull and restart MealPrepAPI.
+
 ## 2026-12-20: Grocery list: tick into your cart, then let the receipt add to the kitchen
 
 - New choice at the top of the grocery list: "When I tick an item: Move it to my kitchen / Put it in my cart". It

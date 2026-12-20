@@ -220,6 +220,8 @@ Decided (2026-12-17): this is a rule for every feature, not a one-off. Build it 
     55+) with the typical US height and weight for that group (CDC averages) and moderate activity.
   - **My own numbers**: exact sex, birth date, height, weight and goals, as today.
   - They can move between the three any time. The weight log is optional and works on its own.
+  - Built 2026-12-20 (accounts step 4, first part): the three choices on Health → Daily targets. Not yet: the
+    privacy switches below.
 - **Household sharing becomes opt-in**: today any household member can view another's diary. Change it to off
   by default, with separate switches for diary, weight and profile.
 - **Public sharing**: recipes and photos are private by default. Sharing with the household or with everyone

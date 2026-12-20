@@ -68,7 +68,7 @@ PHOTO_DIR.mkdir(parents=True, exist_ok=True)
 
 _lock = threading.Lock()
 PROFILE_COLS = {"name", "sex", "birthdate", "height_in", "weight_lb", "goal_weight_lb",
-                "goal_rate_lb_week", "activity", "color"}
+                "goal_rate_lb_week", "activity", "color", "target_mode", "age_band"}
 
 SCHEMA = """
 PRAGMA journal_mode=WAL;
@@ -485,6 +485,10 @@ def init_db() -> None:
     _add_column(con, "recipes", "good_for", "TEXT DEFAULT ''")  # meals it suits: 'Breakfast,Lunch'
     _households_migrate(con)
     _add_column(con, "profiles", "account_id", "INTEGER")  # the account that signs in as this person
+    # How daily targets are worked out (backlog item 8): 'standard' (food-label values, no details), 'general'
+    # (sex + age band with typical US numbers) or 'own' (exact details). '' = own when height and weight are set.
+    _add_column(con, "profiles", "target_mode", "TEXT DEFAULT ''")
+    _add_column(con, "profiles", "age_band", "TEXT DEFAULT ''")
     con.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_profiles_account ON profiles(account_id) "
                 "WHERE account_id IS NOT NULL")
     _units_migrate(con)
@@ -775,11 +779,52 @@ def tunnel_url():
 ACTIVITY = {"sedentary": 1.2, "light": 1.375, "moderate": 1.55, "active": 1.725, "very_active": 1.9}
 
 
+TARGET_MODES = ("standard", "general", "own")
+AGE_BANDS = {"18-34": 26, "35-54": 45, "55+": 65}  # the age the general profile uses for each band
+# Typical US adult (20+) height and weight, CDC FastStats "Body Measurements" (NHANES Aug 2021-Aug 2023).
+TYPICAL = {"male": (68.9, 199.0), "female": (63.5, 171.8)}
+MEAL_SPLIT = {"Breakfast": 0.25, "Lunch": 0.30, "Dinner": 0.35, "Snack": 0.10}
+
+
+def target_mode(p: dict) -> str:
+    m = p.get("target_mode") or ""
+    if m in TARGET_MODES:
+        return m
+    return "own" if p.get("height_in") and p.get("weight_lb") else "standard"
+
+
 def compute_stats(p: dict) -> dict:
+    """Daily targets by the person's choice (target_mode): a standard day, a general profile, or their own numbers."""
+    mode = target_mode(p)
+    if mode == "standard":
+        # FDA Daily Values used on US food labels (a 2,000 kcal day). Needs nothing about the person.
+        return {"complete": True, "mode": mode, "target_kcal": 2000, "protein_g": 50, "carbs_g": 275, "fat_g": 78,
+                "added_sugar_g": 50, "direction": 0, "per_meal": {k: round(2000 * v) for k, v in MEAL_SPLIT.items()}}
+    if mode == "general":
+        # Sex (or neither: the two averaged) and an age band, with the typical US height and weight for that sex,
+        # moderate activity, keeping weight steady. Nothing exact about the person.
+        age = AGE_BANDS.get(p.get("age_band") or "", 45)
+        sexes = [s for s in ("male", "female") if (p.get("sex") or "") == s] or ["male", "female"]
+        each = [_own_stats({"sex": s, "height_in": TYPICAL[s][0], "weight_lb": TYPICAL[s][1], "activity": "moderate",
+                            "birthdate": (date.today() - timedelta(days=round(age * 365.25 + 180))).isoformat()})
+                for s in sexes]
+        avg = lambda k: round(sum(e[k] for e in each) / len(each))  # noqa: E731
+        target = avg("target_kcal")
+        return {"complete": True, "mode": mode, "age_band": p.get("age_band") or "35-54",
+                "sex": sexes[0] if len(sexes) == 1 else "", "target_kcal": target, "tdee": avg("tdee"),
+                "bmr": avg("bmr"), "protein_g": avg("protein_g"), "carbs_g": avg("carbs_g"), "fat_g": avg("fat_g"),
+                "added_sugar_g": avg("added_sugar_g"), "water_oz": avg("water_oz"), "direction": 0,
+                "per_meal": {k: round(target * v) for k, v in MEAL_SPLIT.items()}}
+    return {**_own_stats(p), "mode": mode}
+
+
+def _own_stats(p: dict) -> dict:
     """Mifflin-St Jeor BMR x activity factor, adjusted for the goal rate."""
     # Added sugar limit, American Heart Association: 36 g a day for men, 25 g for women. It needs only the sex.
-    out: dict[str, Any] = {"complete": False,
-                           "added_sugar_g": 36 if (p.get("sex") or "").lower().startswith("m") else 25}
+    sex = (p.get("sex") or "").lower()
+    # Sex not given ('' = prefer not to say): halfway between the men's and women's figures.
+    pick = (lambda m, f: m) if sex.startswith("m") else (lambda m, f: f) if sex.startswith("f") else (lambda m, f: (m + f) / 2)
+    out: dict[str, Any] = {"complete": False, "added_sugar_g": round(pick(36, 25))}
     try:
         h_cm = float(p["height_in"]) * 2.54
         w_kg = float(p["weight_lb"]) * 0.453592
@@ -793,8 +838,7 @@ def compute_stats(p: dict) -> dict:
         age = today.year - bd.year - ((today.month, today.day) < (bd.month, bd.day))
     except ValueError:
         age, age_assumed = 30, True
-    male = (p.get("sex") or "").lower().startswith("m")
-    bmr = 10 * w_kg + 6.25 * h_cm - 5 * age + (5 if male else -161)
+    bmr = 10 * w_kg + 6.25 * h_cm - 5 * age + pick(5, -161)
     tdee = bmr * ACTIVITY.get(p.get("activity") or "light", 1.375)
     goal = p.get("goal_weight_lb")
     rate = abs(float(p.get("goal_rate_lb_week") or 0))
@@ -803,7 +847,7 @@ def compute_stats(p: dict) -> dict:
         diff = float(goal) - float(p["weight_lb"])
         direction = 0 if abs(diff) < 1 else (1 if diff > 0 else -1)
     target = tdee + direction * rate * 500  # ~3500 kcal per lb
-    floor = 1500 if male else 1200
+    floor = pick(1500, 1200)
     clamped = target < floor
     target = max(target, floor)
     bmi = w_kg / ((h_cm / 100) ** 2)
@@ -815,7 +859,7 @@ def compute_stats(p: dict) -> dict:
     protein_g = round(0.8 * ref_w)
     fat_g = round(target * 0.30 / 9)
     carbs_g = max(0, round((target - protein_g * 4 - fat_g * 9) / 4))
-    meal_split = {"Breakfast": 0.25, "Lunch": 0.30, "Dinner": 0.35, "Snack": 0.10}
+    meal_split = MEAL_SPLIT
     out.update(
         complete=True, age=age, age_assumed=age_assumed, bmr=round(bmr), tdee=round(tdee), target_kcal=round(target),
         floor_applied=clamped, direction=direction, weeks_to_goal=weeks, bmi=round(bmi, 1),
@@ -923,6 +967,7 @@ def create_profile(body: dict):
             raise HTTPException(409, f"There's already a {data['name']} here. If that's you, sign in instead; "
                                      "if not, add a last initial.")
         data["pass_hash"] = _hash_password(pw)
+        data.setdefault("sex", "")  # not given (the table's default is 'female')
         pid = _insert(con, "profiles", data)
         return {"id": pid, "token": _new_session(con, pid)}
 
@@ -1362,7 +1407,8 @@ def _claim_or_add_person(con, aid: int, hid: int, name: str, claim: Optional[int
         return claim
     if one(con.execute("SELECT id FROM profiles WHERE household_id=? AND lower(trim(name))=lower(?)", (hid, name))):
         raise HTTPException(409, f"There's already a {name} in this household. Add a last initial.")
-    return con.execute("INSERT INTO profiles(name, pass_hash, household_id, account_id) VALUES(?,?,?,?)",
+    # sex '' = not given (the table's default is 'female'): the general profile then averages the two
+    return con.execute("INSERT INTO profiles(name, sex, pass_hash, household_id, account_id) VALUES(?,'',?,?,?)",
                        (name, "account", hid, aid)).lastrowid
 
 
@@ -1493,6 +1539,10 @@ def operator_reset_code(body: dict):
 def update_profile(pid: int, body: dict, request: Request):
     _require_me(request, pid)
     data = _clean(body, PROFILE_COLS)
+    if "target_mode" in data and data["target_mode"] not in ("", *TARGET_MODES):
+        raise HTTPException(400, "target_mode is standard, general or own")
+    if "age_band" in data and data["age_band"] not in ("", *AGE_BANDS):
+        raise HTTPException(400, "age_band is 18-34, 35-54 or 55+")
     with db(True) as con:
         old = _own(con, "profiles", pid, "person")
         if data.get("name") and one(con.execute("SELECT id FROM profiles WHERE household_id=? AND id<>? AND "
@@ -4473,7 +4523,7 @@ def household_start(body: dict):
             raise HTTPException(429, "Too many new households today. Try again tomorrow.")
         hid, key = _new_household(con, f"{name[:48]}'s household")
         # not _insert: that stamps the inviting household
-        pid = con.execute("INSERT INTO profiles(name, pass_hash, household_id) VALUES(?,?,?)",
+        pid = con.execute("INSERT INTO profiles(name, sex, pass_hash, household_id) VALUES(?,'',?,?)",
                           (name, pw_hash, hid)).lastrowid
         return {"key": key, "household_id": hid, "id": pid, "token": _new_session(con, pid)}
 
