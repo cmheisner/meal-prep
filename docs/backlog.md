@@ -67,6 +67,29 @@ Proposed design:
 - To decide: which items count, whether the description is separate from those notes, who writes it (typed,
   imported or filled in for existing items) and where it shows.
 
+Proposed plan (2026-12-20, Claude; not decided yet):
+
+- **What gets one**: recipes (meals and drinks are recipes) and catalog foods (`foods`: ingredients, drinks and
+  single foods). Kitchen, grocery and plan rows are copies of a recipe or a food, so they show its description
+  instead of keeping their own; their `note` stays for "on the top shelf"-type notes.
+- **Separate from notes**: a new `description` column (one or two plain sentences, about 200 characters: what it
+  is and why you'd pick it). Recipe `notes` stay for cooking notes. From now on a recipe import puts the page's
+  description in `description`, not `notes`.
+- **Where it shows**: under the title on the recipe page, one line on recipe cards and in Log food results, and in
+  the food and item sheets. Edited in the recipe editor and Edit food.
+- **Shared library**: the catalog is global and recipes are read by everyone, so the description follows the same
+  rule as the rest of the item (only the recipe's owner group, or anyone for catalog foods, can change it).
+- **Existing items**: left empty unless filled. The recipes and foods live only in the PC's database, so filling
+  ~700 recipes and the catalog has to run on the PC (a script that writes them in the app's own style, which also
+  serves item 5's "own words" rule for the public library).
+
+Questions for Curtis:
+1. Recipes and catalog foods only, with kitchen and grocery rows showing the food's description: is that the
+   right list, or should anything else get its own?
+2. Keep it separate from recipe notes (and move import descriptions there from now on)?
+3. Fill in the existing recipes and foods: leave them empty, or run a fill on the PC (written in the app's style,
+   checked by you before it's saved)?
+
 ## 4. Pre-release: paid setup (do in the pre-release phase)
 
 > For now, put the "cost items" in the backlog such as server hosting, dev account, own domain. We'll do those
