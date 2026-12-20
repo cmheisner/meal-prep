@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-20: Accounts, step 3 of 7: isolation check, and the admin card follows the operator
+
+- New `tools/isolation_check.py`: two new households, the second reads every GET route and tries to change the
+  first's rows. Run on a scratch server: nothing household-private crossed over. Recipes and catalog foods are
+  shared by design and listed as such.
+- Settings → Other households now shows for the operator account (`OPERATOR_EMAILS`, email confirmed) in any
+  household, and not for other accounts in household 1, matching what the server already allowed. The old
+  household-key sign-in is unchanged.
+- The rest of step 3 (what still makes household 1 special) needs decisions: four questions in backlog item 2.
+- Server change: git pull and restart MealPrepAPI.
+
 ## 2026-12-20: Grocery list: tick into your cart, then let the receipt add to the kitchen
 
 - New choice at the top of the grocery list: "When I tick an item: Move it to my kitchen / Put it in my cart". It

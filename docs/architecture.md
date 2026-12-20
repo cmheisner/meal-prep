@@ -498,6 +498,7 @@ Bottom tab bar (6 tabs, Food diary first) under 900 px, sidebar above (each page
 
 ## Tests
 
-No test suite yet. What was run: every endpoint with `curl`, the sheet import twice (second run
+No test suite yet. `tools/isolation_check.py <scratch server>` checks that one household can't read or change
+another's private rows (two new accounts; run it on a fresh scratch data folder, sign-ups are rate limited). What was run: every endpoint with `curl`, the sheet import twice (second run
 adds nothing), `backup.py` restore check, and a jsdom run of every route plus scale → grocery,
 log-a-recipe and week → grocery flows with zero console errors.
