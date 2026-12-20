@@ -2011,6 +2011,21 @@ def grocery_to_fridge(gid: int, body: dict | None = None):
     return {"fridge_id": fid, "grocery": g}
 
 
+@app.post("/api/grocery/restore", dependencies=auth,
+          summary="Undo: put grocery rows back as they were (ticked into the cart or not), e.g. after a receipt cleared them")
+def grocery_restore(body: dict):
+    with db(True) as con:
+        for g in body.get("rows") or []:
+            name = (g.get("name") or "").strip()
+            if not name:
+                continue
+            _insert(con, "grocery", {"name": name, "qty": g.get("qty") or "", "aisle": g.get("aisle") or guess_aisle(name),
+                                     "checked": 1 if g.get("checked") else 0, "recipe_id": g.get("recipe_id"),
+                                     "note": g.get("note") or "", "variety": g.get("variety") or "",
+                                     "need": g.get("need") or "", "created_at": g.get("created_at") or now()})
+    return {"ok": True}
+
+
 @app.put("/api/grocery/{gid}", dependencies=auth)
 def update_grocery(gid: int, body: dict):
     with db(True) as con:
@@ -2310,14 +2325,23 @@ def fridge_add(body: dict):
 
 @app.post("/api/fridge/bulk", dependencies=auth, summary="Add several items at once (photo scan or receipt; optional date = bought on)")
 def fridge_bulk(body: dict):
+    """`cart`: ids of grocery rows ticked into the cart that this receipt covers. They leave the list in the same
+    transaction (the receipt's own lines are what go in the kitchen), and come back as `cleared` for Undo."""
     items = [i for i in (body.get("items") or []) if (i.get("name") or "").strip()]
-    if not items:
+    cart = [int(g) for g in (body.get("cart") or []) if str(g).isdigit()]
+    if not items and not cart:
         raise HTTPException(400, "items required")
     with db(True) as con:
         ids = [_stock(con, i["name"].strip(), (i.get("qty") or "").strip(), "", None, "", i.get("location") or "",
                       bought=_day(body.get("date")), package=i.get("package") or "")
                for i in items]
-    return {"ids": ids}
+        cleared = []
+        if cart:
+            marks = ",".join("?" * len(cart))
+            cleared = rows(con.execute(f"SELECT * FROM grocery WHERE household_id=? AND checked=1 AND id IN ({marks})",
+                                       (gh(), *cart)))
+            con.execute(f"DELETE FROM grocery WHERE household_id=? AND checked=1 AND id IN ({marks})", (gh(), *cart))
+    return {"ids": ids, "cleared": cleared}
 
 
 FRIDGE_RESTORE_COLS = ("id", "name", "qty", "kind", "location", "purchased_at", "expires_at", "expires_manual",

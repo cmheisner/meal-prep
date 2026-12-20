@@ -3654,6 +3654,10 @@ function recipeEditor(main, r, opts = {}) {
 // ------------------------------------------------------------------ GROCERY
 // Ticking an item means "bought it / already have it": it leaves the list and goes to the Fridge tab
 // with a guessed use-by date (server/shelf_life.py). Undo puts it back.
+// Or, with "When I tick: Put it in my cart" (this device, S 'gTick' = 'cart'), a tick only marks the row
+// (grocery.checked = 1, "In the cart"); the receipt scan then adds what was bought to the kitchen and takes
+// the cart rows it covers off the list (scanGrocerySheet, /api/fridge/bulk `cart`), so nothing is counted twice.
+const cartMode = () => S.get('gTick', 'kitchen') === 'cart';
 // Kinds (web/varieties.js): one "Apples" row with a Kind instead of a row per variety. A row shows the
 // kind picked on it, else the one its name says ("Red onion"), else the household's usual kind.
 function kindInfo(name, variety, prefs = {}) {
@@ -3676,14 +3680,20 @@ async function viewGrocery(main) {
     ? [...new Set(open.map(storeOf))].sort((a, b) => (!a) - (!b) || a.localeCompare(b)).map((st) => [st || 'Anywhere',
       open.filter((i) => storeOf(i) === st).sort((a, b) => order.indexOf(a.aisle || 'Other') - order.indexOf(b.aisle || 'Other'))])
     : order.filter((a) => byAisle[a]).map((a) => [a, byAisle[a]]);
-  const li = (i) => `<li class="swipe" data-row="${i.id}" tabindex="0">${swipeBg('fridge', 'Got it')}<div class="swipe-in"><button class="check" data-chk="${i.id}" aria-label="Got ${esc(i.name)}: move to kitchen" title="Got it: move to the kitchen"></button>
+  const cart = cartMode();
+  const chk = (i) => i.checked ? `<button class="check on" data-chk="${i.id}" aria-label="Take ${esc(i.name)} out of the cart" title="Take it out of the cart">${icon('check')}</button>`
+    : cart ? `<button class="check" data-chk="${i.id}" aria-label="${esc(i.name)} is in my cart" title="In my cart"></button>`
+      : `<button class="check" data-chk="${i.id}" aria-label="Got ${esc(i.name)}: move to kitchen" title="Got it: move to the kitchen"></button>`;
+  const li = (i) => `<li class="swipe" data-row="${i.id}" tabindex="0">${swipeBg('fridge', i.checked || !cart ? 'Got it' : 'In cart')}<div class="swipe-in">${chk(i)}
     ${ithumb(i.name, i.photo_id)}<div class="grow"><div>${esc(i.name)}${kinds[i.id].show ? ` <span class="tag kind" title="${kinds[i.id].isUsual ? 'Your usual kind' : 'Kind'}">${esc(kinds[i.id].show)}${kinds[i.id].isUsual ? ' ★' : ''}</span>` : ''}${i.qty ? ` <span class="muted">· ${esc(i.qty)}</span>` : ''}</div>${i.recipe_title || i.note || i.need ? `<div class="sub">${esc([i.note, i.need && `meals need ${i.need}`, i.recipe_title && 'for ' + i.recipe_title].filter(Boolean).join(' · '))}</div>` : ''}${!i.checked ? priceHint(pg[i.id], byStore) : ''}</div>
 </div></li>`;
   main.innerHTML = topbar('Grocery list', `${Object.keys(pg).length ? `<button class="btn sm ${byStore ? 'primary' : ''}" id="bystore" title="Group the list by where to buy each item" aria-pressed="${byStore}">${icon('tag')}<span>By store</span></button>` : ''}<button class="btn sm" id="pasteg" title="Add many items at once: type, paste, or read a screenshot of a list">${icon('plus')}<span>Add</span></button><button class="btn sm" id="copy" title="Copy as text">${icon('copy')}<span>Copy</span></button>`) + `
     <form id="add" class="row" style="margin-bottom:12px;flex-wrap:nowrap"><input type="text" id="g-name" placeholder="Add an item" autocomplete="off" style="flex:3">${amtField('', { id: 'g-qty', cls: 'inl' })}<button class="btn primary icon" aria-label="Add">${icon('plus')}</button></form>
-    ${open.length ? `<p class="muted hint">Tick an item (or swipe it right) once you have it and it moves to your <a href="#/fridge">kitchen</a>. Swipe left to remove. Tap for options, double tap to edit.</p>` : ''}
+    <div class="row" style="gap:8px;margin-bottom:8px;flex-wrap:wrap"><span class="muted">When I tick an item:</span><div class="seg" id="gtick" role="group" aria-label="When I tick an item">${[['kitchen', 'Move it to my kitchen'], ['cart', 'Put it in my cart']].map(([k, l]) => `<button data-tk="${k}" class="${(cart ? 'cart' : 'kitchen') === k ? 'on' : ''}" aria-pressed="${(cart ? 'cart' : 'kitchen') === k}">${l}</button>`).join('')}</div></div>
+    ${open.length ? `<p class="muted hint">${cart ? 'Tick an item (or swipe it right) as it goes in your cart. After you shop, scan the receipt and what you bought goes to your <a href="#/fridge">kitchen</a> once.' : 'Tick an item (or swipe it right) once you have it and it moves to your <a href="#/fridge">kitchen</a>.'} Swipe left to remove. Tap for options, double tap to edit.</p>` : ''}
     <div class="card">${open.length ? sections.map(([h, list]) => `<div class="aisle">${esc(h)}</div><ul class="list">${list.map(li).join('')}</ul>`).join('') : '<div class="empty">List is empty. Add items above or from a recipe or the meal plan.</div>'}</div>
-    ${done.length ? `<div class="section-title"><h2>Ticked earlier (${done.length})</h2><button class="btn sm" id="stockall">${icon('fridge')}Move to kitchen</button></div><div class="card"><ul class="list">${done.map(li).join('')}</ul></div>` : ''}
+    ${done.length ? `<div class="section-title"><h2>In the cart (${done.length})</h2><div class="row" style="gap:6px"><button class="btn sm primary" id="cartrc" title="Add what you bought from the receipt; the items it covers leave the list">${icon('cart')}Scan receipt</button><button class="btn sm" id="stockall" title="Move these to the kitchen without a receipt">${icon('fridge')}Move to kitchen</button></div></div>
+      <p class="muted hint">Scan the receipt to add these to your kitchen with what you actually bought, or move them without one. Tap a tick to put an item back on the list.</p><div class="card"><ul class="list">${done.map(li).join('')}</ul></div>` : ''}
     ${items.length ? `<div class="row end" style="margin-top:14px"><button class="btn sm ghost danger" id="clearall">Clear whole list</button></div>` : ''}`;
   $('#add').onsubmit = async (e) => {
     e.preventDefault();
@@ -3693,7 +3703,22 @@ async function viewGrocery(main) {
   foodSuggest($('#g-name'), (f) => foodQtySheet(f, { title: 'Add to the grocery list' }, async (x) => {
     await POST('/api/grocery', { name: x.name, qty: x.qty }); toast(`Added ${x.name}`); render();
   }));
-  // Got it: into the kitchen (with Undo). Remove: off the list (with Undo).
+  // Got it: into the kitchen (with Undo). In cart: ticked, stays on the list (with Undo). Remove: off the list (with Undo).
+  const setCart = async (id, on) => {
+    const it = items.find((i) => i.id === id);
+    try {
+      await PUT(`/api/grocery/${id}`, { checked: on ? 1 : 0 });
+      toast(on ? `${it.name} is in your cart` : `${it.name} is back on the list`, 6000, {
+        label: 'Undo', run: async () => { try { await PUT(`/api/grocery/${id}`, { checked: on ? 0 : 1 }); render(); } catch (err) { fail(err); } },
+      });
+    } catch (err) { fail(err); }
+    render();
+  };
+  const tick = (id) => {
+    const it = items.find((i) => i.id === id);
+    if (it && it.checked) return setCart(id, false);
+    return cart ? setCart(id, true) : gotIt(id);
+  };
   const gotIt = async (id) => {
     const row = $(`[data-row="${id}"]`, main), c = row && $('[data-chk]', row);
     if (c) { c.classList.add('on'); c.innerHTML = icon('check'); row.classList.add('leaving'); }
@@ -3714,6 +3739,8 @@ async function viewGrocery(main) {
   };
   const actions = (it) => actionSheet(it.name, [it.qty && esc(it.qty), it.recipe_title && 'for ' + esc(it.recipe_title)].filter(Boolean).join(' · '), [
     { icon: 'fridge', label: 'Got it: move to the kitchen', run: () => gotIt(it.id) },
+    it.checked ? { icon: 'left', label: 'Take it out of the cart', run: () => setCart(it.id, false) }
+      : cart ? { icon: 'cart', label: 'In my cart', run: () => setCart(it.id, true) } : null,
     { icon: 'upload', label: 'Share', run: () => shareItem(it.qty ? `${it.name} (${it.qty})` : it.name) },
     { icon: 'tag', label: pg[it.id]?.own?.startsWith('store:') ? `Store: ${pg[it.id].own.slice(6)}` : 'Set my store', run: () => groceryStoreSheet(it, pg[it.id]) },
     { icon: 'edit', label: 'Edit details', run: () => groceryEdit(it, prefs, pg[it.id]) },
@@ -3722,11 +3749,18 @@ async function viewGrocery(main) {
   main.onclick = async (e) => {
     if (ipicClick(e)) return;
     const c = e.target.closest('[data-chk]');
-    if (c) gotIt(Number(c.dataset.chk));
+    if (c) tick(Number(c.dataset.chk));
   };
+  $('#gtick').onclick = (e) => {
+    const b = e.target.closest('[data-tk]'); if (!b || (b.dataset.tk === 'cart') === cart) return;
+    S.set('gTick', b.dataset.tk);
+    toast(b.dataset.tk === 'cart' ? 'Ticks now put items in your cart. Scan the receipt to add them to your kitchen.' : 'Ticks now move items to your kitchen', 4000);
+    render();
+  };
+  if ($('#cartrc')) $('#cartrc').onclick = () => receiptImport();
   $$('li[data-row]', main).forEach((row) => {
     const it = items.find((i) => i.id === Number(row.dataset.row));
-    itemGestures(row, { left: () => remove(it), right: () => gotIt(it.id), tap: () => actions(it), dbl: () => groceryEdit(it, prefs, pg[it.id]) });
+    itemGestures(row, { left: () => remove(it), right: () => (it.checked || !cart ? gotIt(it.id) : setCart(it.id, true)), tap: () => actions(it), dbl: () => groceryEdit(it, prefs, pg[it.id]) });
   });
   if ($('#stockall')) $('#stockall').onclick = async () => { try { for (const i of done) await POST(`/api/grocery/${i.id}/to-fridge`, { variety: kinds[i.id].kind }); toast(`Moved ${done.length} to the kitchen`); render(); } catch (e) { fail(e); } };
   if ($('#clearall')) $('#clearall').onclick = async () => { if (await confirmSheet('Clear the whole grocery list?', 'Clear')) { try { await POST('/api/grocery/clear', { all: true }); render(); } catch (e) { fail(e); } } };
@@ -4635,7 +4669,9 @@ async function receiptImport() {
       $('#rc-again', s.el).onclick = () => { s.close(); receiptImport(); };
       return;
     }
-    scanGrocerySheet(items, null, { receipt: true, date: r.date && r.date <= todayISO() ? r.date : todayISO(), prices: r.items.filter((i) => i.price), store: r.store || '' });
+    // Items ticked into the cart on the grocery list: the receipt covers them, so they leave the list.
+    GET('/api/grocery').then((g) => g.filter((i) => i.checked)).catch(() => []).then((cart) =>
+      scanGrocerySheet(items, null, { receipt: true, date: r.date && r.date <= todayISO() ? r.date : todayISO(), prices: r.items.filter((i) => i.price), store: r.store || '', cart }));
   }, run: async (progress) => {
     const r = await Receipt.readReceipt(file, progress);
     // Lines this household named before (fixed in this sheet, or renamed on Prices) read the same way again.
@@ -4691,8 +4727,22 @@ function labelFoodSheet(r, pre, onAdd) {
     toast(`Saved ${name} to the food list`);
   };
 }
+// A grocery row and a receipt line name the same food: one's words (plurals folded, sizes and the like left out)
+// are all in the other's ("Eggs" and "large brown eggs"). Only pre-ticks the In your cart list; the person checks it.
+const FOOD_SKIP = new Set('fresh large small medium organic whole lb oz ct pk pack bag box can jar each the and of with'.split(' '));
+const foodWords = (n) => (String(n || '').toLowerCase().match(/[a-z]+/g) || []).map((w) => w.length > 3 && w.endsWith('ies') ? w.slice(0, -3) + 'y'
+  : w.length > 3 && w.endsWith('oes') ? w.slice(0, -2) : w.length > 2 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w).filter((w) => !FOOD_SKIP.has(w));
+function sameFoodName(a, b) {
+  const wa = foodWords(a), wb = foodWords(b);
+  if (!wa.length || !wb.length) return false;
+  return wa.every((w) => wb.includes(w)) || wb.every((w) => wa.includes(w));
+}
 function scanGrocerySheet(items, blob, opts) {
-  const prices = opts.prices || [];
+  const prices = opts.prices || [], cart = opts.cart || [];
+  const onReceipt = (g) => items.find((it) => sameFoodName(g.name, it.name));
+  const cartRow = (g) => { const m = onReceipt(g);
+    return `<li class="scanrow" data-g="${g.id}"><input type="checkbox" class="sc-cart" ${m ? 'checked' : ''} aria-label="${esc(g.name)} is on this receipt">
+    <div class="grow"><div>${esc(g.name)}${g.qty ? ` <span class="muted">· ${esc(g.qty)}</span>` : ''}</div><small class="muted">${m ? `On the receipt as ${esc(m.name)}` : 'Not found on the receipt: tick it if it is there'}</small></div></li>`; };
   const paidOf = (raw) => (prices.find((p) => p.raw === raw) || {}).price;
   const knownOf = (raw) => (prices.find((p) => p.raw === raw) || {}).known;
   const row = (it, i) => `<li class="scanrow" data-i="${i}"><input type="checkbox" class="sc-on" checked aria-label="Add ${esc(it.name)}">
@@ -4705,6 +4755,9 @@ function scanGrocerySheet(items, blob, opts) {
       ${prices.length ? `<label class="f"><span>Store</span><input type="text" id="sc-store" list="sc-stores" value="${esc(opts.store)}" placeholder="e.g. Giant" autocomplete="off"><datalist id="sc-stores"></datalist></label>` : ''}</div>
       ${prices.length ? `<label class="row" style="gap:8px;margin-bottom:8px"><input type="checkbox" id="sc-pr" checked><span>Save the prices of all ${prices.length} items (${money(prices.reduce((t, p) => t + p.price, 0))}) for <a href="#/prices">Prices</a></span></label>` : ''}` : ''}
     <ul class="list">${items.map(row).join('')}</ul>
+    ${cart.length ? `<h3 style="margin:14px 0 4px">In your cart (${cart.length})</h3>
+      <p class="muted" style="margin-top:0">Ticked ones are on this receipt, so they come off your grocery list and only the receipt's line goes in the kitchen. Unticked ones stay in your cart.</p>
+      <ul class="list">${cart.map(cartRow).join('')}</ul>` : ''}
     <div class="row" style="margin-top:12px">${opts.receipt ? '' : opts.prev ? backBtn('sc-meal') : `<button class="btn sm ghost" id="sc-meal">It's a meal</button>`}<span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="sc-add">Add to kitchen</button></div>`, { wide: true, sticky: true, onClose: () => opts.prev && opts.prev.close() });
   const upd = () => {
     $$('.scanrow', s.el).forEach((li) => {
@@ -4713,8 +4766,10 @@ function scanGrocerySheet(items, blob, opts) {
       li.classList.toggle('off', !$('.sc-on', li).checked);
     });
     const n = $$('.sc-on', s.el).filter((c) => c.checked).length, pr = $('#sc-pr', s.el)?.checked;
-    $('#sc-add', s.el).textContent = n ? `Add ${n} to kitchen` : pr ? 'Save prices' : 'Nothing ticked';
-    $('#sc-add', s.el).disabled = !n && !pr;
+    const nc = $$('.sc-cart', s.el).filter((c) => c.checked).length;
+    $$('.sc-cart', s.el).forEach((c) => c.closest('li').classList.toggle('off', !c.checked));
+    $('#sc-add', s.el).textContent = n ? `Add ${n} to kitchen` : pr ? 'Save prices' : nc ? 'Clear cart items' : 'Nothing ticked';
+    $('#sc-add', s.el).disabled = !n && !pr && !nc;
   };
   s.el.addEventListener('change', upd); upd();
   // The store read off the receipt's top, matched to one already used ("Kimberton Whole Fo" -> the saved name).
@@ -4741,10 +4796,17 @@ function scanGrocerySheet(items, blob, opts) {
         }) });
         said = pr.saved ? `Saved ${pr.saved} price${pr.saved === 1 ? '' : 's'} at ${pr.store}` : pr.skipped ? 'Those prices were already saved' : '';
       }
-      if (!chosen.length) { s.close(); toast(said || 'Nothing saved'); return render(); }
-      const r = await POST('/api/fridge/bulk', { items: chosen, date: opts.receipt ? $('#sc-date', s.el).value : '' });
+      const covered = $$('.sc-cart', s.el).filter((c) => c.checked).map((c) => Number(c.closest('li').dataset.g));
+      if (!chosen.length && !covered.length) { s.close(); toast(said || 'Nothing saved'); return render(); }
+      const r = await POST('/api/fridge/bulk', { items: chosen, date: opts.receipt ? $('#sc-date', s.el).value : '', ...(covered.length ? { cart: covered } : {}) });
       s.close();
-      toast(`Added ${r.ids.length} to the kitchen${said ? '. ' + said : ''}`, 6000, { label: 'Undo', run: async () => { try { for (const id of r.ids) await DEL(`/api/fridge/${id}`); toast('Removed from the kitchen'); render(); } catch (e) { fail(e); } } });
+      const cleared = r.cleared || [];
+      const what = [r.ids.length && `Added ${r.ids.length} to the kitchen`, cleared.length && `${cleared.length} cart item${cleared.length === 1 ? '' : 's'} off the list`].filter(Boolean).join(', ');
+      toast(`${what}${said ? '. ' + said : ''}`, 6000, { label: 'Undo', run: async () => { try {
+        for (const id of r.ids) await DEL(`/api/fridge/${id}`);
+        if (cleared.length) await POST('/api/grocery/restore', { rows: cleared });
+        toast(cleared.length ? 'Undone: back in your cart' : 'Removed from the kitchen'); render();
+      } catch (e) { fail(e); } } });
       render();
     } catch (e) { fail(e); }
   };
