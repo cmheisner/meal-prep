@@ -243,7 +243,7 @@ Decided (2026-12-17): this is a rule for every feature, not a one-off. Build it 
   - Built 2026-12-20 (accounts step 4, first part): the three choices on Health → Daily targets. Not yet: the
     privacy switches below.
 - **Household sharing becomes opt-in**: today any household member can view another's diary. Change it to off
-  by default, with separate switches for diary, weight and profile.
+  by default, with separate switches for diary, weight and profile. Built 2026-12-20 (accounts step 4): Settings → Privacy.
 - **Public sharing**: recipes and photos are private by default. Sharing with the household or with everyone
   is a choice for each item, and **Unshare** / **Delete** always works and removes it from others' view. To
   decide: what happens to copies other people already made with "Copy" (suggest: their copies stay, without the

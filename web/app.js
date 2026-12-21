@@ -459,12 +459,15 @@ const currentProfile = () => state.profiles.find((p) => p.id === profileId()) ||
 // The name chips only LOOK at another person's diary/health (in memory, view only); logging,
 // editing and deleting always act as this device's own person.
 let viewPid = null;
-const viewedId = () => (state.profiles.some((p) => p.id === viewPid) && viewPid !== profileId() ? viewPid : profileId());
+// The people this device's person can look at: themselves, and anyone who shares their diary, weight or
+// details with the household (Settings → Privacy; all off by default).
+const lookable = () => state.profiles.filter((p) => p.id === profileId() || p.share_diary || p.share_weight || p.share_profile);
+const viewedId = () => (lookable().some((p) => p.id === viewPid) && viewPid !== profileId() ? viewPid : profileId());
 const viewedProfile = () => state.profiles.find((p) => p.id === viewedId()) || null;
 const viewingOther = () => viewedId() !== profileId();
 function profileChips() {
-  if (state.profiles.length < 2) return '';
-  const pick = `<label class="whopick"><select class="chip on" data-who aria-label="Whose day to look at">${state.profiles.map((p) => `<option value="${p.id}" ${p.id === viewedId() ? 'selected' : ''}>${esc(p.name)}${p.id === profileId() ? ' (you)' : ''}</option>`).join('')}</select>${icon('down')}</label>`;
+  if (lookable().length < 2) return '';
+  const pick = `<label class="whopick"><select class="chip on" data-who aria-label="Whose day to look at">${lookable().map((p) => `<option value="${p.id}" ${p.id === viewedId() ? 'selected' : ''}>${esc(p.name)}${p.id === profileId() ? ' (you)' : ''}</option>`).join('')}</select>${icon('down')}</label>`;
   return pick + viewingBanner();
 }
 function viewingBanner() {
@@ -478,8 +481,8 @@ function nameInTitle() {
   const v = viewedProfile();
   if (!v) return '';
   const first = esc(v.name.split(' ')[0]);
-  if (state.profiles.length < 2) return first;
-  return `<span class="namepick">${first}${icon('down')}<select data-who aria-label="Whose day to look at">${state.profiles.map((p) => `<option value="${p.id}" ${p.id === v.id ? 'selected' : ''}>${esc(p.name)}${p.id === profileId() ? ' (you)' : ''}</option>`).join('')}</select></span>`;
+  if (lookable().length < 2) return first;
+  return `<span class="namepick">${first}${icon('down')}<select data-who aria-label="Whose day to look at">${lookable().map((p) => `<option value="${p.id}" ${p.id === v.id ? 'selected' : ''}>${esc(p.name)}${p.id === profileId() ? ' (you)' : ''}</option>`).join('')}</select></span>`;
 }
 function bindProfileChips(root) {
   $$('[data-who]', root).forEach((s) => s.onchange = () => { const id = Number(s.value); viewPid = id === profileId() ? null : id; render(); });
@@ -936,6 +939,8 @@ function viewSettings(main) {
       <div id="ac-move" class="stack" hidden><p class="muted" style="margin:0">Move to an email sign-in: you'd sign in with your email and a password on every device, and could reset a forgotten password yourself. Your diary, weights and details stay as they are.</p>
         <div><button class="btn primary" id="ac-link">Use an email sign-in</button></div></div>
       <div class="row"><button class="btn" id="pw-ch">Change password</button><button class="btn" id="sign-out">Sign out</button></div></div>` : ''}
+    ${currentProfile() ? `<div class="card stack" id="privacy"><h2>Privacy</h2><p class="muted" style="margin:0">What the others in your household can see. Everything is off until you turn it on, and turning it off hides it straight away.</p>
+      ${[['share_diary', 'My food diary', 'What I eat, day by day'], ['share_weight', 'My weight log', 'The weights I log and the chart'], ['share_profile', 'My details and targets', 'Height, weight, goal and calorie targets']].map(([k, l, d]) => `<label class="row" style="gap:8px;align-items:flex-start;flex-wrap:nowrap"><input type="checkbox" data-share="${k}" ${currentProfile()[k] ? 'checked' : ''}><span><b>${l}</b><br><small class="muted">${d}</small></span></label>`).join('')}</div>` : ''}
     <div class="card stack"><h2>Invite someone<span class="muted" id="hh-name" style="font-weight:400;font-size:.9rem"></span></h2><p class="muted">${onAccount() ? "Send this link to one person. It holds a code that lets them join your household, to share your kitchen, grocery list and plan; it works once, for 7 days. They can start their own household instead. For your own other device, open the link there and sign in with your email." : "Send this link to someone new, or to your own other device (tap Sign in there). A new person starts their own household, or joins yours to share your kitchen, grocery list and plan. It contains your household's key, so send it privately (a direct text, not a group chat)."}</p>
       <p class="muted" id="hh-shared" style="margin:0" hidden></p>
       <label class="row" style="gap:8px"><input type="checkbox" id="inv-scan"> Let them use photo scanning (needs the owner PIN)</label>
@@ -953,6 +958,12 @@ function viewSettings(main) {
     <div class="card stack"><h2>Install on your phone</h2><p class="muted">In Chrome, open the menu and choose <b>Add to Home screen</b>. It opens full screen like an app.</p></div>
   </div>`;
   bindSettingsForm(main);
+  if ($('#privacy')) $('#privacy').onchange = async (e) => {
+    const k = e.target.dataset.share;
+    if (!k) return;
+    try { await PUT(`/api/profiles/${profileId()}`, { [k]: e.target.checked }); await loadProfiles(); toast(e.target.checked ? 'Shared with your household' : 'Hidden from your household'); }
+    catch (err) { e.target.checked = !e.target.checked; fail(err); }
+  };
   $('#theme').onclick = (e) => { const b = e.target.closest('[data-th]'); if (!b) return; S.set('theme', b.dataset.th); applyTheme(); $$('#theme button').forEach((x) => x.classList.toggle('on', x === b)); };
   $('#autoph').onclick = async () => {
     try { const r = await POST('/api/photos/autofill', { retry: true }); $('#autoph-msg').textContent = `Looking for photos in the background (${r.left || 'checking'} recipes to go, about 20 s each). They appear as they're found.`; } catch (e) { fail(e); }
@@ -5445,6 +5456,11 @@ async function viewDiary(main, [routeDay] = []) {
   const pid = viewedId(), other = viewingOther();
   const p = viewedProfile();
   const from = addDays(day, -29);
+  if (other && p && !p.share_diary) {
+    main.innerHTML = topbar('Food diary') + profileChips() + `<div class="card" style="margin-top:12px"><p class="muted" style="margin:0">${esc(p.name)} keeps their food diary to themselves. They can share it in Settings → Privacy.</p></div>`;
+    bindProfileChips(main);
+    return;
+  }
   const [entries, hist, plan2, fridge, ideas] = await Promise.all([
     pid ? GET(`/api/diary?profile_id=${pid}&start=${day}`) : [],
     pid ? GET(`/api/diary?profile_id=${pid}&start=${from}&end=${day}`) : [],
@@ -5583,7 +5599,7 @@ async function viewHealth(main) {
   const p = viewedProfile(), other = viewingOther();
   if (!p) { main.innerHTML = topbar('Health') + '<div class="empty">Sign in first.</div>'; return; }
   const st = p.stats || {};
-  const weights = await GET(`/api/profiles/${p.id}/weights`);
+  const weights = other && !p.share_weight ? [] : await GET(`/api/profiles/${p.id}/weights`);
   // The details form lives in a sheet; the page shows a one-line summary of it.
   const ht = p.height_in ? `${Math.floor(p.height_in / 12)} ft ${Math.round((p.height_in % 12) * 10) / 10} in` : '';
   const act = (ACTIVITIES.find(([k]) => k === p.activity) || [])[1];
@@ -5591,7 +5607,7 @@ async function viewHealth(main) {
   const todayW = weights.filter((w) => w.date === todayISO()).at(-1);
   main.innerHTML = topbar('Health') + `${profileChips()}
     <div class="card row" style="margin-top:12px;align-items:center"><div style="flex:1;min-width:0"><h2 style="margin:0">${esc(p.name)}</h2><div class="muted" style="font-size:.9rem">${esc(summary) || 'No details yet'}</div></div>
-      <button class="btn" id="edit-me">${icon('edit')}${other ? 'See details' : 'Edit my details'}</button></div>
+      ${other && !p.share_profile ? '' : `<button class="btn" id="edit-me">${icon('edit')}${other ? 'See details' : 'Edit my details'}</button>`}</div>
     <div class="cols" style="margin-top:16px">
         <div class="card" id="targets">${targetsCard(p, other)}</div>
         <div class="card"><div class="section-title" style="margin-top:0"><h2>Weight</h2></div>
@@ -5603,7 +5619,7 @@ async function viewHealth(main) {
     </div>
     <div class="card" id="timeline" style="margin-top:16px"><p class="muted">Loading your timeline...</p></div>`;
   bindProfileChips(main);
-  $('#edit-me').onclick = () => detailsSheet(p, other);
+  if ($('#edit-me')) $('#edit-me').onclick = () => detailsSheet(p, other);
   bindTargets(main, p, other);
   if ($('#wf')) {
     $('#wf').elements.date.onchange = (e) => {
@@ -5624,6 +5640,7 @@ async function viewHealth(main) {
 const TARGET_MODES = [['standard', 'Standard day'], ['general', 'General profile'], ['own', 'My own numbers']];
 const AGE_BANDS = ['18-34', '35-54', '55+'];
 function targetsCard(p, other) {
+  if (other && !p.share_profile) return `<h2>Daily targets</h2><p class="muted">${esc(p.name)} keeps their details and targets to themselves.</p>`;
   const st = p.stats || {}, mode = st.mode || 'own';
   const kv = (v, label) => (v == null ? '' : `<div><b>${v}</b><span>${label}</span></div>`);
   const pick = other ? '' : `<div class="seg" id="t-mode" style="margin:8px 0 10px">${TARGET_MODES.map(([k, l]) => `<button type="button" data-tm="${k}" class="${mode === k ? 'on' : ''}">${l}</button>`).join('')}</div>`;

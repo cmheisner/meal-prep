@@ -68,7 +68,13 @@ PHOTO_DIR.mkdir(parents=True, exist_ok=True)
 
 _lock = threading.Lock()
 PROFILE_COLS = {"name", "sex", "birthdate", "height_in", "weight_lb", "goal_weight_lb",
-                "goal_rate_lb_week", "activity", "color", "target_mode", "age_band"}
+                "goal_rate_lb_week", "activity", "color", "target_mode", "age_band",
+                "share_diary", "share_weight", "share_profile"}
+# What a person lets the others in their household see (backlog item 8: all off by default). Without
+# share_profile, the others see only their name and colour.
+SHARE_COLS = ("share_diary", "share_weight", "share_profile")
+PRIVATE_COLS = {"sex", "birthdate", "height_in", "weight_lb", "goal_weight_lb", "goal_rate_lb_week", "activity",
+                "target_mode", "age_band"}
 
 SCHEMA = """
 PRAGMA journal_mode=WAL;
@@ -489,6 +495,8 @@ def init_db() -> None:
     # (sex + age band with typical US numbers) or 'own' (exact details). '' = own when height and weight are set.
     _add_column(con, "profiles", "target_mode", "TEXT DEFAULT ''")
     _add_column(con, "profiles", "age_band", "TEXT DEFAULT ''")
+    for c in ("share_diary", "share_weight", "share_profile"):  # see SHARE_COLS: off until the person turns it on
+        _add_column(con, "profiles", c, "INTEGER DEFAULT 0")
     con.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_profiles_account ON profiles(account_id) "
                 "WHERE account_id IS NOT NULL")
     _units_migrate(con)
@@ -932,18 +940,42 @@ def _require_me(request: Request, pid=None) -> int:
     return me
 
 
-def _public(p: dict) -> dict:
-    p = {k: v for k, v in p.items() if k not in ("pass_hash", "account_id")} | {
+def _public(p: dict, me: Optional[int]) -> dict:
+    """A person as the device's person (me) may see them: all of it for yourself, or when they share their
+    details; otherwise only the name, colour and what they share."""
+    if p["id"] != me and not p.get("share_profile"):
+        p = {k: v for k, v in p.items() if k not in PRIVATE_COLS}
+        p["stats"] = {}
+    else:
+        p = dict(p)
+        p["stats"] = compute_stats(p)
+    return {k: v for k, v in p.items() if k not in ("pass_hash", "account_id")} | {
         "has_password": bool(p.get("pass_hash")), "has_account": bool(p.get("account_id"))}
-    p["stats"] = compute_stats(p)
-    return p
+
+
+def _visible(request: Request, what: str) -> list[int]:
+    """The people in this household whose `what` (diary, weight) this device's person may see: themselves, and
+    those who share it."""
+    me = _me(request)
+    with db() as con:
+        return [r[0] for r in con.execute(f"SELECT id FROM profiles WHERE household_id=? AND (id=? OR share_{what}=1)",
+                                          (hh(), me if me is not None else -1))]
+
+
+def _need_visible(request: Request, pid: int, what: str, label: str) -> None:
+    """404 for someone not in this household; 409 when they keep it to themselves."""
+    with db() as con:
+        p = _own(con, "profiles", pid, "person")
+    if pid not in _visible(request, what):
+        raise HTTPException(409, f"{p['name']} keeps their {label} private.")
 
 
 @app.get("/api/profiles", dependencies=auth)
-def list_profiles():
+def list_profiles(request: Request):
+    me = _me(request)
     with db() as con:
         ps = rows(con.execute("SELECT * FROM profiles WHERE household_id=? ORDER BY id", (hh(),)))
-    return [_public(p) for p in ps]
+    return [_public(p, me) for p in ps]
 
 
 @app.get("/api/me", dependencies=auth, summary="Who is signed in on this device (404 if nobody)")
@@ -1543,6 +1575,9 @@ def update_profile(pid: int, body: dict, request: Request):
         raise HTTPException(400, "target_mode is standard, general or own")
     if "age_band" in data and data["age_band"] not in ("", *AGE_BANDS):
         raise HTTPException(400, "age_band is 18-34, 35-54 or 55+")
+    for c in SHARE_COLS:
+        if c in data:
+            data[c] = 1 if data[c] else 0
     with db(True) as con:
         old = _own(con, "profiles", pid, "person")
         if data.get("name") and one(con.execute("SELECT id FROM profiles WHERE household_id=? AND id<>? AND "
@@ -1580,9 +1615,9 @@ def _diary_photos(con, sql: str, args: tuple) -> list[str]:
 
 
 @app.get("/api/profiles/{pid}/weights", dependencies=auth)
-def weights(pid: int):
+def weights(pid: int, request: Request):
+    _need_visible(request, pid, "weight", "weight log")
     with db() as con:
-        _own(con, "profiles", pid, "person")
         return rows(con.execute("SELECT * FROM weight_log WHERE profile_id=? ORDER BY date", (pid,)))
 
 
@@ -3177,9 +3212,9 @@ def recipe_swaps(rid: int):
 
 
 @app.get("/api/recipes/{rid}/usual", dependencies=auth, summary="A person's usual changes to this recipe")
-def get_usual(rid: int, profile_id: int):
+def get_usual(rid: int, profile_id: int, request: Request):
+    _need_visible(request, profile_id, "diary", "food diary")
     with db() as con:
-        _own(con, "profiles", profile_id, "person")
         row = one(con.execute("SELECT mods FROM recipe_usual WHERE profile_id=? AND recipe_id=?", (profile_id, rid)))
     return {"mods": _parse_mods(row and row["mods"])}
 
@@ -3227,10 +3262,10 @@ DIARY_COLS = {"profile_id", "date", "slot", "recipe_id", "text", "servings", "kc
 
 
 @app.get("/api/diary", dependencies=auth)
-def diary(profile_id: int, start: str, end: str = ""):
+def diary(profile_id: int, start: str, request: Request, end: str = ""):
     end = end or start
+    _need_visible(request, profile_id, "diary", "food diary")
     with db() as con:
-        _own(con, "profiles", profile_id, "person")
         return rows(con.execute(
             "SELECT d.*, r.title AS recipe_title, r.servings AS recipe_servings, r.serving_size "
             "FROM diary d LEFT JOIN recipes r ON r.id=d.recipe_id "
@@ -3240,9 +3275,9 @@ def diary(profile_id: int, start: str, end: str = ""):
 
 
 @app.get("/api/diary/last-slots", dependencies=auth, summary="The meal this person last logged each recipe under")
-def last_slots(profile_id: int):
+def last_slots(profile_id: int, request: Request):
+    _need_visible(request, profile_id, "diary", "food diary")
     with db() as con:
-        _own(con, "profiles", profile_id, "person")
         return {r["recipe_id"]: r["slot"] for r in con.execute(  # oldest first, so the newest entry wins
             "SELECT recipe_id, slot FROM diary WHERE profile_id=? AND recipe_id IS NOT NULL ORDER BY id", (profile_id,))}
 
@@ -5553,21 +5588,25 @@ def _kick_item_photos(extra: list[str] = ()) -> None:
 # ---------------------------------------------------------------- export (for manual backup)
 
 @app.get("/api/export", dependencies=auth)
-def export_all():
-    """This household's data, plus the recipes it added (the whole library is the owner's backup's job)."""
+def export_all(request: Request):
+    """This household's data, plus the recipes it added (the whole library is the owner's backup's job).
+    Other people's diaries, weights and details only as far as they share them (SHARE_COLS)."""
     h = hh()
+    me = _me(request)
     mine_r = "SELECT id FROM recipes WHERE household_id=?"
-    people = "SELECT id FROM profiles WHERE household_id=?"
+    dpl, wpl = _visible(request, "diary"), _visible(request, "weight")
+    people, wpeople = (",".join(str(int(i)) for i in x) or "-1" for x in (dpl, wpl))
     queries = {
         "profiles": ("SELECT * FROM profiles WHERE household_id=?", (h,)),
-        "weight_log": (f"SELECT * FROM weight_log WHERE profile_id IN ({people})", (h,)),
+        "weight_log": (f"SELECT * FROM weight_log WHERE profile_id IN ({wpeople})", ()),
         "recipes": ("SELECT * FROM recipes WHERE household_id=?", (h,)),
         "ingredients": (f"SELECT * FROM ingredients WHERE recipe_id IN ({mine_r})", (h,)),
         "steps": (f"SELECT * FROM steps WHERE recipe_id IN ({mine_r})", (h,)),
-        "photos": ("SELECT * FROM photos WHERE household_id=?", (h,)),
+        "photos": (f"SELECT * FROM photos WHERE household_id=? AND (kind<>'meal' OR id IN "
+                   f"(SELECT photo_id FROM diary WHERE profile_id IN ({people}) AND photo_id IS NOT NULL))", (h,)),
         "grocery": ("SELECT * FROM grocery WHERE household_id=?", (gh(),)),
-        "diary": (f"SELECT * FROM diary WHERE profile_id IN ({people})", (h,)),
-        "recipe_usual": (f"SELECT * FROM recipe_usual WHERE profile_id IN ({people})", (h,)),
+        "diary": (f"SELECT * FROM diary WHERE profile_id IN ({people})", ()),
+        "recipe_usual": (f"SELECT * FROM recipe_usual WHERE profile_id IN ({people})", ()),
         "plan": ("SELECT * FROM plan WHERE household_id=?", (h,)),
         "notes": ("SELECT * FROM notes WHERE household_id=?", (h,)),
         "fridge": ("SELECT * FROM fridge WHERE household_id=?", (kh(),)),
@@ -5580,8 +5619,7 @@ def export_all():
     }
     with db() as con:
         out = {t: rows(con.execute(q, a)) for t, (q, a) in queries.items()}
-    for p in out["profiles"]:
-        p.pop("pass_hash", None)
+    out["profiles"] = [_public(p, me) for p in out["profiles"]]
     return out
 
 
