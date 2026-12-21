@@ -465,7 +465,13 @@ photos folder, so the nightly rclone copies them too.
 Recipe equipment (`recipeEquipment` in `web/app.js`): browser-only keyword rules (`EQUIPMENT`) over the
 title, steps and ingredient prep notes; specialty entries carry `alt` cooking methods. Nothing is stored.
 
-Health stats (`compute_stats`): Mifflin-St Jeor BMR × activity factor = maintenance; ± 500 kcal
+Daily targets follow `profiles.target_mode` (backlog item 8; `target_mode()`: '' = `own` once height and weight
+are set, else `standard`): `standard` = FDA Daily Values (2,000 kcal, 50 g protein, 275 g carbs, 78 g fat, 50 g added
+sugar), `general` = `_own_stats` on CDC's typical US adult height and weight for the sex (both averaged when `sex` is
+'', not given) at the `age_band`'s age (`AGE_BANDS`), moderate activity, maintenance; `own` = the person's details.
+`stats.mode` says which. New people get `sex` '' (the column's default is 'female'); `_own_stats` uses halfway
+figures for it. The Health page's Daily targets card switches it (`targetsCard`, `bindTargets`).
+Health stats (`_own_stats`): Mifflin-St Jeor BMR × activity factor = maintenance; ± 500 kcal
 per lb/week of goal pace; floor 1200 (female) / 1500 (male). Protein 0.8 g per lb of goal weight,
 fat 30 %, carbs the rest. Per-meal split 25/30/35/10 %. Suggested portion = meal budget ÷ recipe
 kcal per serving, rounded down to ¼ so it stays within the budget.

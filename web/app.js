@@ -5567,12 +5567,12 @@ function recommendPace(v) {
   if (v.height_in) {
     let age = 30;
     if (v.birthdate) { const b = new Date(v.birthdate), t = new Date(); age = t.getFullYear() - b.getFullYear() - ((t.getMonth() < b.getMonth() || (t.getMonth() === b.getMonth() && t.getDate() < b.getDate())) ? 1 : 0); }
-    const male = v.sex === 'male';
-    const bmr = 10 * w * 0.453592 + 6.25 * v.height_in * 2.54 - 5 * age + (male ? 5 : -161);
+    const pick = (m, f) => (v.sex === 'male' ? m : v.sex === 'female' ? f : (m + f) / 2); // '' = not given
+    const bmr = 10 * w * 0.453592 + 6.25 * v.height_in * 2.54 - 5 * age + pick(5, -161);
     const tdee = bmr * ({ sedentary: 1.2, light: 1.375, moderate: 1.55, active: 1.725, very_active: 1.9 }[v.activity] || 1.375);
-    const byFloor = (tdee - (male ? 1500 : 1200)) / 500, byPct = tdee * 0.25 / 500;
+    const floor = pick(1500, 1200), byFloor = (tdee - floor) / 500, byPct = tdee * 0.25 / 500;
     if (half(byPct) < cap) { cap = half(byPct); why = 'it keeps the daily cut to about a quarter of your maintenance calories'; }
-    if (byFloor < cap) { cap = byFloor; why = `it keeps you above ${male ? 1500 : 1200} kcal a day`; }
+    if (byFloor < cap) { cap = byFloor; why = `it keeps you above ${floor} kcal a day`; }
   }
   return { rate: PACES.filter((x) => x <= cap + 1e-9).pop() || 0.5, why };
 }
@@ -5593,17 +5593,7 @@ async function viewHealth(main) {
     <div class="card row" style="margin-top:12px;align-items:center"><div style="flex:1;min-width:0"><h2 style="margin:0">${esc(p.name)}</h2><div class="muted" style="font-size:.9rem">${esc(summary) || 'No details yet'}</div></div>
       <button class="btn" id="edit-me">${icon('edit')}${other ? 'See details' : 'Edit my details'}</button></div>
     <div class="cols" style="margin-top:16px">
-        <div class="card">${st.complete ? `<h2>Daily targets</h2>
-          <div class="kv"><div><b>${st.target_kcal}</b><span>kcal / day to ${st.direction < 0 ? 'lose' : st.direction > 0 ? 'gain' : 'maintain'}</span></div>
-            <div><b>${st.tdee}</b><span>maintenance kcal</span></div><div><b>${st.bmr}</b><span>resting burn (BMR)</span></div>
-            <div><b>${st.protein_g} g</b><span>protein</span></div><div><b>${st.carbs_g} g</b><span>carbs</span></div><div><b>${st.fat_g} g</b><span>fat</span></div><div><b>${st.added_sugar_g} g</b><span>added sugar at most</span></div>
-            <div><b>${st.bmi}</b><span>BMI</span></div><div><b>${st.water_oz} oz</b><span>water</span></div>
-            ${st.weeks_to_goal ? `<div><b>${st.weeks_to_goal}</b><span>weeks to goal</span></div>` : ''}</div>
-          <h3 style="margin-top:14px">Per meal</h3><div class="kv">${Object.entries(st.per_meal).map(([k, v]) => `<div><b>${v}</b><span>${k}</span></div>`).join('')}</div>
-          ${st.floor_applied ? '<p class="banner" style="margin-top:12px">The pace you picked would go below a safe minimum, so the target is held at the floor. A slower pace is gentler.</p>' : ''}
-          ${st.age_assumed ? '<p class="muted" style="font-size:.8rem">No birthday given, so this assumes age 30. Adding one is optional and only nudges the numbers a little.</p>' : ''}
-          <p class="muted" style="font-size:.8rem;margin-bottom:0">Estimates from the Mifflin-St Jeor formula. A guide, not medical advice.</p>`
-          : `<h2>Daily targets</h2><p class="muted">Still needed: <b>${[!p.height_in && 'height', !p.weight_lb && 'current weight'].filter(Boolean).join(' and ') || 'height and weight'}</b>. ${other ? '' : 'Press Edit my details, fill it in and Save to see calorie and portion targets.'}</p>`}</div>
+        <div class="card" id="targets">${targetsCard(p, other)}</div>
         <div class="card"><div class="section-title" style="margin-top:0"><h2>Weight</h2></div>
           ${weightChart(weights, p.goal_weight_lb)}
           ${other ? '' : `<form class="stack" id="wf" style="margin-top:10px;gap:6px">
@@ -5614,6 +5604,7 @@ async function viewHealth(main) {
     <div class="card" id="timeline" style="margin-top:16px"><p class="muted">Loading your timeline...</p></div>`;
   bindProfileChips(main);
   $('#edit-me').onclick = () => detailsSheet(p, other);
+  bindTargets(main, p, other);
   if ($('#wf')) {
     $('#wf').elements.date.onchange = (e) => {
       const d = e.target.value || todayISO(), today = d === todayISO();
@@ -5628,12 +5619,52 @@ async function viewHealth(main) {
   }
   timeline($('#timeline'), p, weights);
 }
+// Daily targets (backlog item 8): the person picks how they're worked out, and only "My own numbers" needs exact
+// details. stats.mode is the server's answer (an unset choice is "own" once height and weight are in, else "standard").
+const TARGET_MODES = [['standard', 'Standard day'], ['general', 'General profile'], ['own', 'My own numbers']];
+const AGE_BANDS = ['18-34', '35-54', '55+'];
+function targetsCard(p, other) {
+  const st = p.stats || {}, mode = st.mode || 'own';
+  const kv = (v, label) => (v == null ? '' : `<div><b>${v}</b><span>${label}</span></div>`);
+  const pick = other ? '' : `<div class="seg" id="t-mode" style="margin:8px 0 10px">${TARGET_MODES.map(([k, l]) => `<button type="button" data-tm="${k}" class="${mode === k ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+  const why = {
+    standard: 'The Daily Values on US food labels: a 2,000 kcal day. Nothing about you is needed.',
+    general: `Typical US height and weight for ${st.sex === 'male' ? 'men' : st.sex === 'female' ? 'women' : 'adults'} aged ${esc(st.age_band || '35-54')} (CDC), moderately active, keeping weight steady. No exact numbers needed.`,
+    own: 'Worked out from your own details.',
+  }[mode];
+  const general = mode === 'general' && !other ? `<div class="grid2" style="margin-bottom:10px">
+      <label class="f"><span>Sex</span><select id="t-sex"><option value="">Prefer not to say</option><option value="female" ${p.sex === 'female' ? 'selected' : ''}>Female</option><option value="male" ${p.sex === 'male' ? 'selected' : ''}>Male</option></select></label>
+      <label class="f"><span>Age</span><select id="t-age">${AGE_BANDS.map((b) => `<option value="${b}" ${(p.age_band || '35-54') === b ? 'selected' : ''}>${b}</option>`).join('')}</select></label></div>` : '';
+  if (!st.complete) {
+    return `<h2>Daily targets</h2>${pick}<p class="muted">Still needed: <b>${[!p.height_in && 'height', !p.weight_lb && 'current weight'].filter(Boolean).join(' and ') || 'height and weight'}</b>. ${other ? '' : 'Press Edit my details, fill it in and Save to see calorie and portion targets, or pick Standard day or General profile.'}</p>`;
+  }
+  return `<h2>Daily targets</h2>${pick}<p class="muted" style="margin-top:0;font-size:.85rem">${why}</p>${general}
+    <div class="kv">${kv(st.target_kcal, `kcal / day${mode === 'own' ? ` to ${st.direction < 0 ? 'lose' : st.direction > 0 ? 'gain' : 'maintain'}` : ''}`)}
+      ${mode === 'own' ? kv(st.tdee, 'maintenance kcal') + kv(st.bmr, 'resting burn (BMR)') : ''}
+      ${kv(st.protein_g != null ? `${st.protein_g} g` : null, 'protein')}${kv(st.carbs_g != null ? `${st.carbs_g} g` : null, 'carbs')}${kv(st.fat_g != null ? `${st.fat_g} g` : null, 'fat')}${kv(st.added_sugar_g != null ? `${st.added_sugar_g} g` : null, 'added sugar at most')}
+      ${mode === 'own' ? kv(st.bmi, 'BMI') : ''}${kv(st.water_oz != null ? `${st.water_oz} oz` : null, 'water')}
+      ${st.weeks_to_goal ? kv(st.weeks_to_goal, 'weeks to goal') : ''}</div>
+    <h3 style="margin-top:14px">Per meal</h3><div class="kv">${Object.entries(st.per_meal || {}).map(([k, v]) => `<div><b>${v}</b><span>${k}</span></div>`).join('')}</div>
+    ${st.floor_applied ? '<p class="banner" style="margin-top:12px">The pace you picked would go below a safe minimum, so the target is held at the floor. A slower pace is gentler.</p>' : ''}
+    ${st.age_assumed ? '<p class="muted" style="font-size:.8rem">No birthday given, so this assumes age 30. Adding one is optional and only nudges the numbers a little.</p>' : ''}
+    <p class="muted" style="font-size:.8rem;margin-bottom:0">${mode === 'standard' ? 'FDA Daily Values.' : 'Estimates from the Mifflin-St Jeor formula.'} A guide, not medical advice.</p>`;
+}
+function bindTargets(main, p, other) {
+  if (other) return;
+  const save = async (body) => { try { await PUT(`/api/profiles/${p.id}`, body); render(); } catch (e) { fail(e); } };
+  const box = $('#targets', main);
+  box.onclick = (e) => { const b = e.target.closest('[data-tm]'); if (b && b.dataset.tm !== (p.stats || {}).mode) save({ target_mode: b.dataset.tm }); };
+  box.onchange = (e) => {
+    if (e.target.id === 't-sex') save({ sex: e.target.value });
+    if (e.target.id === 't-age') save({ age_band: e.target.value });
+  };
+}
 function detailsSheet(p, other) {
   const ft = p.height_in ? Math.floor(p.height_in / 12) : '', inch = p.height_in ? Math.round((p.height_in % 12) * 10) / 10 : '';
   const s = sheet(`<form class="stack" id="hf"><fieldset ${other ? 'disabled' : ''} style="border:0;padding:0;margin:0;min-width:0" class="stack">
         <h2>${esc(p.name)}'s details</h2>
         <div class="grid2"><label class="f"><span>Name</span><input type="text" name="name" value="${esc(p.name)}"></label>
-          <label class="f"><span>Sex (for the BMR formula)</span><select name="sex"><option value="female" ${p.sex === 'female' ? 'selected' : ''}>Female</option><option value="male" ${p.sex === 'male' ? 'selected' : ''}>Male</option></select></label>
+          <label class="f"><span>Sex (for the BMR formula)</span><select name="sex"><option value="">Prefer not to say</option><option value="female" ${p.sex === 'female' ? 'selected' : ''}>Female</option><option value="male" ${p.sex === 'male' ? 'selected' : ''}>Male</option></select></label>
           <label class="f"><span>Birthday (optional)</span><input type="date" name="birthdate" value="${esc(p.birthdate)}"></label>
           <div class="f"><span style="font-size:.85rem;color:var(--ink-2);font-weight:500">Height</span><div class="row" style="flex-wrap:nowrap"><input type="number" name="ft" placeholder="ft" value="${ft}"><input type="number" step="0.5" name="in" placeholder="in" value="${inch}"></div></div>
           <label class="f"><span>Current weight (lb)</span><input type="number" step="0.1" inputmode="decimal" name="weight_lb" value="${esc(p.weight_lb)}"></label>
