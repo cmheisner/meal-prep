@@ -168,6 +168,9 @@ What was checked (2026-12-17), and what's left:
 - **In the app**: Settings → About with Privacy policy, Terms and Credits; a "not medical advice" line at sign-up
   and on Health → Daily targets; "estimate, check it" on scan results; account deletion in the app and on the web
   (Play requirement).
+  Built 2026-12-21: Settings → About (the line and the three links, to the drafts on GitHub until the app has its
+  own domain) and the line at sign-up with Privacy and Terms. Already there: "A guide, not medical advice" on Daily
+  targets and "Amounts are estimates from the photo" on scan results. Still to do: account deletion (accounts step 5).
 - **Play Console**: Data Safety form (health and fitness data, photos, purchase history, no ads, no selling), the
   Health apps declaration, content rating, and the privacy policy URL.
 - **Food data**: check whether Open Food Facts data is saved into our own food catalog. If it is, its share-alike
@@ -249,7 +252,8 @@ Decided (2026-12-17): this is a rule for every feature, not a one-off. Build it 
   decide: what happens to copies other people already made with "Copy" (suggest: their copies stay, without the
   original photos or the sharer's name).
 - **Photo scanning**: off until turned on, with a one-screen explanation of where the photo goes before the first
-  scan.
+  scan. Built 2026-12-21: the notice before a device's first scan, and Settings → Photo scanning → What a
+  scan sends. (Scanning was already off until the owner turns it on for a device.)
 - **Error reports and analytics**: off by default, or collect nothing personal.
 - **Anything new** that uses personal or health data follows the same pattern. Note it in the privacy policy
   (`docs/legal/privacy-policy.md`).

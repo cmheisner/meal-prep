@@ -91,6 +91,12 @@ const S = {
   get(k, d = null) { try { const v = localStorage.getItem('mp.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { localStorage.setItem('mp.' + k, JSON.stringify(v)); },
 };
+// The legal pages (docs/legal, drafts until release; on the app's own domain at launch) and the health line shown at
+// sign-up and in Settings → About (backlog item 5, "In the app").
+const LEGAL = 'https://github.com/cmheisner/meal-prep/blob/main/docs/legal/';
+const NOT_ADVICE = 'Calories and nutrition here are estimates and a guide, not medical advice.';
+const legalLinks = (credits = false) => [['privacy-policy', 'Privacy policy'], ['terms-of-use', 'Terms of use'], ...(credits ? [['credits', 'Credits']] : [])]
+  .map(([f, t]) => `<a href="${LEGAL}${f}.md" target="_blank" rel="noopener">${t}</a>`).join(' · ');
 const SERVED_BY_API = location.pathname.startsWith('/app/');
 const apiBase = () => (S.get('apiBase') || (SERVED_BY_API ? location.origin : '')).replace(/\/+$/, '');
 
@@ -697,7 +703,8 @@ function joinAccount(main) {
       <label class="f"><span>Email</span><input type="email" name="email" autocomplete="username" inputmode="email" required></label>
       <label class="f"><span>Password</span><input type="password" name="password" required><small class="muted" id="j-hint"></small></label>
       <button class="btn primary" id="j-go"></button>
-      <button type="button" class="linkbtn" id="j-forgot">Forgot your password?</button></form>
+      <button type="button" class="linkbtn" id="j-forgot">Forgot your password?</button>
+      <small class="muted" id="j-legal" hidden>${NOT_ADVICE} ${legalLinks()}</small></form>
     ${S.get('apiKey') ? `<div class="card stack"><p class="muted" style="margin:0">Still signing in with your name? That keeps working for now. Once you're in, Settings → You moves you to an email sign-in.</p>
       <div><button class="btn" id="j-old">Sign in with my name</button></div></div>` : ''}
   </div>`;
@@ -709,6 +716,7 @@ function joinAccount(main) {
     form.password.autocomplete = isNew ? 'new-password' : 'current-password';
     $('#j-hint', main).textContent = isNew ? 'At least 8 characters.' : '';
     $('#j-forgot', main).hidden = isNew;
+    $('#j-legal', main).hidden = !isNew;
   };
   $('#j-mode', main).onclick = (e) => { const b = e.target.closest('[data-mode]'); if (!b) return; mode = b.dataset.mode; upd(); form.email.focus(); };
   upd();
@@ -950,13 +958,16 @@ function viewSettings(main) {
       <div class="row"><button class="btn primary" id="hh-add">${icon('plus')}Add a household</button><button class="btn" id="hh-man">Manage households</button></div></div>
     <div class="card stack"><h2>Photo scanning</h2><p class="muted">Snap (My kitchen) and Snap a meal use the owner's Claude account, so they only appear on devices the owner turns on.</p>
       <p style="margin:0" id="scan-st">${canScan() ? 'On for this device.' : 'Off for this device.'}</p>
-      <div class="row">${canScan() ? '<button class="btn" id="scan-off">Turn off here</button>' : '<button class="btn primary" id="scan-on">Turn on for this device</button>'}<button class="btn" id="scan-man">Manage devices</button></div></div>
+      <div class="row">${canScan() ? '<button class="btn" id="scan-off">Turn off here</button>' : '<button class="btn primary" id="scan-on">Turn on for this device</button>'}<button class="btn" id="scan-what">What a scan sends</button><button class="btn" id="scan-man">Manage devices</button></div></div>
     <div class="card stack"><h2>Look</h2><div class="seg" id="theme">${[['auto', 'Match my device'], ['light', 'Light'], ['dark', 'Dark']].map(([k, l]) => `<button data-th="${k}" class="${S.get('theme', 'auto') === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
     <div class="card stack"><h2>Food photos</h2><p class="muted">Recipes without a photo get one found online automatically (free-licence photos from Wikimedia Commons, saved on the PC; single foods get a pre-made AI-generated picture). On a recipe you can swap a wrong match or upload your own.</p>
       <div class="row"><button class="btn" id="autoph">${icon('image')}Find photos now</button><span class="muted" id="autoph-msg"></span></div></div>
     <div class="card stack"><h2>Backup</h2><p class="muted">The PC backs the database and photos up to Google Drive every night. You can also download everything as a file.</p>
       <div><button class="btn" id="export">Download data (JSON)</button></div></div>
     <div class="card stack"><h2>Install on your phone</h2><p class="muted">In Chrome, open the menu and choose <b>Add to Home screen</b>. It opens full screen like an app.</p></div>
+    <div class="card stack" id="about"><h2>About</h2><p class="muted" style="margin:0">${NOT_ADVICE}</p>
+      <p style="margin:0">${legalLinks(true)}</p>
+      <small class="muted">These pages are drafts until the app's public release.</small></div>
   </div>`;
   bindSettingsForm(main);
   if ($('#privacy')) $('#privacy').onchange = async (e) => {
@@ -975,6 +986,7 @@ function viewSettings(main) {
   };
   if ($('#scan-off')) $('#scan-off').onclick = () => { S.set('scanToken', null); toast('Photo scanning is off here'); render(); };
   $('#scan-man').onclick = manageScanDevices;
+  $('#scan-what').onclick = () => scanNotice(false);
   if (onAccount()) bindAccountCard(main);
   else if ($('#ac-move')) api('/api/auth/me', { nocache: true, noSignOut: true }).catch((e) => { if (e.status === 401 && $('#ac-move')) { $('#ac-move').hidden = false; $('#ac-link').onclick = linkAccount; } });
   if ($('#sign-out')) $('#sign-out').onclick = async () => { try { await POST('/api/logout', {}); } catch { /* offline: forget it here anyway */ } signOut(); toast('Signed out'); location.hash = '#/join'; };
@@ -2182,11 +2194,12 @@ function logScreenshot(file, { date, slot }) {
   bgRead({ kind: 'shot', title: 'Screenshot', run: async (progress) => {
     const r = await Label.readShot(file, progress);
     // No numbers to read: the photo scan, where that's on, in the same background job
-    if (!(r.kcal != null || r.found >= 2) && canScan()) return { r, scan: await scanCall(file, 'meal', date) };
+    if (!(r.kcal != null || r.found >= 2) && canScan() && S.get('scanNoticed')) return { r, scan: await scanCall(file, 'meal', date) };
     return { r };
   }, review: ({ r, scan }) => {
     if (scan) return scanResult(scan.res, 'meal', { date, slot, diary: true }, scan.blob);
     const found = r.kcal != null || r.found >= 2;
+    if (!found && canScan()) return snapPhoto('meal', { date, slot, file, diary: true }); // asks first (scanNotice)
     if (!found) toast('Couldn’t read any numbers there. Type them in.', 4000);
     logSheet({ date, slot, custom: found ? r : {} });
   } });
@@ -5029,6 +5042,22 @@ function fridgeEdit(it) {
 // a plate of food becomes a diary entry with the photo (and optional leftovers in the fridge).
 // Only devices the owner approved (Settings > Photo scanning, with the PC's ADMIN_PIN) can scan.
 const canScan = () => !!S.get('scanToken');
+// Before the first scan on a device: where the photo goes, once (backlog item 8, "Photo scanning"). Resolves true to
+// go ahead. From Settings (ask = false) it's only shown again, with Close.
+function scanNotice(ask = true) {
+  if (ask && S.get('scanNoticed')) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    let go = false;
+    const s = sheet(`<h2>${ask ? 'Before your first photo scan' : 'What a photo scan sends'}</h2><div class="stack">
+      <p style="margin:0">Your photo goes to your Meal Prep server, which sends it to Anthropic's Claude AI with your recipe titles and today's meal plan, so it can tell what the food is.</p>
+      <p style="margin:0">Anthropic uses it only to answer, not to train its AI. The photo isn't kept unless you save it with a diary entry.</p>
+      <p style="margin:0">What comes back is an estimate. You check it before anything is saved.</p>
+      <p class="muted" style="margin:0">You can turn scanning off for this device in Settings → Photo scanning.</p>
+      <div class="row end">${ask ? '<button class="btn" data-close>Cancel</button><button class="btn primary" id="sn-ok">Scan it</button>' : '<button class="btn" data-close>Close</button>'}</div></div>`,
+      { onClose: () => resolve(go) });
+    if (ask) $('#sn-ok', s.el).onclick = () => { go = true; S.set('scanNoticed', true); s.close(); };
+  });
+}
 let adminPin = ''; // remembered until the page reloads, never stored
 function askPin(title, { label = null } = {}) {
   return new Promise((resolve) => {
@@ -5252,6 +5281,10 @@ function scanResult(res, mode, opts, blob) {
   $('#as-m', s.el).onclick = () => { s.close(); snapPhoto('meal', { ...opts, blob }); };
 }
 async function snapPhoto(mode = 'auto', opts = {}) {
+  if (!opts.prev && !(await scanNotice())) {
+    if (opts.diary && (opts.file || opts.blob)) logSheet({ date: opts.date || todayISO(), slot: opts.slot, custom: { photo: opts.blob || await scanImage(opts.file) } });
+    return;
+  }
   const file = opts.blob || opts.file || await pickPhoto();
   if (!file) return;
   const day = opts.date || todayISO();

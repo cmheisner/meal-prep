@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-12-21: Settings → About, a health line at sign-up, and a notice before the first photo scan
+
+- Settings has an **About** card: "Calories and nutrition here are estimates and a guide, not medical advice",
+  with links to the Privacy policy, Terms of use and Credits (the drafts in `docs/legal`, on GitHub until the
+  app has its own domain).
+- Making a new account shows the same line with the Privacy policy and Terms of use links (backlog item 5).
+- Before the first photo scan on a device, a sheet says where the photo goes (the server, then Anthropic's Claude
+  with your recipe titles and today's plan), that it isn't kept unless saved with a diary entry, and that the result
+  is an estimate to check. **Scan it** goes ahead and isn't asked again on that device; **Cancel** scans nothing (a
+  meal photo then opens a typed entry with the photo, as when scanning's off). Settings → Photo scanning has
+  **What a scan sends** to read it again (backlog item 8).
+- A screenshot with no numbers to read only goes to the scan in the background once the notice has been seen;
+  before that it asks first.
+- Tested in jsdom (sign-up line, About links, the notice: Cancel, Scan it, asked once, the typed-entry fallback).
+  Not tried on a phone yet.
+- App cache v146. No server change: nothing to restart on the PC.
+
 ## 2026-12-21: Food diary pictures open full screen
 
 - Tapping the picture on a food diary row opens it full screen. Pinch or double tap to zoom in, drag to look
