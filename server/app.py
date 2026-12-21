@@ -493,6 +493,12 @@ def init_db() -> None:
     _add_column(con, "profiles", "account_id", "INTEGER")  # the account that signs in as this person
     # How daily targets are worked out (backlog item 8): 'standard' (food-label values, no details), 'general'
     # (sex + age band with typical US numbers) or 'own' (exact details). '' = own when height and weight are set.
+    # Recipes are private to their household (and those sharing recipes with it, rgroup()); library=1 is the starter
+    # library every household reads (backlog item 2, decided 2026-12-21). The owner's recipes start as the library.
+    _add_column(con, "recipes", "library", "INTEGER DEFAULT 0")
+    if not con.execute("SELECT 1 FROM meta WHERE key='recipe_library'").fetchone():
+        con.execute("UPDATE recipes SET library=1 WHERE household_id=1")
+        con.execute("INSERT INTO meta(key, value) VALUES('recipe_library', '1')")
     _add_column(con, "profiles", "target_mode", "TEXT DEFAULT ''")
     _add_column(con, "profiles", "age_band", "TEXT DEFAULT ''")
     for c in ("share_diary", "share_weight", "share_profile"):  # see SHARE_COLS: off until the person turns it on
@@ -730,9 +736,30 @@ def _own(con, table: str, id_, what: str = "item") -> dict:
     return r
 
 
+def _rvis(alias: str = "r") -> tuple[str, tuple]:
+    """SQL (and its arguments) for the recipes this request may see: the starter library, and its own group's."""
+    g = rgroup()
+    return f"({alias}.library=1 OR {alias}.household_id IN ({_in(g)}))", g
+
+
+def _library_keeper() -> bool:
+    """Who may put a recipe in the starter library: the operator account, or the owner's household on the old
+    key sign-in (as GET /api/household's owner flag)."""
+    return _is_operator(_ACCT.get()) if _ACCT.get() is not None else _HH.get() == 1
+
+
+def _seen_recipe(con, rid) -> dict:
+    """A recipe this request may see, or 404 (a private recipe of another household looks missing)."""
+    where, a = _rvis()
+    r = one(con.execute(f"SELECT r.* FROM recipes r WHERE r.id=? AND {where}", (int(rid), *a)))
+    if not r:
+        raise HTTPException(404, "recipe not found")
+    return r
+
+
 def _own_recipe(con, rid: int) -> dict:
     """A recipe this household may change. 409, not 403: the app reads 403 as a wrong API key."""
-    r = one(con.execute("SELECT * FROM recipes WHERE id=?", (rid,)))
+    r = _seen_recipe(con, rid)
     if not r:
         raise HTTPException(404, "recipe not found")
     if r["household_id"] not in rgroup():
@@ -1697,7 +1724,10 @@ def _recipe_children(con, rid: int, body: dict) -> None:
 
 
 def _full_recipe(con, rid: int) -> dict:
-    r = one(con.execute("SELECT * FROM recipes WHERE id=?", (rid,)))
+    if _HH.get() is not None:  # a request: only a recipe it may see (background estimates read any)
+        r = _seen_recipe(con, rid)
+    else:
+        r = one(con.execute("SELECT * FROM recipes WHERE id=?", (rid,)))
     if not r:
         raise HTTPException(404, "recipe not found")
     r["ingredients"] = _with_item_photos(con, rows(con.execute(
@@ -1729,8 +1759,8 @@ def _set_fav(con, rid: int, on) -> None:
 def list_recipes(q: str = "", category: str = ""):
     sql = ("SELECT r.*, (SELECT COUNT(*) FROM ingredients i WHERE i.recipe_id=r.id) AS n_ing, "
            f"(SELECT id FROM photos p WHERE p.recipe_id=r.id AND {PHOTO_VISIBLE} ORDER BY p.id LIMIT 1) AS first_photo_id "
-           "FROM recipes r WHERE 1=1")
-    args: list = [hh()]
+           "FROM recipes r WHERE " + _rvis()[0])
+    args: list = [hh(), *_rvis()[1]]
     if category:
         sql += " AND r.category=?"
         args.append(category)
@@ -1754,6 +1784,7 @@ def get_recipe(rid: int, request: Request):
     with db() as con:
         r = _full_recipe(con, rid)
         _with_votes(con, r["photos"], me)
+    r["can_library"] = _library_keeper()  # the app shows the starter library switch
     r["calc"] = estimate_nutrition(r)
     if any(r.get(c) != r["calc"].get(k) for k, c in EST_COLS.items()):
         save_estimate(rid, r["calc"])
@@ -1790,9 +1821,13 @@ def update_recipe(rid: int, body: dict, request: Request):
     me = _me(request) if data.get("cover_photo_id") else None
     with db(True) as con:
         if "favorite" in body:
-            if not one(con.execute("SELECT id FROM recipes WHERE id=?", (rid,))):
-                raise HTTPException(404, "recipe not found")
+            _seen_recipe(con, rid)
             _set_fav(con, rid, body["favorite"])
+        if "library" in body:  # the starter library: only the owner (operator / owner's household) puts recipes in it
+            if not _library_keeper():
+                raise HTTPException(409, "Only the owner can change the starter library.")
+            _own_recipe(con, rid)
+            con.execute("UPDATE recipes SET library=? WHERE id=?", (1 if body["library"] else 0, rid))
         if data or "ingredients" in body or "steps" in body:
             _own_recipe(con, rid)
             data["updated_at"] = now()
@@ -1839,7 +1874,9 @@ def delete_recipe(rid: int):
 @app.get("/api/categories", dependencies=auth)
 def categories():
     with db() as con:
-        return rows(con.execute("SELECT category, COUNT(*) AS n FROM recipes GROUP BY category ORDER BY category"))
+        where, a = _rvis()
+        return rows(con.execute(f"SELECT category, COUNT(*) AS n FROM recipes r WHERE {where} GROUP BY category "
+                                "ORDER BY category", a))
 
 
 # ---------------------------------------------------------------- grocery
@@ -2391,7 +2428,7 @@ def fridge_add(body: dict):
         raise HTTPException(400, "name required")
     rid = body.get("recipe_id")
     with db(True) as con:
-        if rid and not one(con.execute("SELECT id FROM recipes WHERE id=?", (int(rid),))):
+        if rid and not one(con.execute(f"SELECT id FROM recipes r WHERE id=? AND {_rvis()[0]}", (int(rid), *_rvis()[1]))):
             rid = None
         fid = _stock(con, name, body.get("qty") or "", body.get("aisle") or "", int(rid) if rid else None,
                      body.get("note") or "", body.get("location") or "", bool(body.get("meal")),
@@ -3164,12 +3201,14 @@ def _consume(con, rid: int, servings: Optional[float], plan_id: Optional[int] = 
           summary="Add what a recipe needs to the grocery list, skipping what the fridge has")
 def recipe_shop(rid: int, body: dict | None = None):
     with db(True) as con:
+        _seen_recipe(con, rid)
         return _shop(con, rid, (body or {}).get("servings"), mods=(body or {}).get("mods"))
 
 
 @app.post("/api/recipes/{rid}/made", dependencies=auth, summary="Made it (not planned): take the ingredients out of the fridge")
 def recipe_made(rid: int, body: dict | None = None):
     with db(True) as con:
+        _seen_recipe(con, rid)
         return _consume(con, rid, (body or {}).get("servings"), mods=(body or {}).get("mods"))
 
 
@@ -3319,7 +3358,9 @@ def add_diary(body: dict, request: Request):
         data["mods"] = _mods_json(data["mods"])
     if data.get("recipe_id") and data.get("kcal") in (None, ""):
         with db() as con:
-            r = one(con.execute("SELECT title FROM recipes WHERE id=?", (data["recipe_id"],)))
+            r = one(con.execute(f"SELECT title FROM recipes r WHERE id=? AND {_rvis()[0]}", (data["recipe_id"], *_rvis()[1])))
+            if not r:
+                raise HTTPException(404, "recipe not found")
             if r and "mods" not in data:  # a quick log (planned meal): the person's usual changes
                 u = one(con.execute("SELECT mods FROM recipe_usual WHERE profile_id=? AND recipe_id=?",
                                     (data["profile_id"], data["recipe_id"])))
@@ -3434,6 +3475,8 @@ def get_plan(start: str, end: str):
 def add_plan(body: dict):
     with db(True) as con:
         data = _clean(body, {"date", "slot", "recipe_id", "servings", "note"})
+        if data.get("recipe_id"):
+            _seen_recipe(con, data["recipe_id"])
         if body.get("leftover_id"):
             return _plan_leftover(con, data, int(body["leftover_id"]))
         if body.get("repeat") == "daily":  # every day from this date; only the first day is shopped for
@@ -3522,6 +3565,8 @@ def plan_made(pid: int, body: dict | None = None):
 @app.put("/api/plan/{pid}", dependencies=auth)
 def update_plan(pid: int, body: dict):
     with db(True) as con:
+        if body.get("recipe_id"):
+            _seen_recipe(con, body["recipe_id"])
         _update(con, "plan", pid, _clean(body, {"date", "slot", "recipe_id", "servings", "note"}))
         if body.get("have"):
             _update(con, "plan", pid, {"shopped": 1})
@@ -3598,8 +3643,8 @@ def ideas(limit: int = 6, category: str = "", good_for: str = ""):
            "(SELECT MAX(d.date) FROM diary d JOIN profiles pr ON pr.id=d.profile_id "
            " WHERE d.recipe_id=r.id AND pr.household_id=?) AS last_eaten, "
            "(SELECT MAX(date) FROM plan p WHERE p.recipe_id=r.id AND p.household_id=?) AS last_planned "
-           "FROM recipes r WHERE r.category NOT IN ('Reference')")
-    args: list = [rh(), hh(), hh(), hh()]
+           "FROM recipes r WHERE r.category NOT IN ('Reference') AND " + _rvis()[0])
+    args: list = [rh(), hh(), hh(), hh(), *_rvis()[1]]
     if category:
         sql += " AND r.category=?"
         args.append(category)
@@ -4239,7 +4284,8 @@ async def upload_photo(request: Request, file: UploadFile = File(...), kind: str
     shared = bool(key) or (shared and kind not in ("step", "meal"))  # food pictures are everyone's anyway
     me = _me(request)
     with db(True) as con:
-        if recipe_id and not one(con.execute("SELECT id FROM recipes WHERE id=?", (recipe_id,))):
+        if recipe_id and not one(con.execute(f"SELECT id FROM recipes r WHERE id=? AND {_rvis()[0]}",
+                                             (recipe_id, *_rvis()[1]))):
             recipe_id = None
         pid = _insert(con, "photos", {"recipe_id": None if kind == "step" else recipe_id,
                                       "kind": kind if kind in PHOTO_KINDS else "personal", "caption": caption, "filename": name,
@@ -4279,7 +4325,8 @@ def update_photo(pid: int, body: dict):
     with db(True) as con:
         if not _changeable_photo(con, pid):
             raise HTTPException(404, "photo not found")
-        if data.get("recipe_id") and not one(con.execute("SELECT id FROM recipes WHERE id=?", (data["recipe_id"],))):
+        if data.get("recipe_id") and not one(con.execute(f"SELECT id FROM recipes r WHERE id=? AND {_rvis()[0]}",
+                                                         (data["recipe_id"], *_rvis()[1]))):
             data["recipe_id"] = None
         old = one(con.execute("SELECT recipe_id FROM photos WHERE id=?", (pid,)))["recipe_id"]
         _update(con, "photos", pid, data)
@@ -4430,7 +4477,7 @@ def share_photo(pid: int, body: dict, request: Request):
         if on and p["kind"] == "meal":
             # a diary photo onto its recipe: no longer a private meal photo, so deleting the entry keeps it
             rid = body.get("recipe_id")
-            if not rid or not one(con.execute("SELECT id FROM recipes WHERE id=?", (rid,))):
+            if not rid or not one(con.execute(f"SELECT id FROM recipes r WHERE id=? AND {_rvis()[0]}", (rid, *_rvis()[1]))):
                 raise HTTPException(400, "Which recipe is it a photo of?")
             data |= {"kind": "personal", "recipe_id": int(rid)}
         if on and not p["profile_id"]:
@@ -5105,8 +5152,8 @@ async def scan_photo(request: Request, file: UploadFile = File(...), mode: str =
         raise HTTPException(413, "photo too large to scan (5 MB max)")
     day = day or date.today().isoformat()
     with db() as con:
-        recipes = rows(con.execute("SELECT id, title, COALESCE(kcal_per_serving, est_kcal) AS kcal_per_serving FROM recipes "
-                                   "ORDER BY title COLLATE NOCASE"))
+        recipes = rows(con.execute("SELECT id, title, COALESCE(kcal_per_serving, est_kcal) AS kcal_per_serving FROM recipes r "
+                                   f"WHERE {_rvis()[0]} ORDER BY title COLLATE NOCASE", _rvis()[1]))
         planned = rows(con.execute("SELECT p.slot, p.recipe_id, r.title FROM plan p JOIN recipes r ON r.id=p.recipe_id "
                                    "WHERE p.household_id=? AND p.date=?", (hh(), day)))
     try:

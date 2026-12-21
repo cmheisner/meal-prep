@@ -4,8 +4,9 @@ Two new accounts each start a household. A makes a row in every household-privat
 random marker; B then calls every GET route the server lists (from /openapi.json) and tries to change or delete
 A's rows by id. It prints whatever of A's B could see or change, and exits 1 if anything private leaked.
 
-Recipes and the food catalog are shared on purpose today (everyone reads every recipe; any household can edit a
-catalog food), so those show as "shared by design", not as leaks.
+Recipes are private to their household except the starter library (library=1), so A's recipe must not reach B.
+The food catalog is shared on purpose today (any household can edit a catalog food), so it shows as "shared by
+design", not as a leak.
 
 Run it against a scratch server only (it makes accounts and households; sign-ups are rate limited, so use a
 fresh data folder each time), never the live one on 8770:
@@ -20,7 +21,7 @@ import urllib.request
 import uuid
 
 BASE = (sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8771").rstrip("/")
-SHARED = ("/api/recipes", "/api/ideas", "/api/foods", "/api/export")  # by design, see the docstring
+SHARED = ("/api/foods", "/api/export")  # by design, see the docstring (export only through the catalog's foods)
 
 
 def call(method, path, body=None, tok=None):
@@ -133,6 +134,12 @@ def main():
               ("DELETE", f"/api/profiles/{apid}", None), ("DELETE", f"/api/household/invites/{ids['iid']}", None),
               ("PUT", f"/api/recipes/{ids['rid']}", {"title": "B was here"}), ("DELETE", f"/api/recipes/{ids['rid']}", None),
               ("POST", "/api/prices/stores", {"name": M + " Mart", "remove": True})]
+    for m, p, b in [("POST", f"/api/recipes/{ids['rid']}/copy", {}), ("POST", f"/api/recipes/{ids['rid']}/shop", {}),
+                    ("POST", "/api/plan", {"date": "2026-01-07", "slot": "Lunch", "recipe_id": ids["rid"]}),
+                    ("GET", f"/api/recipes/{ids['rid']}/swaps", None)]:
+        s, r = call(m, p, b, tok=B)
+        if s < 400:
+            leaks.append(f"{m} {p} on A's private recipe: {s}")
     for m, p, b in writes:
         call(m, p, b, tok=B)
     after = a_snapshot()

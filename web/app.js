@@ -2591,10 +2591,15 @@ async function viewRecipe(main, [id, sub]) {
         ${r.steps.length ? '' : `<div class="card"><h2>Steps</h2>${r.mine ? `<p class="muted"><a href="#/recipe/${r.id}/edit">Add the steps</a> or import them from a link.</p>` : '<p class="muted">No steps yet.</p>'}</div>`}
         ${equipmentCard(r)}
         ${r.notes ? `<div class="card"><h2>Notes</h2>${md(r.notes)}</div>` : ''}
+        ${r.can_library && r.mine ? `<div class="card stack"><label class="row" style="gap:8px;align-items:flex-start;flex-wrap:nowrap"><input type="checkbox" id="lib" ${r.library ? 'checked' : ''}><span><b>In the starter library</b><br><small class="muted">Every household can see it. Off: only your household sees it.</small></span></label></div>` : ''}
         ${r.reheat ? `<div class="card"><h2>Leftovers</h2>${md(r.reheat)}</div>` : ''}
         ${r.source ? `<div class="card"><h2>Source</h2>${/^https?:/.test(r.source) ? `<a href="${esc(r.source)}" target="_blank" rel="noopener" class="srclink">${esc(r.source.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, ''))}</a>` : esc(r.source)}</div>` : ''}
       </div>
     </div>`;
+  if ($('#lib', main)) $('#lib', main).onchange = async (e) => {
+    try { await PUT(`/api/recipes/${r.id}`, { library: e.target.checked }); toast(e.target.checked ? 'In the starter library' : 'Only your household sees it now'); }
+    catch (err) { e.target.checked = !e.target.checked; fail(err); }
+  };
   const setScale = (v) => { state.recipeScale[r.id] = Math.max(0.5, v); render(); };
   // whole servings (… 3, 2, 1), with 1/2 as the only step below one
   $('#sm').onclick = () => setScale(want > 1 ? Math.max(1, Math.ceil(want) - 1) : 0.5);
