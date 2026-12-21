@@ -47,6 +47,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = Path(os.environ.get("MEALPREP_DATA_DIR", ROOT / "data"))
 DB_PATH = DATA_DIR / "mealprep.db"
 PHOTO_DIR = DATA_DIR / "photos"
+images.ITEM_DIR = DATA_DIR / "itempics"  # pre-made single-food pictures (tools/imagegen)
 API_KEY = os.environ.get("API_KEY", "")
 ADMIN_PIN = os.environ.get("ADMIN_PIN", "").strip()  # approves devices for photo scanning
 # Accounts (email + password). LEGACY_AUTH keeps the old household key + per-person token working while
@@ -5597,7 +5598,7 @@ if os.environ.get("AUTO_PHOTOS", "1") != "0":
 # ---------------------------------------------------------------- pictures of single foods
 # Grocery, fridge and ingredient rows show a small picture of the food ('White rice' -> rice).
 # A picture belongs to an item key (its words, singular, without words like 'fresh'), so every
-# 'white rice' row shares one. Found on TheMealDB (images.find_item) in the background for grocery
+# 'white rice' row shares one. Taken from the pre-made library (images.find_item) in the background for grocery
 # and fridge names; anyone can find another, upload their own or remove it.
 
 def item_key(name: str) -> str:
