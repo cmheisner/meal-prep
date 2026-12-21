@@ -3518,8 +3518,8 @@ def update_diary(did: int, body: dict, request: Request):
                                           data.get("mods", old.get("mods"))))
         _diary_sugar(con, data, old)
         _update(con, "diary", did, data)
-        gone = []  # a replaced meal photo goes, unless another entry uses it (a shared one isn't 'meal' any more)
-        if data.get("photo_id") and old.get("photo_id") not in (None, data["photo_id"]):
+        gone = []  # a replaced or removed meal photo goes, unless another entry uses it (a shared one isn't 'meal' any more)
+        if "photo_id" in data and old.get("photo_id") not in (None, data["photo_id"]):
             gone = _diary_photos(con, "SELECT ?1 WHERE NOT EXISTS (SELECT 1 FROM diary WHERE photo_id=?1)",
                                  (old["photo_id"],))
     _unlink_photos(gone)

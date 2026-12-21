@@ -58,6 +58,7 @@ const ICONS = {
   check: '<path d="M20 6 9 17l-5-5"/>',
   left: '<path d="m15 18-6-6 6-6"/>',
   right: '<path d="m9 18 6-6-6-6"/>',
+  rotate: '<path d="M20 12a8 8 0 1 1-2.3-5.7L20 8.5"/><path d="M20 3.5v5h-5"/>',
   edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 1 1 3 3L7 19l-4 1 1-4z"/>',
   star: '<path d="m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21l1.2-6.8-5-4.9 6.9-1z"/>',
   trash: '<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/>',
@@ -1186,7 +1187,10 @@ function diaryDay(entries, p, isToday = true, canEdit = true, pics = {}) {
 }
 // The food's plain name, for its item picture: "Bananas, raw (1 medium)" -> "Bananas".
 const entryFood = (e) => shortFood({ source: 'usda', name: (e.text || '').replace(/\s*\((?:[^()]|\([^()]*\))*\)\s*$/, '') });
-// Picture, name, calories. Tap to edit; press and hold (or drag with a mouse) to move it to another meal.
+// A diary row's picture is its own button: tapping it opens the picture full screen (photoViewer).
+const picButton = (name) => `role="button" tabindex="0" aria-label="View the picture of ${esc(name)}"`;
+// Picture, name, calories. Tap the name to edit, the picture to see it full screen; press and hold (or drag
+// with a mouse) to move it to another meal.
 function diaryRow(e, canEdit, pics) {
   const name = e.recipe_id ? e.recipe_title || e.text : e.text;
   const photo = e.photo_id || pics[e.recipe_id];
@@ -1194,7 +1198,7 @@ function diaryRow(e, canEdit, pics) {
   const servings = e.recipe_id || sv !== 1 ? ` · ${fmtNum(sv)} serving${sv <= 1 ? '' : 's'}` : '';
   const tap = canEdit || e.recipe_id;
   return `<li class="drow" data-entry="${e.id}">
-    <span class="ithumb dpic ${photo ? 'cover' : 'none'}" aria-hidden="true" ${photo || e.recipe_id ? '' : `data-food="${esc(entryFood(e))}"`}>${photo ? `<img data-photo="${photo}" alt="" draggable="false">` : `<span>${esc((name || '?').trim()[0] || '?')}</span>`}</span>
+    <span class="ithumb dpic ${photo ? 'cover' : 'none'}" ${photo ? picButton(name) : 'aria-hidden="true"'} ${photo || e.recipe_id ? '' : `data-food="${esc(entryFood(e))}"`}>${photo ? `<img data-photo="${photo}" alt="" draggable="false">` : `<span>${esc((name || '?').trim()[0] || '?')}</span>`}</span>
     <div class="grow" ${tap ? `role="button" tabindex="0" aria-label="${canEdit ? 'Edit' : 'Open'} ${esc(name)}"` : ''}><div class="dname">${esc(name)}</div>
       <div class="sub">${pendText(e.id) || (e.kcal != null ? round(e.kcal) + ' kcal' : 'no calories set') + servings}</div>${modsEmpty(e.mods) ? '' : `<div class="sub mods">${esc(modsSummary(e.mods))}</div>`}</div>
     ${canEdit ? `<button class="btn sm icon ghost" title="Remove" aria-label="Remove ${esc(name)}" data-deldiary="${e.id}">${icon('x')}</button>` : ''}</li>`;
@@ -1210,6 +1214,8 @@ async function diaryFoodPics(root) {
     const id = pic[el.dataset.food];
     if (!id || !el.isConnected) return;
     el.classList.remove('none'); el.innerHTML = `<img data-photo="${id}" alt="" draggable="false">`;
+    el.removeAttribute('aria-hidden'); el.tabIndex = 0;
+    el.setAttribute('role', 'button'); el.setAttribute('aria-label', 'View the picture of ' + el.dataset.food);
     hydratePhotos(el);
   });
 }
@@ -1358,14 +1364,189 @@ function bindDiary(root, canEdit) {
       if (!canEdit) { if (e.recipe_id) location.hash = `#/recipe/${e.recipe_id}`; return; }
       if (e.recipe_id) editMealSheet(e); else entrySheet(e);
     };
-    li.onclick = (ev) => { if (!ev.target.closest('button')) open(); };
-    li.onkeydown = (ev) => { if ((ev.key === 'Enter' || ev.key === ' ') && !ev.target.closest('button')) { ev.preventDefault(); open(); } };
+    // The picture opens full screen; the rest of the row (the name, calories) opens the entry as before.
+    // A picture still loading, or a letter in place of one, opens the entry too.
+    const pic = (ev) => { const img = ev.target.closest('.dpic')?.querySelector('img[data-photo]'); return img && img.getAttribute('src') ? Number(img.dataset.photo) : 0; };
+    const go = (ev) => { const id = pic(ev); if (id) photoViewer(e, id, canEdit); else open(); };
+    li.onclick = (ev) => { if (!ev.target.closest('button')) go(ev); };
+    li.onkeydown = (ev) => { if ((ev.key === 'Enter' || ev.key === ' ') && !ev.target.closest('button')) { ev.preventDefault(); go(ev); } };
     if (canEdit) dragRow(li, async (slot) => {
       if (slot === (e.slot || 'Snack')) return;
       try { await PUT(`/api/diary/${e.id}`, { slot }); toast('Moved to ' + slot); render(); } catch (err) { fail(err); }
     });
   });
   $$('[data-deldiary]', root).forEach((b) => b.onclick = async () => { try { await DEL(`/api/diary/${b.dataset.deldiary}`); pendDel(Number(b.dataset.deldiary)); bg.jobs = bg.jobs.filter((j) => j.entryId !== Number(b.dataset.deldiary)); bgPaint(); render(); } catch (e) { fail(e); } });
+}
+// A diary row's picture, full screen. Pinch or double tap to zoom, drag to look around once zoomed; swipe down,
+// the phone's Back, Escape or Close to leave. On your own entry: your photo can be replaced (camera or photos),
+// turned a quarter at a time or removed; a recipe or food picture can be swapped for a photo of your own (only
+// this entry changes). A new or turned picture waits for Save, so Cancel leaves the entry as it was.
+function photoViewer(e, photoId, canEdit) {
+  const own = !!e.photo_id && Number(e.photo_id) === photoId;
+  const name = (e.recipe_id ? e.recipe_title || e.text : e.text) || 'Food';
+  const root = document.createElement('div');
+  root.className = 'scrim pviewer';
+  root.setAttribute('role', 'dialog'); root.setAttribute('aria-modal', 'true'); root.setAttribute('aria-label', 'Picture of ' + name);
+  root.innerHTML = `<div class="pv-stage"><img class="pv-img" alt="${esc(name)}" draggable="false"></div>
+    <div class="pv-bar"><div class="pv-cap"><b>${esc(name)}</b><span id="pv-what"></span></div><div class="pv-acts" id="pv-acts"></div></div>`;
+  document.body.appendChild(root);
+  state.modal = true;
+  const img = $('.pv-img', root), stage = $('.pv-stage', root), acts = $('#pv-acts', root);
+  let file = null, url = null, turn = 0, busy = false; // waiting to be saved: a new picture and/or quarter turns
+  let scale = 1, tx = 0, ty = 0, drop = 0;
+  // A quarter turn shows the picture sideways, so it's made smaller to still fit the screen.
+  const fit = () => {
+    if (!(turn % 2) || !img.naturalWidth) return 1;
+    const W = stage.clientWidth, H = stage.clientHeight, w = img.naturalWidth, h = img.naturalHeight;
+    if (!W || !H) return 1;
+    return Math.min(W / h, H / w) / Math.min(W / w, H / h);
+  };
+  const paint = (anim) => {
+    img.style.transition = anim ? 'transform .18s' : 'none';
+    img.style.transform = `translate(${tx}px, ${ty + drop}px) scale(${scale * fit()}) rotate(${turn * 90}deg)`;
+    root.style.background = drop ? `rgba(0,0,0,${Math.max(0.3, 0.94 - drop / 400)})` : '';
+  };
+  const clamp = () => {
+    if (scale <= 1) { scale = 1; tx = ty = 0; return; }
+    const mx = stage.clientWidth * (scale - 1) / 2, my = stage.clientHeight * (scale - 1) / 2;
+    tx = Math.max(-mx, Math.min(mx, tx)); ty = Math.max(-my, Math.min(my, ty));
+  };
+  const zoomAt = (s, cx, cy) => {
+    const r = stage.getBoundingClientRect(), px = cx - r.left - r.width / 2, py = cy - r.top - r.height / 2;
+    tx = px - (px - tx) * s / scale; ty = py - (py - ty) * s / scale; scale = s; clamp();
+  };
+  img.onload = () => paint();
+  photoURL(photoId).then((u) => { if (u && !file) img.src = u; });
+
+  const pending = () => !!file || turn % 4 !== 0;
+  const btn = (id, label, ic, cls = '') => `<button type="button" class="btn ${cls}" id="${id}">${ic ? icon(ic) : ''}${label}</button>`;
+  const bar = () => {
+    $('#pv-what', root).textContent = file ? 'New photo, not saved yet' : turn % 4 ? 'Turned, not saved yet' : own ? 'Your photo' : e.recipe_id ? 'Recipe picture' : 'Food picture';
+    if (pending()) acts.innerHTML = btn('pv-turn', 'Turn', 'rotate') + '<span class="spacer"></span>' + btn('pv-undo', 'Cancel') + btn('pv-save', 'Save', 'check', 'primary');
+    else if (!canEdit) acts.innerHTML = (e.recipe_id ? btn('pv-recipe', 'View recipe', 'book') : '') + '<span class="spacer"></span>' + btn('pv-close', 'Close');
+    else if (own) acts.innerHTML = btn('pv-new', 'Replace', 'camera') + btn('pv-turn', 'Turn', 'rotate') + btn('pv-del', 'Remove', 'trash', 'danger') + '<span class="spacer"></span>' + btn('pv-close', 'Close');
+    else acts.innerHTML = btn('pv-new', 'Use my own photo', 'camera') + '<span class="spacer"></span>' + btn('pv-close', 'Close');
+  };
+  bar();
+
+  // Leaving: our extra history entry soaks up the phone's Back, so close() takes it off again.
+  history.pushState({ pviewer: 1 }, '', location.href);
+  const onPop = () => {
+    const top = [...$$('.scrim')].pop();
+    if (top && top !== root) { // Back closes a sheet opened over the viewer (the camera or photos choice) first
+      history.pushState({ pviewer: 1 }, '', location.href);
+      const c = top.querySelector('[data-close]'); if (c) c.click(); else { top.remove(); state.modal = true; }
+      return;
+    }
+    close(true);
+  };
+  const onKey = (ev) => { if (ev.key === 'Escape' && [...$$('.scrim')].pop() === root) close(); };
+  const onResize = () => { clamp(); paint(); };
+  function close(fromBack) {
+    if (!root.isConnected) return;
+    root.remove(); if (url) URL.revokeObjectURL(url);
+    window.removeEventListener('popstate', onPop); document.removeEventListener('keydown', onKey); window.removeEventListener('resize', onResize);
+    state.modal = !!$('.scrim');
+    if (fromBack !== true) history.back();
+  }
+  window.addEventListener('popstate', onPop);
+  document.addEventListener('keydown', onKey);
+
+  const reset = () => { scale = 1; tx = ty = 0; drop = 0; };
+  const pick = () => {
+    const inp = document.createElement('input');
+    inp.type = 'file'; inp.accept = 'image/*';
+    inp.onchange = () => {
+      const f = inp.files[0]; if (!f) return;
+      if (url) URL.revokeObjectURL(url);
+      file = f; url = URL.createObjectURL(f); turn = 0; reset();
+      img.src = url; bar();
+    };
+    chooseImage(inp);
+  };
+  const save = async (b) => {
+    if (busy) return;
+    busy = true; b.disabled = true; b.lastChild.textContent = 'Saving...';
+    try {
+      let f = file || await (await fetch(img.src)).blob();
+      if (turn % 4) f = await turnImage(f, turn % 4);
+      const fd = new FormData();
+      fd.append('file', await shrinkImage(f), 'meal.jpg'); fd.append('kind', 'meal'); fd.append('caption', name); // private: not in the gallery
+      const id = (await api('/api/photos', { method: 'POST', body: fd, timeout: 60000 })).id;
+      await PUT(`/api/diary/${e.id}`, { photo_id: id });
+      if (own) photoCache.delete(photoId);
+      close(); toast('Photo saved'); render();
+    } catch (err) { busy = false; b.disabled = false; b.lastChild.textContent = 'Save'; fail(err); }
+  };
+  acts.onclick = async (ev) => {
+    const b = ev.target.closest('button'); if (!b || busy) return;
+    if (b.id === 'pv-close') close();
+    else if (b.id === 'pv-recipe') { close(); setTimeout(() => { location.hash = `#/recipe/${e.recipe_id}`; }, 0); }
+    else if (b.id === 'pv-new') pick();
+    else if (b.id === 'pv-turn') { turn = (turn + 1) % 4; reset(); paint(true); bar(); }
+    else if (b.id === 'pv-undo') {
+      if (url) URL.revokeObjectURL(url);
+      file = url = null; turn = 0; reset(); bar();
+      const u = await photoURL(photoId); if (u) img.src = u;
+    } else if (b.id === 'pv-save') save(b);
+    else if (b.id === 'pv-del') {
+      if (!await confirmSheet(e.recipe_id ? 'Remove your photo? The recipe picture shows instead.' : 'Remove your photo from this entry?', 'Remove')) return;
+      try { await PUT(`/api/diary/${e.id}`, { photo_id: null }); photoCache.delete(photoId); close(); toast('Photo removed'); render(); } catch (err) { fail(err); }
+    }
+  };
+
+  // Gestures: one finger pans a zoomed picture or, at normal size, swipes down to close; two fingers pinch.
+  const pts = new Map();
+  let pinch = null, start = null, lastTap = 0;
+  stage.addEventListener('pointerdown', (ev) => {
+    stage.setPointerCapture(ev.pointerId);
+    pts.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    if (pts.size === 2) {
+      const [a, b] = [...pts.values()];
+      pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, s: scale }; start = null; drop = 0;
+    } else if (pts.size === 1) start = { x: ev.clientX, y: ev.clientY, tx, ty, moved: false };
+  });
+  stage.addEventListener('pointermove', (ev) => {
+    if (!pts.has(ev.pointerId)) return;
+    pts.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    if (pinch && pts.size === 2) {
+      const [a, b] = [...pts.values()];
+      zoomAt(Math.max(1, Math.min(5, pinch.s * Math.hypot(a.x - b.x, a.y - b.y) / pinch.d)), (a.x + b.x) / 2, (a.y + b.y) / 2);
+      paint(); return;
+    }
+    if (!start) return;
+    const dx = ev.clientX - start.x, dy = ev.clientY - start.y;
+    if (Math.hypot(dx, dy) > 8) start.moved = true;
+    if (scale > 1) { tx = start.tx + dx; ty = start.ty + dy; clamp(); }
+    else drop = Math.max(0, dy);
+    paint();
+  });
+  const up = (ev) => {
+    if (!pts.delete(ev.pointerId)) return;
+    if (pinch) { if (pts.size < 2) pinch = null; if (!pts.size) { clamp(); paint(true); } start = null; return; }
+    const s = start; start = null;
+    if (!s) return;
+    if (drop > 110 && ev.type === 'pointerup') return close();
+    if (drop) { drop = 0; paint(true); }
+    if (!s.moved && ev.type === 'pointerup') { // double tap: zoom in where tapped, or back out
+      const now = Date.now();
+      if (now - lastTap < 300) { lastTap = 0; if (scale > 1) { scale = 1; clamp(); } else zoomAt(2.5, ev.clientX, ev.clientY); paint(true); }
+      else lastTap = now;
+    }
+  };
+  stage.addEventListener('pointerup', up);
+  stage.addEventListener('pointercancel', up);
+  addEventListener('resize', onResize);
+}
+// A picture turned clockwise by quarter turns, as a JPEG.
+async function turnImage(blob, quarters) {
+  const bmp = await createImageBitmap(blob);
+  const side = quarters % 2, c = document.createElement('canvas');
+  c.width = side ? bmp.height : bmp.width; c.height = side ? bmp.width : bmp.height;
+  const g = c.getContext('2d');
+  g.translate(c.width / 2, c.height / 2); g.rotate(quarters * Math.PI / 2); g.drawImage(bmp, -bmp.width / 2, -bmp.height / 2);
+  const out = await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.9));
+  return new File([out], 'meal.jpg', { type: 'image/jpeg' });
 }
 // The Meal picker and the meal photo, shared by the two diary edit sheets.
 const slotPick = (e) => `<label class="f"><span>Meal</span><select id="de-slot">${SLOTS.map((x) => `<option ${x === (e.slot || 'Snack') ? 'selected' : ''}>${x}</option>`).join('')}</select></label>`;
