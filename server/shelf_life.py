@@ -17,6 +17,11 @@ from datetime import date, timedelta
 RULES: list[tuple[str, str, str, int | None, int | None, int | None]] = [
     # These would otherwise hit a meat or vegetable rule ('chicken broth', 'black pepper', 'frozen berries').
     ("frozen ice_cream", "Frozen food", "freezer", None, 2, 240),
+    # Sweets before the milk and berry rules: 'milk chocolate covered cherries' is candy, not milk.
+    # Chocolate-dipped strawberries are fresh fruit, though.
+    ("chocolate_covered_strawberr chocolate_dipped_strawberr", "Berries", "fridge", None, 2, None),
+    ("milk_chocolate dark_chocolate white_chocolate chocolate_covered chocolate_coated candy candies candy_bar "
+     "fudge toffee gummy gummies licorice", "Candy", "pantry", 270, None, None),
     ("broth stock bouillon canned can coconut_milk peanut_butter almond_butter egg_noodle cream_of",
      "Pantry", "pantry", 365, None, None),
     ("black_pepper ground_pepper red_pepper_flakes peppercorn garlic_powder onion_powder chili_powder cayenne",

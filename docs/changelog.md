@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-12-21: Log what you eat from the kitchen, and it comes off the kitchen
+
+- Log food's search now finds what's in My kitchen too ("In your kitchen"), so a snack added by photo or receipt
+  shows up even when the food list has nothing by that name.
+- Picking one asks how much you're eating, in the kitchen's unit or one that converts (oz, g, lb; cups and spoons
+  when it's in those), or the food's own measures ("10 twists"), with ¼, ½ and All of it. That amount comes off the
+  kitchen; all of it takes the item out. Deleting the diary entry (or Undo) puts it back.
+- Calories come from the food list when it has the food (Change picks another, or Search online); otherwise type
+  them once and they're saved, so the next time they're worked out from the amount.
+- Taking a picture from the food diary that turns out to be groceries: after Add to kitchen it now asks "Eating some
+  now?" and opens the same step.
+- Chocolate-covered sweets and candy are no longer filed as milk or berries: Candy, pantry, about 9 months.
+- Tested on a scratch copy: the server functions (amounts in oz, g, lb, each, bag, a 12 oz bag, no amount, more than
+  is left, put back, another household's row) and the Log food steps in jsdom.
+- App cache v144. Server change: git pull and restart MealPrepAPI.
+
 ## 2026-12-21: Accounts, step 3 of 7: recipes are private, plus a starter library
 
 - A household's recipes are now its own (and those of households that share recipes with yours). Other households

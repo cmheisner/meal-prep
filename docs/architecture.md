@@ -193,6 +193,20 @@ rows for Search online, typing it in (`custom`) and a new recipe; the filter but
 Recipes / Foods) and the restaurant / snack groups. A typed-in entry with calories is also posted to
 `POST /api/foods/label` with `typed: true` (`source='typed'`, one '1 serving', never an ingredient's match) unless
 its Save to the food list box is unticked. Meal and date (`#l-when`) show only once something is picked.
+Eating from the kitchen: Log food's search also lists My kitchen rows (`kitList`, non-meal rows, by `titleHas`) under
+"In your kitchen". Picking one opens the `kitchen` step, fed by `GET /api/fridge/{id}/eat`: `options` are the amounts
+it can be eaten in (the row's own unit and the ones that convert: oz/g/lb, cup/tbsp/tsp/fl oz/ml, weight and volume
+both when `item_use.g_per_tsp` is known, a sized package's '12 oz bag', or the count word), each with `have` (in the
+kitchen) and `g` (grams in one); `have_g`; and `food`, the food list's best hit having every word of the name
+(`_eat_food`), whose own portions ('10 twists') the app adds. Nutrition is per100 × grams, else typed in, and kept as
+a typed food (serving = what was eaten) so the next time works it out. ¼ / ½ / All of it fill the amount. Log it
+posts the diary entry with `fridge: {id, qty}` (an amount in the row's unit, or grams) or `{id, gone: true}` (a row
+with no amount); `_eat_from_kitchen` takes it off with `_deduct` in the same transaction, never more than is there,
+and notes `diary.fridge_id` / `fridge_qty` (exact) / `fridge_row` (the row, when it was used up). Deleting the entry
+(`_put_back`, also the toast's Undo) adds the amount back or restores the row. A measure that can't be compared
+with the row ('10 twists' of '1 bag') logs without taking anything. A food diary picture that the scan reads as
+groceries (`opts.diary`) goes to the kitchen as before, then `eatOffer` asks "Eating some now?" and opens that step
+(with one item, the picture goes with it as the food's picture).
 
 Online lookup (`server/online_foods.py`, `GET /api/foods/online?q=`): only when the person taps **Search online**
 (in Log food). USDA FoodData Central's Branded foods (`FDC_API_KEY`, else `DEMO_KEY`, ~10 searches an

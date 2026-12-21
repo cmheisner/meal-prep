@@ -1872,7 +1872,7 @@ function logChooser({ date, slot }) {
 }
 // The front picture is taken: the scan recognises it where that's on, else it goes on a typed entry.
 async function logFront(file, { date, slot }) {
-  return canScan() ? snapPhoto('meal', { date, slot, file }) : logSheet({ date, slot, custom: { photo: await scanImage(file) } });
+  return canScan() ? snapPhoto('meal', { date, slot, file, diary: true }) : logSheet({ date, slot, custom: { photo: await scanImage(file) } });
 }
 // After the front picture: also photograph the Nutrition Facts panel (a packaged food or drink), read on this device
 // (web/label.js, no AI) so the numbers fill in. Skip keeps the plain flow.
@@ -2004,7 +2004,7 @@ function logScreenshot(file, { date, slot }) {
     if (!(r.kcal != null || r.found >= 2) && canScan()) return { r, scan: await scanCall(file, 'meal', date) };
     return { r };
   }, review: ({ r, scan }) => {
-    if (scan) return scanResult(scan.res, 'meal', { date, slot }, scan.blob);
+    if (scan) return scanResult(scan.res, 'meal', { date, slot, diary: true }, scan.blob);
     const found = r.kcal != null || r.found >= 2;
     if (!found) toast('Couldn’t read any numbers there. Type them in.', 4000);
     logSheet({ date, slot, custom: found ? r : {} });
@@ -2014,7 +2014,8 @@ function logScreenshot(file, { date, slot }) {
 // custom = { kcal, protein_g, carbs_g, fat_g, photo } from logChooser: opens on Custom, filled in.
 // photo = { file }: a picture to keep with whatever gets logged (custom.photo does the same, on Custom).
 // cooking = opened by "Make it now": recipes only, with Cooking it picked.
-async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0, photo }) {
+// kitchen = a kitchen row's id: opens on how much of it is being eaten, which then comes off the kitchen.
+async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0, photo, kitchen: kit0 }) {
   const pid = profileId();
   if (!pid) return toast('Add a person in Health first');
   // A tapped meal card (or a planned meal's slot) or one the person picks wins; otherwise usualSlot().
@@ -2032,9 +2033,12 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
     <div id="l-body"></div>
     <div class="row"><button class="btn" id="l-back">Back</button><span class="m-kc" id="l-kc"></span><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="l-go">Log it</button></div>`, { onClose: () => shot && URL.revokeObjectURL(shot) });
   // One search over everything ('search'), then what was picked: 'recipe', 'food' or 'custom' (typed in).
-  let step = custom ? 'custom' : recipe ? 'recipe' : food0 ? 'food' : 'search', chosen = recipe || null, food = food0 || null, resuggest = null, cook = !!cooking;
+  let step = custom ? 'custom' : recipe ? 'recipe' : food0 ? 'food' : kit0 ? 'kitchen' : 'search', chosen = recipe || null, food = food0 || null, resuggest = null, cook = !!cooking;
   let q = '', kind = 'all', group = '', filters = false, online = null, typedName = custom?.text || '', seq = 0;
-  let all = null, menu = new Set(), groups = null;
+  let all = null, menu = new Set(), groups = null, kitList = null;
+  // Eating from the kitchen: the row (kitId), what /api/fridge/{id}/eat said (kit), the food its nutrition comes
+  // from (src: undefined = the server's guess, null = typed in), and nutri = picking that food in the search.
+  let kitId = kit0 || null, kit = null, src, nutri = false, ko = 0, kn = 1, typedNut = {}, keepTyped = true;
   const body = $('#l-body', s.el);
   // Each step puts its own Log it / Pick another in the pinned footer row (hidden while picking).
   const foot = (go, back) => {
@@ -2049,21 +2053,28 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
         // picture (found by name, so the kitchen, grocery list and ingredients show it too; every household sees
         // food pictures). Unticked, or nothing to tie to: a private diary photo, deleted with the entry.
         payload.photo_id = await uploadEntryPhoto(pic, { tie: $('#l-tie-c', s.el)?.checked !== false, recipe_id: payload.recipe_id,
-          item: food ? shortFood(food) : payload.text, caption: payload.text || '' });
+          item: step === 'kitchen' && kit ? kit.item.name : food ? shortFood(food) : payload.text, caption: payload.text || '' });
       }
-      await POST('/api/diary', { profile_id: pid, date: $('#l-date', s.el).value, slot: $('#l-slot', s.el).value, ...payload }); s.close(); toast('Logged'); render();
+      const r = await POST('/api/diary', { profile_id: pid, date: $('#l-date', s.el).value, slot: $('#l-slot', s.el).value, ...payload });
+      s.close();
+      const k = r.kitchen; // eaten from the kitchen: Undo deletes the entry, which puts it back
+      if (k) toast(k.gone ? `Logged. That was the last of the ${k.name}` : `Logged. ${k.left} left in your kitchen`, 6000, { label: 'Undo', run: async () => {
+        try { await DEL(`/api/diary/${r.id}`); toast('Undone: back in your kitchen'); render(); } catch (e) { fail(e); }
+      } });
+      else toast('Logged');
+      render();
     } catch (e) { fail(e); }
   };
   // An online food is added to our food list when it's logged, so next time the normal search finds it.
-  const saveFood = async (payload) => {
-    if (food && (food.source === 'fdc' || food.source === 'off')) {
-      const { name, brand, serving_label: serving, serving_g } = food;
-      const nut = Object.fromEntries(NUTR_ROWS.map(([k]) => [k, food[k]]));
+  const saveFood = async (payload, f = food) => {
+    if (f && (f.source === 'fdc' || f.source === 'off')) {
+      const { name, brand, serving_label: serving, serving_g } = f;
+      const nut = Object.fromEntries(NUTR_ROWS.map(([k]) => [k, f[k]]));
       try { await POST('/api/foods/label', { ...nut, name, brand, serving, serving_g, online: true }); } catch (e) { return fail(e); }
     }
     await save(payload);
   };
-  const back = () => { step = 'search'; chosen = food = null; mods = undefined; draw(); };
+  const back = () => { step = 'search'; chosen = food = null; mods = undefined; kitId = kit = null; src = undefined; nutri = false; draw(); };
   const syncSlots = () => $$('#l-slots .chip', s.el).forEach((b) => { const on = b.dataset.s === $('#l-slot', s.el).value; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
   const draw = async () => {
     $('#l-when', s.el).hidden = step === 'search';
@@ -2141,6 +2152,8 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
         paint();
     } else if (step === 'food') {
       foodPortion(body, food, saveFood, back, foot);
+    } else if (step === 'kitchen') {
+      await kitchenStep();
     } else if (step === 'custom') {
       body.innerHTML = `<div class="stack"><label class="f"><span>What did you eat?</span><input type="text" id="c-t" placeholder="e.g. Greek yogurt with berries" value="${esc(typedName)}"></label>
         <div class="grid2"><label class="f"><span>Calories</span><input type="number" inputmode="decimal" id="c-k"></label><label class="f"><span>Protein (g)</span><input type="number" inputmode="decimal" id="c-p"></label>
@@ -2164,7 +2177,116 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
       autofocus($('#c-t', body));
     } else {
       await search();
+      if (nutri) foot(null, () => { nutri = false; step = 'kitchen'; draw(); });
     }
+  };
+  // Eating something from the kitchen: how much (in the kitchen's unit, another that converts, or the food's own
+  // portions), its nutrition (the food list's entry for it, or typed in), and that amount comes off the kitchen.
+  const kitchenStep = async () => {
+    if (!kit) {
+      body.innerHTML = '<p class="muted"><span class="spinner"></span> Looking in your kitchen...</p>';
+      try { kit = await api(`/api/fridge/${kitId}/eat`, { nocache: true }); } catch (e) { fail(e); return back(); }
+      if (step !== 'kitchen') return;
+      ko = 0; kn = 1;
+    }
+    if (src === undefined) src = kit.food || null;
+    const it = kit.item, f = src, per100 = f ? parseJSON(f.per100, null) : null;
+    const opts = kit.options.map((o) => ({ ...o }));
+    const seen = new Set(opts.map((o) => o.text));
+    if (f) { // the food's own measures ('1 piece', '1 cup'), counted against what's there when its weight is known
+      const ports = per100 ? parseJSON(f.portions, []) : [];
+      // '3 oz' when the kitchen already offers oz: the same thing twice
+      const plain = (l) => (l.match(/^[\d.\/\s½¼¾]+\s*(fl oz|oz|g|lb|kg|cups?|tbsp|tsp|ml)\b\s*(\(.*\))?$/) || [])[1];
+      for (const p of ports) if (p.label !== '100 g' && !seen.has(p.label) && !seen.has((plain(p.label) || '').replace(/^cups$/, 'cup'))) { seen.add(p.label); opts.push({ text: p.label, g: p.g, have: kit.have_g ? kit.have_g / p.g : null, portion: true }); }
+      if (!ports.length) { const t = f.serving || '1 serving'; if (!seen.has(t)) opts.push({ text: t, g: f.serving_g || null, have: kit.have_g && f.serving_g ? kit.have_g / f.serving_g : null, portion: true, serving: true }); }
+    }
+    if (!opts.length) opts.push({ text: '1 serving', g: null, have: null, portion: true, serving: true });
+    if (ko >= opts.length) { ko = 0; kn = 1; }
+    const counted = kit.options.some((o) => o.unit); // the kitchen row has an amount
+    const r3 = (v) => Math.round(v * 1000) / 1000;
+    const stepOf = (o) => ({ g: 10, ml: 10, lb: 0.05, kg: 0.05 })[o.text] ?? (o.unit && !['oz', 'cup', 'tbsp', 'tsp', 'fl oz'].includes(o.text) ? 1 : 0.25);
+    const amountText = (o) => (o.portion ? amountSuffix(kn, o.text) : ` (${numText(kn)} ${o.text})`);
+    const nut = () => {
+      const o = opts[ko];
+      if (!f) return null;
+      const out = {};
+      for (const [k] of NUTR_ROWS) {
+        out[k] = per100 && o.g ? (per100[k] == null ? null : per100[k] * o.g * kn / 100)
+          : f[k] == null ? null
+            : o.serving ? f[k] * kn
+              : f.serving_g && o.g ? f[k] * o.g * kn / f.serving_g : null;
+      }
+      return out.kcal == null ? null : out;
+    };
+    const canTake = (o) => !!(o.unit || (o.g && kit.have_g != null));
+    const name = it.name.charAt(0).toUpperCase() + it.name.slice(1);
+    body.innerHTML = `<div class="stack"><div><h3 style="margin:0">${esc(name)}</h3>
+        <div class="sub muted">In your kitchen: ${it.qty ? `<b>${esc(it.qty)}</b>` : 'no amount set'}</div></div>
+      <div class="modserv"><div class="grow"><b>How much you’re eating</b><div class="sub muted" id="k-of"></div></div><div class="stepper"><button id="m" aria-label="Less">−</button>${stepInp('sv', 'How much you’re eating')}<button id="p" aria-label="More">+</button></div></div>
+      ${opts.length > 1 ? `<label class="f"><span>Measured in</span><select id="k-u">${opts.map((o, i) => `<option value="${i}" ${i === ko ? 'selected' : ''}>${esc(o.text)}${o.portion && o.g && !/\(\d/.test(o.text) ? ` (${Math.round(o.g)} g)` : ''}</option>`).join('')}</select></label>` : ''}
+      <div class="chips filt wrap" id="k-part" hidden><span class="muted chips-l">Or</span><button type="button" class="chip" data-f="0.25">¼ of it</button><button type="button" class="chip" data-f="0.5">½ of it</button><button type="button" class="chip" data-f="1">All of it</button></div>
+      <div id="k-nut"></div>
+      <div class="row" style="gap:8px;align-items:center"><span class="sub muted grow" id="k-src"></span><button type="button" class="btn sm" id="k-find">${f ? 'Change' : 'Find its nutrition'}</button></div>
+      <label class="usualchk" style="margin:0"><input type="checkbox" id="k-take" ${counted ? 'checked' : ''}><span id="k-takel"></span></label></div>`;
+    const kc = $('#l-kc', s.el);
+    const upd = () => {
+      const o = opts[ko], n = nut();
+      $('#k-of', body).textContent = `${o.portion ? '× ' : ''}${o.text}${o.have != null ? ` · ${numText(r3(o.have))} in the kitchen` : ''}`;
+      $('#k-part', body).hidden = !(o.have > 0);
+      $('#k-src', body).innerHTML = f ? `Nutrition: <b>${esc(f.name)}</b>` : 'No nutrition found for it yet';
+      if (n) {
+        $('#k-nut', body).innerHTML = `<details class="mods"><summary><span class="grow"><b>Nutrition</b></span>${icon('down')}</summary><table class="nutri">${NUTR_ROWS.filter(([k]) => n[k] != null).map(([k, l, u]) =>
+          `<tr class="${k === 'kcal' ? 'kc' : ''}"><td>${l}</td><td><b>${k === 'kcal' ? round(n[k]) : Math.round(n[k] * 10) / 10}</b> ${u || 'kcal'}</td></tr>`).join('')}</table></details>`;
+        kc.innerHTML = `<b>${round(n.kcal)} kcal</b>`;
+      } else {
+        if (!$('#k-k', body)) {
+          const fld = (id, k, l) => `<label class="f"><span>${l}</span><input type="number" inputmode="decimal" id="${id}" data-k="${k}" value="${esc(typedNut[k] ?? '')}"></label>`;
+          $('#k-nut', body).innerHTML = `<p class="muted" style="margin:0 0 6px" id="k-why"></p>
+            <div class="grid2">${fld('k-k', 'kcal', 'Calories')}${fld('k-pr', 'protein_g', 'Protein (g)')}${fld('k-c', 'carbs_g', 'Carbs (g)')}${fld('k-ft', 'fat_g', 'Fat (g)')}</div>
+            <label class="usualchk" style="margin:6px 0 0"><input type="checkbox" id="k-keep" ${keepTyped ? 'checked' : ''}><span>Save to the food list, so it’s worked out for you next time (everyone sees it)</span></label>`;
+          $$('[data-k]', $('#k-nut', body)).forEach((i) => i.oninput = () => { typedNut[i.dataset.k] = i.value; upd(); });
+          $('#k-keep', body).onchange = (e) => { keepTyped = e.target.checked; };
+        }
+        kc.innerHTML = typedNut.kcal ? `<b>${round(+typedNut.kcal)} kcal</b>` : '';
+        $('#k-why', body).textContent = f ? `“${o.text}” doesn’t say how much it weighs, so pick another measure to count it, or type the numbers.`
+          : 'Type the numbers for what you’re eating (from the label), or find its nutrition.';
+      }
+      const take = $('#k-take', body), tl = $('#k-takel', body);
+      if (!counted) tl.textContent = 'That was the last of it: take it out of my kitchen';
+      else if (!canTake(o)) {
+        take.checked = false; take.disabled = true;
+        tl.textContent = `Switch to ${kit.options.filter((x) => x.unit).map((x) => x.text).slice(0, 3).join(' or ')} to take it off the ${it.qty} in your kitchen`;
+      } else {
+        if (take.disabled) { take.disabled = false; take.checked = true; }
+        tl.textContent = o.have != null && kn >= o.have - 1e-9 ? `Take it out of my kitchen (that’s all ${it.qty})` : `Take it off the ${it.qty} in my kitchen`;
+      }
+    };
+    const show = typedStep($('#sv', body), () => kn, (v) => { kn = v; upd(); });
+    const o0 = () => opts[ko];
+    $('#m', body).onclick = () => { kn = Math.max(stepOf(o0()), r3(kn - stepOf(o0()))); show(); upd(); };
+    $('#p', body).onclick = () => { kn = r3(kn + stepOf(o0())); show(); upd(); };
+    if ($('#k-u', body)) $('#k-u', body).onchange = (e) => {
+      const was = o0(), next = opts[Number(e.target.value)];
+      // the same amount in the new measure when both weigh something, else 1 of it
+      kn = was.g && next.g ? Math.max(0.01, Math.round(kn * was.g / next.g * 100) / 100) : 1;
+      ko = Number(e.target.value); show(); upd();
+    };
+    $('#k-part', body).onclick = (e) => { const b = e.target.closest('[data-f]'); if (!b) return; kn = Math.max(0.01, Math.round(o0().have * Number(b.dataset.f) * 100) / 100); show(); upd(); };
+    $('#k-find', body).onclick = () => { nutri = true; q = it.name; step = 'search'; online = null; draw(); };
+    upd();
+    foot(async () => {
+      const o = o0(), n = nut();
+      const r1 = (x) => (x == null || x === '' ? null : Math.round(Number(x) * 10) / 10);
+      const vals = n ? Object.fromEntries(ENTRY_KEYS.map((k) => [k, r1(n[k])]))
+        : { kcal: r1(typedNut.kcal), protein_g: r1(typedNut.protein_g), carbs_g: r1(typedNut.carbs_g), fat_g: r1(typedNut.fat_g) };
+      const amt = amountText(o).replace(/^ \(|\)$/g, '');
+      if (!n && vals.kcal != null && keepTyped) { // kept as one serving = what was eaten, weighed when the measure weighs something
+        try { await POST('/api/foods/label', { name, serving: amt, serving_g: o.g ? r3(o.g * kn) : null, typed: true, ...vals }); } catch (e) { return fail(e); }
+      }
+      const fridge = !$('#k-take', body).checked ? null : !counted ? { id: it.id, gone: true }
+        : { id: it.id, qty: o.unit ? `${r3(kn)} ${o.text}` : `${r3(kn * o.g)} g` };
+      await saveFood({ text: name + amountText(o), ...vals, ...(fridge ? { fridge } : {}) }, f);
+    }, back);
   };
   const search = async () => {
     const my0 = ++seq;
@@ -2175,6 +2297,10 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
       all = [...all].sort((a, b) => menu.has(b.id) - menu.has(a.id));
       if (my0 !== seq || step !== 'search') return;
     }
+    if (!kitList && !cooking) { // what's in the kitchen can be logged too, and comes off it
+      kitList = (await api('/api/fridge', { nocache: true }).catch(() => [])).filter((x) => !x.meal);
+      if (my0 !== seq || step !== 'search') return;
+    }
     body.innerHTML = `<div class="row" style="gap:8px"><input type="search" id="q" placeholder="${cooking ? 'Search recipes' : 'Search everything: bagel, chili, pad thai'}" aria-label="Search" value="${esc(q)}" style="flex:1;min-width:0">
         ${cooking ? '' : `<button type="button" class="btn icon" id="l-filt" aria-label="Filters" title="Filters">${icon('filter')}</button>`}</div>
       <div class="stack" id="l-filters" style="margin-top:8px" ${filters ? '' : 'hidden'}>
@@ -2183,7 +2309,7 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
       <ul class="list picklist" id="res" style="max-height:56vh"></ul>`;
     autofocus($('#q', body));
     let foods = [], pending = false, loading = false, t;
-    const view = () => (cooking ? 'recipes' : group ? 'foods' : kind);
+    const view = () => (cooking ? 'recipes' : nutri || group ? 'foods' : kind);
     const row = (attr, title, sub) => `<li ${attr} style="cursor:pointer"><div class="grow"><b>${title}</b><div class="sub">${sub}</div></div>${icon('right')}</li>`;
     const head = (x) => `<li class="muted"><b>${x}</b></li>`;
     const marks = () => {
@@ -2209,8 +2335,15 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
       }
       const own = cooking ? '' : row('data-own', typed ? `Add “${esc(typed)}” yourself` : 'Type it in yourself', 'Enter the calories by hand');
       const fresh = row('data-new', typed ? `Make “${esc(typed)}” a new recipe` : 'New recipe', 'Opens the recipe editor');
-      const none = !recipes && !foodRows && !pending ? `<li class="muted">No match${typed ? '. Try fewer words.' : ''}</li>` : '';
-      const found = none + (recipes && foodRows ? head('Recipes') + recipes + head('Foods') + foodRows : recipes + foodRows) + web;
+      const kits = nutri || cooking || v === 'recipes' || !typed ? [] : (kitList || []).filter((x) => titleHas(x.name, typed)).slice(0, 6);
+      const kitRows = kits.map((x) => `<li data-k="${x.id}" style="cursor:pointer"><div class="grow">${esc(x.name)}<div class="sub">In your kitchen${x.qty ? ' · ' + esc(x.qty) : ''}</div></div>${icon('right')}</li>`).join('');
+      const none = !kitRows && !recipes && !foodRows && !pending ? `<li class="muted">No match${typed ? '. Try fewer words.' : ''}</li>` : '';
+      const parts = [['In your kitchen', kitRows], ['Recipes', recipes], ['Foods', foodRows]].filter(([, h]) => h);
+      const found = none + parts.map(([t, h]) => (parts.length > 1 ? head(t) : '') + h).join('') + web;
+      if (nutri) { // picking the food a kitchen item's nutrition comes from
+        $('#res', body).innerHTML = head(`Nutrition for ${esc(kit.item.name)}`) + found + row('data-typed', 'Type the numbers yourself', 'From the label');
+        return;
+      }
       // With nothing typed the two "add" rows are on top: below every recipe they'd never be seen
       $('#res', body).innerHTML = typed || group ? found + own + fresh : own + fresh + found;
     };
@@ -2247,7 +2380,10 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
     $('#res', body).onclick = (e) => {
       const li = e.target.closest('li'); if (!li) return;
       const d = li.dataset;
-      if (d.r) { chosen = all.find((r) => r.id === Number(d.r)); pick('recipe'); }
+      const toKitchen = (f) => { src = f; nutri = false; seq++; step = 'kitchen'; draw(); };
+      if (nutri && (d.f || d.o || 'typed' in d)) return toKitchen(d.f ? foods.find((f) => f.id === Number(d.f)) : d.o ? online.list[Number(d.o)] : null);
+      if (d.k) { kitId = Number(d.k); kit = null; src = undefined; pick('kitchen'); }
+      else if (d.r) { chosen = all.find((r) => r.id === Number(d.r)); pick('recipe'); }
       else if (d.f) { food = foods.find((f) => f.id === Number(d.f)); pick('food'); }
       else if (d.o) { food = online.list[Number(d.o)]; pick('food'); }
       else if ('online' in d) searchOnline();
@@ -5115,7 +5251,22 @@ function scanGrocerySheet(items, blob, opts) {
         toast(cleared.length ? 'Undone: back in your cart' : 'Removed from the kitchen'); render();
       } catch (e) { fail(e); } } });
       render();
+      // A picture taken from the food diary: it's in the kitchen now, and some of it may be what's being eaten.
+      if (opts.diary && !opts.receipt && r.ids.length) eatOffer(r.ids.map((id, i) => ({ id, ...chosen[i] })), opts, blob);
     } catch (e) { fail(e); }
+  };
+}
+// After a food diary picture went to the kitchen: log some of it now. The amount eaten comes off the kitchen
+// (logSheet's kitchen step). With one item the picture goes with it, as that food's picture.
+function eatOffer(items, { date, slot }, blob) {
+  const s = sheet(`<h2>Eating some now?</h2>
+    <p class="muted" style="margin-top:0">${items.length === 1 ? 'It’s' : 'They’re'} in your kitchen. Pick what you’re having and how much, and that much comes off what’s in the kitchen.</p>
+    <ul class="list">${items.map((x) => `<li data-k="${x.id}" style="cursor:pointer"><div class="grow">${esc(x.name)}${x.qty ? `<div class="sub">${esc(x.qty)}</div>` : ''}</div><span class="btn sm primary">Log some</span></li>`).join('')}</ul>
+    <div class="row end" style="margin-top:12px"><button class="btn" data-close>Close</button></div>`);
+  $('.list', s.el).onclick = (e) => {
+    const li = e.target.closest('[data-k]'); if (!li) return;
+    s.close(true);
+    logSheet({ date: date || todayISO(), slot, kitchen: Number(li.dataset.k), photo: blob && items.length === 1 ? { file: blob } : undefined });
   };
 }
 async function scanMealSheet(m, blob, opts) {
