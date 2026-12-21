@@ -4485,7 +4485,10 @@ def my_household():
         home = one(con.execute("SELECT name FROM households WHERE id=1")) or {"name": ""}
     h = h or {"id": hh(), "name": ""}
     shared = [k for k in SHARE_KEYS if h.pop(f"share_{k}", 0)] if hh() != 1 else []
-    return {**h, "owner": hh() == 1, "shared": shared, "shared_with": home["name"] if shared else ""}
+    # owner: may manage households (with the PIN). On an account that's the operator (OPERATOR_EMAILS), wherever
+    # they live, as _owner() checks; on the old key path it's the owner's household.
+    owner = _is_operator(_ACCT.get()) if _ACCT.get() is not None else hh() == 1
+    return {**h, "owner": owner, "shared": shared, "shared_with": home["name"] if shared else ""}
 
 
 # What a household can share with the owner's (household 1). Shared kitchen and grocery rows are

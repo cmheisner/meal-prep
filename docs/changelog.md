@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-20: Accounts, step 3 of 7: isolation check, and the admin card follows the operator
+
+- New `tools/isolation_check.py`: two new households, the second reads every GET route and tries to change the
+  first's rows. Run on a scratch server: nothing household-private crossed over. Recipes and catalog foods are
+  shared by design and listed as such.
+- Settings → Other households now shows for the operator account (`OPERATOR_EMAILS`, email confirmed) in any
+  household, and not for other accounts in household 1, matching what the server already allowed. The old
+  household-key sign-in is unchanged.
+- The rest of step 3 (what still makes household 1 special) needs decisions: four questions in backlog item 2.
+- Server change: git pull and restart MealPrepAPI.
+
 ## 2026-12-20: Accounts, step 2 of 7: sign in with an email in the app
 
 The app side of step 1's accounts. Nothing changes for anyone already signed in: the name + password sign-in keeps
