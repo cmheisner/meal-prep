@@ -27,8 +27,12 @@ key). `require_key` (async, so the value reaches the endpoint's worker thread) m
 and sets the `_HH` context var; `hh()` reads it and fails closed. `profiles`, `grocery`, `fridge`, `plan`, `notes`
 and `recipes` carry `household_id` (`HH_TABLES`): `_insert` always stamps the request's household, `_update`
 only touches its rows, `_own()` returns 404 for another household's row. Diary and weights belong through the
-profile; `plan_use` through plan + fridge; `item_pref` and `recipe_fav` are keyed by household. Recipes are a
-shared library: everyone reads them, `_own_recipe()` (409, not 403, which the app reads as a bad key) guards
+profile; `plan_use` through plan + fridge; `item_pref` and `recipe_fav` are keyed by household. Recipes are
+private to their household and its recipe-sharing group (`rgroup()`), except the starter library (`recipes.library`
+= 1), which everyone reads: `_rvis()` is the SQL for "may see", `_seen_recipe()` 404s any other (list, ideas,
+categories, opening, copy, plan, shop, made, diary, photos, scan matching). The owner's recipes became the library
+once (meta `recipe_library`); after that the owner (`_library_keeper()`: the operator account, or household 1 on the
+old key sign-in) ticks "In the starter library" on a recipe. `_own_recipe()` (409, not 403, which the app reads as a bad key) guards
 changes, `/copy` makes an editable copy. Photos: `household_id` NULL = found online (shared); a household sees its
 own, shared, step and item pictures, and every recipe cover (`PHOTO_VISIBLE`); the gallery lists only its own and
 shared ones. `kind='meal'` = a diary photo (private, not in the gallery, deleted with the entry). `photos.shared` = 1:

@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-21: Accounts, step 3 of 7: recipes are private, plus a starter library
+
+- A household's recipes are now its own (and those of households that share recipes with yours). Other households
+  can't see, open, copy or plan them.
+- The starter library is what every household sees: all of the owner's recipes as they are today. A recipe the
+  owner adds from now on starts private; "In the starter library" on its page (the owner only) adds it.
+- Ideas, categories, Log food, photo scanning and photos follow the same rule.
+- `tools/isolation_check.py` now treats another household's recipe as a leak, and passes.
+- Tested on a scratch server at 8771: a database from the current server, then this one (the owner's recipes
+  became the library, another household's stayed private), the library switch, and planning; the switch in jsdom.
+- App cache v143. Server change: git pull and restart MealPrepAPI.
+
 ## 2026-12-20: Accounts, step 4 of 7 (second part): privacy switches for your diary, weight and details
 
 - New Settings → Privacy: **My food diary**, **My weight log** and **My details and targets**, each shared with the

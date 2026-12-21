@@ -66,9 +66,9 @@ Step 3 ("household 1 made ordinary + isolation fixes"), checked 2026-12-20 by Cl
 - **Fixed**: Settings showed the "Other households" admin card to household 1, but on an account the admin is the
   operator (`OPERATOR_EMAILS`), wherever they live. `GET /api/household`'s `owner` now follows that.
 - **Still special about household 1, to decide before building:**
-  1. Recipes: one library everyone reads (today), or private to each household plus a starter library everyone
-     reads (your cleaned-up recipes, item 5)? Item 8 already says private by default. Suggested: a `library` flag
-     on the starter recipes; every other recipe private to its household (per-recipe sharing in step 4).
+  1. Recipes: decided 2026-12-21, private to each household plus a starter library everyone reads. Built:
+     `recipes.library`; the owner's existing recipes are the library, and the owner adds others with "In the
+     starter library" on the recipe page. Per-recipe sharing with other households is still to come.
   2. Sharing a kitchen, grocery list or recipes works only with household 1 (your family's setup). Suggested:
      keep it for your own households until launch, then make it a link between any two households that both
      accept, or drop it.
