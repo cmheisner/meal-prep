@@ -57,7 +57,8 @@ the household is allowed (view only). In the app, `mp.profileId` + `mp.personTok
 `profileId()` is null (→ `#/join`) without a token or if that person is gone. The name dropdown sets `viewPid` (memory
 only): `viewedId()` is shown, logging always uses `profileId()`.
 
-Accounts (backlog 2, being built in steps; the household-key sign-in above stays until step 6): `accounts` (email
+Accounts (backlog 2, being built in steps; the household-key sign-in above stays until step 6; the app's side is
+under Web): `accounts` (email
 lowercased + PBKDF2 hash, 600,000 rounds; older hashes are redone at the next sign-in), `auth_sessions` (SHA-256 of a
 random token sent as `Authorization: Bearer`, 180 days, slides once an hour), `auth_codes` (6-digit reset / email
 codes: 15 minutes, 5 tries, one per purpose), `rate_limits` (key + time: sign-up, sign-in, forgot, join, PIN; a table
@@ -488,7 +489,18 @@ Single `app.js` (plus `receipt.js`, `varieties.js`, `recipeparse.js`, `reheat.js
 `#/grocery`, `#/plan`, `#/health`, `#/photos`, `#/notes`, `#/settings`).
 Settings in `localStorage` (`mp.*`). Invite links (`#setup=<base64url {gist,key,base}>`, made in
 Settings → Invite someone) store the connection and open `#/join`, where the person creates or
-picks a profile; any connected device with no `mp.profileId` is sent there once. GET responses are cached in `localStorage` so the last copy
+picks a profile; any connected device with no `mp.profileId` is sent there once.
+Sign-in (accounts step 2): `mp.authToken` is an account's token; with it `rawFetch` sends
+`Authorization: Bearer` and no `X-API-Key` / `X-Person-Token`. `signedIn()` = an account token or the old
+`mp.personToken`; the router sends a device with neither to `#/join`. `viewJoin` asks `GET /api/auth/me`
+(`accountState`: 404 = a server from before accounts → only the old name form, `joinLegacy`): signed in with a
+person → in; signed in with none → `joinHousehold` (invite code, or start one); else `joinAccount` (Sign in / New
+account, Forgot password by emailed code), with "Sign in with my name" (`mp.legacyJoin`) while the device has a
+household key. A 401 "Sign in…" on the Bearer path signs the device out (`noSignOut` skips it); a 412 sends it to
+`#/join` (no household, or `verify_email` → `joinVerify`). Settings → You: an account's email (confirm), password,
+email change and Devices (`/api/auth/sessions`); a person on the old sign-in gets "Use an email sign-in"
+(`/api/auth/link`). From an account, an invite link carries a new single-use code (`code`, from
+`POST /api/household/invites`) and no key; opening it stores `mp.inviteCode` for `joinHousehold`. GET responses are cached in `localStorage` so the last copy
 shows when the PC is off. On a network failure the app re-reads the Gist (GitHub API, not the CDN
 raw URL, which caches for minutes) and retries once. Photos are fetched with the key and shown as
 blob URLs. Ingredient quantities scale by parsing numbers/fractions in the qty text.

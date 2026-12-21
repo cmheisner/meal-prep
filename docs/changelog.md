@@ -11,6 +11,28 @@
 - The rest of step 3 (what still makes household 1 special) needs decisions: four questions in backlog item 2.
 - Server change: git pull and restart MealPrepAPI.
 
+## 2026-12-20: Accounts, step 2 of 7: sign in with an email in the app
+
+The app side of step 1's accounts. Nothing changes for anyone already signed in: the name + password sign-in keeps
+working until step 6.
+
+- The sign-in page now asks for an email and password (Sign in / New account), with "Forgot your password?" (a
+  6-digit code by email; until SMTP is set up on the PC, the code is in `data/mail.log`). A new account then joins
+  a household with an invite code or starts its own.
+- "Sign in with my name" is still there on devices that have the household key. A PC server from before accounts
+  shows only the name sign-in, as before.
+- Settings → You, for someone on the old sign-in: **Use an email sign-in** moves them to an account on the same
+  profile (diary, weights and details kept). Their name and old password stop working, on every device.
+- Settings → You, on an account: the email (and Confirm my email), Change password, Change email, and Devices
+  (each signed-in device, with Sign out, or Sign out the others), Sign out.
+- Settings → Invite someone, on an account: the link carries a new single-use code (7 days) instead of the
+  household's key. Opening it fills the code in on the household step.
+- A device whose sign-in ended (signed out from another device, password reset) goes back to the sign-in page.
+- Tested in jsdom against a small mock of the `/api/auth` routes: sign-up with an invite code, start my own,
+  sign out and in, a wrong password, an ended sign-in, moving over from the name sign-in, the account invite
+  link, and the old-server fallback. Not tried against the real server or on a phone.
+- App cache v140. No server change (it uses step 1's routes), so no restart is needed.
+
 ## 2026-12-20: Grocery list: tick into your cart, then let the receipt add to the kitchen
 
 - New choice at the top of the grocery list: "When I tick an item: Move it to my kitchen / Put it in my cart". It
