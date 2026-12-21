@@ -5598,7 +5598,7 @@ if os.environ.get("AUTO_PHOTOS", "1") != "0":
 # ---------------------------------------------------------------- pictures of single foods
 # Grocery, fridge and ingredient rows show a small picture of the food ('White rice' -> rice).
 # A picture belongs to an item key (its words, singular, without words like 'fresh'), so every
-# 'white rice' row shares one. Taken from the pre-made library (images.find_item) in the background for grocery
+# 'white rice' row shares one. Taken from the AI library, then TheMealDB (images.find_item) in the background for grocery
 # and fridge names; anyone can find another, upload their own or remove it.
 
 def item_key(name: str) -> str:

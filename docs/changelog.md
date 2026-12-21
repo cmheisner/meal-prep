@@ -1,11 +1,13 @@
 # Changelog
 
-## 2026-12-21: Single-food pictures come from a pre-made library, not TheMealDB
+## 2026-12-21: Single-food pictures: the AI library first, TheMealDB as a fallback
 
-- Pictures of single foods (grocery, fridge and ingredient rows) are read from `data/itempics` on the PC
-  (`index.json` maps a food name to its .jpg), made ahead with `tools/imagegen`. Nothing is fetched from TheMealDB
-  any more, and the picture is captioned "AI-generated image".
-- Until `data/itempics` exists on the PC, those rows simply show no picture (no error).
+- Pictures of single foods (grocery, fridge and ingredient rows) now come from the pre-made AI library in
+  `data/itempics` (`index.json` maps a food name to its .jpg, made with `tools/imagegen`) when it has the food,
+  captioned "AI-generated image". Otherwise TheMealDB is used, as before.
+- Pictures already saved on rows are kept. TheMealDB goes away as the library grows and the old pictures are
+  replaced one by one.
+- Until `data/itempics` exists on the PC, nothing changes: every picture still comes from TheMealDB.
 - `server/app.py` points `images.ITEM_DIR` at `data/itempics`.
 - Server change: git pull and restart MealPrepAPI.
 
