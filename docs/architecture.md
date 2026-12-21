@@ -107,6 +107,7 @@ edit sheet shows Sealed / Opened only for foods it affects; `made/undo` restores
 `POST /api/fridge/batch` applies one action to many items in one transaction (`set` dates/note,
 `move`, `grocery`, `delete` [+ `grocery`]) and returns the old rows plus their `plan_use` rows;
 `action=restore` puts them back (the app's Undo). The Fridge tab's select mode (`fsel`) uses it.
+Diary rows: tapping the picture (`.dpic`, a button when it shows one) opens `photoViewer` (full screen, its own history entry so Back closes it; pinch, double tap, swipe down); the rest of the row opens the edit sheet. On an own entry the viewer saves a new or turned (`turnImage`) picture as a new `kind='meal'` photo and PUTs it as the entry's `photo_id`; `photo_id: null` removes it. `update_diary` deletes the old meal photo when it is replaced or removed.
 Food rows (kitchen, Use soon, grocery) share `itemGestures` in `web/app.js`: swipe left = remove, swipe right =
 move along (`rightKeep` when the row stays), tap = `actionSheet`, double tap = edit; per-row buttons are gone.
 Plan page meals (`.pitem.swipe`) use it too: right = Made it / Ate it, no double tap.

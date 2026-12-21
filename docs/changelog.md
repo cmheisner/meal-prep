@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-21: Food diary pictures open full screen
+
+- Tapping the picture on a food diary row opens it full screen. Pinch or double tap to zoom in, drag to look
+  around; swipe down, the phone's Back or Close to leave. Tapping the name or calories still opens the entry,
+  as before. A row with a letter in place of a picture opens the entry too.
+- On your own entry, your photo can be replaced (take one or choose from photos), turned a quarter at a time, or
+  removed. A recipe or food picture shown on the row can be swapped for a photo of your own (only that entry
+  changes, not the recipe or the food's picture). A new or turned photo waits for Save; Cancel leaves it as it was.
+- Someone else's diary (view only) shows the picture with View recipe and Close.
+- Removing a diary photo now deletes the photo file too (before, only replacing one did).
+- Tested on a scratch server at 8771 (replace and remove delete the old file) and the viewer in jsdom. Not tried
+  on a phone yet, so pinch and swipe are untested.
+- App cache v145. Server change: git pull and restart MealPrepAPI.
+
 ## 2026-12-21: Single-food pictures: the AI library first, TheMealDB as a fallback
 
 - Pictures of single foods (grocery, fridge and ingredient rows) now come from the pre-made AI library in
