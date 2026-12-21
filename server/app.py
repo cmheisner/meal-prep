@@ -441,6 +441,11 @@ def init_db() -> None:
     _add_column(con, "plan", "repeat_id", "INTEGER")  # made by a plan_repeat (every day)
     _add_column(con, "diary", "photo_id", "INTEGER")
     _add_column(con, "diary", "mods", "TEXT DEFAULT ''")  # skipped / swapped / extra ingredients (JSON)
+    # Eaten from the kitchen (Log food → In your kitchen): which row, how much came off it (in the row's unit),
+    # and the row as it was when it was used up (JSON), so deleting the entry puts it back.
+    _add_column(con, "diary", "fridge_id", "INTEGER")
+    _add_column(con, "diary", "fridge_qty", "TEXT DEFAULT ''")
+    _add_column(con, "diary", "fridge_row", "TEXT DEFAULT ''")
     # Sugar (all of it, and the part that was added): diary rows and typed-in recipe values; NULL = not known
     for t in ("diary", "recipes"):
         _add_column(con, t, "sugar_g", "REAL")
@@ -2717,6 +2722,53 @@ def fridge_delete(fid: int):
     return {"ok": True}
 
 
+EAT_UNITS = {"wt": ("oz", "g", "lb"), "vol": ("cup", "tbsp", "tsp", "fl oz", "ml")}
+
+
+def _eat_food(name: str) -> Optional[dict]:
+    """The food list's entry to count a kitchen item's nutrition by: its best search hit that has every word of the
+    item's name (a typed-in, label or online food of that name comes first). None when nothing fits that well."""
+    want = set(_words(name)) - DESCRIPTORS
+    if not want:
+        return None
+    for f in foods(q=clean_item(name) or name, limit=10):
+        have = {w for part in f["name"].split(",") for w in _words(part)}
+        if want <= have and f.get("kcal") is not None:
+            return f
+    return None
+
+
+@app.get("/api/fridge/{fid}/eat", dependencies=auth,
+         summary="Log some of a kitchen item: the amounts it can be eaten in, and a food to count its nutrition by")
+def fridge_eat(fid: int):
+    """options: {text, have, g, unit}. unit=true: '<n> <text>' is an amount POST /api/diary's `fridge` takes off the
+    row; have = how much of it is in the kitchen in that unit; g = grams in one (None = not known). have_g = what's
+    there in grams (None = not known), for the app's food portions ('1 piece')."""
+    with db() as con:
+        it = _own(con, "fridge", fid, "kitchen item")
+        use = _use_of(con, it["name"]) or {}
+    gpt = use.get("g_per_tsp") or None
+    ts = _terms(it["qty"])
+    key = ts[0]["key"] if ts else None
+    have = sum(x["amt"] for x in ts if x["key"] == key) if key else None  # in the key's base (g, tsp, or count)
+    have_g = have if key == "wt" else have * gpt if key == "vol" and gpt else None
+    opts: list[dict] = []
+    if ts and ts[0].get("inner"):  # '1 × 12 oz bag': eat part of a bag
+        opts.append({"text": ts[0]["word"], "have": round(have / ts[0]["f"], 3), "g": ts[0]["f"] if key == "wt" else
+                     ts[0]["f"] * gpt if gpt else None, "unit": False, "portion": True})
+    if key in EAT_UNITS:
+        other = "vol" if key == "wt" else "wt"
+        for k in (key, other) if gpt else (key,):  # weight and volume both, when a spoonful's weight is known
+            for u in EAT_UNITS[k]:
+                f = CONVERT[u][1]
+                g = f if k == "wt" else f * gpt if gpt else None
+                opts.append({"text": u, "have": round(have_g / g, 3) if have_g and g else round(have / f, 3) if k == key else None,
+                             "g": g, "unit": True})
+    elif key:  # '8 each', '1 bag'
+        opts.append({"text": ts[0]["word"], "have": round(have, 3), "g": None, "unit": True})
+    return {"item": it, "options": opts, "have_g": round(have_g, 2) if have_g else None, "food": _eat_food(it["name"])}
+
+
 # ---------------------------------------------------------------- recipe <-> fridge
 # Planning a meal sets fridge stock aside for it (plan_use) and puts the rest on the grocery list.
 # "Made it" takes what the meal used out of the fridge. Quantities are only compared when the units
@@ -3350,8 +3402,79 @@ def _diary_sugar(con, data: dict, old: Optional[dict] = None) -> None:
         data["added_sugar_g"] = round(float(cur["sugar_g"]) * sugar.added_share(cur.get("text") or ""), 1)
 
 
+def _eat_from_kitchen(con, did: int, take: dict) -> Optional[dict]:
+    """Logged from the kitchen (Log food → In your kitchen): take what was eaten off that row and note it on the
+    entry, so deleting the entry puts it back. take = {id, qty} ('3 oz', '2 each', '85 g'; converted to the row's
+    unit, through item_use.g_per_tsp between weight and volume) or {id, gone: true} (a row with no amount: that was
+    the last of it). Never takes more than is there; taking all of it removes the row. None = nothing came off."""
+    try:
+        fid = int(take.get("id"))
+    except (TypeError, ValueError):
+        return None
+    cur = one(con.execute("SELECT * FROM fridge WHERE id=? AND household_id=?", (fid, kh())))
+    if not cur:
+        return None
+    if take.get("gone"):
+        con.execute("DELETE FROM fridge WHERE id=?", (fid,))
+        con.execute("UPDATE diary SET fridge_id=?, fridge_qty='', fridge_row=? WHERE id=?", (fid, json.dumps(cur), did))
+        _list_used_up(con, [cur])
+        return {"name": cur["name"], "left": "", "gone": True, "taken": ""}
+    t = _term(str(take.get("qty") or ""))
+    if not t or t["amt"] <= 0:
+        return None
+    have = [x for x in _terms(cur["qty"]) if x["key"] == t["key"]]
+    if not have:  # grams eaten, the bag in cups (or the other way round): only if we know what a spoonful weighs
+        _, tt = _convert(con, cur, t)
+        if not tt:
+            return None
+        t, have = tt, [x for x in _terms(cur["qty"]) if x["key"] == tt["key"]]
+    amt = min(t["amt"], sum(x["amt"] for x in have))
+    if amt <= 0:
+        return None
+    gone = _deduct(con, cur, t, amt)
+    u = have[0].get("inner") or have[0]  # kept exact (not '0.2 lb' for 90 g), so putting it back adds up
+    exact = f"{amt / u['f']:.4f}".rstrip("0").rstrip(".")
+    con.execute("UPDATE diary SET fridge_id=?, fridge_qty=?, fridge_row=? WHERE id=?",
+                (fid, units.join(exact, units.unit_for(u["word"], exact)), json.dumps(cur) if gone else "", did))
+    taken = _fmt_left(have[0], amt)
+    if gone:
+        _list_used_up(con, [cur])
+    left = one(con.execute("SELECT qty FROM fridge WHERE id=?", (fid,)))
+    return {"name": cur["name"], "left": left["qty"] if left else "", "gone": gone, "taken": taken}
+
+
+def _put_back(con, d: dict) -> Optional[str]:
+    """A diary entry that came out of the kitchen is deleted: the amount goes back on its row, or the row comes
+    back as it was when that entry used it up. Returns the kitchen item's name."""
+    if not d.get("fridge_id"):
+        return None
+    cur = one(con.execute("SELECT * FROM fridge WHERE id=? AND household_id=?", (d["fridge_id"], kh())))
+    if cur is None:
+        if not d.get("fridge_row"):
+            return None  # used up since by something else: nothing to put it on
+        old = json.loads(d["fridge_row"])
+        _restore_fridge_row(con, {k: old.get(k) for k in FRIDGE_RESTORE_COLS if k in old})
+        return old.get("name")
+    t = _term(d.get("fridge_qty") or "")
+    if not t:
+        return None
+    parts, added = [], False
+    for part in (cur["qty"] or "").split(" + "):
+        x = _term(part)
+        if x and not added and x["key"] == t["key"]:
+            parts.append(_fmt_left(x, x["amt"] + t["amt"]))
+            added = True
+        elif part.strip():
+            parts.append(part.strip())
+    if not added:
+        parts.append(d["fridge_qty"])
+    con.execute("UPDATE fridge SET qty=? WHERE id=?", (" + ".join(parts), cur["id"]))
+    return cur["name"]
+
+
 @app.post("/api/diary", dependencies=auth)
 def add_diary(body: dict, request: Request):
+    take = body.get("fridge") if isinstance(body.get("fridge"), dict) else None
     data = _clean(body, DIARY_COLS)
     data["profile_id"] = _require_me(request, data.get("profile_id") or None)
     if "mods" in data:
@@ -3372,7 +3495,9 @@ def add_diary(body: dict, request: Request):
     with db(True) as con:
         _diary_checks(con, data)
         _diary_sugar(con, data)
-        return {"id": _insert(con, "diary", data)}
+        did = _insert(con, "diary", data)
+        kitchen = _eat_from_kitchen(con, did, take) if take else None
+        return {"id": did, **({"kitchen": kitchen} if kitchen else {})}
 
 
 @app.put("/api/diary/{did}", dependencies=auth)
@@ -3403,11 +3528,13 @@ def update_diary(did: int, body: dict, request: Request):
 @app.delete("/api/diary/{did}", dependencies=auth)
 def delete_diary(did: int, request: Request):
     with db(True) as con:
-        _require_me(request, _own_diary(con, did)["profile_id"])
+        d = _own_diary(con, did)
+        _require_me(request, d["profile_id"])
+        back = _put_back(con, d)  # eaten from the kitchen: it goes back
         gone = _diary_photos(con, "SELECT photo_id FROM diary WHERE id=?", (did,))
         con.execute("DELETE FROM diary WHERE id=?", (did,))
     _unlink_photos(gone)
-    return {"ok": True}
+    return {"ok": True, **({"kitchen": back} if back else {})}
 
 
 # ---------------------------------------------------------------- meal plan + ideas
