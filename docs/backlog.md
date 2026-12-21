@@ -57,6 +57,26 @@ Proposed design:
 - Item 1 needs from it: a person in a household with no sign-in (name only, others can log for them) who can later
   claim that profile and keep its diary.
 
+Step 3 ("household 1 made ordinary + isolation fixes"), checked 2026-12-20 by Claude:
+
+- **Isolation**: `tools/isolation_check.py` makes two households and has the second read every GET route and try
+  to change the first's rows by id. Nothing household-private reached the other household (grocery, kitchen,
+  plan, notes, diary, weights, profile, prices, stores, invites). Only the shared-by-design parts showed: every
+  recipe is readable by everyone, and any household can edit a catalog food.
+- **Fixed**: Settings showed the "Other households" admin card to household 1, but on an account the admin is the
+  operator (`OPERATOR_EMAILS`), wherever they live. `GET /api/household`'s `owner` now follows that.
+- **Still special about household 1, to decide before building:**
+  1. Recipes: one library everyone reads (today), or private to each household plus a starter library everyone
+     reads (your cleaned-up recipes, item 5)? Item 8 already says private by default. Suggested: a `library` flag
+     on the starter recipes; every other recipe private to its household (per-recipe sharing in step 4).
+  2. Sharing a kitchen, grocery list or recipes works only with household 1 (your family's setup). Suggested:
+     keep it for your own households until launch, then make it a link between any two households that both
+     accept, or drop it.
+  3. Catalog foods: any household's edit changes the food for everyone. Suggested: an edit makes a copy for that
+     household; only the operator changes the shared catalog.
+  4. A removed household's recipes and photos go to household 1. Suggested: delete them, except recipes other
+     households have planned or copied, which become library-owned (no household).
+
 ## 3. A description on every item
 
 > Add description to all items (meals/recipes, drinks, ingredients, etc).
@@ -220,6 +240,8 @@ Decided (2026-12-17): this is a rule for every feature, not a one-off. Build it 
     55+) with the typical US height and weight for that group (CDC averages) and moderate activity.
   - **My own numbers**: exact sex, birth date, height, weight and goals, as today.
   - They can move between the three any time. The weight log is optional and works on its own.
+  - Built 2026-12-20 (accounts step 4, first part): the three choices on Health → Daily targets. Not yet: the
+    privacy switches below.
 - **Household sharing becomes opt-in**: today any household member can view another's diary. Change it to off
   by default, with separate switches for diary, weight and profile. Built 2026-12-20 (accounts step 4): Settings → Privacy.
 - **Public sharing**: recipes and photos are private by default. Sharing with the household or with everyone

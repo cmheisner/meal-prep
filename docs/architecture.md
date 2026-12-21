@@ -62,7 +62,8 @@ the household is allowed (view only) when they share it. In the app, `mp.profile
 `profileId()` is null (→ `#/join`) without a token or if that person is gone. The name dropdown sets `viewPid` (memory
 only): `viewedId()` is shown, logging always uses `profileId()`.
 
-Accounts (backlog 2, being built in steps; the household-key sign-in above stays until step 6): `accounts` (email
+Accounts (backlog 2, being built in steps; the household-key sign-in above stays until step 6; the app's side is
+under Web): `accounts` (email
 lowercased + PBKDF2 hash, 600,000 rounds; older hashes are redone at the next sign-in), `auth_sessions` (SHA-256 of a
 random token sent as `Authorization: Bearer`, 180 days, slides once an hour), `auth_codes` (6-digit reset / email
 codes: 15 minutes, 5 tries, one per purpose), `rate_limits` (key + time: sign-up, sign-in, forgot, join, PIN; a table
@@ -469,7 +470,13 @@ photos folder, so the nightly rclone copies them too.
 Recipe equipment (`recipeEquipment` in `web/app.js`): browser-only keyword rules (`EQUIPMENT`) over the
 title, steps and ingredient prep notes; specialty entries carry `alt` cooking methods. Nothing is stored.
 
-Health stats (`compute_stats`): Mifflin-St Jeor BMR × activity factor = maintenance; ± 500 kcal
+Daily targets follow `profiles.target_mode` (backlog item 8; `target_mode()`: '' = `own` once height and weight
+are set, else `standard`): `standard` = FDA Daily Values (2,000 kcal, 50 g protein, 275 g carbs, 78 g fat, 50 g added
+sugar), `general` = `_own_stats` on CDC's typical US adult height and weight for the sex (both averaged when `sex` is
+'', not given) at the `age_band`'s age (`AGE_BANDS`), moderate activity, maintenance; `own` = the person's details.
+`stats.mode` says which. New people get `sex` '' (the column's default is 'female'); `_own_stats` uses halfway
+figures for it. The Health page's Daily targets card switches it (`targetsCard`, `bindTargets`).
+Health stats (`_own_stats`): Mifflin-St Jeor BMR × activity factor = maintenance; ± 500 kcal
 per lb/week of goal pace; floor 1200 (female) / 1500 (male). Protein 0.8 g per lb of goal weight,
 fat 30 %, carbs the rest. Per-meal split 25/30/35/10 %. Suggested portion = meal budget ÷ recipe
 kcal per serving, rounded down to ¼ so it stays within the budget.
@@ -493,7 +500,18 @@ Single `app.js` (plus `receipt.js`, `varieties.js`, `recipeparse.js`, `reheat.js
 `#/grocery`, `#/plan`, `#/health`, `#/photos`, `#/notes`, `#/settings`).
 Settings in `localStorage` (`mp.*`). Invite links (`#setup=<base64url {gist,key,base}>`, made in
 Settings → Invite someone) store the connection and open `#/join`, where the person creates or
-picks a profile; any connected device with no `mp.profileId` is sent there once. GET responses are cached in `localStorage` so the last copy
+picks a profile; any connected device with no `mp.profileId` is sent there once.
+Sign-in (accounts step 2): `mp.authToken` is an account's token; with it `rawFetch` sends
+`Authorization: Bearer` and no `X-API-Key` / `X-Person-Token`. `signedIn()` = an account token or the old
+`mp.personToken`; the router sends a device with neither to `#/join`. `viewJoin` asks `GET /api/auth/me`
+(`accountState`: 404 = a server from before accounts → only the old name form, `joinLegacy`): signed in with a
+person → in; signed in with none → `joinHousehold` (invite code, or start one); else `joinAccount` (Sign in / New
+account, Forgot password by emailed code), with "Sign in with my name" (`mp.legacyJoin`) while the device has a
+household key. A 401 "Sign in…" on the Bearer path signs the device out (`noSignOut` skips it); a 412 sends it to
+`#/join` (no household, or `verify_email` → `joinVerify`). Settings → You: an account's email (confirm), password,
+email change and Devices (`/api/auth/sessions`); a person on the old sign-in gets "Use an email sign-in"
+(`/api/auth/link`). From an account, an invite link carries a new single-use code (`code`, from
+`POST /api/household/invites`) and no key; opening it stores `mp.inviteCode` for `joinHousehold`. GET responses are cached in `localStorage` so the last copy
 shows when the PC is off. On a network failure the app re-reads the Gist (GitHub API, not the CDN
 raw URL, which caches for minutes) and retries once. Photos are fetched with the key and shown as
 blob URLs. Ingredient quantities scale by parsing numbers/fractions in the qty text.
@@ -503,6 +521,7 @@ Bottom tab bar (6 tabs, Food diary first) under 900 px, sidebar above (each page
 
 ## Tests
 
-No test suite yet. What was run: every endpoint with `curl`, the sheet import twice (second run
+No test suite yet. `tools/isolation_check.py <scratch server>` checks that one household can't read or change
+another's private rows (two new accounts; run it on a fresh scratch data folder, sign-ups are rate limited). What was run: every endpoint with `curl`, the sheet import twice (second run
 adds nothing), `backup.py` restore check, and a jsdom run of every route plus scale → grocery,
 log-a-recipe and week → grocery flows with zero console errors.
