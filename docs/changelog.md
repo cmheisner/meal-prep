@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-21: AI pictures can be made on a shared GPU box (`gen.py --remote`)
+
+- `tools/imagegen/gen.py --remote USER@HOST` (or `IMAGEGEN_HOST`) makes the pictures on a shared GPU box through its
+  `imagegen-mcp` over ssh, instead of loading FLUX on the PC. Same prompts, sizes, seeds, resume, `--redo-marked`,
+  review page and swap.
+- It always asks for FLUX.1 schnell (Apache 2.0) and stops if the box made a picture with any other model, so
+  nothing non-commercial gets into the app. Text-to-image only.
+- Each full-size picture is fetched right away; a full queue or a dropped link waits and tries again.
+- The manifest notes where each picture was made (`made_on`: pc or remote).
+- Also adds the `tools/imagegen/` scripts (gen, review, swap, sheet, run-overnight) to the repo.
+- Tested: 3 pictures (a cover and two foods) in 33 s into a scratch folder, right sizes. No server change.
 ## 2026-12-21: Settings → About, a health line at sign-up, and a notice before the first photo scan
 
 - Settings has an **About** card: "Calories and nutrition here are estimates and a guide, not medical advice",
