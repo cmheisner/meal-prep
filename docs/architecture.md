@@ -331,7 +331,7 @@ AI pictures (replaced TheMealDB's): made on the PC with FLUX.1 schnell (Apache 2
 `gen.py --remote USER@HOST` makes them on a shared GPU box instead: its `imagegen-mcp` over ssh (stdio MCP,
 key `~/.ssh/imagegen_key`), always `model: "schnell"` (it stops if the box answers with another model; the box's
 default model is non-commercial), same seeds, and fetches each full-size PNG at once (the box keeps only the last 20);
-`review.py` is the keep / redo page (127.0.0.1:8772, writes `decisions.json`); `swap.py --apply` backs up the DB
+`review.py` is the keep / redo page (127.0.0.1:8772, one picture at a time, Back; `/grid` shows all; writes `decisions.json`); `swap.py --apply` backs up the DB
 and old files to `data/backups/pre-aigen-*`, then points each kept picture's existing photo row at the new file
 (same id, so votes and covers stay), caption "AI-generated image", `source_url` `ai:flux1-schnell` (the app
 shows no link for a non-http source), and copies the food pictures to `data/itempics/` + `index.json`.

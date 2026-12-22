@@ -1,6 +1,9 @@
 """Review page for the AI pictures: keep / redo per picture. Local only (127.0.0.1:8772).
 
   .venv\\Scripts\\python.exe review.py      then open http://127.0.0.1:8772/
+The page shows one picture at a time, big, beside the one it replaces: Keep or Redo saves and goes on to the next,
+Back goes to the last one again (keys: K keep, R redo, left arrow / Backspace back, right arrow skip).
+http://127.0.0.1:8772/grid is the older page with every picture in a grid.
 Decisions are saved to data/aigen/decisions.json. "Redo" ones are remade by `gen.py --redo-marked`.
 Nothing here touches the live database; swap.py does that after you are done.
 """
@@ -20,7 +23,7 @@ def jload(p, d):
         return d
 
 
-PAGE = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+GRID = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <title>AI picture review</title><style>
 body{font:14px system-ui,sans-serif;background:#1c1c1e;color:#eee;margin:0}
 header{position:sticky;top:0;background:#111;padding:8px 12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;z-index:5}
@@ -55,6 +58,58 @@ document.getElementById('ka').onclick=async()=>{const ids=[...g.querySelectorAll
 load()</script>"""
 
 
+ONE = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>AI picture review</title><style>
+html,body{height:100%}body{font:15px system-ui,sans-serif;background:#1c1c1e;color:#eee;margin:0;display:flex;flex-direction:column}
+header{background:#111;padding:8px 12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+button,select{font:inherit;padding:8px 14px;border-radius:8px;border:1px solid #555;background:#333;color:#eee;cursor:pointer}
+button:disabled{opacity:.4;cursor:default}
+#keep{background:#1a5;border-color:#2d7;color:#fff}#redo{background:#b32;border-color:#e53;color:#fff}
+#keep.on{outline:3px solid #fff}#redo.on{outline:3px solid #fff}
+main{flex:1;display:flex;flex-direction:column;min-height:0;padding:10px 14px;gap:8px}
+h1{margin:0;font-size:24px}.st{font-size:13px;color:#aaa}.p{font-size:12px;color:#999}
+.pair{flex:1;display:flex;gap:12px;min-height:0}.pair figure{margin:0;flex:1;display:flex;flex-direction:column;min-width:0;min-height:0}
+.pair img{flex:1;min-height:0;width:100%;object-fit:contain;background:#999;border-radius:8px}
+figcaption{text-align:center;color:#aaa;font-size:13px;padding-top:4px}
+.bar{display:flex;gap:10px;justify-content:center}.bar button{min-width:120px;font-size:17px}
+a{color:#8cf}
+</style><header><b>AI pictures</b>
+<select id=k><option value="">covers and foods</option><option value=cover>covers</option><option value=item>foods</option></select>
+<select id=s><option value=undecided>undecided</option><option value="">all</option><option>keep</option><option>redo</option></select>
+<span id=n class=st></span><span style="flex:1"></span><a href="/grid">grid view</a></header>
+<main><div><h1 id=t></h1><div id=sub class=st></div></div>
+<div class=pair><figure id=of><img id=oi><figcaption>current picture</figcaption></figure><figure><img id=ai><figcaption id=ac>AI picture</figcaption></figure></div>
+<div id=pr class=p></div>
+<div class=bar><button id=back>&larr; Back</button><button id=keep>Keep (K)</button><button id=redo>Redo (R)</button><button id=skip>Skip &rarr;</button></div></main>
+<script>
+let D={},M={},L=[],i=0,hist=[];const $=x=>document.getElementById(x);
+async function load(){M=await (await fetch('/manifest')).json();D=await (await fetch('/decisions')).json();list()}
+function list(){const k=$('k').value,s=$('s').value;
+ L=Object.keys(M).filter(id=>{const d=D[id]||'';return (!k||M[id].kind===k)&&(s==='undecided'?!d:!s||d===s)});i=0;hist=[];show()}
+function count(){let c={keep:0,redo:0};for(const id in D)c[D[id]]=(c[D[id]]||0)+1;
+ const left=Object.keys(M).filter(id=>!D[id]).length;
+ $('n').textContent=`${Object.keys(M).length} pictures · ${c.keep} keep · ${c.redo} redo · ${left} undecided`}
+function show(){count();$('back').disabled=!hist.length;
+ if(i>=L.length){$('t').textContent=L.length?'All done in this list':'Nothing in this list';$('sub').textContent='Pick another list above, or Back to check the last one.';
+  $('of').style.display='none';$('ai').removeAttribute('src');$('ac').textContent='';$('pr').textContent='';$('keep').disabled=$('redo').disabled=$('skip').disabled=true;return}
+ const id=L[i],j=M[id],d=D[id]||'';$('keep').disabled=$('redo').disabled=$('skip').disabled=false;
+ $('t').textContent=j.title;
+ $('sub').textContent=`${j.kind==='cover'?'Recipe cover':'Single food'} · ${id} · ${j.photo_ids.length?j.photo_ids.length+' photo row(s) use it':'new, for the library only'} · ${i+1} of ${L.length} in this list`+(d?` · marked ${d}`:'');
+ $('of').style.display=j.old?'':'none';if(j.old)$('oi').src='/old/'+j.old;
+ $('ai').src='/img/'+id+'.jpg?'+(j.attempt||0);$('ac').textContent=`AI picture · seed ${j.seed}`;$('pr').textContent=j.prompt;
+ $('keep').className=d==='keep'?'on':'';$('redo').className=d==='redo'?'on':'';
+ if(L[i+1]){new Image().src='/img/'+L[i+1]+'.jpg?'+(M[L[i+1]].attempt||0);if(M[L[i+1]].old)new Image().src='/old/'+M[L[i+1]].old}}
+async function decide(v){if(i>=L.length)return;const id=L[i];D[id]=v;
+ await fetch('/decide',{method:'POST',body:JSON.stringify({id,v})});hist.push(i);i++;show()}
+function skip(){if(i<L.length){hist.push(i);i++;show()}}
+function back(){if(hist.length){i=hist.pop();show()}}
+$('keep').onclick=()=>decide('keep');$('redo').onclick=()=>decide('redo');$('skip').onclick=skip;$('back').onclick=back;
+$('k').onchange=$('s').onchange=list;
+document.onkeydown=e=>{if(e.target.tagName==='SELECT')return;const k=e.key.toLowerCase();
+ if(k==='k')decide('keep');else if(k==='r')decide('redo');else if(k==='arrowleft'||k==='backspace'){e.preventDefault();back()}else if(k==='arrowright')skip()};
+load()</script>"""
+
+
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -71,7 +126,9 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         p = self.path.split("?")[0]
         if p == "/":
-            return self.send(PAGE, "text/html; charset=utf-8")
+            return self.send(ONE, "text/html; charset=utf-8")
+        if p == "/grid":
+            return self.send(GRID, "text/html; charset=utf-8")
         if p == "/manifest":
             return self.send(json.dumps(jload(OUT / "manifest.json", {})))
         if p == "/decisions":

@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-21: AI picture review shows one picture at a time
+
+- `tools/imagegen/review.py` now opens on one picture at a time, big, beside the one it replaces, with its food or
+  dish name. Keep or Redo saves and goes on to the next; Back goes to the last one again; Skip goes on without
+  deciding. Keys: K, R, left arrow or Backspace, right arrow. It starts on the undecided ones.
+- The old grid of every picture is at `/grid`.
+
 ## 2026-12-21: AI pictures can be made on a shared GPU box (`gen.py --remote`)
 
 - `tools/imagegen/gen.py --remote USER@HOST` (or `IMAGEGEN_HOST`) makes the pictures on a shared GPU box through its
