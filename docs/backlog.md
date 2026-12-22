@@ -155,6 +155,27 @@ What was checked (2026-12-17), and what's left:
   picture. Done in code: the photo finder now skips non-commercial / no-derivative / unknown licences. Left to do:
   595 TheMealDB pictures (62 covers, 533 single-food pictures).
   **Decided (2026-12-17): replace them with AI-generated pictures made free on the PC.**
+  **Status (2026-12-21): all 1,051 made (62 covers, 989 foods). Review in progress at http://127.0.0.1:8772/
+  (`tools/imagegen/review.py`, one at a time, starts on the undecided): 91 keep, 65 redo, 895 still to review.
+  Nothing swapped yet; `swap.py --apply` puts in only the kept ones.**
+  - **Redos so far (2026-12-21)**, remade with `gen.py --redo-marked` (new seed; `--remote USER@HOST` makes them on
+    the shared GPU box with schnell):
+    - 41 covers (of 62; 21 kept): Meatball Recipe, Black Beans, Taco Salad with Ground Beef, Fried Rice, Orange
+      Chicken, Kung Pao Chicken, Egg Foo Young, Beef Stew, Sloppy Joes, Cheese Omelette, Drunken Noodles, Green
+      Curry, Red Curry with Chicken, Pad Thai, Tom Kha Gai, Banh Xeo, Com Tam with Grilled Pork Chops, Beef Pho,
+      Black Bean Soup, Buffalo Chicken Salad, Southwest Chicken Salad, Poutine, Mashed Potatoes, Southern Green
+      Beans, Fettuccine Alfredo, Chicken Fettuccine Alfredo, Lasagna, Osso Buco, Tandoori Chicken, Lamb Biryani,
+      Lamb Rogan Josh, Roti, Falafel, Chicken Shawarma, Shakshuka, Greek Salad, Lamb Chops, Moussaka, Duck Confit,
+      French Onion Soup, Ratatouille.
+    - 24 single foods (of the 94 reviewed; 70 kept): Anchovy Fillet, Apple Cider Vinegar, Beef Brisket, Black Pepper,
+      Blueberries, Brandy, Cabbage, Cacao, Capers, Caramel, Cardamom, Celery, Chicken, Chicken Legs, Chicken Thighs,
+      Chicken Wings, Chinese Broccoli, Chocolate Chips, Chuck Roast, Cider Vinegar, Clams, Cloves, Condensed Milk,
+      Cucumber.
+    - Fix the prompts before redoing, or a new seed gives the same mistake: 19 of the 24 foods were asked for as
+      "a single <plural>" ("a single blueberries", "a single chicken wings"); plurals and loose foods need "a small
+      heap of" or "a few" (`item_prompt` in `gen.py`, or `data/aigen/overrides.json` per picture). The covers' prompt
+      lists the 4 first ingredients, which are often spices or sauces, not what the dish looks like (Beef Pho: star
+      anise, cinnamon, cloves, coriander), so describe the plated dish instead.
   - Model: FLUX.1 [schnell] (Apache 2.0 licence, so the pictures can be used commercially), run locally on the
     PC's RTX 3070 Ti (8 GB) with a quantized model via ComfyUI or `diffusers`. Roughly 10–30 s a picture, so a
     few hours for all of them, run overnight. No online image service.
