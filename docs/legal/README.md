@@ -16,12 +16,14 @@ Use the LLC's details and a business contact address.
 - Recipe cover photos found online show their credit and licence under the picture, linked to the source.
 - The photo finder only keeps Wikimedia Commons pictures whose licence allows commercial use (CC0, public
   domain, CC BY, CC BY-SA). All 550 stored Commons covers already had one of those licences.
-- TheMealDB key is a setting (`MEALDB_KEY`). The free key is for development and personal use only.
+- TheMealDB pictures are being replaced with AI-generated ones (backlog item 5); no TheMealDB lookups remain.
+  The stored pictures not replaced yet must be gone before release.
 - Receipts and nutrition labels are read on the phone; those pictures never leave it.
 
 ## Still to do before release
 
 See backlog item "Release: legal cleanup of the starter library and app" (`docs/backlog.md`) for the list
-with recipe ids. In short: replace or license TheMealDB pictures, rewrite or drop the recipes that came
-from other people's sources, rename recipes that carry a person's name, add the in-app pages and
-disclaimers, account deletion, and the Play Console Data Safety and health declarations.
+with recipe ids. In short: finish replacing the TheMealDB pictures; rewrite or drop the recipes that came
+from other people's sources (out of the starter library until then) and rename those that carry a person's name;
+a web page for asking to delete an account; an expiry for the server log, which has none yet; and the
+Play Console Data Safety and health declarations.

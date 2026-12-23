@@ -7,8 +7,10 @@
 - **Wikimedia Commons**: many recipe photos. Each photo shows its author and licence (CC0, public domain,
   CC BY or CC BY-SA) under the picture, with a link to the original. CC BY-SA photos are shown unchanged.
   Licences: https://creativecommons.org/licenses/
-- **TheMealDB** (https://www.themealdb.com): some recipe photos and the single-food pictures, used with a
-  supporter licence. [CONFIRM BEFORE RELEASE: supporter key bought, or these pictures replaced]
+- **AI-generated images**: the single-food pictures and some recipe covers were made with FLUX.1 [schnell]
+  (Black Forest Labs, Apache 2.0) and are labelled "AI-generated image" under the picture.
+- **TheMealDB** (https://www.themealdb.com): the recipe and single-food pictures not replaced yet. [REMOVE THIS
+  LINE once the last one is replaced: they must all be gone before release]
 
 ## Nutrition and food data
 

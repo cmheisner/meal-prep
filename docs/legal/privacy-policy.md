@@ -42,7 +42,8 @@ Turning something off stops it from then on. Deleting something removes it from 
 we keep it").
 
 **Technical data.** Error reports (which screen, what went wrong, device model, app version) so we can fix
-bugs. We do not use advertising IDs and we do not track you across other apps or websites.
+bugs. Our server also logs each request with its time and IP address, to keep the service running and safe.
+We do not use advertising IDs and we do not track you across other apps or websites.
 
 **Payments.** Google Play handles payments. We receive only whether your purchase or subscription is
 active, never your card details.
@@ -67,8 +68,9 @@ saving.
 | Anthropic | Scan photos and recipe titles (see above) | Photo scanning |
 | Google Play | Purchase status | Payments |
 | USDA FoodData Central, Open Food Facts | The food name you search for | Online food search |
-| Wikimedia Commons, TheMealDB | Recipe and food names (never your data) | Finding pictures |
+| Wikimedia Commons | Recipe names (never your data) | Finding pictures |
 | YouTube / Vimeo | Your IP address, when you play a recipe video | Recipe videos (privacy-enhanced mode) |
+| [EMAIL PROVIDER] | Your email address and the code we send you | Confirming your address, password resets |
 | [HOSTING PROVIDER], [PHOTO STORAGE PROVIDER] | All of the above, stored for us | Running the service |
 | [ERROR REPORTING PROVIDER] | Error reports | Fixing bugs |
 
@@ -76,14 +78,18 @@ We do not sell your information or share it for advertising.
 
 ## How long we keep it
 
-As long as your account exists. When you delete your account, we delete your profile, diary, weight log,
-photos and private recipes within 30 days, and from backups within [90] days. Recipes you shared with your
-household stay with that household unless you delete them first.
+As long as your account exists. When you delete your account, your profile, diary, weight log and meal photos
+are deleted right away, and leave our backups about 30 days later. If you are the last person in your household,
+its recipes, photos, kitchen, grocery lists and plans are deleted too. If others are still in it, the household
+keeps what belongs to all of you (recipes, their photos, food pictures, lists and plans), without your name.
+Delete anything you don't want to leave there first.
+
+Our server's log of requests (time, IP address, page asked for) is kept for [SET BEFORE RELEASE: number] days.
 
 ## Your choices and rights
 
 - See and change your information in the app at any time.
-- **Delete your account** in Settings → Account → Delete account, or at [WEB DELETION URL].
+- **Delete your account** in Settings → You → Delete my account, or at [WEB DELETION URL].
 - Ask us for a copy of your data or ask any question at [CONTACT EMAIL]. We answer within 30 days.
 - Depending on where you live (for example California or the EU), you may have further rights to access,
   correct, delete or move your data. Contact us to use them.
