@@ -384,17 +384,28 @@ stored like uploads (`kind='professional'`, `source_url`, credit in the caption)
 thread fills recipes with no photo, one every ~20 s, and waits 10 min on HTTP 429.
 Licences (for a public, paid app): Commons results are kept only if `OK_LICENCE` matches (CC0, public
 domain, CC BY / BY-SA); non-commercial, no-derivatives and unknown are skipped. The credit must stay visible (cover
-figcaption; `docs/legal/credits.md`). Nothing is looked up on TheMealDB any more.
-AI pictures (replaced TheMealDB's): made on the PC with FLUX.1 schnell (Apache 2.0, NF4, `tools/imagegen/`, own
-`.venv`, not the server's). `gen.py` makes 62 covers (title + main ingredients, 1024x576) and ~1,050 single foods
-(one food on a light background, 640x640) into `data/aigen/` (git-ignored; resumes; `--redo-marked`);
-`gen.py --remote USER@HOST` makes them on a shared GPU box instead: its `imagegen-mcp` over ssh (stdio MCP,
-key `~/.ssh/imagegen_key`), always `model: "schnell"` (it stops if the box answers with another model; the box's
-default model is non-commercial), same seeds, and fetches each full-size PNG at once (the box keeps only the last 20);
-`review.py` is the keep / redo page (127.0.0.1:8772, one picture at a time, Back; `/grid` shows all; writes `decisions.json`); `swap.py --apply` backs up the DB
-and old files to `data/backups/pre-aigen-*`, then points each kept picture's existing photo row at the new file
-(same id, so votes and covers stay), caption "AI-generated image", `source_url` `ai:flux1-schnell` (the app
-shows no link for a non-http source), and copies the food pictures to `data/itempics/` + `index.json`.
+figcaption; `docs/legal/credits.md`). Nothing is looked up on TheMealDB (its pictures aren't licensed for a paid app):
+covers come from Commons only, single foods from the AI library only.
+AI pictures (they replace the TheMealDB ones already stored): made with FLUX.1 schnell (Apache 2.0, NF4,
+`tools/imagegen/`, own `.venv`, not the server's). `gen.py` makes 62 covers (1024x576; the title and main ingredients,
+or for dishes those say little about, a description of the plate in `DISHES`) and ~1,000 single foods (one food on a
+light background, 640x640; `SPECIFIC` and the word rules in `item_prompt` say "a small heap of", "a few", "a bottle of")
+into `data/aigen/` (git-ignored; resumes; `--redo-marked`). What an earlier run knew in `manifest.json` (which photo
+rows a picture is for) is kept, so pictures can still be remade after the swap. `gen.py --remote USER@HOST` makes them
+on a shared GPU box instead: its `imagegen-mcp` over ssh (stdio MCP, key `~/.ssh/imagegen_key`), always
+`model: "schnell"` (it stops if the box answers with another model; the box's default model is non-commercial), same
+seeds, and fetches each full-size PNG at once (the box keeps only the last 20).
+`review.py` is the keep / redo page (127.0.0.1:8772, one picture at a time, Back; `/grid` shows all; writes
+`decisions.json`); undecided pictures that a photo row uses come first and are counted ("in use left"), the rest are
+library extras. `gen.py` and `review.py` change `decisions.json` only under a lock file, reading it again first, and
+replace files in one step (`jsonfile.py`), so neither loses the other's marks.
+`swap.py --apply` backs up the DB and old files to `data/backups/pre-aigen-*`, then points each kept picture's photo row
+at the new file (same id, so votes and covers stay; `bytes` set), caption "AI-generated image", `source_url`
+`ai:flux1-schnell` (the app shows no link for a non-http source). Only rows whose `source_url` still is TheMealDB's are
+touched (also ones that got the same food's picture after it was made), so running it again is safe (a picture remade after its swap reaches the library, not that row). It copies the
+food pictures to `data/itempics/` + `index.json` and forgets `item_tried` misses the library can answer now (below).
+The replaced files are in `gone_files` (trigger `photos_swapped`), so `backup.py` counts them as deleted; it refuses to
+swap a database without that trigger. All three take the data folder from `MEALPREP_DATA_DIR`.
 
 Item pictures (a single food: rice, milk): a photo with `item_key` set, the item's words singular
 with `DESCRIPTORS` removed (`item_key()`), so "White rice" rows share one picture and "fresh basil"
@@ -402,9 +413,12 @@ with `DESCRIPTORS` removed (`item_key()`), so "White rice" rows share one pictur
 pictures out. `images.find_item` matches the words to the names in `data/itempics/index.json` (the pre-made AI
 library: exact, then a shorter name ending in the same word, then the name run together; "Find another" also
 tries any name ending in the same word) and stores a copy of the .jpg (`source_url` `ai:<name>`). No picture in
-the library = none (the key is marked tried). A background thread (`_autofill_items`,
+the library = none (the key is marked tried). Food names are matched by `server/foodwords.py` (also used by
+`swap.py`). A background thread (`_autofill_items`,
 started by those GETs) fills grocery/fridge names (not Household) and the ingredients of opened
-recipes, 2 s apart. Removing the last picture everyone sees marks the key tried so it isn't refilled. An uploaded food picture is
+recipes, 2 s apart. Removing the last picture everyone sees marks the key tried so it isn't refilled.
+`item_tried.removed` tells those apart (1 = removed on purpose, 0 = none was found, NULL = from before it was recorded):
+`swap.py` forgets only the 0 ones. An uploaded food picture is
 its household's own (`shared` 0): only it sees it, and before any other. The owner's uploads are shared. The pictures
 everyone sees are the owner's (`_library_keeper`) to replace (`POST /api/items/photo`), edit or delete, and only the
 owner starts `POST /api/photos/autofill`; others get 409, and the app hides those buttons (`isOwner()`,
@@ -629,6 +643,8 @@ Run them with an empty scratch folder after a change in their area; each prints 
 - `delete_check.py`: deleting accounts. Fills every table, then compares everything left, row by row and file by file.
 - `mail_check.py`: the mailer against a made-up mail server that fails in every way, and every flow with a code.
 - `backup_check.py`: `backup.py` with rclone on local folders, with lost, empty and half-empty photo folders.
+- `content_check.py`: a recipe taken out of the starter library, no TheMealDB lookups, `swap.py` and `gen.py --redo-marked`
+  on made-up pictures (nothing is generated).
 - `legacy_off_check.py`: the move to email sign-ins and `LEGACY_AUTH=0`; `--copy-of data\mealprep.db` rehearses it on a copy.
 
 `tools/isolation_check.py <scratch server> <its API_KEY> [<its data folder>]` checks that one household can't

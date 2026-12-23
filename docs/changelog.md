@@ -1,5 +1,23 @@
 # Changelog
 
+## 2026-12-23: No more pictures from TheMealDB; the AI picture tools are ready to swap
+
+- Recipe photos are looked up on Wikimedia Commons only, and a picture of a single food comes only from the pre-made AI
+  library. A food the library doesn't have gets none (you can upload one). The pictures already saved stay until they are
+  swapped for the kept AI ones. The `MEALDB_KEY` setting is gone.
+- **Prompts** (`tools/imagegen/gen.py`): no more "a single blueberries": loose and plural foods are "a small heap of" or
+  "a few", cuts, heads and bottles are named as such. The 41 covers marked redo describe the plated dish instead of listing
+  spices.
+- **Review page**: pictures the app uses come first among the undecided, with a count of how many are left.
+- **Fixed**: remaking pictures while reviewing could undo Keep / Redo clicks made meanwhile.
+- **Swap** (`swap.py`): replaces only rows that still have a TheMealDB picture (safe to run again), sets the file size,
+  keeps a backup, and lets the server look again for foods it had no picture of. A picture you removed on purpose isn't
+  brought back. Foods marked "no picture" before this update are left alone, since nothing says why.
+- Tested with `tools/content_check.py` (new, made-up data), `tools/isolation_check.py` and `tools/delete_check.py`. No
+  pictures were made and nothing was swapped.
+- Server change: `git pull` and restart `MealPrepAPI` (before running `swap.py --apply`). Restart the review page too,
+  before `gen.py --redo-marked`: one left running still saves the old way. App unchanged.
+
 ## 2026-12-22: Delete my account, backups that forget, email that sends, and getting ready to turn off the old key
 
 - **Delete my account** (Settings → You, for email sign-ins): a sheet says what goes, what stays with the household and that

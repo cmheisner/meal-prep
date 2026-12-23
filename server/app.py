@@ -24,7 +24,6 @@ import time
 import urllib.parse
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta
-from functools import lru_cache
 from pathlib import Path
 from typing import Any, Optional
 
@@ -36,6 +35,9 @@ from fastapi.security.api_key import APIKeyHeader
 from fastapi.staticfiles import StaticFiles
 
 from server import images, mailer, online_foods, packages, recipe_import, shelf_life, sugar, units, vision
+from server.foodwords import DESCRIPTORS, clean_item, item_key
+from server.foodwords import item_words as _item_words
+from server.foodwords import words as _words
 
 try:
     from dotenv import load_dotenv
@@ -196,7 +198,9 @@ CREATE TABLE IF NOT EXISTS scan_devices (
 CREATE TABLE IF NOT EXISTS autophoto (
   recipe_id INTEGER PRIMARY KEY REFERENCES recipes(id) ON DELETE CASCADE, tried_at TEXT, found INTEGER
 );
-CREATE TABLE IF NOT EXISTS item_tried (item_key TEXT PRIMARY KEY, tried_at TEXT, found INTEGER, seen TEXT DEFAULT '');
+-- removed (found=0 rows): 1 = the last picture was removed on purpose, 0 = none was found, NULL = from before this was
+-- recorded (either). tools/imagegen/swap.py only forgets the 0 ones, so the background finder tries those again.
+CREATE TABLE IF NOT EXISTS item_tried (item_key TEXT PRIMARY KEY, tried_at TEXT, found INTEGER, seen TEXT DEFAULT '', removed INTEGER);
 -- Photo files taken off on purpose (filled by the triggers in init_db): _sweep_gone_files removes a file that was in
 -- use at the time, server/backup.py takes them off the remote copy, and photo ids aren't given out again.
 CREATE TABLE IF NOT EXISTS gone_files (filename TEXT PRIMARY KEY, photo_id INTEGER, at TEXT NOT NULL);
@@ -501,6 +505,7 @@ def init_db() -> None:
                     "OR id IN (SELECT cover_photo_id FROM recipes WHERE cover_photo_id IS NOT NULL)")
     _add_column(con, "photos", "profile_id", "INTEGER")
     _add_column(con, "item_tried", "seen", "TEXT DEFAULT ''")
+    _add_column(con, "item_tried", "removed", "INTEGER")
     _add_column(con, "plan", "made_at", "TEXT")
     _add_column(con, "plan", "shopped", "INTEGER DEFAULT 0")
     _add_column(con, "plan", "repeat_id", "INTEGER")  # made by a plan_repeat (every day)
@@ -3299,31 +3304,7 @@ def fridge_eat(fid: int):
 CONVERT = {"tsp": ("vol", 1.0), "tbsp": ("vol", 3.0), "cup": ("vol", 48.0), "fl oz": ("vol", 6.0),
            "pint": ("vol", 96.0), "quart": ("vol", 192.0), "gallon": ("vol", 768.0), "ml": ("vol", 0.2029),
            "l": ("vol", 202.9), "oz": ("wt", 28.35), "lb": ("wt", 453.6), "g": ("wt", 1.0), "kg": ("wt", 1000.0)}
-# Words that don't make it a different food: "boneless skinless chicken breast" = "chicken breast".
-DESCRIPTORS = set("fresh large small medium organic boneless skinless raw whole ripe baby extra virgin lean "
-                  "chopped diced sliced minced shredded grated frozen unsalted salted plain low fat free "
-                  "skim dry dried".split())
 _RANGE = re.compile(r"^(?:to|-)\s*(\d+\s+\d+/\d+|\d+/\d+|\d+(?:\.\d+)?)\s*(.*)$")
-
-
-def clean_item(name: str) -> str:
-    """'cheese (romano)' -> 'cheese', 'bread flour, plus more' -> 'bread flour' (same as ingKey in the app)."""
-    # also an unclosed '(note' and a '; for table salt...' tail
-    return re.sub(r"\s*\(.*$|[,;].*$", "", re.sub(r"\s*\(.*?\)\s*", " ", name or "")).strip()
-
-
-@lru_cache(maxsize=20000)
-def _words(name: str) -> tuple:
-    out = []
-    for w in re.findall(r"[a-z]+", clean_item(name).lower()):
-        if len(w) > 3 and w.endswith("ies"):
-            w = w[:-3] + "y"
-        elif len(w) > 3 and w.endswith("oes"):
-            w = w[:-2]
-        elif len(w) > 2 and w.endswith("s") and not w.endswith("ss"):
-            w = w[:-1]
-        out.append(w)
-    return tuple(out)
 
 
 def same_food(a: str, b: str) -> bool:
@@ -5115,7 +5096,7 @@ def delete_photo(pid: int):
         if p and p["item_key"] and _is_shared(p) and not one(con.execute(
                 "SELECT id FROM photos WHERE item_key=? AND (household_id IS NULL OR shared=1)", (p["item_key"],))):
             # the last one, removed on purpose: don't let the background finder put one back
-            con.execute("INSERT OR REPLACE INTO item_tried(item_key, tried_at, found) VALUES(?,?,0)",
+            con.execute("INSERT OR REPLACE INTO item_tried(item_key, tried_at, found, removed) VALUES(?,?,0,1)",
                         (p["item_key"], now()))
     if p:
         _unlink_photos([p["filename"]])
@@ -6280,18 +6261,9 @@ if os.environ.get("AUTO_PHOTOS", "1") != "0":
 # ---------------------------------------------------------------- pictures of single foods
 # Grocery, fridge and ingredient rows show a small picture of the food ('White rice' -> rice).
 # A picture belongs to an item key (its words, singular, without words like 'fresh'), so every
-# 'white rice' row shares one. Taken from the AI library, then TheMealDB (images.find_item) in the background for grocery
+# 'white rice' row shares one. Taken from the AI library (images.find_item) in the background for grocery
 # and fridge names. A household can upload its own, which only it sees and which it sees first; the ones everyone sees
 # (found online, or uploaded by the owner) are the library keeper's to add, replace or remove.
-
-def item_key(name: str) -> str:
-    w = _words(name)
-    return " ".join(x for x in w if x not in DESCRIPTORS) or " ".join(w)
-
-
-def _item_words(name: str) -> tuple:
-    return tuple(item_key(name).split())
-
 
 def _with_item_photos(con, items: list[dict], field: str = "name") -> list[dict]:
     """Adds photo_id to each row: this household's own picture of the food, else the most-voted of those everyone
@@ -6315,6 +6287,14 @@ def _drop_item_photos(key: str, keep: int) -> None:
     _unlink_photos([o["filename"] for o in old])
 
 
+def _no_item_photo(con, key: str) -> None:
+    """Nothing found for this food. An earlier 'nothing' keeps why (item_tried.removed): looking again doesn't turn
+    a picture removed on purpose into one that was never found."""
+    con.execute("INSERT INTO item_tried(item_key, tried_at, found, removed) VALUES(?,?,0,0) ON CONFLICT(item_key) DO UPDATE "
+                "SET tried_at=excluded.tried_at, found=0, seen='', removed=CASE WHEN found=0 THEN removed ELSE 0 END",
+                (key, now()))
+
+
 def _save_item_photo(key: str, found: dict, seen: set[str] = frozenset()) -> int:
     name = f"{int(time.time())}_{secrets.token_hex(4)}.png"
     (PHOTO_DIR / name).write_bytes(found["bytes"])
@@ -6328,7 +6308,7 @@ def _save_item_photo(key: str, found: dict, seen: set[str] = frozenset()) -> int
 
 
 @app.post("/api/items/photo", dependencies=auth,
-          summary="Owner: find a picture of one food online (name: 'White rice'); replaces earlier found ones nobody voted for")
+          summary="Owner: find a picture of one food in the library (name: 'White rice'); replaces earlier found ones nobody voted for")
 def find_item_photo(body: dict):
     if not _library_keeper():
         raise HTTPException(409, KEEPER_PICTURE)
@@ -6341,17 +6321,14 @@ def find_item_photo(body: dict):
             "SELECT source_url FROM photos WHERE item_key=? AND source_url<>''", (key,))}
         t = one(con.execute("SELECT seen FROM item_tried WHERE item_key=?", (key,)))
     seen = {x for x in ((t or {}).get("seen") or "").split("\n") if x} | used  # shown before: go round them all
-    try:
-        found = images.find_item(tuple(key.split()), _item_words, seen, loose=bool(used))
-        if not found and len(seen - used):  # been through every one: start over
-            seen = set(used)
-            found = images.find_item(tuple(key.split()), _item_words, seen, loose=True)
-    except images.RateLimited:
-        raise HTTPException(503, "The photo site is busy. Try again in a few minutes.")
+    found = images.find_item(tuple(key.split()), _item_words, seen, loose=bool(used))
+    if not found and len(seen - used):  # been through every one: start over
+        seen = set(used)
+        found = images.find_item(tuple(key.split()), _item_words, seen, loose=True)
     if not found:
         with db(True) as con:
-            con.execute("INSERT OR REPLACE INTO item_tried(item_key, tried_at, found) VALUES(?,?,0)", (key, now()))
-        raise HTTPException(404, "No other picture found online. You can upload your own.")
+            _no_item_photo(con, key)
+        raise HTTPException(404, "No other picture of this food. You can upload your own.")
     pid = _save_item_photo(key, found, seen)
     _drop_item_photos(key, keep=pid)
     return {"id": pid, "caption": found["credit"]}
@@ -6418,17 +6395,12 @@ def _autofill_items() -> None:
                     _item_fill["running"] = False
                 return
             key = todo[0]
-            try:
-                found = images.find_item(tuple(key.split()), _item_words)
-            except images.RateLimited:
-                time.sleep(600)
-                continue
+            found = images.find_item(tuple(key.split()), _item_words)
             if found:
                 _save_item_photo(key, found)
             else:
                 with db(True) as con:
-                    con.execute("INSERT OR REPLACE INTO item_tried(item_key, tried_at, found) VALUES(?,?,0)",
-                                (key, now()))
+                    _no_item_photo(con, key)
             time.sleep(2)
     except Exception as e:  # never take the API down over photos
         print("item photo autofill stopped:", e, flush=True)

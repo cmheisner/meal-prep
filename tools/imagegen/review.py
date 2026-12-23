@@ -8,19 +8,16 @@ Decisions are saved to data/aigen/decisions.json. "Redo" ones are remade by `gen
 Nothing here touches the live database; swap.py does that after you are done.
 """
 import json
+import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from jsonfile import jload, locked, write_json
+
 ROOT = Path(__file__).resolve().parents[2]
-OUT = ROOT / "data" / "aigen"
+DATA = Path(os.environ.get("MEALPREP_DATA_DIR") or ROOT / "data")
+OUT = DATA / "aigen"
 DEC = OUT / "decisions.json"
-
-
-def jload(p, d):
-    try:
-        return json.loads(p.read_text(encoding="utf-8"))
-    except Exception:
-        return d
 
 
 GRID = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
@@ -44,12 +41,14 @@ let D={},M={};const g=document.getElementById('g');
 async function load(){M=await (await fetch('/manifest')).json();D=await (await fetch('/decisions')).json();draw()}
 function draw(){const k=kk.value,s=ss.value;g.innerHTML='';let n=0,cnt={keep:0,redo:0};
  for(const id in D)cnt[D[id]]=(cnt[D[id]]||0)+1;
- for(const[id,j] of Object.entries(M)){const d=D[id]||'';if(k&&j.kind!=k)continue;if(s==='undecided'?d:s&&d!==s)continue;
+ const inUse=([id,j])=>!D[id]&&j.photo_ids.length?1:0,left=Object.entries(M).filter(inUse).length;
+ const all=Object.entries(M);if(s==='undecided')all.sort((a,b)=>inUse(b)-inUse(a));
+ for(const[id,j] of all){const d=D[id]||'';if(k&&j.kind!=k)continue;if(s==='undecided'?d:s&&d!==s)continue;
   if(++n>300)continue;const c=document.createElement('div');c.className='c '+j.kind+' '+d;
   c.innerHTML=`<div class=pair>${j.old?`<figure><img loading=lazy src="/old/${j.old}"><figcaption>current</figcaption></figure>`:''}<figure class="${j.old?'':'only'}"><img loading=lazy src="/img/${id}.jpg"><figcaption>AI · seed ${j.seed}</figcaption></figure></div>
   <div class=t>${j.title}${j.photo_ids.length?'':' <small>(new)</small>'}</div><div class=p>${j.prompt}</div>
   <div class=row><button class="${d==='keep'?'on':''}" data-id=${id} data-v=keep>Keep</button><button class="red ${d==='redo'?'on':''}" data-id=${id} data-v=redo>Redo</button></div>`;g.appendChild(c)}
- document.getElementById('n').textContent=`${Object.keys(M).length} made · ${cnt.keep||0} keep · ${cnt.redo||0} redo · showing ${Math.min(n,300)} of ${n}`}
+ document.getElementById('n').textContent=`${Object.keys(M).length} made · ${cnt.keep||0} keep · ${cnt.redo||0} redo · ${left} in use left · showing ${Math.min(n,300)} of ${n}`}
 const kk=document.getElementById('k'),ss=document.getElementById('s');kk.onchange=ss.onchange=draw;
 async function set(id,v){D[id]=D[id]===v?'':v;if(!D[id])delete D[id];await fetch('/decide',{method:'POST',body:JSON.stringify({id,v:D[id]||''})})}
 g.onclick=async e=>{const b=e.target.closest('button');if(!b)return;await set(b.dataset.id,b.dataset.v);draw()};
@@ -85,10 +84,12 @@ a{color:#8cf}
 let D={},M={},L=[],i=0,hist=[];const $=x=>document.getElementById(x);
 async function load(){M=await (await fetch('/manifest')).json();D=await (await fetch('/decisions')).json();list()}
 function list(){const k=$('k').value,s=$('s').value;
- L=Object.keys(M).filter(id=>{const d=D[id]||'';return (!k||M[id].kind===k)&&(s==='undecided'?!d:!s||d===s)});i=0;hist=[];show()}
+ L=Object.keys(M).filter(id=>{const d=D[id]||'';return (!k||M[id].kind===k)&&(s==='undecided'?!d:!s||d===s)});
+ if(s==='undecided')L.sort((a,b)=>used(b)-used(a));i=0;hist=[];show()}
+function used(id){return M[id].photo_ids.length?1:0}
 function count(){let c={keep:0,redo:0};for(const id in D)c[D[id]]=(c[D[id]]||0)+1;
- const left=Object.keys(M).filter(id=>!D[id]).length;
- $('n').textContent=`${Object.keys(M).length} pictures · ${c.keep} keep · ${c.redo} redo · ${left} undecided`}
+ const left=Object.keys(M).filter(id=>!D[id]);
+ $('n').textContent=`${Object.keys(M).length} pictures · ${c.keep} keep · ${c.redo} redo · ${left.length} undecided · ${left.filter(used).length} in use left`}
 function show(){count();$('back').disabled=!hist.length;
  if(i>=L.length){$('t').textContent=L.length?'All done in this list':'Nothing in this list';$('sub').textContent='Pick another list above, or Back to check the last one.';
   $('of').style.display='none';$('ai').removeAttribute('src');$('ac').textContent='';$('pr').textContent='';$('keep').disabled=$('redo').disabled=$('skip').disabled=true;return}
@@ -137,7 +138,7 @@ class H(BaseHTTPRequestHandler):
         if p.startswith("/img/"):
             f = OUT / "img" / Path(p[5:]).name
         elif p.startswith("/old/"):
-            f = ROOT / "data" / "photos" / Path(p[5:]).name
+            f = DATA / "photos" / Path(p[5:]).name
         if f and f.is_file():
             return self.send(f.read_bytes(), "image/png" if f.suffix == ".png" else "image/jpeg")
         self.send_response(404)
@@ -145,15 +146,16 @@ class H(BaseHTTPRequestHandler):
 
     def do_POST(self):
         b = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
-        d = jload(DEC, {})
-        for i in b.get("ids") or [b.get("id")]:
-            if not i:
-                continue
-            if b.get("v"):
-                d[i] = b["v"]
-            else:
-                d.pop(i, None)
-        DEC.write_text(json.dumps(d, indent=1), encoding="utf-8")
+        with locked(DEC):  # other clicks, and gen.py taking a remade picture's mark off
+            d = jload(DEC, {})
+            for i in b.get("ids") or [b.get("id")]:
+                if not i:
+                    continue
+                if b.get("v"):
+                    d[i] = b["v"]
+                else:
+                    d.pop(i, None)
+            write_json(DEC, d)
         self.send("{}")
 
 

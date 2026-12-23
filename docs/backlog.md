@@ -156,6 +156,8 @@ What was checked (2026-12-17), and what's left:
   - Rewrite in our own words, or drop, the recipes that came from other people: ids 1–14 (Google Sheet), 15
     (YouTube video), 19 (copied from a recipe site) and 16–18, 20, 176–183 (no source). The owner checks each.
   - Ids 14 and 20 have a person's name in the title: rename for the public library.
+  - Those to be reviewed (28 recipes: ids 1–20 and 176–183) are now out of the starter library, seen by the owner's
+    household only, until rewritten.
   - Recipe id 19's cover photo came from that recipe site: remove it.
   - The starter library ships with "source" set to the app, not to the original sites.
 - **Photos**: 550 Wikimedia Commons covers all have licences that allow commercial use, credited under the
@@ -165,6 +167,9 @@ What was checked (2026-12-17), and what's left:
   **Status (2026-12-21): all 1,051 made (62 covers, 989 foods). Review in progress at http://127.0.0.1:8772/
   (`tools/imagegen/review.py`, one at a time, starts on the undecided): 91 keep, 65 redo, 895 still to review.
   Nothing swapped yet; `swap.py --apply` puts in only the kept ones.**
+  **2026-12-23:** the code looks nothing up on TheMealDB any more. Only the undecided pictures the app uses need
+  review, 250 of them (the review page shows them first); the rest are library extras. The prompts for the redos
+  below are fixed in `gen.py`; still to do: run `gen.py --redo-marked`, review, then `swap.py --apply`.
   - **Redos so far (2026-12-21)**, remade with `gen.py --redo-marked` (new seed; `--remote USER@HOST` makes them on
     the shared GPU box with schnell):
     - 41 covers (of 62; 21 kept): Meatball Recipe, Black Beans, Taco Salad with Ground Beef, Fried Rice, Orange
