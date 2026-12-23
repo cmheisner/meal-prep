@@ -3469,7 +3469,7 @@ function itemPics(s, name, onChange) {
       : '<p class="muted" style="margin:0">No picture yet.</p>';
     $('#ipn', s.el).textContent = owner ? ', the one with the most votes' : ': your own if you add one, else the one with the most votes';
     $('#if', s.el).hidden = !owner;
-    $('#if span', s.el).textContent = list.length ? 'Find another online' : 'Find one online';
+    $('#if span', s.el).textContent = list.length ? 'Find another picture' : 'Find a picture';
     $('#id', s.el).hidden = !(c && (c.can_change ?? (c.own || c.household_id == null)));
     hydratePhotos(box);
   };

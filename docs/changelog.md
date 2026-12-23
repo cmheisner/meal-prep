@@ -13,8 +13,9 @@
 - **Swap** (`swap.py`): replaces only rows that still have a TheMealDB picture (safe to run again), sets the file size,
   keeps a backup, and lets the server look again for foods it had no picture of. A picture you removed on purpose isn't
   brought back. Foods marked "no picture" before this update are left alone, since nothing says why.
-- Tested with `tools/content_check.py` (new, made-up data), `tools/isolation_check.py` and `tools/delete_check.py`. No
-  pictures were made and nothing was swapped.
+- Tested with `tools/content_check.py` (new, made-up data), `tools/isolation_check.py` and `tools/delete_check.py`. The
+  91 kept pictures were then swapped in, and the 28 recipes to be reviewed taken out of the starter library.
+- A food's picture sheet says "Find a picture" instead of "Find one online" (`sw.js` v149).
 - Server change: `git pull` and restart `MealPrepAPI` (before running `swap.py --apply`). Restart the review page too,
   before `gen.py --redo-marked`: one left running still saves the old way. App unchanged.
 

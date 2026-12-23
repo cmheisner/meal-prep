@@ -169,7 +169,9 @@ What was checked (2026-12-17), and what's left:
   Nothing swapped yet; `swap.py --apply` puts in only the kept ones.**
   **2026-12-23:** the code looks nothing up on TheMealDB any more. Only the undecided pictures the app uses need
   review, 250 of them (the review page shows them first); the rest are library extras. The prompts for the redos
-  below are fixed in `gen.py`; still to do: run `gen.py --redo-marked`, review, then `swap.py --apply`.
+  below are fixed in `gen.py`; the 65 redos
+  are being remade on the shared GPU box, then need a review too. The 91 kept ones are swapped in (140 photo rows, 70 foods
+  in the library); 456 rows still hold a TheMealDB picture. Still to do: review, then `swap.py --apply` again.
   - **Redos so far (2026-12-21)**, remade with `gen.py --redo-marked` (new seed; `--remote USER@HOST` makes them on
     the shared GPU box with schnell):
     - 41 covers (of 62; 21 kept): Meatball Recipe, Black Beans, Taco Salad with Ground Beef, Fried Rice, Orange

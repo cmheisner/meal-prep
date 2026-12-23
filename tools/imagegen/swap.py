@@ -124,7 +124,7 @@ def forget_misses(con) -> None:
     con.commit()
     print(f"{len(again)} foods without a picture are tried again (the server does that when a list is next opened)")
     if unsure:
-        print(f"{len(unsure)} left as they are: no record whether their picture was removed on purpose. Use 'Find one online' on "
+        print(f"{len(unsure)} left as they are: no record whether their picture was removed on purpose. Use 'Find a picture' on "
               f"the food if you want one: {', '.join(sorted(unsure))}")
 
 
