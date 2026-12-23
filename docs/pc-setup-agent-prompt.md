@@ -87,7 +87,7 @@ Copy `.env.example` to `.env` and set:
 - Within about 60 s, `data\tunnel.log` shows `published https://....trycloudflare.com to gist`,
   and `gh gist view <id> --raw` shows the same URL.
 - From the public URL: `Invoke-RestMethod <tunnel-url>/api/version -Headers @{ 'X-API-Key' = '<key>' }`
-  returns a version. Without the header it must return 403.
+  returns a version. Without the header it must return 401.
 - Check CORS for the website: send an OPTIONS request to `<tunnel-url>/api/recipes` with headers
   `Origin: https://cmheisner.github.io`, `Access-Control-Request-Method: GET`, and
   `Access-Control-Request-Headers: x-api-key`. The response must include
@@ -99,7 +99,8 @@ Copy `.env.example` to `.env` and set:
   Microsoft Excel) into my Downloads folder.
 - Preview first: `venv\Scripts\python importer\import_sheet.py "<xlsx>" --out data\seed.json`.
   Expect "parsed 15 recipes, 66 foods, 2 notes".
-- Import: `venv\Scripts\python importer\import_sheet.py "<xlsx>" --api http://localhost:8770 --key <API_KEY>`.
+- Import: `venv\Scripts\python importer\import_sheet.py "<xlsx>" --api http://localhost:8770`
+  (it reads `API_KEY` from `.env`).
   It's safe to run again; existing recipes are skipped.
 - Confirm `GET /api/recipes` returns 15 recipes.
 

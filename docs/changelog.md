@@ -1,5 +1,40 @@
 # Changelog
 
+## 2026-12-22: Delete my account, backups that forget, email that sends, and getting ready to turn off the old key
+
+- **Delete my account** (Settings → You, for email sign-ins): a sheet says what goes, what stays with the household and that
+  it can't be undone, offers your data as a download first, and asks for your password. Then the account, the person,
+  diary, weights, votes and meal photos are gone, and the device is cleared. Your other devices sign out by themselves.
+  - While someone else in the household can still sign in, it keeps its kitchen, lists, plan, notes, recipes and the photos
+    on them, without your name. Photos you shared with everyone stop being shared.
+  - When nobody else can, the whole household goes, with its recipes and photos. Other households that planned, logged or
+    copied one of its recipes keep their entries, with the recipe's name.
+  - The account that runs the server can't be deleted in the app, and the server's own household can't be emptied.
+- **Backups**: what is deleted now leaves the Google Drive copy too. A deleted photo moves to `photos-removed/<date>` there and
+  is gone after `KEEP_BACKUPS` days (30); database copies expire by their date, also after missed nights. If photos are
+  missing on the PC for no known reason, nothing is removed and the log says so. `server/backup.py --check` counts without
+  changing anything.
+- **Email** (`server/mailer.py`): checks who it is talking to, sends from a thread, tries once more after a passing problem, and
+  never puts a code or a whole address in a log once SMTP is set up. `venv\Scripts\python.exe server\mailer.py you@example.com`
+  sends a test and says in plain words what is wrong. Gmail steps in `docs/setup.md`, 2c. Codes in `data\mail.log` go after 7 days.
+- **Changing your email** ends the codes sent to the old address: one of those could have confirmed the new one. The page that
+  asks for the code has **Change my email**, for a typing mistake. With `REQUIRE_EMAIL_VERIFY=1`, moving over from the old
+  sign-in now sends a code too.
+- **Turning off the old key** (`LEGACY_AUTH=0`) is ready; it is still on. `tools/legacy_check.py` says whether it is safe yet; a
+  device with the old sign-in then opens the email sign-in with an explanation instead of "Wrong API key"; adding a
+  household gives a one-time invite instead of a key. `tools/sign_in.py` signs the PC's own tools in (nutrition audit, importer).
+- Manage households works for the owner's email sign-in: it showed no names or numbers, and saving **Sharing** there would have turned
+  all sharing off.
+- The email fields look like the other fields.
+- Tested, with new scripts in `tools/` that use made-up people on scratch servers: deleting accounts (every table and file
+  compared before and after, also in the middle of other writes), backups with rclone on local folders (lost, empty and
+  half-empty photo folders, missed nights), email against a made-up mail server (refused encryption, a wrong certificate,
+  wrong password, no answer) and every flow with a code, and turning the old key off on a copy of the real data: all three
+  people see the same in every place compared. `tools/isolation_check.py` still passes. Changed screens at phone width.
+- App cache v148. Server change: `git pull` and restart `MealPrepAPI`. No new `.env` settings; the ones for email and
+  `OPERATOR_EMAILS` are explained in `docs/setup.md`, 2c and 4. Run `server\backup.py --check` once after updating: photos replaced
+  or deleted in the past are still on Drive and may need one `--remove-anyway`.
+
 ## 2026-12-22: Ready for people outside the family: private foods and pictures, invites to sign up, upload limits
 
 - **Foods**: what a household types in, reads from a label or picks online is its own; no other household finds it.

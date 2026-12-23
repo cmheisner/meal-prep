@@ -5,7 +5,7 @@ Import the "Meal Prep, Juicin'! Blendin' + Food Recipes" Google Sheet into the M
 2. Parse and preview (writes JSON, touches nothing):
        python importer/import_sheet.py "Meal Prep....xlsx" --out data/seed.json
 3. Load into the running server:
-       python importer/import_sheet.py "Meal Prep....xlsx" --api http://localhost:8770 --key <API_KEY>
+       python importer/import_sheet.py "Meal Prep....xlsx" --api http://localhost:8770
 
 The sheet is hand-made and every tab has its own layout, so this parser knows
 each tab by name. The "my dimensions" tab is skipped on purpose.
@@ -310,40 +310,40 @@ def parse_workbook(path: Path) -> dict:
 
 # ------------------------------------------------------------------ loader
 
-def post(api: str, key: str, path: str, body: dict):
+def post(api: str, auth: dict, path: str, body: dict):
     req = urllib.request.Request(api.rstrip("/") + path, data=json.dumps(body).encode(), method="POST",
-                                 headers={"Content-Type": "application/json", "X-API-Key": key})
+                                 headers={"Content-Type": "application/json", **auth})
     with urllib.request.urlopen(req, timeout=30) as r:
         return json.loads(r.read())
 
 
-def get(api: str, key: str, path: str):
-    req = urllib.request.Request(api.rstrip("/") + path, headers={"X-API-Key": key})
+def get(api: str, auth: dict, path: str):
+    req = urllib.request.Request(api.rstrip("/") + path, headers=auth)
     with urllib.request.urlopen(req, timeout=30) as r:
         return json.loads(r.read())
 
 
-def load(data: dict, api: str, key: str) -> None:
-    existing = {r["title"].lower() for r in get(api, key, "/api/recipes")}
+def load(data: dict, api: str, auth: dict) -> None:
+    existing = {r["title"].lower() for r in get(api, auth, "/api/recipes")}
     n = 0
     for r in data["recipes"]:
         if r["title"].lower() in existing:
             print(f"  skip (exists): {r['title']}")
             continue
-        post(api, key, "/api/recipes", r)
+        post(api, auth, "/api/recipes", r)
         n += 1
     print(f"recipes added: {n}")
-    have_foods = {f["name"].lower() for f in get(api, key, "/api/foods?limit=0")}
+    have_foods = {f["name"].lower() for f in get(api, auth, "/api/foods?limit=0")}
     nf = 0
     for f in data["foods"]:
         if f["name"].lower() not in have_foods:
-            post(api, key, "/api/foods", {**f, "shared": True})  # everyone's, not just this household's
+            post(api, auth, "/api/foods", {**f, "shared": True})  # everyone's, not just this household's
             nf += 1
     print(f"foods added: {nf}")
-    have_notes = {x["title"].lower() for x in get(api, key, "/api/notes")}
+    have_notes = {x["title"].lower() for x in get(api, auth, "/api/notes")}
     for note in data["notes"]:
         if note["title"].lower() not in have_notes:
-            post(api, key, "/api/notes", note)
+            post(api, auth, "/api/notes", note)
     print("notes done")
 
 
@@ -352,7 +352,7 @@ def main() -> int:
     ap.add_argument("xlsx", type=Path)
     ap.add_argument("--out", type=Path, help="write parsed JSON here")
     ap.add_argument("--api", help="server URL, e.g. http://localhost:8770")
-    ap.add_argument("--key", default="", help="API key")
+    ap.add_argument("--key", default="", help="the old household key; without it, this PC's sign-in (tools/sign_in.py) or .env's API_KEY")
     a = ap.parse_args()
     data = parse_workbook(a.xlsx)
     print(f"parsed {len(data['recipes'])} recipes, {len(data['foods'])} foods, {len(data['notes'])} notes")
@@ -361,7 +361,14 @@ def main() -> int:
         a.out.write_text(json.dumps(data, indent=2, ensure_ascii=False))
         print(f"wrote {a.out}")
     if a.api:
-        load(data, a.api, a.key)
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+        from sign_in import NotSignedIn, headers
+
+        try:
+            load(data, a.api, {"X-API-Key": a.key} if a.key else headers(a.api))
+        except NotSignedIn as e:
+            print(f"Nothing imported: {e}")
+            return 1
     return 0
 
 

@@ -2,8 +2,8 @@
 
 Run on the PC:  venv\\Scripts\\python.exe tools\\nutrition_audit.py
 
-Reads API_KEY and PORT from .env and only calls GET endpoints on the local API. (Opening a recipe
-lets the server refresh its cached estimate, the same as opening it in the app.) Prints:
+Only calls GET endpoints on the local API, with this PC's own sign-in (tools\\sign_in.py), else API_KEY from .env while the
+old sign-in is on. (Opening a recipe lets the server refresh its cached estimate, the same as opening it in the app.) Prints:
 - recipes with no calories (none typed, no estimate)
 - recipes whose estimate leaves ingredients out (with the items)
 - recipes missing a serving size, or with calories typed but protein/carbs/fat empty
@@ -17,37 +17,23 @@ import urllib.error
 import urllib.request
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-
-
-def read_env() -> dict:
-    env = {}
-    try:
-        for line in (ROOT / ".env").read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if line and not line.startswith("#") and "=" in line:
-                k, v = line.split("=", 1)
-                env[k.strip()] = v.strip().strip('"').strip("'")
-    except OSError:
-        pass
-    return env
+from sign_in import NotSignedIn, base_url, headers
 
 
 class Offline(Exception):
     pass
 
 
-def make_get(base: str, key: str):
+def make_get(base: str, head: dict):
     def get(path: str):
-        req = urllib.request.Request(base + path, headers={"X-API-Key": key})
+        req = urllib.request.Request(base + path, headers=head)
         try:
             with urllib.request.urlopen(req, timeout=120) as r:
                 return json.loads(r.read().decode("utf-8"))
         except urllib.error.HTTPError as e:
-            if e.code in (401, 403):
-                raise Offline(f"The API refused the key from .env (HTTP {e.code}).")
+            if e.code in (401, 403, 412, 428):  # signed out, a wrong key, not in a household, the old key is off
+                raise Offline(f"The API refused this PC's sign-in (HTTP {e.code}). Run  venv\\Scripts\\python.exe tools\\sign_in.py")
             raise Offline(f"The API answered HTTP {e.code} for {path}.")
         except (urllib.error.URLError, ConnectionError, TimeoutError, OSError) as e:
             raise Offline(f"Can't reach the Meal Prep API at {base} ({getattr(e, 'reason', e)}). "
@@ -56,20 +42,14 @@ def make_get(base: str, key: str):
 
 
 def main() -> None:
-    env = read_env()
-    key = env.get("API_KEY", "")
-    port = env.get("PORT", "8770") or "8770"
-    if not key:
-        print("No API_KEY in .env, so the API can't be asked. Nothing to audit.")
-        return
-    base = f"http://localhost:{port}"
-    get = make_get(base, key)
+    base = base_url()
     try:
+        get = make_get(base, headers(base))
         recipes = get("/api/recipes")
         with ThreadPoolExecutor(max_workers=6) as pool:
             details = list(pool.map(lambda r: get(f"/api/recipes/{r['id']}"), recipes))
         foods = get("/api/foods?limit=0")
-    except Offline as e:
+    except (Offline, NotSignedIn) as e:
         print(f"Nutrition audit skipped: {e}")
         return
 

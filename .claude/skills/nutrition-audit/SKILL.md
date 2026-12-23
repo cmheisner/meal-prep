@@ -15,18 +15,24 @@ scratchpad.
 venv\Scripts\python.exe tools\nutrition_audit.py
 ```
 
-Read-only (GET only, key + port from `.env`). It lists recipes with no calories, recipes whose estimate leaves
+Read-only (GET only, on the port from `.env`). It lists recipes with no calories, recipes whose estimate leaves
 ingredients out (`calc.missed`), no serving size, calories typed but macros empty, recipes owned by another
 household, and catalog foods by source. If it says the API can't be reached, the `MealPrepAPI` task is down: say
 so and stop.
 
+It uses this PC's own sign-in, or `API_KEY` from `.env` while the old household key still works (`LEGACY_AUTH`). If it
+says the PC isn't signed in or the sign-in was refused, ask the owner to run `venv\Scripts\python.exe tools\sign_in.py`
+in their own terminal, with the operator's account, and stop until then. Never ask for the password in the chat.
+
 ## 2. Before changing anything
 
 - Back up: Python `sqlite3` backup API from `data\mealprep.db` (or `MEALPREP_DATA_DIR`) to
-  `data\backups\pre-nutrition-<timestamp>.db` (`data/` is gitignored).
+  `data\backups\pre-nutrition-<timestamp>.db` (`data/` is gitignored). Delete it once the result is checked: copies like
+  this don't expire by themselves, and people who delete their account are told every copy is gone after about 30 days.
 - Snapshot every recipe's `est_kcal` / `kcal_per_serving` from `GET /api/recipes`, to compare afterwards.
 - Do HTTP from Python (urllib, UTF-8 JSON), not curl in Git Bash, which mangles non-ASCII text (·, é).
-- Only write through the API (header `X-API-Key`, port 8770). Never SQL on the live DB. Never restart the
+- Only write through the API (port 8770), with the headers from
+  `sys.path.insert(0, r"<repo>\tools"); from sign_in import headers, base_url`. Never SQL on the live DB. Never restart the
   server or touch the scheduled tasks for data work. For a big batch, try it first against a scratch copy of the DB
   on port 8771 (see CLAUDE.md "Local test").
 

@@ -77,8 +77,8 @@ the household is allowed (view only) when they share it. In the app, `mp.profile
 `profileId()` is null (→ `#/join`) without a token or if that person is gone. The name dropdown sets `viewPid` (memory
 only): `viewedId()` is shown, logging always uses `profileId()`.
 
-Accounts (backlog 2, being built in steps; the household-key sign-in above stays until step 6; the app's side is
-under Web): `accounts` (email
+Accounts (backlog 2, being built in steps; the household-key sign-in above works while `LEGACY_AUTH` is on; the app's
+side is under Web): `accounts` (email
 lowercased + PBKDF2 hash, 600,000 rounds; older hashes are redone at the next sign-in), `auth_sessions` (SHA-256 of a
 random token sent as `Authorization: Bearer`, 180 days, slides once an hour), `auth_codes` (6-digit reset / email
 codes: 15 minutes, 5 tries, one per purpose), `rate_limits` (key + time: sign-up, sign-in, forgot, join, PIN and the
@@ -97,10 +97,44 @@ anyone, needed for the very first account when `LEGACY_AUTH=0`): `POST /api/auth
 `X-API-Key` instead. The code then belongs to that account (`invites.account_id`), so one code makes one account, and is
 used up when they join that household or start their own; someone who stops in between signs in again and goes on
 (7 more days). A bad, used or expired code is always the same 404, counted per address. `/health` says `signup`, so
-the app knows whether to ask. Mail: `server/mailer.py` (SMTP if `SMTP_HOST`, else
-`data/mail.log`). Operators: accounts in `OPERATOR_EMAILS` **with a verified email** plus `ADMIN_PIN` (`_owner`); the
-household list gives them counts only. Never call `_rate_*` or `db_quiet()` inside `db(True)`: both take `_lock`,
+the app knows whether to ask. Operators: accounts in `OPERATOR_EMAILS` **with a verified email** plus `ADMIN_PIN` (`_owner`);
+the household list gives them no names, only counts and what is shared. Changing the email ends every code sent to the old
+address (it proves nothing about the new one, which could be an operator's). Never call `_rate_*` or `db_quiet()` inside `db(True)`: both take `_lock`,
 which isn't reentrant.
+
+Mail (`server/mailer.py`): SMTP if `SMTP_HOST`, sent from a thread so a slow or broken mail server never holds up or fails
+a request; else the message goes to `data/mail.log`, where lines are dropped after 7 days. TLS is always checked against the
+server's name (`ssl.create_default_context()`), and a password is never sent without it. One more try after a passing
+problem; what still fails is logged with the reason and a shortened address, never the code. `python server/mailer.py
+you@example.com` sends a test and says in plain words what is wrong.
+
+Turning the old sign-in off (`LEGACY_AUTH=0`): any `X-API-Key` then gets 428 "The old sign-in is turned off...", right or
+wrong, which the app (also one from before this) answers with its email sign-in page; nothing about anyone's data changes, and setting it
+back to 1 brings the old way back. An added household gets a single-use invite code instead of a key (`_code_only`), and
+`POST /api/households/{id}/key` too, while nobody in it has an account. `tools/legacy_check.py` says whether it is safe yet
+(read-only). The PC's own tools use `tools/sign_in.py`: a normal account sign-in kept in `data/tool-sign-in.json` per server
+address, with `headers()` for scripts (else `API_KEY` while the old way is on).
+
+Deleting an account ("deleting an account" in `app.py`): `GET /api/auth/delete` says what would go (`_leaving`),
+`POST /api/auth/delete {password, erase_household}` does it, all rows in one transaction and the files after it commits.
+`erase_household` is what the person was shown; if that isn't true any more the answer is 409 and nothing happens.
+- *Someone else in the household can still sign in* (has an account, or could still use the household's key): the person goes (`_erase_person`: profile,
+  diary, weights, usual changes, votes, meal photos and loose photos, unused invites they made), the household keeps its
+  kitchen, lists, plan, notes, foods and recipes. Their recipe, step and food photos stay with `profile_id` cleared; ones shared
+  with everyone are unshared and leave the covers of library recipes and other households' copies.
+- *Nobody else can*: the household goes too (`_erase_household`), with its people without the app, recipes and photos, also shared and library ones.
+  Nothing moves to household 1. Rows it kept on the owner's shared kitchen or grocery list are household 1's and stay, except what
+  its unmade planned meals had put on the list. Other households keep their rows: a planned meal or diary entry keeps the
+  recipe's name as text, copies stay without its photos, photos they had put on its recipes go back to their own gallery.
+- Never (409): household 1's last person who can sign in, and an email in `OPERATOR_EMAILS`.
+- Tables are found by column (`profile_id`, `household_id`, `account_id`: `_tables_with`), so a new one is covered by
+  itself. A new column that points at a person, photo, recipe or food under another name must be handled there and added to
+  `tools/delete_check.py`, which fails until it is.
+- A request that was under way when its account went is refused (`_still_here`, in `db(True)`). `secure_delete` is on, so
+  deleted rows don't stay readable in the file. The server log gets one line with ids only ("account 7 deleted: person 9,
+  household 4 erased"), to delete them again after restoring an older backup (`_delete_account(7)`, docs/setup.md).
+- `gone_files` (filled by triggers on `photos`) lists photo files deleted on purpose in the last 90 days, for the backup;
+  a new photo never gets the id of a deleted one, because browsers keep a photo for a day.
 
 Tables: `profiles`, `weight_log`, `recipes`, `ingredients` (qty text, unit, item, prep, section,
 `is_alt` for "OR" substitutes), `steps`, `photos`, `grocery`, `diary`, `plan`, `foods` (calorie
@@ -270,7 +304,8 @@ nutrition from the recipe × servings. It saves nothing: the app shows a review 
 `POST /api/fridge/bulk` (groceries) or uploads the photo and logs a diary row with `photo_id`
 (meal, plus an optional "Leftovers: ..." fridge item). Errors use 4xx codes (412 no key, 424
 upstream) because the app treats 502/503 as "PC offline".
-Scanning is opt-in per device: `scan_devices` holds a label and the SHA-256 of a random token.
+Scanning is opt-in per device: `scan_devices` holds a label, the SHA-256 of a random token and the person who uses it
+(`profile_id`, filled in when the device next asks for its status), so it goes when they delete their account.
 `POST /api/scan/devices` (needs `ADMIN_PIN` from `.env`) makes one; the app keeps it in
 `mp.scanToken` and sends it as `X-Scan-Token`. `/api/scan` returns 401 without a known token (not 403,
 which the app reads as a wrong API key), and the app then forgets the token and hides the buttons.
@@ -540,11 +575,21 @@ axes), sized to the card's width. Targets come from the current `stats`, not fro
 
 ## Backup (`server/backup.py`)
 
-Nightly task. SQLite online backup to `BACKUP_DIR\db` (local, newest `KEEP_BACKUPS` kept), then
-rclone uploads it to `RCLONE_REMOTE` (`gdrive-mealprep:` = `gdrive:Meal Prep Backups`) and copies
-new photos. Same method as the emusync repo: rclone with the user's own OAuth client, an alias
-remote for one folder, config in `%APPDATA%\rclone\rclone.conf` (never in the repo). Drive for
-desktop is not used. Log in `data\backup.log`; non-zero exit when an upload fails.
+Nightly task. SQLite online backup to `BACKUP_DIR\db` (checked before it gets its name), then rclone uploads it to
+`RCLONE_REMOTE` (`gdrive-mealprep:` = `gdrive:Meal Prep Backups`) and copies new photos. Same method as the emusync repo:
+rclone with the user's own OAuth client, an alias remote for one folder, config in `%APPDATA%\rclone\rclone.conf` (never in
+the repo). Drive for desktop is not used. Log in `data\backup.log`; exit 2 when something failed or was held back.
+
+The app promises that deleted things leave the backups after about 30 days, so nothing outlives `KEEP_BACKUPS` days:
+- Database copies expire by the date in their name, here and on the remote, also after missed nights. They stay while
+  the database is under half the size of the largest copy, until `--remove-anyway` says that is right.
+- Photos: one the database still lists is never removed from the remote, even if its file is missing here (it says so). One in `gone_files` was
+  deleted on purpose and moves on the remote to `photos-removed/<date>/`. Any other that isn't here moves only while there are
+  few (20, or 10% if that is more); above that all of them stay and the run exits with 2. In one night at most 200, or half
+  the remote's photos if that is more, move at all.
+  Dated folders are deleted `KEEP_BACKUPS` days later, past Google Drive's bin.
+- `--check` counts what is where and what would go, changing nothing. `--remove-anyway` is one run past the limits.
+- Hand-made copies (`pre-*` in `data` or `data\backups`) don't expire; the log warns about old ones.
 
 ## Web (`web/`)
 
@@ -559,8 +604,11 @@ Sign-in (accounts step 2): `mp.authToken` is an account's token; with it `rawFet
 (`accountState`: 404 = a server from before accounts → only the old name form, `joinLegacy`): signed in with a
 person → in; signed in with none → `joinHousehold` (invite code, or start one); else `joinAccount` (Sign in / New
 account, Forgot password by emailed code), with "Sign in with my name" (`mp.legacyJoin`) while the device has a
-household key. A 401 "Sign in…" on the Bearer path signs the device out (`noSignOut` skips it); a 412 sends it to
-`#/join` (no household, or `verify_email` → `joinVerify`). Settings → You: an account's email (confirm), password,
+household key the PC still takes (`keyOff`: it answered 428). A 401 "Sign in…" on the Bearer path, or a 428, signs the device
+out (`noSignOut` skips the 401); a 412 sends it to `#/join` (no household, or `verify_email` → `joinVerify`, where a mistyped
+email can be changed). Signing out also drops the cached answers (`dropCopies`). `deleteAccountSheet` (Settings → You, the join pages) shows the server's
+preview, then `forgetDevice` clears everything but the connection and the theme and reloads on `#/join`; the person's
+other devices sign out at their next request. Settings → You: an account's email (confirm), password,
 email change and Devices (`/api/auth/sessions`); a person on the old sign-in gets "Use an email sign-in"
 (`/api/auth/link`). From an account, an invite link carries a new single-use code (`code`, from
 `POST /api/household/invites`) and no key; opening it stores `mp.inviteCode`, which fills in the New account form's Invite code
@@ -576,7 +624,14 @@ Bottom tab bar (6 tabs, Food diary first) under 900 px, sidebar above (each page
 
 ## Tests
 
-No test suite yet. `tools/isolation_check.py <scratch server> <its API_KEY> [<its data folder>]` checks that one household can't
+No test suite; scripts in `tools/`, each on its own scratch server (`scratch_server.py`: never the live port or data, nothing sent out).
+Run them with an empty scratch folder after a change in their area; each prints what it checked and exits 1 on a problem:
+- `delete_check.py`: deleting accounts. Fills every table, then compares everything left, row by row and file by file.
+- `mail_check.py`: the mailer against a made-up mail server that fails in every way, and every flow with a code.
+- `backup_check.py`: `backup.py` with rclone on local folders, with lost, empty and half-empty photo folders.
+- `legacy_off_check.py`: the move to email sign-ins and `LEGACY_AUTH=0`; `--copy-of data\mealprep.db` rehearses it on a copy.
+
+`tools/isolation_check.py <scratch server> <its API_KEY> [<its data folder>]` checks that one household can't
 read or change another's private rows, foods, food pictures and private recipes' pictures, that its foods don't change a
 library recipe's calories, and that sign-up needs an unused invite (exit 1 on a leak). Run it on a fresh scratch data
 folder (sign-ups are rate limited) with `API_DOCS=1`, which it reads the routes from. What was run: every endpoint with `curl`, the sheet import twice (second run

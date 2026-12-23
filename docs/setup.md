@@ -38,10 +38,11 @@ Microsoft Excel. Then on the PC:
 
 ```powershell
 venv\Scripts\python importer\import_sheet.py "$HOME\Downloads\Meal Prep, Juicin'! Blendin' + Food Recipes.xlsx" --out data\seed.json
-venv\Scripts\python importer\import_sheet.py "$HOME\Downloads\Meal Prep, Juicin'! Blendin' + Food Recipes.xlsx" --api http://localhost:8770 --key <API_KEY from .env>
+venv\Scripts\python importer\import_sheet.py "$HOME\Downloads\Meal Prep, Juicin'! Blendin' + Food Recipes.xlsx" --api http://localhost:8770
 ```
 
-The first command only previews into `data\seed.json`. Running the import again skips recipes
+The first command only previews into `data\seed.json`. The second signs in with `API_KEY` from `.env`; once the old key is
+turned off, run `venv\Scripts\python.exe tools\sign_in.py` once before it. Running the import again skips recipes
 that already exist. The "my dimensions" tab is skipped.
 
 ## 2b. Photo scanning (optional)
@@ -66,6 +67,32 @@ Scanning is **off on every device** until you turn it on, so nobody else spends 
 
 The Snap buttons only show on devices that are turned on.
 
+## 2c. Email (password resets and confirming an address)
+
+Until this is set up nothing is sent: a code only lands in `data\mail.log` on the PC (kept 7 days), and you'd pass it on by hand.
+An ordinary Gmail account is enough. People see its address as the sender, so you may want to make one just for this.
+
+1. Turn on 2-Step Verification for that Google account: https://myaccount.google.com/security.
+2. Make an app password at https://myaccount.google.com/apppasswords: name it "Meal Prep" and copy the 16 letters (the
+   spaces don't matter). It isn't your Google password, and you can delete it there at any time.
+3. In `.env` on the PC:
+   ```
+   SMTP_HOST=smtp.gmail.com
+   SMTP_PORT=587
+   SMTP_TLS=starttls
+   SMTP_USER=<the Gmail address>
+   SMTP_PASSWORD=<the 16 letters>
+   ```
+4. Send yourself a test. It says SENT, or in plain words what is wrong; it never shows the password:
+   ```powershell
+   venv\Scripts\python.exe server\mailer.py you@example.com
+   ```
+   Look in the spam folder too, and mark it as not spam.
+5. Restart MealPrepAPI.
+
+If a message can't be sent later, the reason is in `data\mail.log`, without the code or the whole address. Gmail allows about 500
+messages a day, plenty here.
+
 ## 3. Phones and other computers
 
 1. On a device that's already connected: Settings → **Invite someone** → **Share invite link**
@@ -79,6 +106,29 @@ The Snap buttons only show on devices that are turned on.
 4. By hand instead: open https://cmheisner.github.io/meal-prep/ → **Set up by hand**, paste the gist
    link (`https://gist.github.com/cmheisner/<id>`) and the API key.
 
+## 4. Turning off the old key (once everyone has an email sign-in)
+
+At first people sign in with a name and the household's key from the invite link (`API_KEY`). Anyone who has that key can get
+in, so it goes off once everyone in your household has moved over. Nobody loses anything: same diary, weights, kitchen, plan and recipes.
+
+1. In `.env`: `OPERATOR_EMAILS=<the email you will sign in with>`, and email as in 2c. Restart MealPrepAPI.
+2. Each person, on their own phone: Settings → You → **Use an email sign-in**. You use the email from step 1. On their other
+   devices they then sign in with that email.
+3. You: Settings → You → **Confirm my email**. From then on your account is the owner's: shared foods, the starter library, households.
+4. On the PC, sign its tools in (nutrition audit, importer) with your account:
+   `venv\Scripts\python.exe tools\sign_in.py`
+5. Ask whether it is safe. This only reads, and says YES or what is still missing:
+   `venv\Scripts\python.exe tools\legacy_check.py`
+   (someone in your household who never uses the app: add `--without-app 1`).
+6. It says YES: put `LEGACY_AUTH=0` in `.env` and restart MealPrepAPI.
+
+A device that still had the old sign-in now opens on the sign-in page and asks for the email. Old invite links stop working: send
+new ones from Settings → Invite someone. If somebody turns out to be locked out, set `LEGACY_AUTH=1`, restart, let them do step 2, and
+turn it off again.
+
+To rehearse it on a copy of your data first (a minute or two; the copy is deleted afterwards):
+`venv\Scripts\python.exe tools\legacy_off_check.py <an empty folder> --copy-of data\mealprep.db`
+
 ## Day to day
 
 | Task | How |
@@ -88,6 +138,11 @@ The Snap buttons only show on devices that are turned on.
 | See the current public URL | `Get-Content data\tunnel.log -Tail 3` or http://localhost:8770/tunnel-url (on the PC or the home network only) |
 | Update after a code change | `git pull`, then restart MealPrepAPI (the website itself updates on push) |
 | Backup log | `Get-Content data\backup.log -Tail 20` (Drive copies: `rclone ls gdrive-mealprep:db`) |
-| Restore a backup | Stop MealPrepAPI, `rclone copyto gdrive-mealprep:db/mealprep_<date>.db data\mealprep.db` (or copy one from `BACKUP_DIR\db`), start it |
+| Restore a backup | Stop MealPrepAPI, `rclone copyto gdrive-mealprep:db/mealprep_<date>.db data\mealprep.db` (or copy one from `BACKUP_DIR\db`), do the row "After restoring an older database", and only then start it |
+| Check the backups | `venv\Scripts\python.exe server\backup.py --check` counts what is here and on Drive and what would go; it changes nothing |
+| "they stay" or "no old copy is removed" in the backup log | What is here doesn't match the copy on Drive, so nothing was removed there. Run the `--check` above. If what is here is right, run `venv\Scripts\python.exe server\backup.py --remove-anyway` once; if photos are lost, get them back (next row) |
+| Get lost photos back | `rclone copy gdrive-mealprep:photos data\photos --ignore-existing`. One that was deleted in the last 30 days: `rclone lsf -R gdrive-mealprep:photos-removed` to find it, then `rclone copy gdrive-mealprep:photos-removed/<date>/<file> data\photos` (the app shows it only if the database still lists it, so a photo deleted in the app also needs the database from before) |
+| After restoring an older database | Accounts deleted since then are back. Before you start MealPrepAPI again (after that a new account can get the same number): `Select-String "account \d+ deleted" data\server.log` lists them; for each one newer than the backup: `venv\Scripts\python.exe -c "from server.app import _delete_account; _delete_account(<number>)"` |
+| Copies you made by hand | `data\mealprep.pre-*.db` and `data\backups\pre-*` are never deleted by themselves. Delete the ones over 30 days old: they still hold what people deleted |
 | API docs | Off by default: put `API_DOCS=1` in `.env`, restart MealPrepAPI, open http://localhost:8770/docs |
 | Let anyone sign up without an invite | `SIGNUP=open` in `.env`, restart MealPrepAPI (default: an invite code is needed) |

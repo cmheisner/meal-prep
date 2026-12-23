@@ -131,10 +131,13 @@ async function rawFetch(base, path, opts = {}) {
   if (!res.ok) {
     let msg = res.statusText;
     try { msg = (await res.json()).detail || msg; } catch { /* not json */ }
-    if (res.status === 428) { signOut(); setTimeout(() => { location.hash = '#/join'; }, 0); } // signed out (password reset, moved)
-    // The account's sign-in ended (signed out from another device, password reset, 180 days unused).
+    // Signed out (password reset, moved, or the PC stopped taking the old sign-in). Not if a new sign-in just happened
+    // here, and Settings stays open on a device nobody is signed in on.
+    const mine = bearer === S.get('authToken') && signedIn();
+    if (res.status === 428 && mine) { signOut(); setTimeout(() => { location.hash = '#/join'; }, 0); }
+    // The account's sign-in ended (signed out from another device, password reset, account deleted, 180 days unused).
     // Other 401s (a wrong owner PIN, a scan token turned off) are not about the sign-in.
-    if (res.status === 401 && bearer && /^sign in/i.test(msg) && !opts.noSignOut) { signOut(); setTimeout(() => { location.hash = '#/join'; }, 0); msg = 'Signed out. Sign in again.'; }
+    if (res.status === 401 && bearer && mine && /^sign in/i.test(msg) && !opts.noSignOut && !state.leaving) { signOut(); setTimeout(() => { location.hash = '#/join'; }, 0); msg = 'Signed out. Sign in again.'; }
     // Signed in, but not in a household yet (or the email isn't confirmed): the Join page finishes that.
     if (res.status === 412 && !opts.noSignOut) setTimeout(() => { location.hash = '#/join'; }, 0);
     throw new ApiError(res.status === 403 ? 'Wrong API key (check Settings)' : msg, res.status, false);
@@ -187,7 +190,7 @@ async function api(path, opts = {}) {
     const data = await rawFetch(base, path, opts);
     setConnected(true);
     gistMisses = 0;
-    if (method === 'GET' && !opts.blob && !opts.nocache) { try { localStorage.setItem('mp.cache.' + path, JSON.stringify(data)); } catch { /* full */ } }
+    if (method === 'GET' && !opts.blob && !opts.nocache && !state.leaving) { try { localStorage.setItem('mp.cache.' + path, JSON.stringify(data)); } catch { /* full */ } }
     if (method !== 'GET') setTimeout(refreshCounts, 150);
     return data;
   } catch (e) {
@@ -612,10 +615,11 @@ window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); }
 
 // live updates: poll the change counter, re-render when someone else edits
 async function poll() {
-  if (document.hidden || !apiBase()) return;
+  if (document.hidden || !apiBase() || state.leaving) return;
   try {
     const v = await api('/api/version', { nocache: true, timeout: 8000 });
     const { version } = v;
+    if (state.leaving) return;
     updateBadges(v);
     if (state.version !== null && version !== state.version && !state.editing && !state.modal && !state.dragging && !document.activeElement.matches('input,textarea,select')) {
       const y = window.scrollY; await render(); window.scrollTo(0, y);
@@ -646,12 +650,13 @@ function viewWelcome(main) {
 // accounts (GET /api/auth/me is 404) only offers the old way.
 async function viewJoin(main) {
   main.innerHTML = `<div class="join stack"><h1>Meal Prep</h1><p class="muted">Connecting to the home PC...</p></div>`;
-  let acct;
+  let acct, keyOff = false;
   try {
     gistMisses = 0;
     if (!apiBase()) await refreshFromGist({ force: true });
     acct = await accountState();
-    if (S.get('apiKey') && !onAccount()) await loadProfiles().catch(() => {});
+    // 428 to the household key: the PC only takes email sign-ins now (LEGACY_AUTH=0)
+    if (S.get('apiKey') && !onAccount()) await loadProfiles().catch((e) => { keyOff = e.status === 428; });
   } catch (e) {
     main.innerHTML = `<div class="join stack"><h1>Meal Prep</h1><div class="card stack"><h2>Can't reach the home PC</h2>
       <p class="muted">${esc(e.message)}. The PC may be off or restarting. Your invite is saved on this device, so just try again in a minute.</p>
@@ -668,8 +673,8 @@ async function viewJoin(main) {
     location.hash = '#/diary';
     return;
   }
-  if (S.get('legacyJoin') && S.get('apiKey')) return joinLegacy(main);
-  joinAccount(main);
+  if (S.get('legacyJoin') && S.get('apiKey') && !keyOff) return joinLegacy(main);
+  joinAccount(main, keyOff);
 }
 // Does the server have accounts, and who is signed in on this device? Network errors throw (can't reach the PC).
 async function accountState() {
@@ -679,7 +684,7 @@ async function accountState() {
   } catch (e) {
     if (e.network) throw e;
     if (e.status === 404) return { on: false, me: null }; // the PC runs a server from before accounts
-    if (e.status === 401 && onAccount()) S.set('authToken', null); // that sign-in ended
+    if (e.status === 401 && onAccount()) signOut(); // that sign-in ended
     return { on: true, me: null };
   }
 }
@@ -694,11 +699,14 @@ const deviceLabel = () => {
   return os ? `${b} on ${os}` : b;
 };
 // Sign in, or make an account. A new account then picks or joins a household (joinHousehold).
-function joinAccount(main) {
+// keyOff: this device has a household key from before, and the PC doesn't take those any more.
+function joinAccount(main, keyOff) {
+  const byName = S.get('apiKey') && !keyOff;
   let mode = S.get('inviteCode') ? 'new' : 'in';
-  let askCode = !!S.get('inviteCode') || !S.get('apiKey'); // an old invite link's household key serves instead of a code
+  let askCode = !!S.get('inviteCode') || !byName; // an old invite link's household key serves instead of a code
   main.innerHTML = `<div class="join stack"><h1>Welcome to Meal Prep</h1>
-    <p class="muted">You're connected. Sign in with your email and password, so your food diary and calorie targets are your own.</p>
+    <p class="muted">${keyOff ? 'Signing in with just your name has ended. Sign in with the email and password you chose when you moved over; everything of yours is still there. No email sign-in yet? Ask the person who runs your Meal Prep.'
+    : "You're connected. Sign in with your email and password, so your food diary and calorie targets are your own."}</p>
     <form class="card stack" id="j-form">
       <div class="seg" id="j-mode"><button type="button" data-mode="in">Sign in</button><button type="button" data-mode="new">New account</button></div>
       <label class="f"><span>Email</span><input type="email" name="email" autocomplete="username" inputmode="email" required></label>
@@ -707,7 +715,7 @@ function joinAccount(main) {
       <button class="btn primary" id="j-go"></button>
       <button type="button" class="linkbtn" id="j-forgot">Forgot your password?</button>
       <small class="muted" id="j-legal" hidden>${NOT_ADVICE} ${legalLinks()}</small></form>
-    ${S.get('apiKey') ? `<div class="card stack"><p class="muted" style="margin:0">Still signing in with your name? That keeps working for now. Once you're in, Settings → You moves you to an email sign-in.</p>
+    ${byName ? `<div class="card stack"><p class="muted" style="margin:0">Still signing in with your name? That keeps working for now. Once you're in, Settings → You moves you to an email sign-in.</p>
       <div><button class="btn" id="j-old">Sign in with my name</button></div></div>` : ''}
   </div>`;
   const form = $('#j-form', main);
@@ -765,7 +773,7 @@ function joinHousehold(main, me) {
       <label class="f" id="h-codef"><span>Invite code</span><input type="text" name="code" value="${esc(code)}" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
       <label class="row" style="gap:8px;align-items:flex-start;flex-wrap:nowrap"><input type="radio" name="hh" value="own"><span><b>Start my own</b><br><small class="muted">Your own kitchen, grocery list and meal plan. You can invite people from Settings.</small></span></label>
       <button class="btn primary" id="h-go"></button></form>
-    <button class="linkbtn" id="h-out">Sign out</button></div>`;
+    <div class="row"><button class="linkbtn" id="h-out">Sign out</button><button class="linkbtn" id="h-del">Delete my account</button></div></div>`;
   const form = $('#h-form', main);
   if (!code) form.hh.value = 'own'; // with a code both are possible (a tester starts their own), so it is theirs to pick
   const upd = () => {
@@ -776,6 +784,7 @@ function joinHousehold(main, me) {
   };
   form.onchange = upd; upd();
   $('#h-out', main).onclick = () => accountSignOut();
+  $('#h-del', main).onclick = deleteAccountSheet;
   form.onsubmit = async (e) => {
     e.preventDefault();
     const name = form.name.value.trim();
@@ -792,14 +801,16 @@ function joinHousehold(main, me) {
 // Only when the PC asks for confirmed emails (REQUIRE_EMAIL_VERIFY=1): a 6-digit code by email.
 function joinVerify(main, me) {
   main.innerHTML = `<div class="join stack"><h1>Confirm your email</h1>
-    <p class="muted">We sent a 6-digit code to <b>${esc(me.account.email)}</b>. It works for 15 minutes.</p>
+    <p class="muted">Type the 6-digit code we emailed to <b>${esc(me.account.email)}</b>. It works for 15 minutes; if it's older or never came, send a new one. Look in your spam folder too.</p>
     <form class="card stack" id="v-form">
       <label class="f"><span>Code</span><input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required></label>
       <div class="row"><button class="btn primary">Confirm</button><button type="button" class="btn" id="v-again">Send a new code</button></div></form>
-    <button class="linkbtn" id="v-out">Sign out</button></div>`;
+    <div class="row"><button class="linkbtn" id="v-mail">Change my email</button><button class="linkbtn" id="v-out">Sign out</button><button class="linkbtn" id="v-del">Delete my account</button></div></div>`;
   const form = $('#v-form', main);
   $('#v-again', main).onclick = async () => { try { await POST('/api/auth/verify/send', {}); toast('A new code is on its way'); } catch (e) { fail(e); } };
   $('#v-out', main).onclick = () => accountSignOut();
+  $('#v-mail', main).onclick = () => changeEmailSheet(() => render()); // a typing mistake would leave them stuck here
+  $('#v-del', main).onclick = deleteAccountSheet;
   form.onsubmit = async (e) => {
     e.preventDefault();
     try { await POST('/api/auth/verify', { code: form.code.value.trim() }); await loadProfiles().catch(() => {}); toast('Email confirmed'); location.hash = '#/diary'; } catch (err) { fail(err); }
@@ -912,7 +923,23 @@ function signInAccount(r) {
   S.set('invite', null); S.set('legacyJoin', null);
   viewPid = null;
 }
-function signOut() { S.set('profileId', null); S.set('personToken', null); S.set('authToken', null); S.set('account', null); viewPid = null; }
+// Signing out also drops this device's copies of what the person could see.
+function signOut() {
+  S.set('profileId', null); S.set('personToken', null); S.set('authToken', null); S.set('account', null); viewPid = null;
+  dropCopies();
+}
+function dropCopies() {
+  for (const k of Object.keys(localStorage)) if (k.startsWith('mp.cache.')) localStorage.removeItem(k);
+  photoCache.clear(); state.profiles = []; state.version = null; state.counts = {}; S.set('counts', {});
+}
+// The account is deleted: this device keeps only how to reach the PC and the look. The reload drops what is in memory
+// (pictures, label reads, requests under way) and lands on the join page with the message.
+function forgetDevice(msg) {
+  for (const k of Object.keys(localStorage)) if (k.startsWith('mp.') && !['mp.gistUrl', 'mp.apiBase', 'mp.theme'].includes(k)) localStorage.removeItem(k);
+  try { sessionStorage.setItem('mp.said', msg); } catch { /* private window */ }
+  history.replaceState(null, '', location.pathname + '#/join');
+  location.reload();
+}
 const onAccount = () => !!S.get('authToken');
 // Is this the owner (GET /api/household)? Only the owner changes the food pictures and foods every household sees.
 // Asked once per sign-in; offline counts as no.
@@ -953,7 +980,10 @@ function bindSettingsForm(root) {
       msg.textContent = 'Connected.';
       toast('Connected');
       if (['', '#/', '#/diary', '#/today'].includes(location.hash)) render(); else location.hash = '#/diary';
-    } catch (e) { msg.textContent = e.message; }
+    } catch (e) {
+      msg.textContent = e.message;
+      if ([401, 428].includes(e.status)) location.hash = '#/join'; // connected: what's left is signing in
+    }
   };
 }
 function viewSettings(main) {
@@ -961,7 +991,8 @@ function viewSettings(main) {
     <div class="card stack"><h2>Connection</h2>${settingsForm()}<small class="muted">Now using: <code>${esc(apiBase() || 'not set')}</code></small></div>
     ${currentProfile() && onAccount() ? `<div class="card stack"><h2>You</h2><p class="muted" style="margin:0">Signed in as <b>${esc(currentProfile().name)}</b> with <b id="ac-email">${esc((S.get('account') || {}).email || '')}</b>.</p>
       <p class="muted" style="margin:0" id="ac-unverified" hidden>Your email isn't confirmed yet. Confirming it makes sure a password reset code can reach you.</p>
-      <div class="row"><button class="btn" id="ac-verify" hidden>Confirm my email</button><button class="btn" id="ac-pw">Change password</button><button class="btn" id="ac-email-ch">Change email</button><button class="btn" id="ac-dev">Devices</button><button class="btn" id="ac-out">Sign out</button></div></div>`
+      <div class="row"><button class="btn" id="ac-verify" hidden>Confirm my email</button><button class="btn" id="ac-pw">Change password</button><button class="btn" id="ac-email-ch">Change email</button><button class="btn" id="ac-dev">Devices</button><button class="btn" id="ac-out">Sign out</button></div>
+      <div><button class="btn ghost danger" id="ac-del">Delete my account</button></div></div>`
     : currentProfile() ? `<div class="card stack"><h2>You</h2><p class="muted" style="margin:0">Signed in as <b>${esc(currentProfile().name)}</b> on this device.</p>
       <div id="ac-move" class="stack" hidden><p class="muted" style="margin:0">Move to an email sign-in: you'd sign in with your email and a password on every device, and could reset a forgotten password yourself. Your diary, weights and details stay as they are.</p>
         <div><button class="btn primary" id="ac-link">Use an email sign-in</button></div></div>
@@ -1061,14 +1092,15 @@ function viewSettings(main) {
     try { await navigator.share({ title: 'Meal Prep', text: 'Try Meal Prep: open this link and make your profile.', url }); }
     catch (e) { if (e.name !== 'AbortError') copyInvite(); }
   };
-  $('#export').onclick = async () => {
-    try {
-      const data = await api('/api/export', { nocache: true });
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
-      a.download = `meal-prep-${todayISO()}.json`; a.click();
-    } catch (e) { fail(e); }
-  };
+  $('#export').onclick = downloadData;
+}
+async function downloadData() {
+  try {
+    const data = await api('/api/export', { nocache: true, timeout: 60000 });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+    a.download = `meal-prep-${todayISO()}.json`; a.click();
+  } catch (e) { fail(e); }
 }
 // Settings → You for a device signed in with an account: confirm the email, change the password or email,
 // see the signed-in devices and sign them out.
@@ -1098,20 +1130,66 @@ function bindAccountCard(main) {
       try { await POST('/api/auth/password', { old: $('#ap-o', s.el).value, new: $('#ap-n', s.el).value }); s.close(); toast('Password changed'); } catch (e) { fail(e); }
     };
   };
-  $('#ac-email-ch', main).onclick = () => {
-    const s = sheet(`<h2>Change email</h2><div class="stack">
-      <label class="f"><span>New email</span><input type="email" id="ae-e" autocomplete="email" inputmode="email"></label>
-      <label class="f"><span>Your password</span><input type="password" id="ae-p" autocomplete="current-password"></label>
-      <div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary" id="ae-ok">Save</button></div></div>`);
-    $('#ae-ok', s.el).onclick = async () => {
-      try {
-        await POST('/api/auth/email', { email: $('#ae-e', s.el).value.trim(), password: $('#ae-p', s.el).value });
-        s.close(); toast('Email changed. Sign in with the new one from now on.', 3500);
-        api('/api/auth/me', { nocache: true }).then(showMe).catch(() => {});
-      } catch (e) { fail(e); }
-    };
-  };
+  $('#ac-email-ch', main).onclick = () => changeEmailSheet(() => api('/api/auth/me', { nocache: true }).then(showMe).catch(() => {}));
   $('#ac-dev', main).onclick = manageAccountDevices;
+  $('#ac-del', main).onclick = deleteAccountSheet;
+}
+// Delete my account: the PC says first what goes and what stays (GET /api/auth/delete), then the password does it.
+async function deleteAccountSheet() {
+  let w;
+  try { w = await api('/api/auth/delete', { nocache: true }); } catch (e) { return fail(e); }
+  if (w.blocked) return void sheet(`<h2>Delete my account</h2><p>${esc(w.blocked)}</p><div class="row end"><button class="btn" data-close>Close</button></div>`);
+  const names = (l) => l.map((n) => `<b>${esc(n)}</b>`).join(', ').replace(/, (?=[^,]*$)/, ' and ');
+  const c = w.counts, n = (x, one, many) => `${x.toLocaleString()} ${x === 1 ? one : many}`, li = (x) => (x ? `<li>${x}</li>` : '');
+  const all = w.erases_household, hh = w.household && `<b>${esc(w.household.name)}</b>`;
+  const goes = li(`Your account, <b>${esc((S.get('account') || {}).email || '')}</b>, and its sign-in on all your devices`)
+    + (w.person ? li(`Your food diary (${n(c.diary, 'entry', 'entries')}), your weights (${c.weights.toLocaleString()}), your details, your votes and your usual changes to recipes`)
+      + li('Your meal photos, and photos you added that aren\'t of a recipe or a food') : '')
+    + (all ? li(`Your whole household, ${hh}, since nobody else in it can sign in: its ${[['kitchen', 'kitchen'], ['grocery', 'grocery list and prices']].filter(([k]) => !w.shared_lists.includes(k)).map(([, t]) => t + ', ').join('')}meal plan, notes and foods, ${n(c.recipes, 'recipe', 'recipes')} and ${n(c.photos, 'photo', 'photos')}, also what you shared with everyone`)
+      + li(w.without_app.length && `${names(w.without_app)}, who ${w.without_app.length === 1 ? 'doesn\'t' : 'don\'t'} sign in to the app: their diary and weights go too`) : '');
+  const stays = (w.stays_for.length ? li(`For ${names(w.stays_for)} in ${hh}: the kitchen, grocery list, meal plan, notes, prices, foods and recipes`)
+      + li('Photos you added to a recipe or a food, without your name. The ones you shared with everyone stop being shared') : '')
+    + (all ? li(w.shared_lists.length && `The ${w.shared_lists.join(' and ')}${w.shared_lists[1] ? ' lists' : w.shared_lists[0] === 'grocery' ? ' list' : ''} you share with the owner's household: they are that household's`)
+      + li('If another household planned, logged or copied one of your recipes: its name in their plan and diary, and their own copy, without your photos') : '');
+  const s = sheet(`<h2>Delete my account</h2><div class="stack">
+    <div><b>This is deleted for good:</b><ul style="margin:4px 0 0;padding-left:20px">${goes}</ul></div>
+    ${stays ? `<div><b>This stays:</b><ul style="margin:4px 0 0;padding-left:20px">${stays}</ul></div>` : ''}
+    <p style="margin:0"><b>It can't be undone.</b> <span class="muted">Copies stay in the nightly backups for up to about ${w.backup_days} days, then they are gone too.</span></p>
+    ${w.person ? '<div class="row"><button class="btn" id="ad-dl">Download my data first</button><small class="muted">Everything but the pictures.</small></div>' : ''}
+    <label class="f"><span>Your password</span><input type="password" id="ad-p" autocomplete="current-password"></label>
+    <div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary danger" id="ad-ok">${all ? 'Delete everything' : 'Delete my account'}</button></div></div>`);
+  if ($('#ad-dl', s.el)) $('#ad-dl', s.el).onclick = downloadData;
+  $('#ad-ok', s.el).onclick = async () => {
+    const pw = $('#ad-p', s.el), ok = $('#ad-ok', s.el);
+    if (!pw.value) { toast('Type your password to delete your account'); pw.focus(); return; }
+    ok.disabled = true;
+    state.leaving = true; // no refresh may sign this device out, or save a copy, in the middle of it
+    try {
+      await rawFetch(apiBase(), '/api/auth/delete', { method: 'POST', body: { password: pw.value, erase_household: all }, timeout: 60000 });
+      forgetDevice('Your account is deleted.');
+    } catch (e) {
+      state.leaving = false; ok.disabled = false;
+      if (e.status === 401 && /password/i.test(e.message)) { pw.value = ''; pw.focus(); }
+      else if (e.status !== 429) {
+        s.close(); // what it says may not be true any more
+        if (e.status === 401) { signOut(); if (location.hash === '#/join') render(); else location.hash = '#/join'; } // already deleted, from another device
+      }
+      fail(e);
+    }
+  };
+}
+function changeEmailSheet(done) {
+  const s = sheet(`<h2>Change email</h2><div class="stack">
+    <label class="f"><span>New email</span><input type="email" id="ae-e" autocomplete="email" inputmode="email"></label>
+    <label class="f"><span>Your password</span><input type="password" id="ae-p" autocomplete="current-password"></label>
+    <div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary" id="ae-ok">Save</button></div></div>`);
+  $('#ae-ok', s.el).onclick = async () => {
+    try {
+      await POST('/api/auth/email', { email: $('#ae-e', s.el).value.trim(), password: $('#ae-p', s.el).value });
+      s.close(); toast('Email changed. Sign in with the new one from now on.', 3500);
+      done();
+    } catch (e) { fail(e); }
+  };
 }
 async function manageAccountDevices() {
   let list;
@@ -5127,12 +5205,15 @@ const SHARES = [
 const shareBoxes = (h = {}) => SHARES.map(([k, l, d]) => `<label class="row" style="gap:8px;align-items:flex-start"><input type="checkbox" data-share="${k}"${h['share_' + k] ? ' checked' : ''}><span><b>${l}</b> <span class="muted">· ${d}</span></span></label>`).join('');
 const readShares = (el) => Object.fromEntries($$('[data-share]', el).map((b) => [b.dataset.share, b.checked]));
 const shareText = (h) => SHARES.filter(([k]) => h['share_' + k]).map(([, l]) => l.toLowerCase()).join(', ');
-// Each household's link carries its key, so one link serves the whole family; it is only shown now.
-function householdInvite(name, key) {
-  const link = baseInviteLink({ key, join: 1 });
+// Each household's link carries its key, so one link serves the whole family; it is only shown now. A PC that doesn't
+// take keys any more (LEGACY_AUTH=0) answers with an invite code for the first person instead. way: { key } or { code }.
+function householdInvite(name, way) {
+  const own = way.code ? { code: way.code, key: undefined, join: 1 } : { key: way.key, join: 1 };
+  const link = baseInviteLink(own);
   const s = sheet(`<h2>Invite people to ${esc(name)}</h2><div class="stack">
-    <p class="muted" style="margin:0">Send this link privately to each person in ${esc(name)} (a direct text, not a group chat). Opening it, they make their own profile and password. Once one of them has joined, they can invite the rest from their own Settings → Invite someone (those people pick Join).</p>
-    <p class="muted" style="margin:0">It won't be shown again. Manage households can make a new one (the old one then stops working).</p>
+    <p class="muted" style="margin:0">${way.code ? `Send this link privately to one person in ${esc(name)}. It works once, for 7 days: they make an account, pick <b>Join a household</b>, and then invite the rest from their own Settings → Invite someone.`
+    : `Send this link privately to each person in ${esc(name)} (a direct text, not a group chat). Opening it, they make their own profile and password. Once one of them has joined, they can invite the rest from their own Settings → Invite someone (those people pick Join).`}</p>
+    <p class="muted" style="margin:0">It won't be shown again. Manage households can make a new one${way.code ? '' : ' (the old one then stops working)'}.</p>
     <label class="row" style="gap:8px"><input type="checkbox" id="hi-scan"> Let them use photo scanning</label>
     <input type="text" readonly value="${esc(link)}" id="hi-l">
     <div class="row end"><button class="btn" data-close>Close</button><button class="btn" id="hi-c">${icon('copy')}Copy</button>${navigator.share ? `<button class="btn primary" id="hi-s">${icon('upload')}Share</button>` : ''}</div></div>`);
@@ -5140,7 +5221,7 @@ function householdInvite(name, key) {
   $('#hi-scan', s.el).onchange = async (e) => {
     if (!e.target.checked) { url = link; $('#hi-l', s.el).value = url; return; }
     if (scanUrl) { url = scanUrl; $('#hi-l', s.el).value = url; return; }
-    try { const r = await POST('/api/scan/devices', { pin: adminPin, label: `${name} invite` }); url = scanUrl = baseInviteLink({ key, join: 1, scan: r.token }); $('#hi-l', s.el).value = url; }
+    try { const r = await POST('/api/scan/devices', { pin: adminPin, label: `${name} invite` }); url = scanUrl = baseInviteLink({ ...own, scan: r.token }); $('#hi-l', s.el).value = url; }
     catch (err) { e.target.checked = false; if (err.status === 401) adminPin = ''; fail(err); }
   };
   $('#hi-c', s.el).onclick = async () => { try { await navigator.clipboard.writeText(url); toast('Invite link copied'); } catch { $('#hi-l', s.el).select(); } };
@@ -5172,7 +5253,7 @@ async function addHousehold() {
       try { await POST(`/api/profiles/${pid}/move`, { pin, household_id: h.id }); moved.push(pid); } catch (e) { fail(e); }
     }
     if (moved.length) { await loadProfiles(); if (moved.includes(S.get('profileId'))) signOut(); render(); }
-    householdInvite(h.name, h.key);
+    householdInvite(h.name, h);
   };
 }
 function householdSharing(h, pin, done) {
@@ -5190,9 +5271,10 @@ async function manageHouseholds() {
   if (!a) return;
   let list;
   try { list = await POST('/api/households/list', { pin: a.pin }); } catch (e) { if (e.status === 401) adminPin = ''; return fail(e); }
+  for (const h of list) h.name = h.name || `Household ${h.id}`; // an operator account isn't told names
   const others = list.filter((h) => h.id !== 1);
   const mine = state.profiles;
-  const people = (h) => (h.members || []).map((m) => `<span class="tag">${esc(m.name)}${m.has_password ? '' : ' (no password yet)'} <button class="linkbtn" data-hreset="${m.id}" data-hname="${esc(m.name)}">reset password</button></span>`).join(' ');
+  const people = (h) => !h.members ? (h.people ? `${h.people} ${h.people === 1 ? 'person' : 'people'}` : '') : h.members.map((m) => `<span class="tag">${esc(m.name)}${m.has_password ? '' : ' (no password yet)'} <button class="linkbtn" data-hreset="${m.id}" data-hname="${esc(m.name)}">reset password</button></span>`).join(' ');
   const shares = (h) => (shareText(h) ? `Shares ${shareText(h)} with you` : 'Shares nothing with you');
   const s = sheet(`<h2>Households</h2><ul class="list">${list.map((h) => `<li style="flex-wrap:wrap"><div class="grow">${esc(h.name)}${h.id === 1 ? ' (yours)' : ''}<div class="sub">${people(h) || 'No people yet'}</div>${h.id === 1 ? '' : `<div class="sub" data-hshares="${h.id}">${shares(h)}</div>`}</div>
       ${h.id === 1 ? '' : `<button class="btn sm" data-hshare="${h.id}">Sharing</button><button class="btn sm" data-hkey="${h.id}">New invite link</button>${mine.length ? `<button class="btn sm" data-hmove="${h.id}">Move a person here</button>` : ''}<button class="btn sm danger" data-hdel="${h.id}">Remove</button>`}</li>`).join('')}</ul>
@@ -5213,8 +5295,9 @@ async function manageHouseholds() {
       try { await POST(`/api/profiles/${r.dataset.hreset}/reset-password`, { pin: a.pin }); toast(`Reset. ${r.dataset.hname} can sign in with a new password now.`, 3500); r.closest('.tag').firstChild.textContent = `${r.dataset.hname} (no password yet) `; } catch (err) { fail(err); }
     } else if (k) {
       const h = byId(k.dataset.hkey);
-      if (!(await confirmSheet(`Make a new invite link for ${h.name}? Their devices keep working only after they open the new link.`, 'New link'))) return;
-      try { const r = await POST(`/api/households/${h.id}/key`, { pin: a.pin }); s.close(); householdInvite(h.name, r.key); } catch (err) { fail(err); }
+      // key: devices there still sign in with its old key, which a new link replaces (a PC from before says nothing)
+      if (h.key !== false && !(await confirmSheet(`Make a new invite link for ${h.name}? Their devices keep working only after they open the new link.`, 'New link'))) return;
+      try { const r = await POST(`/api/households/${h.id}/key`, { pin: a.pin }); s.close(); householdInvite(h.name, r); } catch (err) { fail(err); }
     } else if (m) {
       const h = byId(m.dataset.hmove);
       const ps = sheet(`<h2>Move a person to ${esc(h.name)}</h2><p class="muted">Their diary and weights go with them. Kitchen, grocery and plan items stay here.</p>
@@ -5225,7 +5308,7 @@ async function manageHouseholds() {
         try {
           await POST(`/api/profiles/${pid}/move`, { pin: a.pin, household_id: h.id }); ps.close(); s.close();
           await loadProfiles(); if (pid === S.get('profileId')) signOut();
-          toast(`Moved to ${h.name}. Send them ${h.name}'s invite link.`, 3500); render();
+          toast(`Moved to ${h.name}.${(mine.find((p) => p.id === pid) || {}).has_account ? '' : ` Send them ${h.name}'s invite link.`}`, 3500); render();
         } catch (err) { fail(err); }
       };
     } else if (d) {
@@ -6089,7 +6172,7 @@ function detailsSheet(p, other) {
           <label class="f"><span>Activity</span><select name="activity">${ACTIVITIES.map(([v, l]) => `<option value="${v}" ${p.activity === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         </div>
         </fieldset>
-        ${other ? '' : '<div><button type="button" class="btn ghost danger" id="dp">Delete my profile</button></div>'}
+        ${other ? '' : `<div><button type="button" class="btn ghost danger" id="dp">Delete my ${onAccount() ? 'account' : 'profile'}</button></div>`}
       </form>
       <div class="row end">${other ? '<button class="btn" data-close>Close</button>' : '<button class="btn" data-close>Cancel</button><button class="btn primary" type="submit" form="hf">Save</button>'}</div>`, { wide: true });
   const hf = $('#hf', s.el);
@@ -6128,7 +6211,8 @@ function detailsSheet(p, other) {
     } catch (err) { fail(err); }
   };
   // Only your own profile (the server checks): afterwards this device signs in again.
-  if ($('#dp', s.el)) $('#dp', s.el).onclick = async () => { if (await confirmSheet(`Delete your profile, ${p.name}, with your food diary and weights?`)) { try { await DEL(`/api/profiles/${p.id}`); s.close(); signOut(); state.profiles = []; toast('Profile deleted'); location.hash = '#/join'; } catch (e) { fail(e); } } };
+  if ($('#dp', s.el) && onAccount()) $('#dp', s.el).onclick = () => { s.close(); deleteAccountSheet(); };
+  else if ($('#dp', s.el)) $('#dp', s.el).onclick = async () => { if (await confirmSheet(`Delete your profile, ${p.name}, with your food diary and weights?`)) { try { await DEL(`/api/profiles/${p.id}`); s.close(); signOut(); state.profiles = []; toast('Profile deleted'); location.hash = '#/join'; } catch (e) { fail(e); } } };
 }
 function weightChart(ws, goal) {
   if (ws.length < 2) return `<p class="muted">${ws.length ? `Logged ${ws[0].weight_lb} lb on ${fmtDay(ws[0].date)}. ` : ''}Weigh yourself every few days and log it below to see a trend.</p>`;
@@ -6461,4 +6545,5 @@ if (/^#(setup|invite)=/.test(location.hash)) {
   if (shared) state.importUrl = shared;
 }
 render();
+try { const said = sessionStorage.getItem('mp.said'); if (said) { sessionStorage.removeItem('mp.said'); toast(said, 6000); } } catch { /* private window */ }
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});

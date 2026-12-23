@@ -78,10 +78,20 @@ ALLOWED_ORIGINS = [
     if o.strip()
 ]
 
+try:
+    BACKUP_DAYS = max(1, int(os.environ.get("KEEP_BACKUPS", "").strip() or 30))  # how long server/backup.py keeps copies
+except ValueError:
+    BACKUP_DAYS = 30
+GONE_DAYS = 90  # how long gone_files remembers a photo file that was taken off
+
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 PHOTO_DIR.mkdir(parents=True, exist_ok=True)
 
 _lock = threading.Lock()
+# The account and the person (profile) making this request, set by the auth dependencies. Both None on the
+# legacy key path (the person is then found from X-Person-Token, see _me) and in background work.
+_ACCT: contextvars.ContextVar[Optional[int]] = contextvars.ContextVar("account", default=None)
+_ME: contextvars.ContextVar[Optional[int]] = contextvars.ContextVar("me", default=None)
 PROFILE_COLS = {"name", "sex", "birthdate", "height_in", "weight_lb", "goal_weight_lb",
                 "goal_rate_lb_week", "activity", "color", "target_mode", "age_band",
                 "share_diary", "share_weight", "share_profile"}
@@ -187,6 +197,9 @@ CREATE TABLE IF NOT EXISTS autophoto (
   recipe_id INTEGER PRIMARY KEY REFERENCES recipes(id) ON DELETE CASCADE, tried_at TEXT, found INTEGER
 );
 CREATE TABLE IF NOT EXISTS item_tried (item_key TEXT PRIMARY KEY, tried_at TEXT, found INTEGER, seen TEXT DEFAULT '');
+-- Photo files taken off on purpose (filled by the triggers in init_db): _sweep_gone_files removes a file that was in
+-- use at the time, server/backup.py takes them off the remote copy, and photo ids aren't given out again.
+CREATE TABLE IF NOT EXISTS gone_files (filename TEXT PRIMARY KEY, photo_id INTEGER, at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions (
   token_hash TEXT PRIMARY KEY, profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
   created_at TEXT, last_used TEXT
@@ -269,6 +282,7 @@ def connect() -> sqlite3.Connection:
     con = sqlite3.connect(DB_PATH, check_same_thread=False, timeout=10)
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA foreign_keys=ON")
+    con.execute("PRAGMA secure_delete=ON")  # overwrite what is deleted: the nightly backup copies free pages too
     return con
 
 
@@ -278,6 +292,7 @@ def db(write: bool = False):
     try:
         if write:
             with _lock:
+                _still_here(con)
                 yield con
                 con.execute(
                     "INSERT INTO meta(key,value) VALUES('version','1') "
@@ -288,6 +303,15 @@ def db(write: bool = False):
             yield con
     finally:
         con.close()
+
+
+def _still_here(con) -> None:
+    """A write that was under way while the account was deleted must not leave rows behind for nobody."""
+    aid, me = _ACCT.get(), _ME.get()
+    if aid is not None and not con.execute(
+            "SELECT 1 FROM accounts a WHERE a.id=?1 AND (?2 IS NULL OR EXISTS "
+            "(SELECT 1 FROM profiles p WHERE p.id=?2 AND p.account_id=a.id))", (aid, me)).fetchone():
+        raise HTTPException(401, "Sign in again.")
 
 
 @contextmanager
@@ -539,6 +563,13 @@ def init_db() -> None:
     _add_column(con, "photos", "bytes", "INTEGER")  # the file's size, for a household's photo space (NULL = from before)
     _add_column(con, "invites", "account_id", "INTEGER")  # the account made with this code: nobody else can use it
     _add_column(con, "profiles", "account_id", "INTEGER")  # the account that signs in as this person
+    _add_column(con, "scan_devices", "profile_id", "INTEGER")  # who was signed in on it last (its label can hold a name)
+    for name, event, when in (("photos_gone", "DELETE", ""),
+                              ("photos_swapped", "UPDATE OF filename", "WHEN OLD.filename<>NEW.filename ")):
+        con.execute(f"CREATE TRIGGER IF NOT EXISTS {name} AFTER {event} ON photos {when}BEGIN "
+                    "INSERT OR REPLACE INTO gone_files(filename, photo_id, at) "
+                    "VALUES(OLD.filename, OLD.id, strftime('%Y-%m-%dT%H:%M:%S', 'now', 'localtime')); END")
+    con.execute("DELETE FROM gone_files WHERE at<?", ((datetime.now() - timedelta(days=GONE_DAYS)).isoformat(),))
     # How daily targets are worked out (backlog item 8): 'standard' (food-label values, no details), 'general'
     # (sex + age band with typical US numbers) or 'own' (exact details). '' = own when height and weight are set.
     # Recipes are private to their household (and those sharing recipes with it, rgroup()); library=1 is the starter
@@ -580,12 +611,6 @@ _HH: contextvars.ContextVar[Optional[int]] = contextvars.ContextVar("household",
 
 def _token_hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
-
-
-# The account and the person (profile) making this request, set by the auth dependencies. Both None on the
-# legacy key path (the person is then found from X-Person-Token, see _me).
-_ACCT: contextvars.ContextVar[Optional[int]] = contextvars.ContextVar("account", default=None)
-_ME: contextvars.ContextVar[Optional[int]] = contextvars.ContextVar("me", default=None)
 
 
 def _household_for(key: Optional[str]) -> Optional[int]:
@@ -645,7 +670,8 @@ def _session_account(token: str) -> Optional[dict]:
 
 def _authenticate(request: Request, api_key: Optional[str], need_household: bool) -> None:
     """Sets the request's account / person / household. 401 = sign in; 403 = a wrong household key (legacy);
-    412 'no_household' / 'verify_email' = signed in but not ready (only account routes allow that)."""
+    412 'no_household' / 'verify_email' = signed in but not ready (only account routes allow that); 428 = this device
+    still has the old sign-in, which is off (the app goes to its sign-in page; right or wrong key, same answer)."""
     h = request.headers.get("authorization") or ""
     if h[:7].lower() == "bearer ":
         r = _session_account(h[7:].strip())
@@ -663,6 +689,8 @@ def _authenticate(request: Request, api_key: Optional[str], need_household: bool
         return
     if not api_key:
         raise HTTPException(401, "Sign in.")
+    if not LEGACY_AUTH:
+        raise HTTPException(428, "The old sign-in is turned off. Sign in with your email.")
     hid = _household_for(api_key)
     if hid is None:
         raise HTTPException(status_code=403, detail="Invalid or missing API key")
@@ -796,6 +824,9 @@ def _insert(con, table: str, data: dict) -> int:
         raise HTTPException(400, "empty body")
     if table in HH_TABLES:  # always this request's household, whatever the body said
         data = {**data, "household_id": _scope_of(table)}
+    if table == "photos":  # never the id of a deleted one: browsers keep a photo for a day (photo_file)
+        data = {**data, "id": con.execute("SELECT MAX(COALESCE((SELECT MAX(id) FROM photos), 0), "
+                                          "COALESCE((SELECT MAX(photo_id) FROM gone_files), 0)) + 1").fetchone()[0]}
     cols = ",".join(data)
     qs = ",".join("?" for _ in data)
     return con.execute(f"INSERT INTO {table}({cols}) VALUES({qs})", list(data.values())).lastrowid
@@ -1576,6 +1607,7 @@ def auth_email(body: dict):
     with db_quiet() as con:
         try:
             con.execute("UPDATE accounts SET email=?, email_verified_at=NULL WHERE id=?", (email, aid))
+            con.execute("DELETE FROM auth_codes WHERE account_id=?", (aid,))  # sent to the old address: they prove nothing about this one
         except sqlite3.IntegrityError:
             raise HTTPException(409, "That email already has an account.")
         if REQUIRE_EMAIL_VERIFY:
@@ -1663,7 +1695,11 @@ def auth_link(request: Request, body: dict):
             raise HTTPException(409, "That email already has an account.")
         con.execute("UPDATE profiles SET account_id=?, pass_hash='account' WHERE id=?", (aid, me))
         con.execute("DELETE FROM sessions WHERE profile_id=?", (me,))  # the old sign-in ends; the account replaces it
-        return _signed_in(con, aid, request, body)
+        out = _signed_in(con, aid, request, body)
+        code = _make_code(con, aid, "verify") if REQUIRE_EMAIL_VERIFY else None
+    if code:
+        _mail_code(email, "verify", code)
+    return out
 
 
 # ---- households and invites
@@ -1683,6 +1719,10 @@ def _claim_or_add_person(con, aid: int, hid: int, name: str, claim: Optional[int
                        (name, "account", hid, aid)).lastrowid
 
 
+def _default_household(name: str) -> str:
+    return f"{name[:48]}'s household"
+
+
 def _person_name(body: dict) -> str:
     name = str(body.get("name") or "").strip()[:60]
     if not name:
@@ -1698,7 +1738,7 @@ def household_create(request: Request, body: dict):
     with db(True) as con:
         if one(con.execute("SELECT id FROM profiles WHERE account_id=?", (aid,))):
             raise HTTPException(409, "You're already in a household.")
-        hname = str(body.get("household_name") or "").strip()[:60] or f"{name[:48]}'s household"
+        hname = str(body.get("household_name") or "").strip()[:60] or _default_household(name)
         hid = con.execute("INSERT INTO households(name, key_hash, created_at) VALUES(?, '', ?)", (hname, now())).lastrowid
         _claim_or_add_person(con, aid, hid, name, None)
         _invites_done(con, aid)
@@ -1721,7 +1761,6 @@ def household_rename_mine(request: Request, body: dict):
 def invite_make(request: Request, body: dict):
     me = _require_me(request)
     pid = body.get("profile_id")
-    code = secrets.token_urlsafe(16)
     with db(True) as con:
         if pid is not None:
             if not one(con.execute("SELECT id FROM profiles WHERE id=? AND household_id=? AND account_id IS NULL",
@@ -1730,9 +1769,14 @@ def invite_make(request: Request, body: dict):
         if con.execute("SELECT COUNT(*) FROM invites WHERE household_id=? AND used_at IS NULL AND expires_at>?",
                        (hh(), now())).fetchone()[0] >= MAX_OPEN_INVITES:
             raise HTTPException(429, "Too many open invites. Cancel some first.")
-        exp = (datetime.now() + timedelta(days=INVITE_DAYS)).isoformat(timespec="seconds")
-        iid = con.execute("INSERT INTO invites(household_id, code_hash, made_by, profile_id, expires_at, created_at) "
-                          "VALUES(?,?,?,?,?,?)", (hh(), _token_hash(code), me, pid, exp, now())).lastrowid
+        return _new_invite(con, hh(), me, pid)
+
+
+def _new_invite(con, hid: int, made_by: Optional[int], pid: Optional[int] = None) -> dict:
+    code = secrets.token_urlsafe(16)
+    exp = (datetime.now() + timedelta(days=INVITE_DAYS)).isoformat(timespec="seconds")
+    iid = con.execute("INSERT INTO invites(household_id, code_hash, made_by, profile_id, expires_at, created_at) "
+                      "VALUES(?,?,?,?,?,?)", (hid, _token_hash(code), made_by, pid, exp, now())).lastrowid
     return {"id": iid, "code": code, "expires_at": exp, "profile_id": pid}
 
 
@@ -1778,6 +1822,228 @@ def invite_join(request: Request, body: dict):
             raise HTTPException(409, "That invite was just used.")
         _invites_done(con, aid)
         return _account_json(con, aid)
+
+
+# ---- deleting an account
+# Someone deletes their own account in the app, confirmed with the password. Their person goes with it: diary, weights,
+# usual changes, votes, meal photos, and their name on what they added. The household's shared things stay while someone
+# else in it can still sign in; when nobody can, the household goes as well, with its people without the app, its recipes
+# and its photos, and (unlike the owner's household_delete) nothing is handed to household 1. Rows of other households
+# that pointed at any of it stay and lose only the pointer.
+# Rows are found by column name in the schema (_tables_with), so a new table with a person, account or household column
+# is covered by itself; tools/delete_check.py checks that, and complains about columns it doesn't know.
+# Everything here takes plain ids. kh() / gh() / rh() would mean household 1 for a household that shares its lists.
+
+def _tables_with(con, col: str) -> list[str]:
+    names = [r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")]
+    return [t for t in names if col in {r["name"] for r in con.execute(f"PRAGMA table_info({t})")}]
+
+
+def _ids(con, sql: str, args=()) -> list:
+    return [r[0] for r in con.execute(sql, args)]
+
+
+IN_LIST = "IN (SELECT value FROM json_each(?))"  # a list of any length as one argument: json.dumps(ids)
+
+
+def _leaving(con, aid: int) -> dict:
+    """What deleting this account takes with it. The app shows it first; the delete works it out again itself."""
+    a = one(con.execute("SELECT email FROM accounts WHERE id=?", (aid,)))
+    p = one(con.execute("SELECT id, name, household_id FROM profiles WHERE account_id=?", (aid,)))
+    out: dict = {"blocked": "", "erases_household": False, "household": None, "person": None, "stays_for": [],
+                 "without_app": [], "shared_lists": [], "counts": {}, "backup_days": BACKUP_DAYS}
+    if p:
+        pid, hid = p["id"], p["household_id"]
+        h = one(con.execute("SELECT * FROM households WHERE id=?", (hid,)))
+        others = rows(con.execute("SELECT id, name, account_id FROM profiles WHERE household_id=? AND id<>? ORDER BY id",
+                                  (hid, pid)))
+        # While the old sign-in works, a person without an account can sign in with their household's key.
+        by_key = LEGACY_AUTH and (hid == 1 or bool(h["key_hash"]))
+        stays = [o["name"] for o in others if o["account_id"] or by_key]
+        n = {"diary": con.execute("SELECT COUNT(*) FROM diary WHERE profile_id=?", (pid,)).fetchone()[0],
+             "weights": con.execute("SELECT COUNT(*) FROM weight_log WHERE profile_id=?", (pid,)).fetchone()[0]}
+        if not stays:
+            n["recipes"] = con.execute("SELECT COUNT(*) FROM recipes WHERE household_id=?", (hid,)).fetchone()[0]
+            n["photos"] = con.execute("SELECT COUNT(*) FROM photos WHERE household_id=?", (hid,)).fetchone()[0]
+        out.update(person={"id": pid, "name": p["name"]}, household={"id": hid, "name": h["name"]}, stays_for=stays,
+                   erases_household=not stays, without_app=[] if stays else [o["name"] for o in others], counts=n,
+                   # kitchen / grocery rows on the owner's lists are the owner's household's (_set_sharing): they stay there
+                   shared_lists=[k for k in ("kitchen", "grocery") if hid != 1 and h[f"share_{k}"]])
+        if hid == 1 and not stays:
+            out["blocked"] = ("Nobody else in your household can sign in yet, and this server's own household can't be "
+                              "emptied. Someone else in it needs an account first.")
+    if a["email"] in OPERATOR_EMAILS:  # confirmed or not. An operator is also who keeps the library (_library_keeper)
+        out["blocked"] = "This account runs this Meal Prep server, so it can't be deleted in the app."
+    return out
+
+
+def _erase_photos(con, ids: list) -> tuple[list[str], set]:
+    """Delete these photos and every pointer at them, in any household (their votes go by the foreign key).
+    Returns the files to remove and the recipes whose votes changed."""
+    a = (json.dumps(ids),)
+    found = rows(con.execute(f"SELECT filename, recipe_id FROM photos WHERE id {IN_LIST}", a))
+    con.execute(f"UPDATE recipes SET cover_photo_id=NULL WHERE cover_photo_id {IN_LIST}", a)
+    con.execute(f"UPDATE steps SET photo_id=NULL WHERE photo_id {IN_LIST}", a)
+    con.execute(f"UPDATE diary SET photo_id=NULL WHERE photo_id {IN_LIST}", a)
+    con.execute(f"DELETE FROM photos WHERE id {IN_LIST}", a)
+    return [p["filename"] for p in found], {p["recipe_id"] for p in found}
+
+
+def _erase_person(con, pid: int) -> tuple[list[str], set]:
+    """One person and everything that is theirs, in whichever household it is. Returns the files to remove and the
+    recipes whose cover votes have to be counted again."""
+    recount = set(_ids(con, "SELECT DISTINCT p.recipe_id FROM photo_votes v JOIN photos p ON p.id=v.photo_id "
+                            "WHERE v.profile_id=?", (pid,)))
+    # What they shared with everyone stops being shared, and comes off the covers of starter library recipes and of
+    # other households' copies. On their own household's recipes it can stay the cover.
+    con.execute("UPDATE recipes SET cover_photo_id=NULL WHERE EXISTS (SELECT 1 FROM photos p WHERE "
+                "p.id=recipes.cover_photo_id AND p.profile_id=? AND (recipes.library=1 OR recipes.household_id IS NOT p.household_id))",
+                (pid,))
+    shared = rows(con.execute("SELECT id, recipe_id, item_key FROM photos WHERE profile_id=? AND shared=1", (pid,)))
+    a = (json.dumps([p["id"] for p in shared]),)
+    con.execute(f"DELETE FROM photo_votes WHERE photo_id {IN_LIST}", a)
+    con.execute(f"UPDATE photos SET shared=0 WHERE id {IN_LIST}", a)
+    recount |= {p["recipe_id"] for p in shared}
+    for k in {p["item_key"] for p in shared if p["item_key"]}:  # everyone else's food lost its picture: look for one again
+        con.execute("DELETE FROM item_tried WHERE item_key=?1 AND NOT EXISTS (SELECT 1 FROM photos WHERE item_key=?1 "
+                    "AND (household_id IS NULL OR shared=1))", (k,))
+    # Their private pictures: meal photos they took or only their diary shows, and photos they added that belong to no
+    # recipe, step or food. A picture of a recipe or a food is the household's, and stays without their name.
+    files, more = _erase_photos(con, _ids(
+        con, "SELECT id FROM photos WHERE (kind='meal' AND (profile_id=?1 OR (id IN (SELECT photo_id FROM diary WHERE "
+             "profile_id=?1) AND id NOT IN (SELECT photo_id FROM diary WHERE profile_id<>?1 AND photo_id IS NOT NULL)))) "
+             "OR (kind<>'meal' AND profile_id=?1 AND recipe_id IS NULL AND COALESCE(item_key,'')='' "
+             "AND id NOT IN (SELECT cover_photo_id FROM recipes WHERE cover_photo_id IS NOT NULL) "
+             "AND id NOT IN (SELECT photo_id FROM steps WHERE photo_id IS NOT NULL))", (pid,)))
+    con.execute("UPDATE photos SET profile_id=NULL WHERE profile_id=?", (pid,))
+    # Invites they made that nobody has used are cancelled; the others only lose who made them.
+    con.execute("DELETE FROM invites WHERE made_by=? AND used_at IS NULL AND account_id IS NULL", (pid,))
+    con.execute("UPDATE invites SET made_by=NULL WHERE made_by=?", (pid,))
+    for t in _tables_with(con, "profile_id"):
+        if t != "photos":
+            con.execute(f"DELETE FROM {t} WHERE profile_id=?", (pid,))
+    con.execute("DELETE FROM profiles WHERE id=?", (pid,))
+    return files, recount | more
+
+
+def _erase_household(con, hid: int) -> tuple[list[str], set]:
+    """A household nobody can sign in to any more: its people, everything it has, its recipes and photos."""
+    if hid == 1:
+        raise RuntimeError("household 1 is never erased")
+    h = one(con.execute("SELECT share_grocery FROM households WHERE id=?", (hid,)))
+    if h["share_grocery"]:  # its planned meals are off: what they put on the owner's list comes off it (as delete_plan)
+        for i in _ids(con, "SELECT id FROM plan WHERE household_id=? AND made_at IS NULL", (hid,)):
+            _unshop(con, i)
+    people = "(SELECT id FROM profiles WHERE household_id=?)"
+    mine = json.dumps(_ids(con, "SELECT id FROM recipes WHERE household_id=?", (hid,)))
+    # Other households' rows about its recipes stay as plain text. repeat_id too, or _repeats_due would wait for these for ever.
+    con.execute("UPDATE plan SET note=(SELECT r.title FROM recipes r WHERE r.id=plan.recipe_id) || "
+                "CASE WHEN COALESCE(note,'')='' THEN '' ELSE ': ' || note END, recipe_id=NULL, repeat_id=NULL "
+                f"WHERE household_id IS NOT ? AND recipe_id {IN_LIST}", (hid, mine))
+    con.execute("UPDATE diary SET text=(SELECT r.title FROM recipes r WHERE r.id=diary.recipe_id) "
+                f"WHERE COALESCE(text,'')='' AND profile_id NOT IN {people} AND recipe_id {IN_LIST}", (hid, mine))
+    # Food that came out of its kitchen can't go back there (someone who moved to another household since).
+    con.execute("UPDATE diary SET fridge_id=NULL, fridge_qty='', fridge_row='' WHERE fridge_id IS NOT NULL "
+                f"AND profile_id NOT IN {people} AND (fridge_id IN (SELECT id FROM fridge WHERE household_id=?) "
+                "OR CASE WHEN json_valid(fridge_row) THEN json_extract(fridge_row, '$.household_id') END=?)", (hid, hid, hid))
+    con.execute("UPDATE foods SET copy_of=NULL WHERE household_id IS NOT ?1 AND copy_of IN "
+                "(SELECT id FROM foods WHERE household_id=?1)", (hid,))
+    # Pictures other households put on its recipes go back to their own photos (as remove_recipe_photo).
+    theirs = (json.dumps(_ids(con, f"SELECT id FROM photos WHERE household_id<>? AND recipe_id {IN_LIST}", (hid, mine))),)
+    con.execute(f"UPDATE photos SET recipe_id=NULL, shared=0 WHERE id {IN_LIST}", theirs)
+    con.execute(f"DELETE FROM photo_votes WHERE photo_id {IN_LIST}", theirs)
+    con.execute(f"UPDATE recipes SET cover_photo_id=NULL WHERE cover_photo_id {IN_LIST} AND household_id IS NOT "
+                "(SELECT p.household_id FROM photos p WHERE p.id=recipes.cover_photo_id)", theirs)
+    files, recount = [], set()
+    for pid in _ids(con, "SELECT id FROM profiles WHERE household_id=?", (hid,)):
+        f, r = _erase_person(con, pid)
+        files, recount = files + f, recount | r
+    # Its own photos, and those found online for its recipes, except one another household's recipe (a copy) also shows:
+    # that stays, with that recipe.
+    online = (json.dumps(_ids(con, f"SELECT id FROM photos WHERE household_id IS NULL AND recipe_id {IN_LIST}", (mine,))),)
+    con.execute(f"DELETE FROM photo_votes WHERE photo_id {IN_LIST}", online)
+    con.execute("UPDATE photos SET recipe_id=(SELECT MIN(r.id) FROM recipes r WHERE r.cover_photo_id=photos.id "
+                f"AND r.household_id IS NOT ?) WHERE id {IN_LIST}", (hid, *online))
+    steps = "SELECT s.photo_id FROM steps s JOIN recipes r ON r.id=s.recipe_id WHERE s.photo_id IS NOT NULL AND r.household_id"
+    f, r = _erase_photos(con, [
+        *_ids(con, "SELECT id FROM photos WHERE household_id=?", (hid,)),
+        *_ids(con, f"SELECT id FROM photos WHERE id {IN_LIST} AND recipe_id IS NULL", online),
+        *_ids(con, f"SELECT id FROM photos WHERE household_id IS NULL AND kind='step' AND id IN ({steps}=?1) "
+                   f"AND id NOT IN ({steps} IS NOT ?1)", (hid,))])
+    for t in _tables_with(con, "household_id"):
+        con.execute(f"DELETE FROM {t} WHERE household_id=?", (hid,))
+    con.execute("DELETE FROM households WHERE id=?", (hid,))
+    return files + f, recount | r
+
+
+@app.get("/api/auth/delete", dependencies=auth_account, summary="What deleting your account would take with it")
+def auth_delete_preview():
+    aid = _need_account()
+    with db() as con:
+        return _leaving(con, aid)
+
+
+@app.post("/api/auth/delete", dependencies=auth_account,
+          summary="Delete your account and your data for good (needs the password; erase_household as the preview says)")
+def auth_delete(request: Request, body: dict):
+    aid = _need_account()
+    _rate_hit(f"pw-account:{aid}", 10, 3600)  # one count with the password change: both guess the password
+    with db() as con:
+        a = one(con.execute("SELECT pass_hash FROM accounts WHERE id=?", (aid,)))
+    if not a or not _password_ok(str(body.get("password") or "")[:256], a["pass_hash"]):
+        raise HTTPException(401, "Your password is wrong.")
+    erased = _delete_account(aid, a["pass_hash"], bool(body.get("erase_household")), request.headers.get("X-Scan-Token"))
+    return {"ok": True, "household_erased": erased}
+
+
+def _delete_account(aid: int, pass_hash: Optional[str] = None, erase_household: Optional[bool] = None,
+                    scan: Optional[str] = None) -> bool:
+    """Delete an account and its data; True when its household went with it. pass_hash and erase_household are what the
+    person confirmed. Without them it is the owner, deleting it again after an older backup was put back (docs/setup.md)."""
+    files: list[str] = []
+    with db(True) as con:
+        a = one(con.execute("SELECT email, pass_hash FROM accounts WHERE id=?", (aid,)))
+        if not a:
+            raise HTTPException(404, "no such account")
+        if pass_hash is not None and a["pass_hash"] != pass_hash:
+            raise HTTPException(401, "Your password is wrong.")  # changed on another device a moment ago
+        w = _leaving(con, aid)
+        if w["blocked"]:
+            raise HTTPException(409, w["blocked"])
+        if erase_household is not None and w["erases_household"] != erase_household:  # someone joined or left since the app showed it
+            raise HTTPException(409, "Your household changed just now. Look again at what will be deleted.")
+        pid, hid = (w["person"] or {}).get("id"), (w["household"] or {}).get("id")
+        if pid:
+            _SCOPE.set(_scope_for(hid))  # for _unshop: the grocery list its meals went on
+            files, recount = _erase_household(con, hid) if w["erases_household"] else _erase_person(con, pid)
+            for rid in recount:
+                _recompute_cover(con, rid)
+            if not w["erases_household"] and w["household"]["name"] == _default_household(w["person"]["name"]):
+                con.execute("UPDATE households SET name=? WHERE id=?", (_default_household(w["stays_for"][0]), hid))
+        if scan:  # this device's scanning permission
+            con.execute("DELETE FROM scan_devices WHERE token_hash=?", (_token_hash(scan),))
+        for t in _tables_with(con, "account_id"):
+            con.execute(f"DELETE FROM {t} WHERE account_id=?", (aid,))
+        con.execute("DELETE FROM accounts WHERE id=?", (aid,))
+        for (k,) in con.execute("SELECT DISTINCT key FROM rate_limits").fetchall():
+            kind, _, who = k.partition(":")
+            if (kind in ("pw-account", "email-account", "verify-send", "verify-try") and who == str(aid)
+                    or kind.endswith("-email") and who == a["email"]
+                    or w["erases_household"] and (kind.endswith("-hh") and who == str(hid)
+                                                  or kind == "legacy-login" and who.startswith(f"{hid}:"))):
+                con.execute("DELETE FROM rate_limits WHERE key=?", (k,))
+    _unlink_photos(files)
+    mailer.forget(a["email"], DATA_DIR)
+    try:  # don't leave the old pages in the write-ahead log until it happens to be overwritten
+        con = connect()
+        con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        con.close()
+    except sqlite3.Error:
+        pass
+    # Numbers only: whoever puts back an older backup finds here which accounts to delete again (docs/setup.md).
+    print(f"[{now()}] account {aid} deleted: person {pid or '-'}, household {hid or '-'}"
+          f"{' erased' if w['erases_household'] else ''}", flush=True)
+    return w["erases_household"]
 
 
 # ---- operator (an account in OPERATOR_EMAILS with a verified email, plus ADMIN_PIN; sees no household's data)
@@ -1834,6 +2100,8 @@ def update_profile(pid: int, body: dict, request: Request):
 @app.delete("/api/profiles/{pid}", dependencies=auth)
 def delete_profile(pid: int, request: Request):
     _require_me(request, pid)  # only yourself (the owner can remove a whole household)
+    if _ACCT.get() is not None:  # it would leave the account behind
+        raise HTTPException(409, "Use Delete my account in Settings, under You.")
     with db(True) as con:
         _own(con, "profiles", pid, "person")
         gone = _diary_photos(con, "SELECT photo_id FROM diary WHERE profile_id=?", (pid,))
@@ -1903,8 +2171,44 @@ def _sweep_step_media(con) -> list[str]:
 
 
 def _unlink_photos(names: list[str]) -> None:
+    """Remove photo files whose rows are gone (after the commit). One that is being read right now can't go on Windows:
+    gone_files still has it, so it is tried again shortly, and at the next start."""
+    busy = 0
     for n in names:
-        (PHOTO_DIR / Path(n).name).unlink(missing_ok=True)
+        try:
+            (PHOTO_DIR / Path(n).name).unlink(missing_ok=True)
+        except OSError:
+            busy += 1
+    if busy:
+        print(f"{busy} photo file(s) in use, removed later", flush=True)
+        t = threading.Timer(60, _sweep_gone_files)
+        t.daemon = True
+        t.start()
+
+
+def _sweep_gone_files() -> None:
+    with db() as con:
+        names = [r[0] for r in con.execute("SELECT filename FROM gone_files WHERE filename NOT IN (SELECT filename FROM photos)")]
+    for n in names:
+        try:
+            (PHOTO_DIR / Path(n).name).unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+_sweep_gone_files()
+mailer.prune(DATA_DIR)
+
+
+@contextmanager
+def _new_file(name: str):
+    """Around saving the row of a photo file just written: without the row (its recipe or account was deleted
+    meanwhile) the file goes too."""
+    try:
+        yield
+    except BaseException:
+        _unlink_photos([name])
+        raise
 
 
 def _recipe_children(con, rid: int, body: dict) -> None:
@@ -4719,7 +5023,7 @@ async def upload_photo(request: Request, file: UploadFile = File(...), kind: str
     # a food's picture is this household's own, except the owner's: those are everyone's
     shared = _library_keeper() if key else shared and kind not in ("step", "meal")
     me = _me(request)
-    with db(True) as con:
+    with _new_file(name), db(True) as con:
         if recipe_id and not one(con.execute(f"SELECT id FROM recipes r WHERE id=? AND {_rvis()[0]}",
                                              (recipe_id, *_rvis()[1]))):
             recipe_id = None
@@ -4814,7 +5118,7 @@ def delete_photo(pid: int):
             con.execute("INSERT OR REPLACE INTO item_tried(item_key, tried_at, found) VALUES(?,?,0)",
                         (p["item_key"], now()))
     if p:
-        (PHOTO_DIR / Path(p["filename"]).name).unlink(missing_ok=True)
+        _unlink_photos([p["filename"]])
     return {"ok": True}
 
 
@@ -4996,22 +5300,27 @@ def _scan_device(token: Optional[str]) -> Optional[dict]:
     if not token:
         return None
     with db() as con:
-        return one(con.execute("SELECT id, label FROM scan_devices WHERE token_hash=?", (_token_hash(token),)))
+        return one(con.execute("SELECT id, label, profile_id FROM scan_devices WHERE token_hash=?", (_token_hash(token),)))
 
 
 @app.get("/api/scan/status", dependencies=auth, summary="Is photo scanning turned on for this device?")
 def scan_status(request: Request):
     d = _scan_device(request.headers.get("X-Scan-Token"))
+    me = _me(request)
+    if d and me and d["profile_id"] != me:  # so it goes when they delete their account (its label can hold their name)
+        with db_quiet() as con:
+            con.execute("UPDATE scan_devices SET profile_id=? WHERE id=?", (me, d["id"]))
     return {"enabled": bool(d), "label": d["label"] if d else ""}
 
 
 @app.post("/api/scan/devices", dependencies=auth, summary="Owner (with ADMIN_PIN): allow a device to scan; returns its token")
-def scan_device_add(body: dict):
+def scan_device_add(body: dict, request: Request):
     _check_pin(body.get("pin"))
     label = (body.get("label") or "").strip()[:60] or "A device"
-    token = secrets.token_urlsafe(24)
+    token, me = secrets.token_urlsafe(24), _me(request)
     with db(True) as con:
-        did = _insert(con, "scan_devices", {"label": label, "token_hash": _token_hash(token), "created_at": now()})
+        did = _insert(con, "scan_devices", {"label": label, "token_hash": _token_hash(token), "created_at": now(),
+                                              "profile_id": me})
     return {"id": did, "label": label, "token": token}
 
 
@@ -5061,7 +5370,7 @@ def household_start(body: dict):
         if con.execute("SELECT COUNT(*) FROM households WHERE id<>1 AND created_at>?",
                        (since,)).fetchone()[0] >= NEW_HOUSEHOLDS_PER_DAY:
             raise HTTPException(429, "Too many new households today. Try again tomorrow.")
-        hid, key = _new_household(con, f"{name[:48]}'s household")
+        hid, key = _new_household(con, _default_household(name))
         # not _insert: that stamps the inviting household
         pid = con.execute("INSERT INTO profiles(name, sex, pass_hash, household_id) VALUES(?,'',?,?)",
                           (name, pw_hash, hid)).lastrowid
@@ -5154,11 +5463,14 @@ def households_list(body: dict):
     _owner(body)
     with db() as con:
         hs = rows(con.execute("SELECT h.id, h.name, h.created_at, h.share_kitchen, h.share_grocery, h.share_recipes, "
+                              "h.key_hash<>'' AS key, "
                               "(SELECT COUNT(*) FROM profiles p WHERE p.household_id=h.id) AS people "
                               "FROM households h ORDER BY h.id"))
         ps = rows(con.execute("SELECT id, name, household_id, pass_hash<>'' AS has_password FROM profiles ORDER BY id"))
-    if _ACCT.get() is not None:  # an operator account sees counts only: no household or person names
-        return [{"id": h["id"], "created_at": h["created_at"], "people": h["people"]} for h in hs]
+    for h in hs:  # key: are there devices that sign in with this household's old key?
+        h["key"] = LEGACY_AUTH and bool(h["key"])
+    if _ACCT.get() is not None:  # an operator account sees no household or person names
+        return [{k: v for k, v in h.items() if k != "name"} for h in hs]
     for h in hs:
         h["members"] = [{k: p[k] for k in ("id", "name", "has_password")} for p in ps if p["household_id"] == h["id"]]
     return hs
@@ -5176,7 +5488,8 @@ def reset_password(pid: int, body: dict):
     return {"ok": True}
 
 
-@app.post("/api/households", dependencies=auth, summary="Owner (with ADMIN_PIN): add a household; returns its key")
+@app.post("/api/households", dependencies=auth,
+          summary="Owner (with ADMIN_PIN): add a household; returns its key, or an invite code once the old keys are off")
 def household_add(body: dict):
     _owner(body)
     name = (body.get("name") or "").strip()[:60]
@@ -5185,7 +5498,14 @@ def household_add(body: dict):
     with db(True) as con:
         hid, key = _new_household(con, name)
         _set_sharing(con, hid, _clean(body.get("share") or {}, set(SHARE_KEYS)))
-    return {"id": hid, "name": name, "key": key}
+        way_in = {"key": key} if LEGACY_AUTH else _code_only(con, hid)
+    return {"id": hid, "name": name, **way_in}
+
+
+def _code_only(con, hid: int) -> dict:
+    """The way into a household once the old keys are off: an invite code for its first person, and no key."""
+    con.execute("UPDATE households SET key_hash='' WHERE id=?", (hid,))
+    return {"code": _new_invite(con, hid, None)["code"]}
 
 
 @app.post("/api/households/{hid}/sharing", dependencies=auth,
@@ -5198,12 +5518,16 @@ def household_sharing(hid: int, body: dict):
 
 
 @app.post("/api/households/{hid}/key", dependencies=auth,
-          summary="Owner (with ADMIN_PIN): a new key for a household (the old one stops working)")
+          summary="Owner (with ADMIN_PIN): a new key for a household (the old one stops working); an invite code once keys are off")
 def household_new_key(hid: int, body: dict):
     _owner(body)
     key = secrets.token_urlsafe(24)
     with db(True) as con:
         _other_household(con, hid)
+        if not LEGACY_AUTH:
+            if one(con.execute("SELECT id FROM profiles WHERE household_id=? AND account_id IS NOT NULL LIMIT 1", (hid,))):
+                raise HTTPException(409, "Its people invite others themselves, from their own Settings.")
+            return {"id": hid, **_code_only(con, hid)}
         con.execute("UPDATE households SET key_hash=? WHERE id=?", (_token_hash(key), hid))
     return {"id": hid, "key": key}
 
@@ -5772,7 +6096,7 @@ def edit_food(fid: int, body: dict):
 def _save_found_photo(rid: int, found: dict) -> int:
     name = f"{int(time.time())}_{secrets.token_hex(4)}{'.png' if found['content_type'] == 'image/png' else '.jpg'}"
     (PHOTO_DIR / name).write_bytes(found["bytes"])
-    with db(True) as con:
+    with _new_file(name), db(True) as con:
         return _insert(con, "photos", {"recipe_id": rid, "kind": "professional", "caption": found["credit"],
                                        "filename": name, "content_type": found["content_type"], "created_at": now(),
                                        "source_url": found["page"], "bytes": len(found["bytes"])})
@@ -5812,7 +6136,7 @@ def recipe_photo_from_url(rid: int, body: dict):
     name = f"{int(time.time())}_{secrets.token_hex(4)}{recipe_import.IMAGE_TYPES[ctype]}"
     (PHOTO_DIR / name).write_bytes(blob)
     host = re.sub(r"^www\.", "", urllib.parse.urlsplit(page).hostname or "")
-    with db(True) as con:
+    with _new_file(name), db(True) as con:
         pid = _insert(con, "photos", {"recipe_id": rid, "kind": "professional", "caption": f"Photo: {host}" if host else "",
                                       "filename": name, "content_type": ctype, "created_at": now(), "source_url": page,
                                       "bytes": len(blob)})
@@ -5852,7 +6176,7 @@ def recipe_step_photos(rid: int, body: dict):
             raise
         name = f"{int(time.time())}_{secrets.token_hex(4)}{recipe_import.IMAGE_TYPES[ctype]}"
         (PHOTO_DIR / name).write_bytes(blob)
-        with db(True) as con:
+        with _new_file(name), db(True) as con:
             pid = _insert(con, "photos", {"kind": "step", "caption": f"Photo: {host}" if host else "", "filename": name,
                                           "content_type": ctype, "created_at": now(), "source_url": page,
                                           "bytes": len(blob)})
@@ -5888,8 +6212,7 @@ def find_recipe_photo(rid: int, body: dict | None = None):
                 con.execute("DELETE FROM photos WHERE id=?", (o["id"],))
                 _uncover(con, o["id"])
             _recompute_cover(con, rid)
-        for o in old:
-            (PHOTO_DIR / Path(o["filename"]).name).unlink(missing_ok=True)
+        _unlink_photos([o["filename"] for o in old])
     return {"id": pid, "caption": found["credit"]}
 
 
@@ -5918,12 +6241,15 @@ def _autofill_photos() -> None:
             except images.RateLimited:
                 time.sleep(600)
                 continue
-            if found:
-                _save_found_photo(r["id"], found)
-                _autofill["done"] += 1
-            with db(True) as con:
-                con.execute("INSERT OR REPLACE INTO autophoto(recipe_id, tried_at, found) VALUES(?,?,?)",
-                            (r["id"], now(), 1 if found else 0))
+            try:
+                if found:
+                    _save_found_photo(r["id"], found)
+                    _autofill["done"] += 1
+                with db(True) as con:
+                    con.execute("INSERT OR REPLACE INTO autophoto(recipe_id, tried_at, found) VALUES(?,?,?)",
+                                (r["id"], now(), 1 if found else 0))
+            except sqlite3.IntegrityError:  # the recipe was deleted during the lookup
+                continue
             time.sleep(20)
     except Exception as e:  # never take the API down over photos
         print("photo autofill stopped:", e, flush=True)
@@ -5986,14 +6312,13 @@ def _drop_item_photos(key: str, keep: int) -> None:
     with db(True) as con:
         old = rows(con.execute(f"SELECT id, filename {q}", (key, keep)))
         con.execute(f"DELETE {q}", (key, keep))
-    for o in old:
-        (PHOTO_DIR / Path(o["filename"]).name).unlink(missing_ok=True)
+    _unlink_photos([o["filename"] for o in old])
 
 
 def _save_item_photo(key: str, found: dict, seen: set[str] = frozenset()) -> int:
     name = f"{int(time.time())}_{secrets.token_hex(4)}.png"
     (PHOTO_DIR / name).write_bytes(found["bytes"])
-    with db(True) as con:
+    with _new_file(name), db(True) as con:
         pid = _insert(con, "photos", {"kind": "professional", "caption": found["credit"], "filename": name,
                                       "content_type": found["content_type"], "created_at": now(),
                                       "source_url": found["page"], "item_key": key, "bytes": len(found["bytes"])})

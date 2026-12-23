@@ -76,6 +76,13 @@ Step 3 ("household 1 made ordinary + isolation fixes"), checked 2026-12-20 by Cl
      only the owner changes the shared catalog. Food pictures work the same way.
   4. A removed household's recipes and photos go to household 1. Suggested: delete them, except recipes other
      households have planned or copied, which become library-owned (no household).
+     When people delete their own account (2026-12-22) nothing goes to household 1: everything is erased, and other
+     households keep the recipe's name in their plan and diary. The owner's own **Remove** still works the old way.
+
+Steps 5 and 6, 2026-12-22: deleting your account, email that really sends (a Gmail app password is enough for now), and
+everything needed to turn the old household key off are built. Still to do: set up the mail account, move the three people of household 1
+over, set `LEGACY_AUTH=0` (docs/setup.md, "Turning off the old key"), and after a few quiet weeks take the old sign-in
+out of the code.
 
 ## 3. A description on every item
 
@@ -191,7 +198,9 @@ What was checked (2026-12-17), and what's left:
   (Play requirement).
   Built 2026-12-21: Settings → About (the line and the three links, to the drafts on GitHub until the app has its
   own domain) and the line at sign-up with Privacy and Terms. Already there: "A guide, not medical advice" on Daily
-  targets and "Amounts are estimates from the photo" on scan results. Still to do: account deletion (accounts step 5).
+  targets and "Amounts are estimates from the photo" on scan results. Built 2026-12-22: account deletion in the app
+  (Settings → You → Delete my account). Still to do: a way to ask for it on the web, which Play also wants, and the
+  privacy policy's words for it (its place in the app, 30 days in the backups).
 - **Play Console**: Data Safety form (health and fitness data, photos, purchase history, no ads, no selling), the
   Health apps declaration, content rating, and the privacy policy URL.
 - **Food data**: check whether Open Food Facts data is saved into our own food catalog. If it is, its share-alike
