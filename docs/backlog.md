@@ -72,8 +72,8 @@ Step 3 ("household 1 made ordinary + isolation fixes"), checked 2026-12-20 by Cl
   2. Sharing a kitchen, grocery list or recipes works only with household 1 (your family's setup). Suggested:
      keep it for your own households until launch, then make it a link between any two households that both
      accept, or drop it.
-  3. Catalog foods: any household's edit changes the food for everyone. Suggested: an edit makes a copy for that
-     household; only the operator changes the shared catalog.
+  3. Catalog foods: done 2026-12-22. A household's foods are its own, its edit of a shared one makes its own copy, and
+     only the owner changes the shared catalog. Food pictures work the same way.
   4. A removed household's recipes and photos go to household 1. Suggested: delete them, except recipes other
      households have planned or copied, which become library-owned (no household).
 

@@ -60,6 +60,8 @@ Weighing gotchas found so far:
 `POST /api/foods/label` with `{name, brand, serving, serving_g, kcal, protein_g, carbs_g, fat_g, fiber_g,
 sugar_g, sat_fat_g, sodium_mg, cholesterol_mg, potassium_mg}`. The same name + brand updates instead of
 duplicating, so re-running is safe.
+- A food belongs to the household that adds it. For the shared list (restaurant dishes, anything a starter-library
+  recipe of another household needs) add `"shared": true`; only the owner's household can.
 - Restaurant dish: add `"restaurant": true` and brand `"Restaurant · <Cuisine>"`. Those show in the diary's Food
   list and are never matched to a recipe ingredient. Plain dish names, no chain names, realistic restaurant
   portions with grams.

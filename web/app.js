@@ -696,12 +696,14 @@ const deviceLabel = () => {
 // Sign in, or make an account. A new account then picks or joins a household (joinHousehold).
 function joinAccount(main) {
   let mode = S.get('inviteCode') ? 'new' : 'in';
+  let askCode = !!S.get('inviteCode') || !S.get('apiKey'); // an old invite link's household key serves instead of a code
   main.innerHTML = `<div class="join stack"><h1>Welcome to Meal Prep</h1>
     <p class="muted">You're connected. Sign in with your email and password, so your food diary and calorie targets are your own.</p>
     <form class="card stack" id="j-form">
       <div class="seg" id="j-mode"><button type="button" data-mode="in">Sign in</button><button type="button" data-mode="new">New account</button></div>
       <label class="f"><span>Email</span><input type="email" name="email" autocomplete="username" inputmode="email" required></label>
       <label class="f"><span>Password</span><input type="password" name="password" required><small class="muted" id="j-hint"></small></label>
+      <label class="f" id="j-codef" hidden><span>Invite code</span><input type="text" name="code" value="${esc(S.get('inviteCode') || '')}" autocomplete="off" autocapitalize="off" spellcheck="false"><small class="muted">From the person who invited you. Opening their invite link fills it in.</small></label>
       <button class="btn primary" id="j-go"></button>
       <button type="button" class="linkbtn" id="j-forgot">Forgot your password?</button>
       <small class="muted" id="j-legal" hidden>${NOT_ADVICE} ${legalLinks()}</small></form>
@@ -717,22 +719,28 @@ function joinAccount(main) {
     $('#j-hint', main).textContent = isNew ? 'At least 8 characters.' : '';
     $('#j-forgot', main).hidden = isNew;
     $('#j-legal', main).hidden = !isNew;
+    $('#j-codef', main).hidden = !(isNew && askCode);
   };
   $('#j-mode', main).onclick = (e) => { const b = e.target.closest('[data-mode]'); if (!b) return; mode = b.dataset.mode; upd(); form.email.focus(); };
   upd();
+  // A server that lets anyone sign up (SIGNUP=open), or one from before invites were needed, doesn't ask for a code.
+  api('/health', { nocache: true, noSignOut: true }).then((h) => { if (h.signup !== 'invite' && !S.get('inviteCode')) { askCode = false; upd(); } }).catch(() => {});
   $('#j-forgot', main).onclick = () => forgotPassword(form.email.value.trim());
   if ($('#j-old', main)) $('#j-old', main).onclick = () => { S.set('legacyJoin', true); render(); };
   form.onsubmit = async (e) => {
     e.preventDefault();
     const email = form.email.value.trim(), password = form.password.value;
     if (!email || !password) return;
+    const code = mode === 'new' && askCode ? form.code.value.trim() : '';
     $('#j-go', main).disabled = true; // a second tap would make a second account or count a second wrong try
     try {
-      const r = await POST(mode === 'new' ? '/api/auth/signup' : '/api/auth/login', { email, password, label: deviceLabel() });
+      const r = await POST(mode === 'new' ? '/api/auth/signup' : '/api/auth/login', { email, password, label: deviceLabel(), ...(code ? { code } : {}) });
+      if (code) S.set('inviteCode', code); // joinHousehold fills it in
       accountSignedIn(main, r, mode === 'new' ? 'Your account is made.' : '');
     } catch (err) {
       $('#j-go', main).disabled = false;
       if (err.status === 409 && mode === 'new') { mode = 'in'; upd(); }
+      else if (mode === 'new' && [400, 404].includes(err.status) && /invite/i.test(err.message)) { askCode = true; upd(); form.code.focus(); }
       fail(err);
     }
   };
@@ -753,18 +761,18 @@ function joinHousehold(main, me) {
     <p class="muted">Signed in as <b>${esc(me.account.email)}</b>. Now pick your household: the people you share a kitchen, grocery list and meal plan with.</p>
     <form class="card stack" id="h-form">
       <label class="f"><span>Your name</span><input type="text" name="name" autocomplete="given-name" maxlength="60" required><small class="muted">What the others in your household see.</small></label>
-      <label class="row" style="gap:8px;align-items:flex-start;flex-wrap:nowrap"><input type="radio" name="hh" value="join"><span><b>Join a household</b><br><small class="muted">With the invite code someone sent you (it's in their invite link).</small></span></label>
+      <label class="row" style="gap:8px;align-items:flex-start;flex-wrap:nowrap"><input type="radio" name="hh" value="join" required><span><b>Join a household</b><br><small class="muted">The one of the person who invited you: you share their kitchen, grocery list and meal plan.</small></span></label>
       <label class="f" id="h-codef"><span>Invite code</span><input type="text" name="code" value="${esc(code)}" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
       <label class="row" style="gap:8px;align-items:flex-start;flex-wrap:nowrap"><input type="radio" name="hh" value="own"><span><b>Start my own</b><br><small class="muted">Your own kitchen, grocery list and meal plan. You can invite people from Settings.</small></span></label>
       <button class="btn primary" id="h-go"></button></form>
     <button class="linkbtn" id="h-out">Sign out</button></div>`;
   const form = $('#h-form', main);
-  form.hh.value = code ? 'join' : 'own';
+  if (!code) form.hh.value = 'own'; // with a code both are possible (a tester starts their own), so it is theirs to pick
   const upd = () => {
     const join = form.hh.value === 'join';
     $('#h-codef', main).hidden = !join;
     form.code.required = join;
-    $('#h-go', main).textContent = join ? 'Join' : 'Start my household';
+    $('#h-go', main).textContent = join ? 'Join' : form.hh.value ? 'Start my household' : 'Continue';
   };
   form.onchange = upd; upd();
   $('#h-out', main).onclick = () => accountSignOut();
@@ -906,6 +914,16 @@ function signInAccount(r) {
 }
 function signOut() { S.set('profileId', null); S.set('personToken', null); S.set('authToken', null); S.set('account', null); viewPid = null; }
 const onAccount = () => !!S.get('authToken');
+// Is this the owner (GET /api/household)? Only the owner changes the food pictures and foods every household sees.
+// Asked once per sign-in; offline counts as no.
+let ownerIs = null;
+async function isOwner() {
+  const who = S.get('authToken') || S.get('apiKey') || '';
+  if (!ownerIs || ownerIs.who !== who) {
+    try { ownerIs = { who, yes: !!(await api('/api/household', { nocache: true })).owner }; } catch { return false; }
+  }
+  return ownerIs.yes;
+}
 const signedIn = () => !!(S.get('authToken') || S.get('personToken'));
 // Sign this device out of its account (the server forgets the token), then back to the sign-in page.
 async function accountSignOut() {
@@ -952,6 +970,7 @@ function viewSettings(main) {
       ${[['share_diary', 'My food diary', 'What I eat, day by day'], ['share_weight', 'My weight log', 'The weights I log and the chart'], ['share_profile', 'My details and targets', 'Height, weight, goal and calorie targets']].map(([k, l, d]) => `<label class="row" style="gap:8px;align-items:flex-start;flex-wrap:nowrap"><input type="checkbox" data-share="${k}" ${currentProfile()[k] ? 'checked' : ''}><span><b>${l}</b><br><small class="muted">${d}</small></span></label>`).join('')}</div>` : ''}
     <div class="card stack"><h2>Invite someone<span class="muted" id="hh-name" style="font-weight:400;font-size:.9rem"></span></h2><p class="muted">${onAccount() ? "Send this link to one person. It holds a code that lets them join your household, to share your kitchen, grocery list and plan; it works once, for 7 days. They can start their own household instead. For your own other device, open the link there and sign in with your email." : "Send this link to someone new, or to your own other device (tap Sign in there). A new person starts their own household, or joins yours to share your kitchen, grocery list and plan. It contains your household's key, so send it privately (a direct text, not a group chat)."}</p>
       <p class="muted" id="hh-shared" style="margin:0" hidden></p>
+      ${!onAccount() && currentProfile() ? '<label class="row" style="gap:8px;align-items:flex-start;flex-wrap:nowrap"><input type="checkbox" id="inv-code"><span>For someone outside your household: send a one-time code, not your household\'s key<br><small class="muted">They make an account and start their own household, or join yours. It works once, for 7 days.</small></span></label>' : ''}
       <label class="row" style="gap:8px"><input type="checkbox" id="inv-scan"> Let them use photo scanning (needs the owner PIN)</label>
       <div class="row"><button class="btn primary" id="share">${icon('upload')}Share invite link</button><button class="btn" id="copy-inv">${icon('copy')}Copy</button></div></div>
     <div class="card stack" id="hh-card" hidden><h2>Other households</h2><p class="muted">A family that doesn't live with you gets its own household, with its own people, plan, notes, photos and diaries. You choose whether it shares your kitchen, grocery list and recipes, and you can invite its people or move yours there. New people can also start their own from any invite link. Everyone sees every recipe. Sharing recipes lets both households edit each other's and keep one set of favourites. Needs the owner PIN.</p>
@@ -961,7 +980,7 @@ function viewSettings(main) {
       <div class="row">${canScan() ? '<button class="btn" id="scan-off">Turn off here</button>' : '<button class="btn primary" id="scan-on">Turn on for this device</button>'}<button class="btn" id="scan-what">What a scan sends</button><button class="btn" id="scan-man">Manage devices</button></div></div>
     <div class="card stack"><h2>Look</h2><div class="seg" id="theme">${[['auto', 'Match my device'], ['light', 'Light'], ['dark', 'Dark']].map(([k, l]) => `<button data-th="${k}" class="${S.get('theme', 'auto') === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
     <div class="card stack"><h2>Food photos</h2><p class="muted">Recipes without a photo get one found online automatically (free-licence photos from Wikimedia Commons, saved on the PC; single foods get a pre-made AI-generated picture). On a recipe you can swap a wrong match or upload your own.</p>
-      <div class="row"><button class="btn" id="autoph">${icon('image')}Find photos now</button><span class="muted" id="autoph-msg"></span></div></div>
+      <div class="row" id="autoph-row" hidden><button class="btn" id="autoph">${icon('image')}Find photos now</button><span class="muted" id="autoph-msg"></span></div></div>
     <div class="card stack"><h2>Backup</h2><p class="muted">The PC backs the database and photos up to Google Drive every night. You can also download everything as a file.</p>
       <div><button class="btn" id="export">Download data (JSON)</button></div></div>
     <div class="card stack"><h2>Install on your phone</h2><p class="muted">In Chrome, open the menu and choose <b>Add to Home screen</b>. It opens full screen like an app.</p></div>
@@ -1005,6 +1024,7 @@ function viewSettings(main) {
       $('#hh-shared').hidden = false;
       $('#hh-shared').textContent = `${h.name || 'This household'} shares its ${shareText(Object.fromEntries(h.shared.map((k) => ['share_' + k, 1])))} with ${h.shared_with || 'the owner\'s household'}.`;
     }
+    if (h.owner && $('#autoph-row')) $('#autoph-row').hidden = false;
     if (h.owner && $('#hh-card')) { $('#hh-card').hidden = false; $('#hh-add').onclick = addHousehold; $('#hh-man').onclick = manageHouseholds; }
   }).catch(() => {});
   api('/api/scan/status', { nocache: true }).then((r) => {
@@ -1016,10 +1036,10 @@ function viewSettings(main) {
   // sharing the same link twice reuses it.
   let invScan = null, invCode = null;
   const inviteLink = async () => {
-    const extra = {};
-    if (onAccount()) {
+    const extra = {}, coded = onAccount() || $('#inv-code')?.checked;
+    if (coded) {
       try { invCode = invCode || (await POST('/api/household/invites', {})).code; } catch (e) { fail(e); throw e; }
-      extra.code = invCode;
+      extra.code = invCode; extra.key = undefined; // the code stands in for the household's key
     }
     if ($('#inv-scan').checked) {
       invScan = invScan || await newScanToken('');
@@ -1031,7 +1051,7 @@ function viewSettings(main) {
   $('#inv-scan').onchange = () => { invScan = null; };
   const copyInvite = async () => {
     let link; try { link = await inviteLink(); } catch { return; }
-    const msg = onAccount() ? 'Invite link copied. Send it to one person; its code works once, for 7 days.' : 'Invite link copied. Send it privately; it contains the key.';
+    const msg = onAccount() || $('#inv-code')?.checked ? 'Invite link copied. Send it to one person; its code works once, for 7 days.' : 'Invite link copied. Send it privately; it contains the key.';
     try { await navigator.clipboard.writeText(link); toast(msg, 3500); } catch { prompt('Copy this link', link); }
   };
   $('#copy-inv').onclick = copyInvite;
@@ -1568,7 +1588,7 @@ const entryPhoto = (e) => `<div class="stack" id="de-pic">${e.photo_id ? `<img c
 function entryPhotoPick(s, name) {
   let file = null;
   const box = $('#de-pic', s.el);
-  $('input', box)._find = () => foundFile(() => api('/api/items/photo', { method: 'POST', body: { name: name() }, timeout: 60000 }));
+  isOwner().then((yes) => { if (yes) $('input', box)._find = () => foundFile(() => api('/api/items/photo', { method: 'POST', body: { name: name() }, timeout: 60000 })); });
   const pick = (f) => {
     file = f;
     const img = new Image(), url = URL.createObjectURL(f);
@@ -2081,7 +2101,7 @@ function labelOffer(front, opts) {
   };
 }
 // Upload the picture for a logged entry and tie it to what was logged (recipe: that recipe's own photos, only this
-// household; food: the food's picture by name, which every household sees). tie=false or nothing to tie to: a private
+// household; food: the food's picture by name, also this household's own, or everyone's when the owner uploads it). tie=false or nothing to tie to: a private
 // diary photo, deleted with the entry. Returns the photo id.
 async function uploadEntryPhoto(file, { tie = true, recipe_id = null, item = '', caption = '' } = {}) {
   const fd = new FormData();
@@ -2099,13 +2119,13 @@ async function labelQuick(front, labelFile, { date, slot }) {
   // Names to pick from: ready-made meals in the kitchen (Factor, CookUnity...) and recipe titles. Best effort.
   const [fr, rc] = await Promise.all([GET('/api/fridge').catch(() => []), GET('/api/recipes').catch(() => [])]);
   const names = [...new Set([...fr.filter((x) => x.meal).map((x) => x.name), ...rc.map((x) => x.title)])].filter(Boolean).slice(0, 300);
-  const shot = URL.createObjectURL(front);
+  const shot = URL.createObjectURL(front), owner = await isOwner();
   const s = sheet(`<h2>What is it?</h2>
     <img class="bigphoto" src="${shot}" alt="Your picture" style="margin-bottom:8px;max-height:150px;object-fit:cover">
     <div class="stack"><label class="f"><span>Food</span><input type="text" id="lq-n" list="lq-nl" placeholder="e.g. Birch beer" autocomplete="off"><datalist id="lq-nl">${names.map((n) => `<option value="${esc(n)}">`).join('')}</datalist></label>
       <div class="grid2"><label class="f"><span>Meal</span><select id="lq-slot">${SLOTS.map((x) => `<option ${x === (slot || usualSlot(null, {})) ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
         <label class="f"><span>Date</span><input type="date" id="lq-date" value="${date}"></label></div>
-      <label class="usualchk" style="margin:0"><input type="checkbox" id="lq-tie" checked><span>Use the picture as this food’s picture (everyone sees food pictures)</span></label>
+      <label class="usualchk" style="margin:0"><input type="checkbox" id="lq-tie" checked><span>Use the picture as this food’s picture (${owner ? 'everyone sees it' : 'only your household sees it'})</span></label>
       <small class="muted">It goes in your diary now. The label is read in the background, so keep using the app. When it’s done, tap Check it to fill in the calories.</small>
       <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" id="lq-go">Log it</button></div></div>`,
   { onClose: () => URL.revokeObjectURL(shot) });
@@ -2245,7 +2265,7 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
       if (pic) {
         // The picture goes with what was logged: a recipe's own photos (just this household's), or the food's
         // picture (found by name, so the kitchen, grocery list and ingredients show it too; every household sees
-        // food pictures). Unticked, or nothing to tie to: a private diary photo, deleted with the entry.
+        // the owner's). Unticked, or nothing to tie to: a private diary photo, deleted with the entry.
         payload.photo_id = await uploadEntryPhoto(pic, { tie: $('#l-tie-c', s.el)?.checked !== false, recipe_id: payload.recipe_id,
           item: step === 'kitchen' && kit ? kit.item.name : food ? shortFood(food) : payload.text, caption: payload.text || '' });
       }
@@ -2277,7 +2297,7 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
     if (tl) {
       tl.hidden = step === 'search';
       $('span', tl).textContent = step === 'recipe' ? 'Keep this picture with the recipe’s photos (only your household sees it)'
-        : 'Use it as this food’s picture (everyone sees food pictures)';
+        : `Use it as this food’s picture (${await isOwner() ? 'everyone sees it' : 'only your household sees it'})`;
     }
     foot(null, null);
     resuggest = null;
@@ -2354,7 +2374,7 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
         <label class="f"><span>Carbs (g)</span><input type="number" inputmode="decimal" id="c-c"></label><label class="f"><span>Fat (g)</span><input type="number" inputmode="decimal" id="c-f"></label>
         <label class="f"><span>Sugar (g)</span><input type="number" inputmode="decimal" id="c-s"></label><label class="f"><span>Added sugar (g)</span><input type="number" inputmode="decimal" id="c-a"></label></div>
         <label class="f"><span>Note</span><input type="text" id="c-n"></label>
-        <label class="usualchk" style="margin:0"><input type="checkbox" id="c-keep" checked><span>Save to the food list, so it can be searched next time (everyone sees it)</span></label></div>`;
+        <label class="usualchk" style="margin:0"><input type="checkbox" id="c-keep" checked><span>Save to the food list, so it can be searched next time (only your household sees it)</span></label></div>`;
       // Filled from the screenshot; corrections are kept if the person searches and comes back.
       for (const [id, k] of [['#c-k', 'kcal'], ['#c-p', 'protein_g'], ['#c-c', 'carbs_g'], ['#c-f', 'fat_g'], ['#c-s', 'sugar_g'], ['#c-a', 'added_sugar_g']]) if (custom?.[k] != null) { $(id, body).value = custom[k]; $(id, body).oninput = (e) => { custom[k] = e.target.value; }; }
       if (custom?.kcal != null || custom?.found >= 2) body.insertAdjacentHTML('afterbegin', '<p class="muted" style="margin-top:0">Read from your screenshot: check the numbers. A label’s are for one serving.</p>');
@@ -2437,7 +2457,7 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
           const fld = (id, k, l) => `<label class="f"><span>${l}</span><input type="number" inputmode="decimal" id="${id}" data-k="${k}" value="${esc(typedNut[k] ?? '')}"></label>`;
           $('#k-nut', body).innerHTML = `<p class="muted" style="margin:0 0 6px" id="k-why"></p>
             <div class="grid2">${fld('k-k', 'kcal', 'Calories')}${fld('k-pr', 'protein_g', 'Protein (g)')}${fld('k-c', 'carbs_g', 'Carbs (g)')}${fld('k-ft', 'fat_g', 'Fat (g)')}</div>
-            <label class="usualchk" style="margin:6px 0 0"><input type="checkbox" id="k-keep" ${keepTyped ? 'checked' : ''}><span>Save to the food list, so it’s worked out for you next time (everyone sees it)</span></label>`;
+            <label class="usualchk" style="margin:6px 0 0"><input type="checkbox" id="k-keep" ${keepTyped ? 'checked' : ''}><span>Save to the food list, so it’s worked out for you next time (only your household sees it)</span></label>`;
           $$('[data-k]', $('#k-nut', body)).forEach((i) => i.oninput = () => { typedNut[i.dataset.k] = i.value; upd(); });
           $('#k-keep', body).onchange = (e) => { keepTyped = e.target.checked; };
         }
@@ -3343,12 +3363,13 @@ function onPasteImage(el, upload) {
   };
   document.addEventListener('paste', h);
 }
+const itemPicNote = (name) => `<p class="muted" style="margin:0;font-size:.85rem">Every "${esc(name)}" in the grocery list, kitchen and recipes uses this picture<span id="ipn"></span>. Tap ${icon('heart')} on your favourite.</p>`;
 function itemPhotoSheet(name) {
   let changed = false;
   const s = sheet(`<h2>${esc(name)}</h2><div class="stack">
     <div id="ip" class="stack"></div>
-    <p class="muted" style="margin:0;font-size:.85rem">Every "${esc(name)}" in the grocery list, kitchen and recipes uses the picture with the most votes. Tap ${icon('heart')} on your favourite.</p>
-    <div class="row"><button class="btn" id="if">${icon('image')}<span></span></button>
+    ${itemPicNote(name)}
+    <div class="row"><button class="btn" id="if" hidden>${icon('image')}<span></span></button>
       <label class="btn">${icon('upload')}Upload my own<input type="file" accept="image/*" hidden id="iu"></label></div>
     ${PASTE_HINT}
     <div class="row"><button class="btn danger" id="id">${icon('trash')}Remove</button><span class="spacer"></span><button class="btn" data-close>Close</button></div></div>`,
@@ -3356,19 +3377,22 @@ function itemPhotoSheet(name) {
   itemPics(s, name, () => { changed = true; });
 }
 
-// Every picture of one food (GET /api/items/photos, the default first), in a sheet with #ip (the pictures),
-// #if (find online, with a <span> label), #iu (upload), #id (remove). The big one is the default or the one
-// tapped in the strip; the hearts vote. onChange runs after anything is saved.
+// The pictures of one food this household sees (GET /api/items/photos, the default first), in a sheet with #ip (the
+// pictures), itemPicNote, #if (find online, with a <span> label), #iu (upload), #id (remove). The big one is the default
+// or the one tapped in the strip; the hearts vote. A household's own picture is only its own, and its default; the ones
+// everyone sees are the owner's to find, upload and remove. onChange runs after anything is saved.
 function itemPics(s, name, onChange) {
-  let list = [], sel = null;
+  let list = [], sel = null, owner = false;
   const cur = () => list.find((x) => x.id === sel) || list[0] || null;
   const paint = () => {
     const box = $('#ip', s.el); if (!box) return;
     const c = cur();
-    box.innerHTML = c ? `<img data-photo="${c.id}" alt="" class="ibig">${list.length > 1 || c.votes ? voteStrip(list, { sel: c.id, top: list[0].votes ? list[0].id : null }) : ''}`
+    box.innerHTML = c ? `<img data-photo="${c.id}" alt="" class="ibig">${list.length > 1 || c.votes ? voteStrip(list, { sel: c.id, top: list[0].votes ? list[0].id : null }) : ''}${c.own && !c.shared ? '<p class="muted" style="margin:0">Your own picture: only your household sees it.</p>' : ''}`
       : '<p class="muted" style="margin:0">No picture yet.</p>';
+    $('#ipn', s.el).textContent = owner ? ', the one with the most votes' : ': your own if you add one, else the one with the most votes';
+    $('#if', s.el).hidden = !owner;
     $('#if span', s.el).textContent = list.length ? 'Find another online' : 'Find one online';
-    $('#id', s.el).hidden = !(c && (c.own || c.household_id == null));
+    $('#id', s.el).hidden = !(c && (c.can_change ?? (c.own || c.household_id == null)));
     hydratePhotos(box);
   };
   const load = async (show) => {
@@ -3393,7 +3417,7 @@ function itemPics(s, name, onChange) {
   const upload = async (file) => {
     const fd = new FormData();
     fd.append('file', await shrinkImage(file)); fd.append('kind', 'personal'); fd.append('item', name);
-    try { const x = await api('/api/photos', { method: 'POST', body: fd, timeout: 60000 }); await changed(x.id, 'Picture shared'); } catch (err) { fail(err); }
+    try { const x = await api('/api/photos', { method: 'POST', body: fd, timeout: 60000 }); await changed(x.id, x.shared === 0 ? 'Picture saved for your household' : 'Picture shared'); } catch (err) { fail(err); }
   };
   $('#iu', s.el).onchange = (e) => { const file = e.target.files[0]; if (file) upload(file); e.target.value = ''; };
   onPasteImage(s.el, upload);
@@ -3402,6 +3426,7 @@ function itemPics(s, name, onChange) {
     try { await DEL(`/api/photos/${c.id}`); photoCache.delete(c.id); sel = null; await changed(undefined, 'Picture removed'); } catch (e) { fail(e); }
   };
   paint(); load();
+  isOwner().then((yes) => { owner = yes; paint(); });
 }
 
 // ---- Photos from everyone: people share pictures of a recipe or a food and vote for their favourite
@@ -3485,12 +3510,12 @@ function ingSheet(r, k) {
   const name = i.item;
   const s = sheet(`<h2>${esc(name)}</h2><div class="stack">
     <div id="ip" class="stack"></div>
-    <p class="muted" style="margin:0;font-size:.85rem">Every "${esc(name)}" in the grocery list, kitchen and recipes uses the picture with the most votes. Tap ${icon('heart')} on your favourite.</p>
-    <div class="row"><button class="btn" id="if">${icon('image')}<span></span></button>
+    ${itemPicNote(name)}
+    <div class="row"><button class="btn" id="if" hidden>${icon('image')}<span></span></button>
       <label class="btn">${icon('upload')}Upload my own<input type="file" accept="image/*" hidden id="iu"></label>
       <button class="btn danger" id="id">${icon('trash')}Remove</button></div>
     ${PASTE_HINT}
-    <button class="btn" id="ifood" title="Package size, serving and nutrition of this food, for every recipe">${icon('edit')}Edit food details</button>
+    <button class="btn" id="ifood" title="Package size, serving and nutrition of this food">${icon('edit')}Edit food details</button>
     ${r.mine ? `<div class="grid2"><label class="f"><span>Amount</span><input type="text" class="amt-n" id="iq" value="${esc(i.qty || '')}" placeholder="e.g. 1/2"></label>
       <label class="f"><span>Unit</span>${unitSelect(i.unit, { id: 'iun' })}</label></div>
       <label class="f"><span>Item</span><input type="text" id="ii" value="${esc(name)}"></label>
@@ -3499,7 +3524,7 @@ function ingSheet(r, k) {
     <div class="row"><span class="spacer"></span><button class="btn" data-close>${r.mine ? 'Cancel' : 'Close'}</button>${r.mine ? `<button class="btn primary" id="is">${icon('check')}Save</button>` : ''}</div></div>`,
   { onClose: () => { if (changed) render(); } });
   itemPics(s, name, () => { changed = true; });
-  $('#ifood', s.el).onclick = () => { s.close(); foodSheet(i); };
+  $('#ifood', s.el).onclick = () => { s.close(); foodSheet(i, r); };
   if (r.mine) $('#is', s.el).onclick = async (e) => {
     const item = $('#ii', s.el).value.trim();
     if (!item) { toast('Give the ingredient a name'); $('#ii', s.el).focus(); return; }
@@ -3511,12 +3536,13 @@ function ingSheet(r, k) {
   };
 }
 
-// Edit food: the catalog food an ingredient is weighed against (what the calorie estimate uses), shared by every
-// recipe: name, package size (the 12 oz in the can), serving and nutrition per serving. A name with no catalog
-// match starts a new food (the label endpoint). `edited` keeps the USDA re-import from undoing a change.
-async function foodSheet(ing) {
-  let found;
-  try { found = (await api(`/api/foods/match?item=${encodeURIComponent(ing.item)}&prep=${encodeURIComponent(ing.prep || '')}&unit=${encodeURIComponent(ing.unit || '')}`)).foods; } catch (e) { return fail(e); }
+// Edit food: the catalog food an ingredient is weighed against (what the calorie estimate uses): name, package size
+// (the 12 oz in the can), serving and nutrition per serving. A name with no catalog match starts a new food (the label
+// endpoint). Foods are the household's own; changing a shared one (USDA) saves the household's own version of it, but
+// the owner changes it for everyone. A recipe is weighed with the foods of the household it belongs to (`r`).
+async function foodSheet(ing, r) {
+  let found, owner = false;
+  try { ({ foods: found, keeper: owner } = await api(`/api/foods/match?item=${encodeURIComponent(ing.item)}&prep=${encodeURIComponent(ing.prep || '')}&unit=${encodeURIComponent(ing.unit || '')}`)); } catch (e) { return fail(e); }
   const nf = ([k, l, u]) => `<label class="f"><span>${l}${u ? ' ' + u : ''}</span><input type="number" inputmode="decimal" step="any" min="0" data-k="${k}"></label>`;
   const s = sheet(`<h2>Edit food</h2><div class="stack">
     <p class="muted" style="margin:0;font-size:.85rem" id="fd-note"></p>
@@ -3528,14 +3554,17 @@ async function foodSheet(ing) {
       <label class="f"><span>Serving weight g</span><input type="number" inputmode="decimal" step="any" min="0" id="fd-g"></label></div>
     <b>Per serving</b>
     <div class="grid2 g4">${LABEL_FIELDS.map(nf).join('')}</div>
-    <small class="muted">Changes the food for every recipe that uses it. The serving weight in grams is what lets the calorie estimate use these numbers.</small>
+    <small class="muted" id="fd-who"></small>
+    <small class="muted">The serving weight in grams is what lets the calorie estimate use these numbers.</small>
     <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" id="fd-s">Save</button></div></div>`);
   const el = s.el;
   let cur = null, rest = [];
   const fill = (f) => {
     cur = f;
-    $('#fd-note', el).textContent = f ? (f.source === 'usda' ? 'From the USDA food list.' : f.source === 'label' ? 'Saved from a label.' : 'Your own food.')
+    $('#fd-note', el).textContent = f ? (f.source === 'usda' ? 'From the USDA food list.' : f.source === 'label' ? 'Saved from a label.' : f.shared ? 'From the food list.' : 'Your own food.')
       + ` Used by every recipe and list that matches "${ing.item}".` : `No food in the list matches "${ing.item}" yet. Fill this in to add it.`;
+    $('#fd-who', el).textContent = (f && f.shared ? (owner ? 'Everyone uses this food: saving changes it for every household.' : 'Saving keeps your household\'s own version; other households don\'t see it.')
+      : 'Only your household sees this food.') + (r && !r.mine ? ' This recipe\'s calories stay as they are, because another household added it: copy it to use your numbers.' : '');
     $('#fd-n', el).value = f ? f.name : ing.item;
     const sizes = f && f.package ? f.package.split(/\s*·\s*/).filter(Boolean) : [];
     rest = sizes.slice(1);
@@ -6365,8 +6394,8 @@ async function noteItemSheet(text) {
   };
   const paint = () => { const box = $('#ni', s.el); if (!box) return; box.innerHTML = items.map((n, i) => `<div class="card ni">${card(n, i)}</div>`).join(''); hydratePhotos(box); };
   paint();
-  // no picture and never looked for one: look now, then show it
-  info.forEach((x) => {
+  // no picture and never looked for one: the owner's app looks now, then shows it (else the PC looks in the background)
+  if (await isOwner()) info.forEach((x) => {
     if (x.photo_id || x.tried) return;
     api('/api/items/photo', { method: 'POST', body: { name: x.name }, timeout: 60000 }).then((r) => { x.photo_id = r.id; paint(); }).catch(() => { x.tried = true; });
   });

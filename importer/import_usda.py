@@ -72,7 +72,7 @@ NEW_COLUMNS = {
     "fiber_g": "REAL", "sugar_g": "REAL", "added_sugar_g": "REAL", "sat_fat_g": "REAL", "sodium_mg": "REAL",
     "cholesterol_mg": "REAL", "potassium_mg": "REAL",
     "per100": "TEXT DEFAULT ''", "portions": "TEXT DEFAULT ''", "package": "TEXT DEFAULT ''",
-    "edited": "INTEGER DEFAULT 0",
+    "edited": "INTEGER DEFAULT 0", "household_id": "INTEGER", "copy_of": "INTEGER",
 }
 
 FRACTIONS = {0.25: "¼", 0.5: "½", 0.75: "¾", 0.33: "⅓", 0.333: "⅓", 0.67: "⅔", 0.667: "⅔"}
@@ -176,7 +176,11 @@ def ensure_columns(con) -> None:
     for col, decl in NEW_COLUMNS.items():
         if col not in have:
             con.execute(f"ALTER TABLE foods ADD COLUMN {col} {decl}")
-    con.execute("CREATE UNIQUE INDEX IF NOT EXISTS foods_source ON foods(source, source_id) WHERE source <> ''")
+    # As server/app.py's _foods_migrate: these are the shared foods (household_id NULL); a household's own version of
+    # one (copy_of) is a row of its own and is left alone.
+    con.execute("DROP INDEX IF EXISTS foods_source")
+    con.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_foods_shared ON foods(source, source_id) "
+                "WHERE source <> '' AND household_id IS NULL")
 
 
 def load(rows: list[dict]) -> tuple[int, int]:
@@ -185,11 +189,11 @@ def load(rows: list[dict]) -> tuple[int, int]:
     con = sqlite3.connect(DB_PATH, timeout=30)
     con.execute("PRAGMA busy_timeout=30000")
     ensure_columns(con)
-    have = {r[0] for r in con.execute("SELECT source_id FROM foods WHERE source='usda'")}
+    have = {r[0] for r in con.execute("SELECT source_id FROM foods WHERE source='usda' AND household_id IS NULL")}
     cols = list(rows[0])
     upd = [c for c in cols if c not in ("source", "source_id")]
     sql = (f"INSERT INTO foods({','.join(cols)}) VALUES({','.join('?' * len(cols))}) "
-           f"ON CONFLICT(source, source_id) WHERE source <> '' DO UPDATE SET "
+           f"ON CONFLICT(source, source_id) WHERE source <> '' AND household_id IS NULL DO UPDATE SET "
            + ",".join(f"{c}=excluded.{c}" for c in upd)
            + " WHERE COALESCE(foods.edited, 0) = 0")  # a food changed by hand (Edit food) keeps its changes
     with con:

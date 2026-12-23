@@ -33,10 +33,13 @@ private to their household and its recipe-sharing group (`rgroup()`), except the
 categories, opening, copy, plan, shop, made, diary, photos, scan matching). The owner's recipes became the library
 once (meta `recipe_library`); after that the owner (`_library_keeper()`: the operator account, or household 1 on the
 old key sign-in) ticks "In the starter library" on a recipe. `_own_recipe()` (409, not 403, which the app reads as a bad key) guards
-changes, `/copy` makes an editable copy. Photos: `household_id` NULL = found online (shared); a household sees its
-own, shared, step and item pictures, and every recipe cover (`PHOTO_VISIBLE`); the gallery lists only its own and
-shared ones. `kind='meal'` = a diary photo (private, not in the gallery, deleted with the entry). `photos.shared` = 1:
-every household sees it (`profile_id` = who shared it); covers and item pictures always are. See Photo votes. Household admin
+changes, `/copy` makes an editable copy. Photos: `household_id` NULL = found online, `shared` = 1 = its household shares
+it (`profile_id` = who). `_pvis()` is the SQL for "may see", used by every route that lists, serves or takes a photo id
+(`_seen_photo`): its household's own; food pictures that are found online or shared; and what belongs to a recipe the
+request may see: its cover, its steps' pictures, its found-online or shared photos. So a private recipe's pictures are as
+private as the recipe, and `steps[].photo_id` / `cover_photo_id` only take a photo the household sees itself. The gallery lists
+its own and those found online for recipes it may see. `kind='meal'` = a diary photo (private, not in the gallery,
+deleted with the entry). See Item pictures and Photo votes. Household admin
 endpoints need household 1 plus `ADMIN_PIN`, except `POST /api/households/start`: any valid key, no PIN, makes a
 household (nothing shared) with its first person and returns its key (max 10 a day). `viewJoin` offers it to a new
 user as "Start my own": preselected after an ordinary invite (`mp.invite`), "Join" preselected for a household's own
@@ -51,7 +54,15 @@ one) may change each other's (`_own_recipe`, `mine`); `rh()` keys `recipe_fav`. 
 rows into household 1's list when turned on (grocery through `_grocery_add`, so duplicates merge) and, when turned
 off, leaves the list with the owner and copies usual kinds / favourites back; unsharing the kitchen drops that
 household's `plan_use`. The startup migration (meta `households`) gave everything to
-household 1. Item pictures, the food catalog, scan devices and `autophoto` stay global.
+household 1. The shared part of the food catalog, food pictures found online or uploaded by the owner, scan devices
+and `autophoto` are global.
+Limits per household (`HH_LIMITS`, `_hh_hit`; the owner's household has none): uploads 200 an hour, scans 60 a day, recipe links 60 an
+hour, pictures from links 200 an hour, online food searches 60 an hour (429). `photos.bytes` adds up to a household's
+photo space (`_photo_room`, `PHOTO_CAP_MB`, 413). `BodyLimit` (ASGI middleware) refuses a body that is too big by its Content-Length,
+else while it comes in, before anything is stored; for `/api/photos` and `/api/scan` it also checks the sign-in first,
+because FastAPI reads a form to the end before the route's own check runs. Everything but an upload is limited to 4 MB.
+`/docs`, `/redoc` and `/openapi.json` are off unless `API_DOCS=1`; `/tunnel-url` answers only this PC and the home network
+(cloudflared also connects from this PC, so a request with its headers counts as remote).
 People sign in with name + password (`profiles.pass_hash`, PBKDF2; '' = not set, the first `/api/login` sets it;
 the owner's reset clears it). A sign-in creates a `sessions` row (token hash); the app sends `X-Person-Token`.
 `GET /api/diary` rows carry the recipe's `recipe_servings` and `serving_size`, so the app can say what "1 serving" is.
@@ -70,8 +81,8 @@ Accounts (backlog 2, being built in steps; the household-key sign-in above stays
 under Web): `accounts` (email
 lowercased + PBKDF2 hash, 600,000 rounds; older hashes are redone at the next sign-in), `auth_sessions` (SHA-256 of a
 random token sent as `Authorization: Bearer`, 180 days, slides once an hour), `auth_codes` (6-digit reset / email
-codes: 15 minutes, 5 tries, one per purpose), `rate_limits` (key + time: sign-up, sign-in, forgot, join, PIN; a table
-so several servers could share it) and `invites`. `profiles.account_id` (unique) says which account signs in as a
+codes: 15 minutes, 5 tries, one per purpose), `rate_limits` (key + time: sign-up, sign-in, forgot, join, PIN and the
+limits per household; a table so several servers could share it) and `invites`. `profiles.account_id` (unique) says which account signs in as a
 person; NULL = a person without the app (item 1). `require_auth` (every data route, `auth`) resolves Bearer → account
 → person → household into `_ACCT`/`_ME`/`_HH`; 401 = sign in, 412 `no_household` / `verify_email` = signed in but not
 ready (`require_account`, `auth_account`, is enough for the account and household-setup routes). Without a Bearer it
@@ -81,7 +92,12 @@ means household 1). `_me`/`_require_me` use the account's person on the Bearer p
 `sessions`, `logout-all`, and `link` (a person signed in the old way, with `X-Person-Token`, gets an account; their old
 sessions end and the household-name sign-in is refused for that person). Households: `POST /api/household` (start one),
 `PUT` (rename), `/api/household/invites` (single-use 7-day codes, only the hash stored; with `profile_id` the joiner
-claims that person-without-the-app), `POST /api/invites/join`. Mail: `server/mailer.py` (SMTP if `SMTP_HOST`, else
+claims that person-without-the-app), `POST /api/invites/join`. Sign-up needs an invite (`SIGNUP=invite`, the default; `open` =
+anyone, needed for the very first account when `LEGACY_AUTH=0`): `POST /api/auth/signup` takes the same `code`, or, while `LEGACY_AUTH`, a household's
+`X-API-Key` instead. The code then belongs to that account (`invites.account_id`), so one code makes one account, and is
+used up when they join that household or start their own; someone who stops in between signs in again and goes on
+(7 more days). A bad, used or expired code is always the same 404, counted per address. `/health` says `signup`, so
+the app knows whether to ask. Mail: `server/mailer.py` (SMTP if `SMTP_HOST`, else
 `data/mail.log`). Operators: accounts in `OPERATOR_EMAILS` **with a verified email** plus `ADMIN_PIN` (`_owner`); the
 household list gives them counts only. Never call `_rate_*` or `db_quiet()` inside `db(True)`: both take `_lock`,
 which isn't reentrant.
@@ -174,7 +190,15 @@ Food catalog (`foods`): the recipe sheet's 66 foods plus ~6,900 generic foods fr
 FoodData Central SR Legacy (public domain), loaded by `importer/import_usda.py`. The importer
 downloads the zip into `data/usda/` (never the repo), skips baby/fast/restaurant food, and upserts
 on (`source`='usda', `source_id`=fdc_id), so re-running updates instead of duplicating and
-hand-entered rows are never touched. `kcal`/macros/`fiber_g`/`sugar_g`/`sat_fat_g`/`sodium_mg`/
+hand-entered rows are never touched. Whose food it is: `foods.household_id` NULL = shared by everyone (USDA, the
+sheet's foods, the seeded restaurant dishes and snacks), else the household that added it (typed in, from a label, picked
+online), and only that household sees it. Changing a shared food saves the household's own copy (`copy_of` = the original's
+id), which takes the original's place for that household (`_save_food`; the old id finds it too, `_food_by_id`); only
+the owner (`_library_keeper`) changes the shared row, and adds shared ones with `shared: true`. **Every query on
+`foods` selects from `_foods_of(scope)`**, never from the table; scope = `_food_scope()` (this household, and its
+recipe group's household: one that shares recipes with the owner also gets the owner's label foods, so shared recipes
+weigh the same). Unique: (source, source_id) among the shared rows and within each household. A migration (meta
+`foods_household`) gave the typed and online foods from before to household 1 (older label foods stay shared). `kcal`/macros/`fiber_g`/`sugar_g`/`sat_fat_g`/`sodium_mg`/
 `cholesterol_mg`/`potassium_mg` are for `serving` (USDA's first household measure; "1 medium" for
 fruit and vegetables); `per100` (JSON per 100 g) and `portions` (JSON `[{label, g}]`) let the app
 work out any measure. `package` is typical US shelf sizes from `server/packages.py` (keyword
@@ -227,7 +251,8 @@ Edit food (`foodSheet`, opened from `ingSheet` on a recipe page): `GET /api/food
 ingredient row is weighed against; `PUT /api/foods/{id}` saves name, package, serving, serving_g and per-serving
 nutrients (`per100` updated for changed nutrients, all of them if the serving weight changed; `portions` gets the
 serving first). It sets `foods.edited`, which the USDA importer's upsert respects (`WHERE edited = 0`). No match =
-`POST /api/foods/label`. The catalog is global, so any household's edit applies to all.
+`POST /api/foods/label`. The owner's edit of a shared food applies to all; anyone else's makes their own copy (see Food
+catalog), and the sheet says which.
 Nutrition labels (`web/label.js`, recipe editor → Scan a label): no AI. The receipt reader (`Receipt.readText`)
 reads the photo on the device, `parseLabel` takes serving size/grams, servings, net weight and each nutrient
 (OCR fixes: "Og" → 0g, a g read as 9 resolved against the %DV, sugar/fiber > carbs dropped). The person checks it
@@ -298,7 +323,7 @@ the size off the end of the name (`sizeOf`, misread digits S→5 B→8 b/h→5) 
 it ("2 × 59 oz each", "0.41 lb", "1 each") with `count` = how many; squashed words with one misread letter
 are split against `VOCAB` (`segment`: "milkihole" → milk whole).
 Log food (diary button and meal-card Add) opens `logChooser`: camera → `labelOffer` ("Nutrition label too?"): Skip → `logFront` = `snapPhoto('meal')` on scan-enabled
-devices, else `logSheet` with the photo attached; Take the label → `labelMeal` (`Label.readLabel` on the device, check sheet, `POST /api/foods/label` with `typed: true`, then `logSheet({ food, photo })` on a client-built food object; the label image isn't stored). `logSheet` ties its attached picture on save (`#l-tie-c` ticked): recipe → `kind='personal'` + `recipe_id` (household-only), food/typed → `kind='personal'` + `item=<name>` (a shared food picture), else `kind='meal'`; only `kind='meal'` photos are deleted with the entry; "Make it now" (today) → `logSheet({cooking})`, whose
+devices, else `logSheet` with the photo attached; Take the label → `labelMeal` (`Label.readLabel` on the device, check sheet, `POST /api/foods/label` with `typed: true`, then `logSheet({ food, photo })` on a client-built food object; the label image isn't stored). `logSheet` ties its attached picture on save (`#l-tie-c` ticked): recipe → `kind='personal'` + `recipe_id` (household-only), food/typed → `kind='personal'` + `item=<name>` (the food's picture: this household's own, or everyone's from the owner), else `kind='meal'`; only `kind='meal'` photos are deleted with the entry; "Make it now" (today) → `logSheet({cooking})`, whose
 recipe step switches Already made / Cooking it: cooking runs `startCooking` (no diary row or deduction; a plan row
 with `shop: false, have: true` (`have` sets `shopped`, so `/api/plan/shop` skips it), or the existing unmade one, then cook mode, where Made it / Log it are as usual); screenshot → `Label.readShot` (same reader, `parseShot`:
 panels go to `parseLabel`, app/menu text in either word order) pre-filling the Custom tab, falling back to
@@ -344,15 +369,18 @@ library: exact, then a shorter name ending in the same word, then the name run t
 tries any name ending in the same word) and stores a copy of the .jpg (`source_url` `ai:<name>`). No picture in
 the library = none (the key is marked tried). A background thread (`_autofill_items`,
 started by those GETs) fills grocery/fridge names (not Household) and the ingredients of opened
-recipes, 2 s apart. Removing the last picture marks the key tried so it isn't refilled.
+recipes, 2 s apart. Removing the last picture everyone sees marks the key tried so it isn't refilled. An uploaded food picture is
+its household's own (`shared` 0): only it sees it, and before any other. The owner's uploads are shared. The pictures
+everyone sees are the owner's (`_library_keeper`) to replace (`POST /api/items/photo`), edit or delete, and only the
+owner starts `POST /api/photos/autofill`; others get 409, and the app hides those buttons (`isOwner()`,
+`can_change` on each picture).
 
 Photo votes: `photo_votes` (profile_id, subject, photo_id), primary key (profile_id, subject), subject `r:<recipe_id>`
 or `i:<item_key>`, so each person has one favourite per recipe or food and voting again moves it. Needs a signed-in
-person (`_require_me`); only photos everyone sees can be voted for (`_votable`: shared, found online, or a food
-picture). A recipe's winner is written into `cover_photo_id` by `_recompute_cover` (after a vote, unvote, unshare,
+person (`_require_me`); only photos everyone sees can be voted for (`_votable`: shared or found online). A recipe's winner is written into `cover_photo_id` by `_recompute_cover` (after a vote, unvote, unshare,
 delete, a person or household removed): most votes; a tie keeps the current cover; no votes leaves the cover as it is.
 The owner setting a cover marks it shared and, once anyone has voted, counts as the owner's vote (`_cover_picked`), so
-the owner's pick wins ties but not more votes. Food pictures: `_with_item_photos` takes most votes, then newest;
+the owner's pick wins ties but not more votes. Food pictures: `_with_item_photos` takes the household's own, then most votes, then newest;
 uploads add a candidate (no longer replace), "Find another" replaces only found-online pictures nobody voted for.
 `POST/DELETE /api/photos/{id}/vote`, `POST /api/photos/{id}/share` (own household's; a diary meal photo needs
 `recipe_id` and becomes a `personal` photo of the recipe, so it outlives the entry; unsharing drops its votes and its
@@ -367,7 +395,7 @@ Note bullets (Ideas & notes): `noteItems` in `web/app.js` turns a bullet into fo
 before ":" split on "/" and "or"; a comma list right after the ":" replaces the head when it has 3+
 foods). `POST /api/items/lookup` returns each name's `photo_id`, kitchen rows and open grocery rows
 (`_like_food`: `same_food` = exact, or one name's item-key words inside the other's = similar) and
-queues the names for `_autofill_items`. The sheet asks `/api/items/photo` at once for names never tried.
+queues the names for `_autofill_items`. The owner's sheet asks `/api/items/photo` at once for names never tried.
 
 Recipe import (`server/recipe_import.py`): `POST /api/recipes/import {url}` fetches the page on the PC (the
 browser can't, CORS) and reads the schema.org Recipe JSON-LD (`@graph`, `@type` lists, HowToSection steps,
@@ -406,7 +434,9 @@ cream is never weighed by USDA's "1 cup, whipped" measure unless the row says wh
 USDA group prefixes like "Fish," skipped; plain/raw beats prepared) and weighed by `_grams`: weights
 directly, cups/tbsp/tsp and counts (large, cloves, stalks) through the food's `portions`, a size in the
 unit ("24oz Can") or the food's typical `package` for a bare can. Nothing is guessed when no measure fits;
-items with no amount and water are skipped. The app prefers typed-in values and scales by the stepper.
+items with no amount and water are skipped. A recipe is weighed with the shared foods plus its own household's
+(`_recipe_foods`), whoever opens it and in background work, so nobody else's food can change its stored `est_*`; what a person
+swaps in or adds (`mods`) is weighed with theirs. The app prefers typed-in values and scales by the stepper.
 Amounts are as eaten (`_as_eaten`, also in `mods_delta`): `ingredients.eaten` ('3 tbsp'; '0' = none) replaces the
 written amount, which stays what's cooked with and shopped for. With none set, frying oil (`_fry_oil`: an "oil" row whose
 prep says fry, or a cup+ while a step fries) counts `FRY_OIL_TBSP` (1 tbsp) a serving, no more than the written amount.
@@ -533,7 +563,10 @@ household key. A 401 "Sign in…" on the Bearer path signs the device out (`noSi
 `#/join` (no household, or `verify_email` → `joinVerify`). Settings → You: an account's email (confirm), password,
 email change and Devices (`/api/auth/sessions`); a person on the old sign-in gets "Use an email sign-in"
 (`/api/auth/link`). From an account, an invite link carries a new single-use code (`code`, from
-`POST /api/household/invites`) and no key; opening it stores `mp.inviteCode` for `joinHousehold`. GET responses are cached in `localStorage` so the last copy
+`POST /api/household/invites`) and no key; opening it stores `mp.inviteCode`, which fills in the New account form's Invite code
+(`joinAccount`; shown when the server asks for one and the device has no household key) and `joinHousehold`, where the person
+picks Join or Start my own. On the old sign-in the link carries the household's key, unless **For someone outside your
+household** is ticked: then it is a code link too. GET responses are cached in `localStorage` so the last copy
 shows when the PC is off. On a network failure the app re-reads the Gist (GitHub API, not the CDN
 raw URL, which caches for minutes) and retries once. Photos are fetched with the key and shown as
 blob URLs. Ingredient quantities scale by parsing numbers/fractions in the qty text.
@@ -543,7 +576,9 @@ Bottom tab bar (6 tabs, Food diary first) under 900 px, sidebar above (each page
 
 ## Tests
 
-No test suite yet. `tools/isolation_check.py <scratch server>` checks that one household can't read or change
-another's private rows (two new accounts; run it on a fresh scratch data folder, sign-ups are rate limited). What was run: every endpoint with `curl`, the sheet import twice (second run
+No test suite yet. `tools/isolation_check.py <scratch server> <its API_KEY> [<its data folder>]` checks that one household can't
+read or change another's private rows, foods, food pictures and private recipes' pictures, that its foods don't change a
+library recipe's calories, and that sign-up needs an unused invite (exit 1 on a leak). Run it on a fresh scratch data
+folder (sign-ups are rate limited) with `API_DOCS=1`, which it reads the routes from. What was run: every endpoint with `curl`, the sheet import twice (second run
 adds nothing), `backup.py` restore check, and a jsdom run of every route plus scale → grocery,
 log-a-recipe and week → grocery flows with zero console errors.

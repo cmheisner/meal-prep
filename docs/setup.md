@@ -69,7 +69,9 @@ The Snap buttons only show on devices that are turned on.
 ## 3. Phones and other computers
 
 1. On a device that's already connected: Settings → **Invite someone** → **Share invite link**
-   (or Copy). Send it privately; it contains the API key.
+   (or Copy). Send it privately; it contains the API key. For someone outside your household (say a tester), tick
+   **For someone outside your household** first: that link holds a one-time code instead of the key. They make an account
+   with it and pick **Start my own**. From an account (email sign-in) every invite link is a code link.
 2. The new person opens the link. It connects in the background and asks only for a name and
    sex to make their profile (or lets them pick an existing one).
 3. Chrome menu → **Add to Home screen** makes it open like an app. If the link opened inside a chat
@@ -83,8 +85,9 @@ The Snap buttons only show on devices that are turned on.
 |---|---|
 | Server log | `Get-Content data\server.log -Tail 30` |
 | Restart the server | `Stop-ScheduledTask MealPrepAPI; Start-ScheduledTask MealPrepAPI` |
-| See the current public URL | `Get-Content data\tunnel.log -Tail 3` or http://localhost:8770/tunnel-url |
+| See the current public URL | `Get-Content data\tunnel.log -Tail 3` or http://localhost:8770/tunnel-url (on the PC or the home network only) |
 | Update after a code change | `git pull`, then restart MealPrepAPI (the website itself updates on push) |
 | Backup log | `Get-Content data\backup.log -Tail 20` (Drive copies: `rclone ls gdrive-mealprep:db`) |
 | Restore a backup | Stop MealPrepAPI, `rclone copyto gdrive-mealprep:db/mealprep_<date>.db data\mealprep.db` (or copy one from `BACKUP_DIR\db`), start it |
-| API docs | http://localhost:8770/docs |
+| API docs | Off by default: put `API_DOCS=1` in `.env`, restart MealPrepAPI, open http://localhost:8770/docs |
+| Let anyone sign up without an invite | `SIGNUP=open` in `.env`, restart MealPrepAPI (default: an invite code is needed) |

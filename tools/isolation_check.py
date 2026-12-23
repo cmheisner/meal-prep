@@ -4,16 +4,20 @@ Two new accounts each start a household. A makes a row in every household-privat
 random marker; B then calls every GET route the server lists (from /openapi.json) and tries to change or delete
 A's rows by id. It prints whatever of A's B could see or change, and exits 1 if anything private leaked.
 
-Recipes are private to their household except the starter library (library=1), so A's recipe must not reach B.
-The food catalog is shared on purpose today (any household can edit a catalog food), so it shows as "shared by
-design", not as a leak.
+Private to a household: its recipes (all but the starter library, library=1) with their step pictures and covers,
+the foods it adds or changes, and the food pictures it uploads. Shared: the catalog's own foods, and the food
+pictures the owner (household 1) uploads or that are found online; those only the owner can change. A new account
+needs an invite, and one invite makes one account.
 
 Run it against a scratch server only (it makes accounts and households; sign-ups are rate limited, so use a
-fresh data folder each time), never the live one on 8770:
-    MEALPREP_DATA_DIR=<scratch> API_KEY=x python3 -m uvicorn server.app:app --port 8771
-    python3 tools/isolation_check.py http://127.0.0.1:8771
+fresh data folder each time), never the live one on 8770. API_DOCS=1 is what turns /openapi.json on:
+    MEALPREP_DATA_DIR=<scratch> API_KEY=x API_DOCS=1 AUTO_PHOTOS=0 python3 -m uvicorn server.app:app --port 8771
+    python3 tools/isolation_check.py http://127.0.0.1:8771 x <scratch>
+The key signs the test accounts up and plays the owner. The scratch folder is optional: with it, a photo "found
+online" for a private recipe is checked too (the script marks one so in the scratch database).
 """
 import json
+import sqlite3
 import sys
 import urllib.error
 import urllib.parse
@@ -21,14 +25,21 @@ import urllib.request
 import uuid
 
 BASE = (sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8771").rstrip("/")
-SHARED = ("/api/foods", "/api/export")  # by design, see the docstring (export only through the catalog's foods)
+KEY = sys.argv[2] if len(sys.argv) > 2 else ""
+DATA = sys.argv[3] if len(sys.argv) > 3 else ""
+OWNER = "key:" + KEY  # a `tok` that signs in as household 1
+PNG = bytes.fromhex("89504e470d0a1a0a0000000d4948445200000001000000010806000000" "1f15c4890000000d49444154789c6360606060000000050001a5f64540"
+                    "0000000049454e44ae426082")
 
 
-def call(method, path, body=None, tok=None):
-    h = {"Content-Type": "application/json"}
-    if tok:
+def call(method, path, body=None, tok=None, data=None, ctype="application/json"):
+    h = {"Content-Type": ctype}
+    if tok and tok.startswith("key:"):
+        h["X-API-Key"] = tok[4:]
+    elif tok:
         h["Authorization"] = "Bearer " + tok
-    data = json.dumps(body).encode() if body is not None else None
+    if body is not None:
+        data = json.dumps(body).encode()
     req = urllib.request.Request(BASE + path, data=data, method=method, headers=h)
     try:
         with urllib.request.urlopen(req, timeout=60) as r:
@@ -44,10 +55,27 @@ def js(text):
         return None
 
 
-def account(tag, who):
-    s, r = call("POST", "/api/auth/signup", {"email": f"{who}{tag}@example.com", "password": "longpassword1"})
+def upload(tok, **fields):
+    """POST /api/photos; returns the photo's id."""
+    b = uuid.uuid4().hex
+    parts = "".join(f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n' for k, v in fields.items())
+    head = f'{parts}--{b}\r\nContent-Disposition: form-data; name="file"; filename="x.png"\r\nContent-Type: image/png\r\n\r\n'
+    s, r = call("POST", "/api/photos", tok=tok, data=head.encode() + PNG + f"\r\n--{b}--\r\n".encode(),
+                ctype=f"multipart/form-data; boundary={b}")
     if s != 200:
-        sys.exit(f"sign-up failed ({s}): {r}. Use a fresh data folder (sign-ups are rate limited).")
+        sys.exit(f"setup: photo upload {fields} failed ({s}): {r[:150]}")
+    return js(r)["id"]
+
+
+def signup(email, tok=None, **more):
+    return call("POST", "/api/auth/signup", {"email": email, "password": "longpassword1", **more}, tok=tok)
+
+
+def account(tag, who):
+    s, r = signup(f"{who}{tag}@example.com", OWNER if KEY else None)
+    if s != 200:
+        sys.exit(f"sign-up failed ({s}): {r}. Give the server's API_KEY as the second argument, and use a fresh data "
+                 "folder (sign-ups are rate limited).")
     tok = js(r)["token"]
     s, r = call("POST", "/api/household", {"name": who.title()}, tok=tok)
     if s != 200:
@@ -55,8 +83,138 @@ def account(tag, who):
     return tok, js(r)["profile"]["id"]
 
 
+def check_foods(tag, A, B, leaks):
+    """What a household adds or changes in the food list stays its own, and never changes a library recipe's numbers."""
+    food = {"serving": "1 cup (100 g)", "serving_g": 100, "kcal": 100, "protein_g": 1, "carbs_g": 1, "fat_g": 1}
+    name = "zzroot" + "".join(chr(ord("a") + int(c, 16)) for c in tag)  # letters only: ingredient names drop digits
+    s, r = call("POST", "/api/foods", {"name": name, "shared": True, **food}, tok=OWNER)
+    fid = s == 200 and js(r)["id"]
+    s, r = call("POST", "/api/recipes", {"title": f"Zz {tag} library soup", "servings": 1,
+                                         "ingredients": [{"item": name, "qty": "200", "unit": "g"}]}, tok=OWNER)
+    rid = s == 200 and js(r)["id"]
+    if not fid or not rid:
+        sys.exit(f"setup: the owner's shared food or recipe failed: {r[:150]}")
+    call("PUT", f"/api/recipes/{rid}", {"library": True}, tok=OWNER)
+    est = lambda: (js(call("GET", f"/api/recipes/{rid}", tok=OWNER)[1]) or {}).get("est_kcal")
+    first = est()
+    if first != 200:
+        sys.exit(f"setup: the library recipe should come to 200 kcal, not {first}")
+    seen = lambda tok, q=name: [(f["name"], f["kcal"]) for f in js(call("GET", f"/api/foods?q={q}", tok=tok)[1]) or []]
+
+    s, r = call("PUT", f"/api/foods/{fid}", {"name": name, **food, "kcal": 900}, tok=B)
+    if s != 200 or seen(B) != [(name, 900)]:
+        leaks.append(f"B's own version of a shared food should take its place for B ({s}): {seen(B)}")
+    for who, tok in (("A", A), ("the owner", OWNER)):
+        if seen(tok) != [(name, 100)]:
+            leaks.append(f"B's edit of a shared food reached {who}: {seen(tok)}")
+    s, r = call("POST", "/api/foods/label", {"name": f"{name} jar", **food, "kcal": 700}, tok=B)
+    if s != 200 or not seen(B, name + "%20jar"):
+        leaks.append(f"setup: B's food from a label failed ({s}): {r[:100]}")
+    if seen(A, name + "%20jar"):
+        leaks.append("A finds a food B added from a label")
+    if call("POST", "/api/foods", {"name": f"zzshared{tag}", "shared": True, **food}, tok=B)[0] == 200:
+        leaks.append("B added a food for everyone")
+    call("PUT", f"/api/recipes/{rid}", {"ingredients": [{"item": name, "qty": "200", "unit": "g"}]}, tok=OWNER)  # worked out again
+    if est() != first:
+        leaks.append(f"B's foods changed a library recipe's calories: {first} -> {est()}")
+    b = (js(call("GET", f"/api/recipes/{rid}", tok=B)[1]) or {}).get("est_kcal")
+    if b != first:
+        leaks.append(f"a library recipe shows B other calories than everyone: {b}")
+
+
+def check_pictures(tag, M, A, B, arid, leaks):
+    """Food pictures, and the pictures of A's private recipe `arid`."""
+    default = lambda tok, n: (js(call("POST", "/api/items/lookup", {"names": [n]}, tok=tok)[1]) or [{}])[0].get("photo_id")
+    listed = lambda tok, n: [p["id"] for p in js(call("GET", "/api/items/photos?name=" + urllib.parse.quote(n), tok=tok)[1]) or []]
+    file = lambda tok, pid: call("GET", f"/api/photos/{pid}/file", tok=tok)[0]
+
+    mine = upload(A, item=f"{M} fig", caption=M)
+    if default(A, f"{M} fig") != mine or file(A, mine) != 200:
+        leaks.append("A doesn't see the food picture it uploaded")
+    if default(B, f"{M} fig") or listed(B, f"{M} fig") or file(B, mine) == 200:
+        leaks.append("B sees the food picture A uploaded")
+    if KEY:
+        n = f"zzplum {tag}"
+        shared = upload(OWNER, item=n)
+        own = upload(B, item=n)
+        if default(B, n) != own or listed(B, n) != [own, shared]:
+            leaks.append("B's own food picture isn't the one B sees first")
+        if default(A, n) != shared or listed(A, n) != [shared]:
+            leaks.append("B's food picture changed what A sees")
+        for m, p, b in [("DELETE", f"/api/photos/{shared}", None), ("PUT", f"/api/photos/{shared}", {"caption": "B"}),
+                        ("POST", "/api/items/photo", {"name": n}), ("POST", "/api/photos/autofill", {}),
+                        ("POST", f"/api/photos/{own}/share", {})]:
+            s, _ = call(m, p, b, tok=B)
+            if s < 400:
+                leaks.append(f"B could {m} {p} (a food picture everyone sees is the owner's to change): {s}")
+        if default(A, n) != shared:
+            leaks.append("B replaced a shared food picture")
+
+    step, loose, cover = upload(A, kind="step", caption=M), upload(A, kind="step", caption=M), upload(A, recipe_id=arid, caption=M)
+    call("PUT", f"/api/recipes/{arid}", {"cover_photo_id": cover, "steps": [{"text": M, "photo_id": step}]}, tok=A)
+    r = js(call("GET", f"/api/recipes/{arid}", tok=A)[1])
+    if r["steps"][0].get("photo_id") != step or r.get("cover_photo_id") != cover or [file(A, i) for i in (step, loose, cover)] != [200] * 3:
+        leaks.append("A doesn't see its own recipe's pictures")
+    pics = {"step picture": step, "unused step picture": loose, "cover": cover}
+    if DATA:
+        pics["photo found online"] = found = upload(A, recipe_id=arid, caption=M)
+        con = sqlite3.connect(f"{DATA}/mealprep.db", timeout=30)
+        with con:
+            con.execute("UPDATE photos SET household_id=NULL, source_url='https://example.com/x' WHERE id=?", (found,))
+        con.close()
+        if file(A, found) != 200:
+            leaks.append("A doesn't see the photo found online for its recipe")
+    s, r = call("POST", "/api/recipes", {"title": "B's own"}, tok=B)
+    brid = js(r)["id"]
+    before = call("GET", f"/api/recipes/{arid}", tok=A)[1]
+    for what, pid in pics.items():
+        if file(B, pid) == 200:
+            leaks.append(f"B opens the {what} of A's private recipe")
+        call("PUT", f"/api/recipes/{brid}", {"cover_photo_id": pid}, tok=B)
+        call("PUT", f"/api/recipes/{brid}", {"steps": [{"text": "x", "photo_id": pid}]}, tok=B)
+        b = js(call("GET", f"/api/recipes/{brid}", tok=B)[1])
+        if b.get("cover_photo_id") or b["steps"][0].get("photo_id") or file(B, pid) == 200:
+            leaks.append(f"B put the {what} of A's private recipe on its own recipe")
+        for m, p, body in [("POST", f"/api/photos/{pid}/vote", None), ("POST", f"/api/photos/{pid}/share", {}),
+                           ("PUT", f"/api/photos/{pid}", {"caption": "B", "recipe_id": brid}), ("DELETE", f"/api/photos/{pid}", None)]:
+            s, _ = call(m, p, body, tok=B)
+            if s < 400:
+                leaks.append(f"B could {m} {p} with the {what} of A's private recipe: {s}")
+        s, r = call("POST", "/api/diary", {"date": "2026-01-05", "slot": "Lunch", "text": "x", "photo_id": pid}, tok=B)
+        if s == 200 and (call("DELETE", f"/api/diary/{js(r)['id']}", tok=B)[0] != 200 or file(A, pid) != 200):
+            leaks.append(f"B's diary took the {what} of A's private recipe")
+    if call("GET", f"/api/recipes/{arid}", tok=A)[1] != before:
+        leaks.append("B changed the pictures of A's private recipe")
+    # A's private recipe by its id, in B's own rows: its title must not come back
+    call("POST", "/api/grocery", {"name": "bread", "recipe_id": arid}, tok=B)
+    call("POST", "/api/diary", {"date": "2026-01-05", "slot": "Lunch", "text": "x", "kcal": 1, "recipe_id": arid}, tok=B)
+
+
+def check_signup(tag, A, leaks):
+    """No code, a made-up code and a used code make no account; one code makes one."""
+    tries = [("no invite", {}), ("a made-up invite", {"code": "nope" + tag})]
+    code = js(call("POST", "/api/household/invites", {}, tok=A)[1])["code"]
+    s, r = signup(f"carol{tag}@example.com", code=code)
+    if s != 200:
+        leaks.append(f"sign-up with a good invite failed ({s}): {r[:100]}")
+        return
+    C = js(r)["token"]
+    tries.append(("an invite someone signed up with", {"code": code}))
+    s, r = call("POST", "/api/household", {"name": "Carol"}, tok=C)
+    if s != 200 or js(r)["household"]["id"] == js(call("GET", "/api/auth/me", tok=A)[1])["household"]["id"]:
+        leaks.append(f"starting an own household after an invited sign-up failed ({s})")
+    for i, (what, body) in enumerate(tries):
+        s, _ = signup(f"dave{i}{tag}@example.com", **body)
+        if s == 200:
+            leaks.append(f"sign-up worked with {what}")
+    if call("POST", "/api/invites/join", {"code": code, "name": "Eve"}, tok=C)[0] == 200:
+        leaks.append("a used invite let someone in")
+
+
 def main():
     tag = uuid.uuid4().hex[:6]
+    if not (js(call("GET", "/openapi.json")[1]) or {}).get("paths"):
+        sys.exit("No /openapi.json: start the test server with API_DOCS=1.")
     M = "ZZA" + tag  # A's marker
     A, apid = account(tag, "alice")
     B, _ = account(tag, "bob")
@@ -79,7 +237,7 @@ def main():
     ids["fid"] = r and r.get("id")
     r = make("/api/notes", {"title": M, "body": M})
     ids["nid"] = r and r.get("id")
-    r = make("/api/diary", {"date": "2026-01-05", "slot": "Lunch", "name": M + " sandwich", "kcal": 400})
+    r = make("/api/diary", {"date": "2026-01-05", "slot": "Lunch", "text": M + " sandwich", "kcal": 400})
     ids["did"] = r and r.get("id")
     r = make("/api/plan", {"date": "2026-01-06", "slot": "Dinner", "recipe_id": ids["rid"], "servings": 2, "note": M})
     ids["pid"] = r and r.get("id")
@@ -95,16 +253,24 @@ def main():
     def a_snapshot():
         out = {}
         for p in ("/api/grocery", "/api/fridge", "/api/notes", "/api/plan?start=2026-01-01&end=2026-01-10",
-                  f"/api/diary?date=2026-01-05&profile_id={apid}", f"/api/profiles/{apid}/weights", "/api/profiles",
+                  f"/api/diary?start=2026-01-05&end=2026-01-05&profile_id={apid}", f"/api/profiles/{apid}/weights", "/api/profiles",
                   "/api/prices/stores", "/api/household/invites", f"/api/recipes/{ids['rid']}"):
-            out[p] = call("GET", p, tok=A)[1]
+            s, out[p] = call("GET", p, tok=A)
+            if s != 200:
+                sys.exit(f"setup: A can't read its own {p} ({s})")
         return out
 
+    leaks = []
+    if KEY:
+        check_foods(tag, A, B, leaks)
+    check_pictures(tag, M, A, B, ids["rid"], leaks)
+    if (js(call("GET", "/health")[1]) or {}).get("signup") != "open":
+        check_signup(tag, A, leaks)
     before = a_snapshot()
-    leaks, shared = [], []
     fill = {"rid": ids["rid"], "did": ids["did"], "fid": ids["fid"], "gid": ids["gid"], "nid": ids["nid"], "iid": ids["iid"]}
-    query = {"/api/diary": f"?date=2026-01-05&profile_id={apid}", "/api/plan": "?start=2026-01-01&end=2026-01-10",
-             "/api/prices/item": "?key=" + urllib.parse.quote(M.lower() + " bread"), "/api/foods": "?q=" + M}
+    query = {"/api/diary": f"?start=2026-01-05&end=2026-01-05&profile_id={apid}", "/api/plan": "?start=2026-01-01&end=2026-01-10",
+             "/api/prices/item": "?key=" + urllib.parse.quote(M.lower() + " bread"), "/api/foods": "?q=" + M,
+             "/api/foods/match": "?item=" + M, "/api/items/photos": "?name=" + M + "%20fig"}
     paths = js(call("GET", "/openapi.json")[1])["paths"]
     for path, ops in sorted(paths.items()):
         if "get" not in ops or not path.startswith("/api/") or path.startswith("/api/auth/"):
@@ -120,14 +286,14 @@ def main():
         if hit:
             i = max(low.find(M.lower()), 0)
             line = f"GET {p} ({s}): ...{body[max(i - 50, 0):i + 50]}..."
-            (shared if path.startswith(SHARED) else leaks).append(line)
+            leaks.append(line)
 
     writes = [("PUT", f"/api/grocery/{ids['gid']}", {"name": "B"}), ("DELETE", f"/api/grocery/{ids['gid']}", None),
               ("POST", f"/api/grocery/{ids['gid']}/to-fridge", {}),
               ("PUT", f"/api/fridge/{ids['fid']}", {"name": "B"}), ("POST", f"/api/fridge/{ids['fid']}/move", {"location": "freezer"}),
               ("POST", "/api/fridge/batch", {"ids": [ids["fid"]], "action": "delete"}), ("DELETE", f"/api/fridge/{ids['fid']}", None),
               ("PUT", f"/api/notes/{ids['nid']}", {"title": "B"}), ("DELETE", f"/api/notes/{ids['nid']}", None),
-              ("PUT", f"/api/diary/{ids['did']}", {"name": "B"}), ("DELETE", f"/api/diary/{ids['did']}", None),
+              ("PUT", f"/api/diary/{ids['did']}", {"text": "B"}), ("DELETE", f"/api/diary/{ids['did']}", None),
               ("PUT", f"/api/plan/{ids['pid']}", {"note": "B"}), ("POST", f"/api/plan/{ids['pid']}/made", {}),
               ("DELETE", f"/api/plan/{ids['pid']}", None),
               ("PUT", f"/api/profiles/{apid}", {"name": "B"}), ("POST", f"/api/profiles/{apid}/weights", {"date": "2026-01-04", "weight_lb": 999}),
@@ -148,11 +314,8 @@ def main():
             leaks.append(f"B changed A's {p}")
     s, r = call("PUT", f"/api/foods/{ids['foodid']}", {"name": M + " food (edited by B)"}, tok=B)
     if s == 200:
-        shared.append("PUT /api/foods/{fid}: B edited a catalog food A added")
+        leaks.append("PUT /api/foods/{fid}: B edited a food A added")
 
-    print("Shared by design:" if shared else "Nothing shared.")
-    for x in shared:
-        print("  " + x)
     print("LEAKS:" if leaks else "No household-private data reached the other household.")
     for x in leaks:
         print("  " + x)

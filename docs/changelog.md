@@ -1,5 +1,32 @@
 # Changelog
 
+## 2026-12-22: Ready for people outside the family: private foods and pictures, invites to sign up, upload limits
+
+- **Foods**: what a household types in, reads from a label or picks online is its own; no other household finds it.
+  Changing a shared food (USDA, the restaurant dishes) makes the household's own version, which it sees instead; the
+  owner still changes it for everyone. A recipe's calories come from the shared foods and its own household's, so nobody
+  else's food can change them. Foods typed in or picked online so far became household 1's (once, at the first
+  start); the rest stays shared, also the label foods from before (plain staples the starter library is weighed with).
+- **Food pictures**: one you upload is your household's, and the one it sees first. The owner's uploads stay shared
+  with everyone, as do all pictures from before. Only the owner finds, replaces or removes the shared ones and starts
+  "Find photos now"; others don't see those buttons.
+- **Recipe photos**: a private recipe's step pictures, cover and found photos are only seen by who sees the recipe.
+- **Sign-up needs an invite** (`SIGNUP=open` turns that off). New account has an Invite code field, filled in by the
+  invite link. One code makes one account; that person then joins the household or starts their own (now asked, not
+  preselected). If something goes wrong half way, sign in and go on. On the old sign-in, Settings → Invite someone has
+  **For someone outside your household**: a link with a one-time code instead of the household's key.
+- **Limits**: a too-big upload is refused before it is saved, and each household but the owner's has an hourly or daily
+  limit on uploads, scans, recipe links and online searches, and 2 GB of photos (`PHOTO_CAP_MB`).
+- The API docs are off unless `API_DOCS=1`; `/tunnel-url` only answers on the PC and the home network.
+- `importer/import_usda.py` follows the new food index; `import_sheet.py` adds its foods as shared.
+- Buttons marked hidden in the app were still showing (Remove on a food picture you can't remove); fixed in `app.css`.
+- Tested: the update run twice on a copy of the real data (same rows, no recipe's calories changed), 149 pages of the
+  old and the new server compared for the owner's household (no difference), `tools/isolation_check.py` (extended;
+  it finds the old behaviour and passes now), sign-up, limits and shared households with scripts, the changed screens at
+  phone width in Chrome.
+- App cache v147. Server change: `git pull` and restart `MealPrepAPI`. New optional `.env` settings: `SIGNUP`,
+  `API_DOCS`, `PHOTO_CAP_MB`.
+
 ## 2026-12-21: AI picture review shows one picture at a time
 
 - `tools/imagegen/review.py` now opens on one picture at a time, big, beside the one it replaces, with its food or

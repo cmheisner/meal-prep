@@ -337,7 +337,7 @@ def load(data: dict, api: str, key: str) -> None:
     nf = 0
     for f in data["foods"]:
         if f["name"].lower() not in have_foods:
-            post(api, key, "/api/foods", f)
+            post(api, key, "/api/foods", {**f, "shared": True})  # everyone's, not just this household's
             nf += 1
     print(f"foods added: {nf}")
     have_notes = {x["title"].lower() for x in get(api, key, "/api/notes")}
