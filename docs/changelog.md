@@ -1,5 +1,27 @@
 # Changelog
 
+## 2026-12-23: One + button to add things, and Back and Cancel always in the same place
+
+- **The + button**: a big round + in the middle of the bar at the bottom of the phone (Add at the top of the menu on a
+  computer). It opens Snap, Food, Recipe, Plan a meal, Groceries and Kitchen. The bar is now Diary, Recipes, Plan, +, Grocery,
+  Kitchen, More. What you could add from each page is still there too.
+- **One row of buttons under everything that opens**: Back on the left, the main button in the middle, Cancel on the
+  right, in the same exact spot every time. Other buttons (Remove, Take it again) are in a row above them.
+- **Back goes one step back** and everything is as you left it: what you typed, ticked and picked. Cancel leaves it all. The phone's
+  own Back does the same as Back. A question like "Remove this?" only answers no, and what is under it stays.
+- **Buttons look like buttons**: filled, with an edge, in light and dark. Rows you can tap end in a round button with an arrow,
+  dots or a plus. "Reset", "Another", "Undo" and the small ones too. The coral is a little darker in light mode, so the white words on it
+  read well.
+- **Stars instead of hearts** on recipes: tap the star, and "Favorites" is now "Starred". The ones you had are still marked.
+  The heart is only for voting on pictures; the picture with the most votes has a crown.
+- The food diary no longer says "here's your day".
+- Turning a picture and changing your mind: Back shows it as it was, without closing the picture.
+- "Edit food details" goes back to the ingredient after saving, so an amount you were changing isn't lost.
+- Editing a recipe: Save and Cancel stay in one row at the bottom, and "Delete recipe" is just above them.
+- **Fixed**: a change made on another device while something was open here didn't show until the next change. "Share this
+  photo on the recipe" and two label buttons stopped with an error after they had worked.
+- For the code: `sheet(html, { from })`, `openLayer`, `sheetBar`, `addMenu` in `web/app.js` (architecture.md, Web).
+
 ## 2026-12-23: Icons for every food instead of AI pictures
 
 - Every food in the grocery list, kitchen, diary, notes and recipes has a clean icon (Fluent Emoji by Microsoft, MIT), also new

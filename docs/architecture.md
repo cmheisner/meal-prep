@@ -57,7 +57,9 @@ household's `plan_use`. The startup migration (meta `households`) gave everythin
 household 1. The shared part of the food catalog, food pictures found online or uploaded by the owner, scan devices
 and `autophoto` are global.
 Limits per household (`HH_LIMITS`, `_hh_hit`; the owner's household has none): uploads 200 an hour, scans 60 a day, recipe links 60 an
-hour, pictures from links 200 an hour, online food searches 60 an hour (429). `photos.bytes` adds up to a household's
+hour, pictures from links 200 an hour, online food searches 60 an hour (429). Google Maps searches and links have limits per person and for
+everyone together (`PLACE_LIMITS`, `_place_hit`), the owner's household too: 300 searches a day in all stays under Google's free
+10,000 a month. `photos.bytes` adds up to a household's
 photo space (`_photo_room`, `PHOTO_CAP_MB`, 413). `BodyLimit` (ASGI middleware) refuses a body that is too big by its Content-Length,
 else while it comes in, before anything is stored; for `/api/photos` and `/api/scan` it also checks the sign-in first,
 because FastAPI reads a form to the end before the route's own check runs. Everything but an upload is limited to 4 MB.
@@ -71,6 +73,9 @@ What another person in the household may see follows their own switches (`profil
 diary, `last-slots`, usual changes and weights; `_public(p, me)` leaves out another's details (`PRIVATE_COLS`) and
 targets unless they share them; `/api/export` keeps to `_visible`. The app's name picker lists only those
 (`lookable()`).
+Water (`water_log`, one row per tap; `profiles.water_on`, off by default; `water_goal_oz`, NULL = by weight, `stats.water_oz`, else
+64) is nobody else's, whatever the switches say: `GET`/`POST /api/water` and `DELETE /api/water/{id}` only take the signed-in
+person (409 / 404), `_public` drops `WATER_COLS` for anyone else (a goal by weight would give the weight away), and the export has only your own.
 `_require_me(request, pid)` lets only that person write their diary, weights and profile (428 = sign in, which the
 app answers by forgetting the token and opening `#/join`; 409 = someone else's). Reading another person's diary in
 the household is allowed (view only) when they share it. In the app, `mp.profileId` + `mp.personToken` are the device's person;
@@ -136,7 +141,7 @@ Deleting an account ("deleting an account" in `app.py`): `GET /api/auth/delete` 
 - `gone_files` (filled by triggers on `photos`) lists photo files deleted on purpose in the last 90 days, for the backup;
   a new photo never gets the id of a deleted one, because browsers keep a photo for a day.
 
-Tables: `profiles`, `weight_log`, `recipes`, `ingredients` (qty text, unit, item, prep, section,
+Tables: `profiles`, `weight_log`, `water_log`, `recipes`, `ingredients` (qty text, unit, item, prep, section,
 `is_alt` for "OR" substitutes), `steps`, `photos`, `grocery`, `diary`, `plan`, `foods` (calorie
 reference table), `notes`, `fridge` (bought food: location fridge/freezer/pantry, purchased_at,
 expires_at, expires_manual, frozen_at, kind, `meal` = homemade meal vs bought item, `package` = how it was bought: '' fresh, bag, frozen, can, jar, box), `autophoto` (which recipes the photo finder tried),
@@ -156,7 +161,7 @@ edit sheet shows Sealed / Opened only for foods it affects; `made/undo` restores
 `POST /api/fridge/batch` applies one action to many items in one transaction (`set` dates/note,
 `move`, `grocery`, `delete` [+ `grocery`]) and returns the old rows plus their `plan_use` rows;
 `action=restore` puts them back (the app's Undo). The Fridge tab's select mode (`fsel`) uses it.
-Diary rows: tapping the picture (`.dpic`, a button when it shows one) opens `photoViewer` (full screen, its own history entry so Back closes it; pinch, double tap, swipe down); the rest of the row opens the edit sheet. On an own entry the viewer saves a new or turned (`turnImage`) picture as a new `kind='meal'` photo and PUTs it as the entry's `photo_id`; `photo_id: null` removes it. `update_diary` deletes the old meal photo when it is replaced or removed.
+Diary rows: tapping the picture (`.dpic`, a button when it shows one) opens `photoViewer` (full screen, a layer like the sheets, see Web; pinch, double tap, swipe down); the rest of the row opens the edit sheet. On an own entry the viewer saves a new or turned (`turnImage`) picture as a new `kind='meal'` photo and PUTs it as the entry's `photo_id`; `photo_id: null` removes it. `update_diary` deletes the old meal photo when it is replaced or removed.
 Food rows (kitchen, Use soon, grocery) share `itemGestures` in `web/app.js`: swipe left = remove, swipe right =
 move along (`rightKeep` when the row stays), tap = `actionSheet`, double tap = edit; per-row buttons are gone.
 Plan page meals (`.pitem.swipe`) use it too: right = Made it / Ate it, no double tap.
@@ -168,6 +173,21 @@ to the grocery list. Amounts are compared only when units agree (tsp/tbsp/cup an
 otherwise having the item counts as enough. "Made it" (`_consume`) subtracts or deletes the stock
 (pantry items with no amount stay), clears the meal's set-asides and sets `plan.made_at`; it
 returns the old rows for undo. It is not tied to diary logging, where two people would deduct twice.
+Trying a meal out: `POST /api/plan/preview` (same body as `POST /api/plan`) runs the very same code (`_plan_meal`, with `lines` to
+collect what it does per ingredient) inside `db_dry()`, which always rolls back and never bumps the version, so what it says is what
+planning does. `have` = taken from the kitchen; `buy` = short of (`qty`), with `list_qty` = what goes on the list for it and `why` =
+the meals that hold what the kitchen has (`_held_why`; another household's private recipe is "a meal on Thu"); `low` = what an every-day
+meal would list for running out soon. `key` = `_need_key`, the ingredient whatever the amount; an ingredient the kitchen has a part of is on both
+sides with one key. `skip` on `POST /api/plan` takes those keys (`have:<key>` / `buy:<key>` = one side only): not set aside, not listed.
+`plan.skip` remembers what the kitchen wasn't to save, so Made it leaves it alone, and `plan.mods` (and `plan_repeat.mods`) this
+time's changes, which Made it and the week's shopping follow; another recipe on the row clears both. Changes sent with Made it win, but the
+recipe page always sends some, `{}` when nothing was changed there, so empty ones mean "as planned". On an every-day meal the
+changes go for every day, `skip` only for the first one.
+Undo = `DELETE /api/plan/{id}` + `POST /api/grocery/undo` with the answer's `added` and `merged` passed back as they are: `merged` has the old amount,
+need and note, and `low` for a food an every-day meal listed (its `item_use.listed` mark goes again).
+What is free: each `GET /api/fridge` row has `held_qty`, `free_qty` and `free_pct` (`_free`): what meals still to be made hold, and the
+rest, in the row's own unit and counted as `_take` does. `free_pct` is of what is there now (not of `full`); it is null and `free_qty` ''
+when a hold can't be compared with the row (cups of a row in lb, "some of it").
 Pack sizes are weights in `_term`: "2 × 15 oz can" = key wt, `f` = one can, `inner` = the oz; `_deduct` writes
 what's left with `_fmt_left` (a plain fraction, else a smaller unit that reads exactly, else 2 decimals) so small uses
 add up. `fridge.qty` is what's left and `fridge.full` a full container (`_full_of` on stocking; `_level` = qty/full for
@@ -350,6 +370,20 @@ Set my store, or in Edit item) is kept per food as `food:<item_key>` (`food_pref
 `food: <name>`), so it follows the food onto later lists and wins over the product's and the aisle's picks; rows
 without prices get a `suggest` from it too, and each row returns `food_key` / `own`. Store names are only in the DB,
 never in code.
+Where a store is (`server/places.py`): `stores.place_id`, `maps_url`, `address`, `shared`, set through `POST /api/prices/stores` (a body
+without them leaves them alone; renaming keeps them; both '' = off the map). Two ways to find it. `GET /api/places?q=` asks Google
+(Places API (New), Autocomplete) when `GOOGLE_MAPS_KEY` is set, else answers `on: false`; the key only travels in a header to
+Google and is in no answer, log line or error. `POST /api/places/link {url}` reads a pasted Maps link (also with words around it, as phones share
+it) and needs no key: a full link is only parsed, never opened; only `maps.app.goo.gl/…` and `goo.gl/maps/…` are asked, over https, for where they
+lead, up to 4 steps, each checked again; the address is resolved here, refused unless it is public, and connected to as checked; bodies aren't read. The place ID comes out of
+the link's `0x…:0x…` pair (`_id_of`: Google doesn't document this; if it ever stopped working the stored link still finds the store by its name). A link that isn't
+one place (directions, a search, coordinates) is a 400 that says what to do.
+What may be kept, by Google's terms: place IDs for good; not the names and addresses its search answers with. So a store has the
+name the person confirmed, `maps_url` is always built here (`places.link`, Google's documented Maps URL form; nobody can hand others some
+other address), and `address` is only filled from the text of a pasted link. Search results have to say "Google Maps" next to them.
+`shared` = 1 lets other households find the store (off by default; needs a `place_id`; at most 50 a household): `GET /api/stores/shared?q=` gives
+name, address, link and place ID, never whose it is, one row per place, without the places you have. Nothing is copied, so turning it off, removing the store
+or deleting the household takes it away at once. A store that joins or leaves a shared grocery list keeps its place but not `shared`.
 Remembered names (`receipt_names`): a name fixed in the review sheet (`fixed: true` on that price line) or a
 Prices rename is stored under the line's code key and `raw:` + its letters (`_rkeys`); `receiptImport` asks
 `POST /api/prices/names` right after reading and uses them before the preview. Amounts: `parseReceipt` reads
@@ -528,7 +562,7 @@ The Plan page's **Suggested meals** card (`viewPlan`) is the same ranking, mains
 the shown week. **Fill empty dinners** follows `state.tryNew` and asks again for each day and takes the first main below tier 4.
 
 Recipe list sorting/filters are in the browser (`RSORTS`, `RFILTERS`, `filterRecipes`, saved in `mp.recipeSort`/`mp.recipeGood`/`mp.recipeFilt`). Sort, Good for and the quick filters are set in the Filters & sort sheet, which edits a copy and saves it only on Show. Pick for me (`#rpick`) picks from what's shown. Add recipe passes the search as `state.newTitle`. A card's
-heart (`[data-fav]`) is handled by one document-level capture listener so it never opens the card. Cook mode
+star (`[data-fav]`) is handled by one document-level capture listener so it never opens the card. Cook mode
 (`cookMode`) is a sheet, so the 5 s refresh doesn't reset it; `state.cookStep` and `state.ingGot` (ticked
 ingredients) live in memory per recipe. `stepIngredients` matches a step's words to ingredient names; the
 timer (`cookTimer`) is module-level and uses the Wake Lock API while the sheet is open.
@@ -610,7 +644,15 @@ shows when the PC is off. On a network failure the app re-reads the Gist (GitHub
 raw URL, which caches for minutes) and retries once. Photos are fetched with the key and shown as
 blob URLs. Ingredient quantities scale by parsing numbers/fractions in the qty text.
 
-Bottom tab bar (6 tabs, Food diary first) under 900 px, sidebar above (each page has its own colour, `.nav-<route>` sets `--nc`). Fonts: Nunito (`--font`) and Fredoka (`--serif`, the display face) are self-hosted in `web/fonts`. Theme follows the system unless Settings → Look sets
+Bottom bar (`TABS`: Diary, Recipes, Plan, the round +, Grocery, Kitchen, More) under 900 px, sidebar above with Add on top (each page has its own colour, `.nav-<route>` sets `--nc`). The + and Add open `addMenu()`; `addBadge(n)` puts a count on them; `goAdd(page, box)` opens a page with the cursor in its add box.
+The + stands `--plus-up` above the bar, so what floats at the bottom (toast, `.selbar`, `.savebar`, `.pickfab`, `.bgtray`) keeps clear of it with that and `--float-up`.
+Sheets: `sheet(html, { from, sticky, wide, cls, onClose })` returns `s`. `sheetBar` makes its bottom bar out of the last button row in the html (`.foot`, or a `.row` with a `[data-close]` in it): `[data-close]` right, the last
+direct `.btn.primary` in the middle, Back left when there is something to go back to, the rest in a row above. The bar's size and place depend only on the screen (`--sheet-gap`, `.sheet-bar`). `from: s2` = the next step after `s2`,
+which stays in the DOM, hidden (`.scrim.under`), so ids in sheets are looked up with `$('#id', s.el)`. Page and nav code runs under open sheets too: don't look up a `data-` name on the whole document that a sheet also uses. `s.close()` = Cancel or finished: the whole chain goes. `s.leave()` = only this one goes and the one before is back (for a side trip that saved something); its
+`s.onBack()` runs then. `s.setBack(fn, deep)` = a step inside the sheet (`logSheet`, `photoViewer`): Back runs `fn` first. Without `from` a sheet opened over another is a question: that one stays in sight and untouched. A promise is resolved in `onClose`, which runs however it closes.
+`actionSheet` items with `next: true` keep the menu under what they open (`run(s)` passes `s` on as `from`). `sticky: true` = only its own buttons close it (work that would be lost).
+All of it is `openLayer` (the `layers` stack; only `topLayer()` reacts to Escape, a tap outside and the phone's Back) and `syncHistory`: one history entry per open step, evened out just after something opens or closes, because
+`history.back()` answers late and a sheet often closes on the way to another page. Nothing else may push or pop history entries for a sheet. Fonts: Nunito (`--font`) and Fredoka (`--serif`, the display face) are self-hosted in `web/fonts`. Theme follows the system unless Settings → Look sets
 `mp.theme` (light/dark → `html[data-theme]`). Category colours come from `catClass()` + `--c-*` vars.
 
 ## Tests
@@ -622,6 +664,8 @@ Run them with an empty scratch folder after a change in their area; each prints 
 - `backup_check.py`: `backup.py` with rclone on local folders, with lost, empty and half-empty photo folders.
 - `content_check.py`: a recipe taken out of the starter library, no TheMealDB lookups, `swap.py` and `gen.py --redo-marked`
   on made-up pictures (nothing is generated).
+- `plus_check.py`: water, planning previews against what planning then does (also with made-up mixes of amounts), Undo row by row, what is free in the
+  kitchen, stores and the Maps link reader. Google is a stand-in, nothing goes on the network.
 - `legacy_off_check.py`: the move to email sign-ins and `LEGACY_AUTH=0`; `--copy-of data\mealprep.db` rehearses it on a copy.
 
 `tools/isolation_check.py <scratch server> <its API_KEY> [<its data folder>]` checks that one household can't

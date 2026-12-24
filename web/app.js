@@ -58,9 +58,11 @@ const ICONS = {
   check: '<path d="M20 6 9 17l-5-5"/>',
   left: '<path d="m15 18-6-6 6-6"/>',
   right: '<path d="m9 18 6-6-6-6"/>',
+  fork: '<path d="M7 2v20M4 2v6a3 3 0 0 0 6 0V2M17 2c-2 1-3 4-3 7v4h3M17 2v20"/>',
   rotate: '<path d="M20 12a8 8 0 1 1-2.3-5.7L20 8.5"/><path d="M20 3.5v5h-5"/>',
   edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 1 1 3 3L7 19l-4 1 1-4z"/>',
   star: '<path d="m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21l1.2-6.8-5-4.9 6.9-1z"/>',
+  crown: '<path d="m3 8 4.5 4L12 5l4.5 7L21 8l-2 11H5z"/>',
   trash: '<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/>',
   up: '<path d="m18 15-6-6-6 6"/>', down: '<path d="m6 9 6 6 6-6"/>',
   upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/>',
@@ -85,6 +87,8 @@ const ICONS = {
   chef: '<path d="M6 13.9A4 4 0 0 1 7.5 6a5 5 0 0 1 9 0A4 4 0 0 1 18 13.9V20H6z"/><path d="M6 17h12"/>',
 };
 const icon = (n) => `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] || ''}</svg>`;
+// What ends a row that can be tapped: it opens something (GO), opens a menu (DOTS) or adds it (PLUS).
+const GO = `<span class="go" aria-hidden="true">${icon('right')}</span>`, DOTS = GO.replace(icon('right'), icon('more')), PLUS = GO.replace(icon('right'), icon('plus'));
 
 // ------------------------------------------------------------------ settings
 const S = {
@@ -401,61 +405,140 @@ function pendRefresh() {
 // the keyboard over the sheet.
 function autofocus(el) { if (el && matchMedia('(min-width: 700px)').matches) el.focus(); }
 const TEXT_FIELDS = 'input:not([type]), input[type=text], input[type=search], input[type=url], input[type=password], textarea';
-// sticky: only its own buttons close it (no tap outside, Escape or phone Back), for sheets holding
-// work that would be lost, like a photo scan review.
-function sheet(html, { wide = false, cls = '', onClose = null, sticky = false } = {}) {
+// Everything open on top of the page, oldest first: the sheets, and a picture full screen (photoViewer). Only the last
+// one reacts to Escape, a tap outside and the phone's Back. A sheet that another was opened from (from:) waits
+// underneath, out of sight, exactly as it was left: what was typed, ticked and picked is still there on the way back.
+const layers = [];
+const topLayer = () => layers[layers.length - 1] || null;
+function openLayer(scrim, { sticky = false, from = null, onClose = null } = {}) {
+  if (from && !from.open) from = null; // it was closed while this one was loading
+  const drop = (x) => {
+    x.open = false; layers.splice(layers.indexOf(x), 1); x.scrim.remove();
+    if (x.from && x.from.child === x) x.from.child = null;
+  };
+  const lastOf = (x) => { while (x.child) x = x.child; return x; };
+  const settle = () => { state.modal = layers.length > 0; syncHistory(); };
+  const paintBack = () => { const b = scrim.querySelector('.sheet-bar > [data-back]'); if (b) b.hidden = !(l.step || l.from); };
+  const l = {
+    scrim, el: scrim.firstElementChild, sticky, from, onClose, child: null, step: null, deep: 0, open: true, hash: location.hash, onBack: null,
+    // Cancel, or finished: this sheet goes, and so does every sheet it came from. close(true) skips its own onClose.
+    close(quiet) {
+      if (!l.open) return;
+      const gone = [];
+      for (let x = lastOf(l), up; x; x = up) { up = x.from; drop(x); gone.push(x); }
+      settle();
+      gone.forEach((x) => { if (x.onClose && !(x === l && quiet === true)) x.onClose(); });
+    },
+    // Only this sheet goes and the one it came from is back (its onBack() runs, to show what changed).
+    leave() {
+      if (!l.open) return;
+      const p = l.from;
+      if (!p) { l.close(); return; }
+      const gone = [];
+      for (let x = lastOf(l), up; x !== p; x = up) { up = x.from; drop(x); gone.push(x); }
+      p.scrim.classList.remove('under');
+      if (p.focus && p.focus.isConnected && !(TOUCH && p.focus.matches(TEXT_FIELDS))) p.focus.focus({ preventScroll: true });
+      settle();
+      gone.forEach((x) => { if (x.onClose) x.onClose(); });
+      if (p.onBack) p.onBack();
+    },
+    // One step back: a step inside this sheet (setBack) first, then the sheet it came from.
+    back() {
+      if (!l.step) { l.leave(); return; }
+      const step = l.step; l.setBack(null); step();
+    },
+    // For a sheet with steps of its own: what Back does now (deep: how many steps are behind it), or null when there's
+    // nothing to go back to inside it.
+    setBack(fn, deep = 1) {
+      if (!l.open) return;
+      l.step = fn || null; l.deep = fn ? deep : 0; paintBack(); syncHistory();
+    },
+    // Escape, a tap outside or the phone's Back.
+    away(phone) {
+      if (!l.sticky) l.back();
+      else if (phone) toast(scrim.querySelector('[data-close]') ? 'Tap Cancel to close this first' : 'One moment');
+    },
+  };
+  if (from) {
+    if (from.child) for (let x = lastOf(from), up; x !== from; x = up) { up = x.from; drop(x); } // a double tap: one next step at a time
+    from.child = l; from.focus = document.activeElement;
+    from.scrim.classList.add('under');
+  }
+  document.body.appendChild(scrim); layers.push(l);
+  paintBack(); settle();
+  return l;
+}
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.defaultPrevented && layers.length) topLayer().away(); });
+window.addEventListener('beforeunload', (e) => { if (layers.some((l) => l.sticky)) { e.preventDefault(); e.returnValue = ''; } });
+
+// The phone's Back does what the Back button does, so every step open on top of the page has its own history entry
+// ({ sheet: 1 }, { sheet: 2 }...). syncHistory() evens the two out a moment after something opened or closed, never
+// at once: history.back() takes a while, and many sheets close and then go to another page or open the next sheet.
+// Entries left behind on the way to another page are skipped when Back gets to them.
+const hist = { at: 0, hash: location.hash, moving: 0, timer: 0, again: '' };
+const histLevel = () => (history.state && history.state.sheet) || 0;
+function syncHistory() { clearTimeout(hist.timer); hist.timer = setTimeout(evenHistory, 0); }
+function evenHistory() {
+  if (hist.moving) return; // our own way back is still under way; popstate calls this again
+  hist.at = histLevel(); hist.hash = location.hash;
+  const want = layers.reduce((n, l) => n + 1 + l.deep, 0);
+  while (hist.at < want) history.pushState({ sheet: ++hist.at }, '', location.href);
+  if (hist.at > want) {
+    // no answer (nothing to go back to): drop the mark instead of trying forever
+    hist.moving = setTimeout(() => { hist.moving = 0; hist.again = ''; history.replaceState(null, ''); evenHistory(); }, 1000);
+    history.go(want - hist.at);
+  }
+}
+window.addEventListener('popstate', () => {
+  const was = hist.at, page = location.hash !== hist.hash; // page: went to another page, not one step back here
+  hist.at = histLevel(); hist.hash = location.hash;
+  if (hist.moving && page && !hist.again) { hist.again = location.hash; return; } // a new page while our way back is under way: that one lands last
+  if (hist.moving) {
+    clearTimeout(hist.moving); hist.moving = 0;
+    if (hist.again) { const to = hist.again; hist.again = ''; if (location.hash !== to) location.hash = to; } // so go there again
+  } else if (!page) for (let n = was - hist.at; n > 0 && layers.length; n--) topLayer().away(true);
+  syncHistory();
+});
+// Another page never opens under a sheet that belongs to the last one.
+window.addEventListener('hashchange', () => layers.filter((l) => !l.sticky && l.hash !== location.hash).reverse().forEach((l) => l.close()));
+
+// A sheet over the page. from: the sheet it was opened from as the next step; that one is hidden, and Back returns to
+// it. Leave it out for a question on top of a sheet (Remove? PIN?), which stays in sight under it.
+// sticky: only its own buttons close it (no tap outside, Escape or phone Back), for sheets holding work that would be
+// lost, like a photo scan review. Returns { el, close, back, leave, setBack, onBack } (see openLayer).
+function sheet(html, { wide = false, cls = '', onClose = null, sticky = false, from = null } = {}) {
   const scrim = document.createElement('div');
   scrim.className = 'scrim' + (sticky ? ' sticky' : '');
   scrim.innerHTML = `<div class="sheet ${wide ? 'wide' : ''} ${cls}" role="dialog" aria-modal="true"><div class="sheet-body">${html}</div></div>`;
-  // The Save / Cancel / Close row is pinned under the scrolling content, so it's always in reach.
-  const foot = [...scrim.querySelectorAll('.foot, .row:has(> [data-close])')].pop();
-  if (foot) {
-    const f = document.createElement('div'); f.className = 'sheet-foot'; foot.style.marginTop = '0'; f.appendChild(foot); scrim.firstElementChild.appendChild(f);
-    // Cancel and the buttons after it (Save, Log it...) stay side by side: on a narrow screen they move
-    // to the next line together instead of Save dropping under Cancel.
-    const c = foot.querySelector(':scope > [data-close]');
-    if (c && c.nextElementSibling) {
-      const g = document.createElement('span'); g.className = 'foot-btns';
-      c.before(g);
-      for (let n = c; n;) { const nx = n.nextElementSibling; g.appendChild(n); n = nx; }
-    }
-  }
-  document.body.appendChild(scrim);
-  state.modal = true;
-  if (sticky) guardBack();
-  const onKey = (e) => { if (e.key === 'Escape' && !sticky) close(); };
-  const close = (quiet) => {
-    scrim.remove(); state.modal = !!$('.scrim'); document.removeEventListener('keydown', onKey);
-    if (sticky && backGuarded && !stickyOpen()) { unguarding = true; history.back(); } // drop the extra history entry
-    if (onClose && quiet !== true) onClose();
-  };
-  scrim.addEventListener('click', (e) => { if ((e.target === scrim && !sticky) || e.target.closest('[data-close]')) close(); });
-  document.addEventListener('keydown', onKey);
-  const el = scrim.firstElementChild;
-  autofocus($$(TEXT_FIELDS, el).find((x) => x.getClientRects().length && !x.disabled && !x.readOnly));
-  return { el, close };
+  sheetBar(scrim.firstElementChild);
+  const s = openLayer(scrim, { sticky, from, onClose });
+  scrim.addEventListener('click', (e) => {
+    if (e.target.closest('[data-back]')) s.back();
+    else if (e.target.closest('[data-close]')) s.close();
+    else if (e.target === scrim) s.away();
+  });
+  autofocus($$(TEXT_FIELDS, s.el).find((x) => x.getClientRects().length && !x.disabled && !x.readOnly));
+  return s;
 }
-// While a sticky sheet is open, the phone's Back gesture stays on the page (an extra history entry
-// soaks it up) and closing or reloading the tab asks first.
-let backGuarded = false, unguarding = false;
-function stickyOpen() { return $$('.scrim.sticky').length > 0; }
-function guardBack() {
-  if (backGuarded) return;
-  backGuarded = true;
-  history.pushState({ sheet: 1 }, '', location.href);
+// The bar at the bottom, in the same spot on every sheet: Back left, the main action in the middle, Cancel right. It's
+// made from the sheet's own last button row: [data-close] (Cancel, Close, Done) goes right, the last .primary in the
+// middle, and the rest (Remove, Take it again, a total) in a row above the bar.
+function sheetBar(el) {
+  const foot = [...el.querySelectorAll('.foot, .row:has(> [data-close])')].pop();
+  if (!foot) return;
+  const box = document.createElement('div'); box.className = 'sheet-foot';
+  box.innerHTML = `<div class="sheet-extra"></div><div class="sheet-bar"><button type="button" class="btn" data-back hidden>${icon('left')}Back</button></div>`;
+  const [extra, bar] = box.children, shut = $$('[data-close]', foot).pop(), main = [...foot.children].filter((x) => x.matches('.btn.primary:not([data-close])')).pop();
+  [...foot.children].forEach((x) => { if (x !== shut && x !== main && !x.matches('.spacer')) extra.appendChild(x); });
+  if (main) { main.classList.add('sb-main'); main.classList.remove('sm'); bar.appendChild(main); }
+  if (shut) { shut.classList.remove('primary', 'ghost', 'sm'); bar.appendChild(shut); }
+  foot.remove(); el.appendChild(box);
 }
-window.addEventListener('popstate', () => {
-  if (!backGuarded) return;
-  if (unguarding) { unguarding = false; backGuarded = false; if (stickyOpen()) guardBack(); return; } // our own back(); a new sheet may have opened meanwhile
-  if (stickyOpen()) { history.pushState({ sheet: 1 }, '', location.href); toast('Tap Cancel to close this first'); }
-  else backGuarded = false;
-});
-window.addEventListener('beforeunload', (e) => { if (stickyOpen()) { e.preventDefault(); e.returnValue = ''; } });
 function confirmSheet(msg, okLabel = 'Delete') {
   return new Promise((resolve) => {
-    const s = sheet(`<h2>${esc(msg)}</h2><div class="row end" style="margin-top:14px"><button class="btn" data-close>Cancel</button><button class="btn primary" id="ok">${esc(okLabel)}</button></div>`);
-    $('#ok', s.el).onclick = () => { s.close(); resolve(true); };
-    s.el.parentElement.addEventListener('click', (e) => { if (e.target.closest('[data-close]') || e.target === s.el.parentElement) resolve(false); });
+    let yes = false; // however it closes, there's an answer
+    const s = sheet(`<h2>${esc(msg)}</h2><div class="row end" style="margin-top:14px"><button class="btn" data-close>Cancel</button><button class="btn primary" id="ok">${esc(okLabel)}</button></div>`, { onClose: () => resolve(yes) });
+    $('#ok', s.el).onclick = () => { yes = true; s.close(); };
   });
 }
 // Who uses this device (mp.profileId). Never a guess: if that person is gone, the router sends the
@@ -521,7 +604,8 @@ const NAV = [
   ['health', 'Health', 'heart'], ['photos', 'Photos', 'photo'], ['notes', 'Ideas & notes', 'bulb'],
   ['settings', 'Settings', 'gear'],
 ];
-const TABS = ['diary', 'recipes', 'grocery', 'fridge', 'plan', 'more'];
+// The tab bar, with the round + in the middle (addMenu); short names, seven have to fit a phone.
+const TABS = [['diary', 'Diary'], ['recipes', 'Recipes'], ['plan', 'Plan'], null, ['grocery', 'Grocery'], ['fridge', 'Kitchen'], ['more', 'More']];
 // Nav counts: open grocery items, and kitchen food that has expired (red) or should be used soon (amber).
 // The sidebar spells them out under the label ("2 expired · 2 use soon"); the tab bar shows one bubble.
 function navCounts(k) {
@@ -561,14 +645,48 @@ async function refreshCounts() {
 function drawNav(route) {
   const top = route.split('/')[0];
   const sideOn = (k) => (k === top || (top === 'recipe' && k === 'recipes') ? 'on' : '');
-  $('#side').innerHTML = `<div class="brand">Meal Prep</div>` +
+  const add = (label) => (!signedIn() ? '<span></span>' : `<button type="button" class="addbtn" ${label ? '' : 'aria-label="Add"'}><span class="plus">${icon('plus')}</span>${label}<span class="addbadge" hidden></span></button>`);
+  $('#side').innerHTML = `<div class="brand">Meal Prep</div>${add('<span>Add</span>')}` +
     NAV.map(([k, l, i]) => `${k === 'settings' ? '<div class="grow"></div>' : ''}<a href="#/${k}" data-nav="${k}" class="${sideOn(k)} nav-${k}"><span class="nic">${icon(i)}</span><span class="lbl">${l}${navSub(k)}</span>${badge(k, true)}</a>`).join('');
   const inMore = ['health', 'photos', 'notes', 'settings', 'more'].includes(top);
-  $('#tabbar').innerHTML = TABS.map((k) => {
-    const n = k === 'more' ? ['more', 'More', 'more'] : NAV.find((x) => x[0] === k);
+  $('#tabbar').innerHTML = TABS.map((t) => {
+    if (!t) return add('');
+    const [k, label] = t, ic = k === 'more' ? 'more' : NAV.find((x) => x[0] === k)[2];
     const on = k === 'more' ? inMore : sideOn(k);
-    return `<a href="#/${k}" data-nav="${k}" class="${on ? 'on' : ''}">${icon(n[2])}<span>${n[1]}</span>${badge(k)}</a>`;
+    return `<a href="#/${k}" data-nav="${k}" class="${on ? 'on' : ''}">${icon(ic)}<span>${label}</span>${badge(k)}</a>`;
   }).join('');
+  $$('.addbtn').forEach((b) => b.onclick = () => addMenu()); // by class: sheets have their own data-add
+  addBadge();
+}
+// The small count on the + (things waiting for an answer). 0 hides it; without a number it's only drawn again.
+function addBadge(n = state.addCount || 0) {
+  state.addCount = n;
+  $$('.addbadge').forEach((b) => { b.hidden = !n; b.textContent = n; });
+  $$('.addbtn').forEach((b) => { if (n) b.title = `${n} waiting`; else b.removeAttribute('title'); });
+}
+// The + in the middle of the tab bar (Add in the sidebar): everything that can be added, from one place.
+function addMenu() {
+  const today = todayISO();
+  const tile = (id, label, ic, cls = '') => `<button type="button" class="tile ${cls}" id="ad-${id}">${icon(ic)}${label}</button>`;
+  const s = sheet(`<h2 class="sr">Add</h2><div class="tiles">${tile('snap', 'Snap', 'camera', 'snap')}${tile('food', 'Food', 'fork', 'food')}${tile('recipe', 'Recipe', 'book', 'recipe')}${tile('plan', 'Plan a meal', 'cal', 'meal')}${tile('groc', 'Groceries', 'cart')}${tile('kit', 'Kitchen', 'fridge')}</div>
+    <div class="row end"><button type="button" class="btn" data-close>Cancel</button></div>`);
+  const on = (id, run) => { $('#ad-' + id, s.el).onclick = run; };
+  // The camera opens right in the tap, and the menu stays until there is a picture (a cancelled camera never answers).
+  on('snap', () => pickPhoto(true).then((file) => { if (file) { if (canScan()) snapPhoto('auto', { file, from: s }); else labelOffer(file, { date: today, from: s }); } }));
+  on('food', () => logChooser({ date: today, from: s }));
+  on('recipe', () => { s.close(); location.hash = '#/recipe/new'; });
+  on('plan', () => planSheet({ date: today, from: s }));
+  on('groc', () => { s.close(); goAdd('grocery', '#g-name'); });
+  on('kit', () => { s.close(); goAdd('fridge', '#f-name'); });
+}
+// Go to a page and put the cursor in its add box: at once when it's already open, else once it's drawn (render).
+function goAdd(page, box) {
+  state.addTo = box;
+  if (location.hash === `#/${page}`) focusAdd(); else location.hash = `#/${page}`;
+}
+function focusAdd() {
+  const el = state.addTo && $(state.addTo, $('#main')); state.addTo = null;
+  if (el) { el.scrollIntoView({ block: 'center' }); el.focus(); }
 }
 function topbar(title, right = '') {
   return `<div class="topbar"><h1>${title}</h1>${right}<span class="status" id="conn">${connBadge()}</span></div>
@@ -605,6 +723,7 @@ async function render() {
     if (parts[0] !== 'recipes' && S.get('recipeQ', '')) S.set('recipeQ', ''); // leaving Recipes clears its search
     await v(main, parts.slice(1));
     hydratePhotos(main);
+    if (state.addTo && seq === renderSeq) focusAdd();
   } catch (e) {
     if (seq !== renderSeq) return;
     main.innerHTML = topbar('Hmm') + `<div class="card"><p>${esc(e.message)}</p><div class="row"><button class="btn" onclick="render()">Try again</button><a class="btn" href="#/settings">Settings</a></div></div>`;
@@ -621,7 +740,8 @@ async function poll() {
     const { version } = v;
     if (state.leaving) return;
     updateBadges(v);
-    if (state.version !== null && version !== state.version && !state.editing && !state.modal && !state.dragging && !document.activeElement.matches('input,textarea,select')) {
+    if (state.version !== null && version !== state.version) {
+      if (state.editing || state.modal || state.dragging || document.activeElement.matches('input,textarea,select')) return; // later, once that is done
       const y = window.scrollY; await render(); window.scrollTo(0, y);
     }
     state.version = version;
@@ -784,7 +904,7 @@ function joinHousehold(main, me) {
   };
   form.onchange = upd; upd();
   $('#h-out', main).onclick = () => accountSignOut();
-  $('#h-del', main).onclick = deleteAccountSheet;
+  $('#h-del', main).onclick = () => deleteAccountSheet();
   form.onsubmit = async (e) => {
     e.preventDefault();
     const name = form.name.value.trim();
@@ -810,7 +930,7 @@ function joinVerify(main, me) {
   $('#v-again', main).onclick = async () => { try { await POST('/api/auth/verify/send', {}); toast('A new code is on its way'); } catch (e) { fail(e); } };
   $('#v-out', main).onclick = () => accountSignOut();
   $('#v-mail', main).onclick = () => changeEmailSheet(() => render()); // a typing mistake would leave them stuck here
-  $('#v-del', main).onclick = deleteAccountSheet;
+  $('#v-del', main).onclick = () => deleteAccountSheet();
   form.onsubmit = async (e) => {
     e.preventDefault();
     try { await POST('/api/auth/verify', { code: form.code.value.trim() }); await loadProfiles().catch(() => {}); toast('Email confirmed'); location.hash = '#/diary'; } catch (err) { fail(err); }
@@ -1004,7 +1124,7 @@ function viewSettings(main) {
       ${!onAccount() && currentProfile() ? '<label class="row" style="gap:8px;align-items:flex-start;flex-wrap:nowrap"><input type="checkbox" id="inv-code"><span>For someone outside your household: send a one-time code, not your household\'s key<br><small class="muted">They make an account and start their own household, or join yours. It works once, for 7 days.</small></span></label>' : ''}
       <label class="row" style="gap:8px"><input type="checkbox" id="inv-scan"> Let them use photo scanning (needs the owner PIN)</label>
       <div class="row"><button class="btn primary" id="share">${icon('upload')}Share invite link</button><button class="btn" id="copy-inv">${icon('copy')}Copy</button></div></div>
-    <div class="card stack" id="hh-card" hidden><h2>Other households</h2><p class="muted">A family that doesn't live with you gets its own household, with its own people, plan, notes, photos and diaries. You choose whether it shares your kitchen, grocery list and recipes, and you can invite its people or move yours there. New people can also start their own from any invite link. Everyone sees every recipe. Sharing recipes lets both households edit each other's and keep one set of favourites. Needs the owner PIN.</p>
+    <div class="card stack" id="hh-card" hidden><h2>Other households</h2><p class="muted">A family that doesn't live with you gets its own household, with its own people, plan, notes, photos and diaries. You choose whether it shares your kitchen, grocery list and recipes, and you can invite its people or move yours there. New people can also start their own from any invite link. Everyone sees every recipe. Sharing recipes lets both households edit each other's and keep one set of stars. Needs the owner PIN.</p>
       <div class="row"><button class="btn primary" id="hh-add">${icon('plus')}Add a household</button><button class="btn" id="hh-man">Manage households</button></div></div>
     <div class="card stack"><h2>Photo scanning</h2><p class="muted">Snap (My kitchen) and Snap a meal use the owner's Claude account, so they only appear on devices the owner turns on.</p>
       <p style="margin:0" id="scan-st">${canScan() ? 'On for this device.' : 'Off for this device.'}</p>
@@ -1132,13 +1252,13 @@ function bindAccountCard(main) {
   };
   $('#ac-email-ch', main).onclick = () => changeEmailSheet(() => api('/api/auth/me', { nocache: true }).then(showMe).catch(() => {}));
   $('#ac-dev', main).onclick = manageAccountDevices;
-  $('#ac-del', main).onclick = deleteAccountSheet;
+  $('#ac-del', main).onclick = () => deleteAccountSheet();
 }
 // Delete my account: the PC says first what goes and what stays (GET /api/auth/delete), then the password does it.
-async function deleteAccountSheet() {
+async function deleteAccountSheet(from = null) {
   let w;
   try { w = await api('/api/auth/delete', { nocache: true }); } catch (e) { return fail(e); }
-  if (w.blocked) return void sheet(`<h2>Delete my account</h2><p>${esc(w.blocked)}</p><div class="row end"><button class="btn" data-close>Close</button></div>`);
+  if (w.blocked) return void sheet(`<h2>Delete my account</h2><p>${esc(w.blocked)}</p><div class="row end"><button class="btn" data-close>Close</button></div>`, { from });
   const names = (l) => l.map((n) => `<b>${esc(n)}</b>`).join(', ').replace(/, (?=[^,]*$)/, ' and ');
   const c = w.counts, n = (x, one, many) => `${x.toLocaleString()} ${x === 1 ? one : many}`, li = (x) => (x ? `<li>${x}</li>` : '');
   const all = w.erases_household, hh = w.household && `<b>${esc(w.household.name)}</b>`;
@@ -1157,7 +1277,7 @@ async function deleteAccountSheet() {
     <p style="margin:0"><b>It can't be undone.</b> <span class="muted">Copies stay in the nightly backups for up to about ${w.backup_days} days, then they are gone too.</span></p>
     ${w.person ? '<div class="row"><button class="btn" id="ad-dl">Download my data first</button><small class="muted">Everything but the pictures.</small></div>' : ''}
     <label class="f"><span>Your password</span><input type="password" id="ad-p" autocomplete="current-password"></label>
-    <div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary danger" id="ad-ok">${all ? 'Delete everything' : 'Delete my account'}</button></div></div>`);
+    <div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary danger" id="ad-ok">${all ? 'Delete everything' : 'Delete my account'}</button></div></div>`, { from });
   if ($('#ad-dl', s.el)) $('#ad-dl', s.el).onclick = downloadData;
   $('#ad-ok', s.el).onclick = async () => {
     const pw = $('#ad-p', s.el), ok = $('#ad-ok', s.el);
@@ -1225,8 +1345,8 @@ function linkAccount() {
   };
 }
 function viewMore(main) {
-  main.innerHTML = topbar('More') + `<div class="card"><ul class="list">${NAV.filter(([k]) => !TABS.includes(k)).map(([k, l, i]) =>
-    `<li><a href="#/${k}" class="row" style="flex:1;text-decoration:none;color:inherit;gap:12px">${icon(i)}<span class="grow">${l}</span>${icon('right')}</a></li>`).join('')}</ul></div>`;
+  main.innerHTML = topbar('More') + `<div class="card"><ul class="list">${NAV.filter(([k]) => !TABS.some((t) => t && t[0] === k)).map(([k, l, i]) =>
+    `<li><a href="#/${k}" class="row" style="flex:1;text-decoration:none;color:inherit;gap:12px">${icon(i)}<span class="grow">${l}</span>${GO}</a></li>`).join('')}</ul></div>`;
 }
 
 // ------------------------------------------------------------------ diary pieces (the Food diary page is under DIARY)
@@ -1311,7 +1431,7 @@ function diaryRow(e, canEdit, pics) {
     <span class="ithumb dpic ${photo ? 'cover' : 'none'}" ${photo ? picButton(name) : 'aria-hidden="true"'} ${photo || e.recipe_id ? '' : `data-food="${esc(entryFood(e))}"`}>${photo ? `<img data-photo="${photo}" alt="" draggable="false">` : e.recipe_id ? FoodIcons.dishIcon(name) : foodPic(entryFood(e))}</span>
     <div class="grow" ${tap ? `role="button" tabindex="0" aria-label="${canEdit ? 'Edit' : 'Open'} ${esc(name)}"` : ''}><div class="dname">${esc(name)}</div>
       <div class="sub">${pendText(e.id) || (e.kcal != null ? round(e.kcal) + ' kcal' : 'no calories set') + servings}</div>${modsEmpty(e.mods) ? '' : `<div class="sub mods">${esc(modsSummary(e.mods))}</div>`}</div>
-    ${canEdit ? `<button class="btn sm icon ghost" title="Remove" aria-label="Remove ${esc(name)}" data-deldiary="${e.id}">${icon('x')}</button>` : ''}</li>`;
+    ${tap ? GO : ''}${canEdit ? `<button class="btn sm icon ghost" title="Remove" aria-label="Remove ${esc(name)}" data-deldiary="${e.id}">${icon('x')}</button>` : ''}</li>`;
 }
 // A picture someone uploaded for the food replaces its icon, on foods logged without a photo.
 async function diaryFoodPics(root) {
@@ -1445,12 +1565,13 @@ async function shareItem(text) {
   try { await navigator.clipboard.writeText(text); toast('Copied'); } catch { toast('Copy not allowed here'); }
 }
 // The one menu behind a tap on any food row: big buttons, most used first, Remove last.
+// next: the action opens a sheet of its own; the menu waits under it, for Back (run(s) passes it on as from).
 function actionSheet(title, sub, acts) {
   const s = sheet(`<h2>${esc(title)}</h2>${sub ? `<p class="muted" style="margin-top:-6px">${sub}</p>` : ''}<div class="stack acts">
     ${acts.filter(Boolean).map((a, i) => `<button class="btn ${a.danger ? 'danger' : ''}" data-act="${i}">${icon(a.icon)}${esc(a.label)}</button>`).join('')}
     <div class="row"><span class="spacer"></span><button class="btn" data-close>Close</button></div></div>`);
   const list = acts.filter(Boolean);
-  s.el.addEventListener('click', (e) => { const b = e.target.closest('[data-act]'); if (b) { s.close(); list[Number(b.dataset.act)].run(); } });
+  s.el.addEventListener('click', (e) => { const b = e.target.closest('[data-act]'); if (!b) return; const a = list[Number(b.dataset.act)]; if (!a.next) s.close(); a.run(s); });
   return s;
 }
 // Swiped-away Use soon rows, holding their place with an Undo for a few seconds. Kept outside the view
@@ -1490,7 +1611,7 @@ function bindDiary(root, canEdit) {
 // A diary row's picture, full screen. Pinch or double tap to zoom, drag to look around once zoomed; swipe down,
 // the phone's Back, Escape or Close to leave. On your own entry: your photo can be replaced (camera or photos),
 // turned a quarter at a time or removed; a recipe or food picture can be swapped for a photo of your own (only
-// this entry changes). A new or turned picture waits for Save, so Cancel leaves the entry as it was.
+// this entry changes). A new or turned picture waits for Save: Back shows the old one again, Cancel leaves.
 function photoViewer(e, photoId, canEdit) {
   const own = !!e.photo_id && Number(e.photo_id) === photoId;
   const name = (e.recipe_id ? e.recipe_title || e.text : e.text) || 'Food';
@@ -1498,9 +1619,10 @@ function photoViewer(e, photoId, canEdit) {
   root.className = 'scrim pviewer';
   root.setAttribute('role', 'dialog'); root.setAttribute('aria-modal', 'true'); root.setAttribute('aria-label', 'Picture of ' + name);
   root.innerHTML = `<div class="pv-stage"><img class="pv-img" alt="${esc(name)}" draggable="false"></div>
-    <div class="pv-bar"><div class="pv-cap"><b>${esc(name)}</b><span id="pv-what"></span></div><div class="pv-acts" id="pv-acts"></div></div>`;
-  document.body.appendChild(root);
-  state.modal = true;
+    <div class="pv-bar"><div class="pv-cap"><b>${esc(name)}</b><span id="pv-what"></span></div><div id="pv-acts"></div></div>`;
+  const onResize = () => { clamp(); paint(); };
+  const l = openLayer(root, { onClose: () => { if (url) URL.revokeObjectURL(url); window.removeEventListener('resize', onResize); } });
+  const close = () => l.close();
   const img = $('.pv-img', root), stage = $('.pv-stage', root), acts = $('#pv-acts', root);
   let file = null, url = null, turn = 0, busy = false; // waiting to be saved: a new picture and/or quarter turns
   let scale = 1, tx = 0, ty = 0, drop = 0;
@@ -1530,39 +1652,22 @@ function photoViewer(e, photoId, canEdit) {
 
   const pending = () => !!file || turn % 4 !== 0;
   const btn = (id, label, ic, cls = '') => `<button type="button" class="btn ${cls}" id="${id}">${ic ? icon(ic) : ''}${label}</button>`;
+  // The same bar as on the sheets (sheetBar), drawn again as what can be done changes.
   const bar = () => {
+    const wait = pending();
     $('#pv-what', root).textContent = file ? 'New photo, not saved yet' : turn % 4 ? 'Turned, not saved yet' : own ? 'Your photo' : e.recipe_id ? 'Recipe picture' : 'Food picture';
-    if (pending()) acts.innerHTML = btn('pv-turn', 'Turn', 'rotate') + '<span class="spacer"></span>' + btn('pv-undo', 'Cancel') + btn('pv-save', 'Save', 'check', 'primary');
-    else if (!canEdit) acts.innerHTML = (e.recipe_id ? btn('pv-recipe', 'View recipe', 'book') : '') + '<span class="spacer"></span>' + btn('pv-close', 'Close');
-    else if (own) acts.innerHTML = btn('pv-new', 'Replace', 'camera') + btn('pv-turn', 'Turn', 'rotate') + btn('pv-del', 'Remove', 'trash', 'danger') + '<span class="spacer"></span>' + btn('pv-close', 'Close');
-    else acts.innerHTML = btn('pv-new', 'Use my own photo', 'camera') + '<span class="spacer"></span>' + btn('pv-close', 'Close');
+    const extra = wait ? btn('pv-turn', 'Turn', 'rotate') : !canEdit ? (e.recipe_id ? btn('pv-recipe', 'View recipe', 'book') : '')
+      : own ? btn('pv-new', 'Replace', 'camera') + btn('pv-turn', 'Turn', 'rotate') + btn('pv-del', 'Remove', 'trash', 'danger') : btn('pv-new', 'Use my own photo', 'camera');
+    acts.innerHTML = `<div class="sheet-extra">${extra}</div><div class="sheet-bar"><button type="button" class="btn" data-back hidden>${icon('left')}Back</button>${wait ? btn('pv-save', 'Save', 'check', 'primary sb-main') : ''}<button type="button" class="btn" data-close>${wait ? 'Cancel' : 'Close'}</button></div>`;
+    l.setBack(wait ? undo : null);
+  };
+  const reset = () => { scale = 1; tx = ty = 0; drop = 0; };
+  const undo = async () => {
+    if (url) URL.revokeObjectURL(url);
+    file = url = null; turn = 0; reset(); bar();
+    const u = await photoURL(photoId); if (u) img.src = u;
   };
   bar();
-
-  // Leaving: our extra history entry soaks up the phone's Back, so close() takes it off again.
-  history.pushState({ pviewer: 1 }, '', location.href);
-  const onPop = () => {
-    const top = [...$$('.scrim')].pop();
-    if (top && top !== root) { // Back closes a sheet opened over the viewer (the camera or photos choice) first
-      history.pushState({ pviewer: 1 }, '', location.href);
-      const c = top.querySelector('[data-close]'); if (c) c.click(); else { top.remove(); state.modal = true; }
-      return;
-    }
-    close(true);
-  };
-  const onKey = (ev) => { if (ev.key === 'Escape' && [...$$('.scrim')].pop() === root) close(); };
-  const onResize = () => { clamp(); paint(); };
-  function close(fromBack) {
-    if (!root.isConnected) return;
-    root.remove(); if (url) URL.revokeObjectURL(url);
-    window.removeEventListener('popstate', onPop); document.removeEventListener('keydown', onKey); window.removeEventListener('resize', onResize);
-    state.modal = !!$('.scrim');
-    if (fromBack !== true) history.back();
-  }
-  window.addEventListener('popstate', onPop);
-  document.addEventListener('keydown', onKey);
-
-  const reset = () => { scale = 1; tx = ty = 0; drop = 0; };
   const pick = () => {
     const inp = document.createElement('input');
     inp.type = 'file'; inp.accept = 'image/*';
@@ -1590,15 +1695,12 @@ function photoViewer(e, photoId, canEdit) {
   };
   acts.onclick = async (ev) => {
     const b = ev.target.closest('button'); if (!b || busy) return;
-    if (b.id === 'pv-close') close();
-    else if (b.id === 'pv-recipe') { close(); setTimeout(() => { location.hash = `#/recipe/${e.recipe_id}`; }, 0); }
+    if (b.matches('[data-close]')) close();
+    else if (b.matches('[data-back]')) l.back();
+    else if (b.id === 'pv-recipe') { close(); location.hash = `#/recipe/${e.recipe_id}`; }
     else if (b.id === 'pv-new') pick();
     else if (b.id === 'pv-turn') { turn = (turn + 1) % 4; reset(); paint(true); bar(); }
-    else if (b.id === 'pv-undo') {
-      if (url) URL.revokeObjectURL(url);
-      file = url = null; turn = 0; reset(); bar();
-      const u = await photoURL(photoId); if (u) img.src = u;
-    } else if (b.id === 'pv-save') save(b);
+    else if (b.id === 'pv-save') save(b);
     else if (b.id === 'pv-del') {
       if (!await confirmSheet(e.recipe_id ? 'Remove your photo? The recipe picture shows instead.' : 'Remove your photo from this entry?', 'Remove')) return;
       try { await PUT(`/api/diary/${e.id}`, { photo_id: null }); photoCache.delete(photoId); close(); toast('Photo removed'); render(); } catch (err) { fail(err); }
@@ -1752,8 +1854,8 @@ function entrySheet(e) {
   if (pendText(e.id) && !bg.jobs.some((j) => j.entryId === e.id)) {
     $('#de-note', s.el).closest('label').insertAdjacentHTML('afterend', `<button type="button" class="btn sm" id="de-rl" style="align-self:flex-start">${icon('camera')}Read the label again</button>`);
     $('#de-rl', s.el).onclick = async () => {
-      s.close(true);
       const f = await pickPhoto(true); if (!f) return;
+      s.close();
       const img = e.photo_id ? await api(`/api/photos/${e.photo_id}/file`, { blob: true }).catch(() => null) : null;
       labelRead({ front: img || new Blob([], { type: 'image/jpeg' }), labelFile: f, entryId: e.id, name: e.text });
     };
@@ -1778,7 +1880,7 @@ function parseJSON(t, d) { try { return t ? JSON.parse(t) : d; } catch { return 
 const NUTR_ROWS = [['kcal', 'Calories', ''], ['protein_g', 'Protein', 'g'], ['carbs_g', 'Carbs', 'g'], ['fiber_g', 'Fiber', 'g'],
   ['sugar_g', 'Sugars', 'g'], ['added_sugar_g', 'Added sugars', 'g'], ['fat_g', 'Fat', 'g'], ['sat_fat_g', 'Saturated fat', 'g'], ['cholesterol_mg', 'Cholesterol', 'mg'],
   ['sodium_mg', 'Sodium', 'mg'], ['potassium_mg', 'Potassium', 'mg']];
-function foodPortion(body, f, save, back, foot) {
+function foodPortion(body, f, save, foot) {
   const per100 = parseJSON(f.per100, null);
   const portions = per100 ? parseJSON(f.portions, []) : [];
   let pi = 0, amt = 1;
@@ -1814,11 +1916,11 @@ function foodPortion(body, f, save, back, foot) {
     const n = nutr();
     const r = (x) => x == null ? null : Math.round(x * 10) / 10;
     save({ text: f.name + amountSuffix(amt, label()), kcal: r(n.kcal), carbs_g: r(n.carbs_g), protein_g: r(n.protein_g), fat_g: r(n.fat_g), sugar_g: r(n.sugar_g), added_sugar_g: r(n.added_sugar_g) });
-  }, back);
+  });
 }
 
 // A catalog or online food as a row in a pick list
-const foodRow = (f, attr) => `<li ${attr} style="cursor:pointer"><div class="grow">${esc(f.name)}<div class="sub">${esc(f.serving || '1 serving')} · ${round(f.kcal)} kcal${f.protein_g != null ? ' · ' + round(f.protein_g) + ' g protein' : ''}${f.food_group ? ' · ' + esc(f.food_group) : ''}</div>${f.package ? `<div class="sub muted">Package: ${esc(f.package)}</div>` : ''}</div>${icon('right')}</li>`;
+const foodRow = (f, attr) => `<li ${attr} style="cursor:pointer"><div class="grow">${esc(f.name)}<div class="sub">${esc(f.serving || '1 serving')} · ${round(f.kcal)} kcal${f.protein_g != null ? ' · ' + round(f.protein_g) + ' g protein' : ''}${f.food_group ? ' · ' + esc(f.food_group) : ''}</div>${f.package ? `<div class="sub muted">Package: ${esc(f.package)}</div>` : ''}</div>${GO}</li>`;
 
 // A plain name for a catalog food: USDA's 'Sauce, pasta, spaghetti/marinara, ready-to-serve' ->
 // 'Pasta sauce', 'Beans, black, mature seeds, canned' -> 'Black beans', 'Bananas, raw' -> 'Bananas'.
@@ -1903,7 +2005,7 @@ function foodSuggest(input, onPick, { onMeal, query } = {}) {
 }
 
 // After picking a food: confirm the name and choose how much. onAdd({ name, qty, location }).
-function foodQtySheet(f, { title, verb = 'Add', withLoc = false, loc = '' }, onAdd) {
+function foodQtySheet(f, { title, verb = 'Add', withLoc = false, loc = '', from = null }, onAdd) {
   const sizes = foodSizes(f);
   let n = 1;
   const s = sheet(`<h2>${esc(title)}</h2><div class="stack">
@@ -1916,7 +2018,7 @@ function foodQtySheet(f, { title, verb = 'Add', withLoc = false, loc = '' }, onA
     ${withLoc ? `<div class="grid2"><label class="f"><span>Where</span><select id="fq-l"><option value="">Auto</option>${LOCS.map(([k, l]) => `<option value="${k}" ${k === loc ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="f"><span>Packaging</span><select id="fq-k"><option value="">Auto</option>${PKGS.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></label></div>` : ''}
     <div class="muted" id="fq-x"></div>
-    <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" id="fq-go">${esc(verb)}</button></div></div>`);
+    <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" id="fq-go">${esc(verb)}</button></div></div>`, { from });
   const el = s.el, size = $('#fq-s', el);
   const qty = () => {
     const z = size.value === '' ? amtValue(other) : size.value;
@@ -1958,7 +2060,7 @@ function foodQtySheet(f, { title, verb = 'Add', withLoc = false, loc = '' }, onA
 // A homemade meal for My kitchen (a pot of chili frozen in containers). Each container is one
 // count, so "Ate one" on the row can take them out one at a time.
 // After cooking (made: true) it counts servings and asks "Any leftovers?"; Plan a day then puts them on the plan.
-function mealSheet({ name = '', recipe_id = null, n = 4, loc = '', made = false, intro = '' }, onDone) {
+function mealSheet({ name = '', recipe_id = null, n = 4, loc = '', made = false, intro = '', from = null }) {
   loc = loc === 'freezer' ? 'freezer' : 'fridge';
   const unit = made ? 'serving' : 'container';
   let stored = '';
@@ -1970,7 +2072,7 @@ function mealSheet({ name = '', recipe_id = null, n = 4, loc = '', made = false,
     <div class="f"><span>How is it put away?</span><div class="seg wrap" id="ml-st">${Reheat.STORED.map(([k, l]) => `<button type="button" data-st="${k}">${l}</button>`).join('')}</div><small class="muted">Used for the thaw and reheat steps.</small></div>
     <label class="f"><span>Description</span><input type="text" id="ml-d" placeholder="${made ? 'e.g. with a little sauce, no pasta' : 'e.g. 2 cups each, extra spicy'}"></label>
     <small class="muted">Use-by dates for cooked food: about 4 days in the fridge, 3 months frozen.</small>
-    <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn" id="ml-plan">${icon('cal')}Save &amp; plan a day</button><button type="button" class="btn primary" id="ml-go">${made ? 'Save' : 'Add'}</button></div></div>`);
+    <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn" id="ml-plan">${icon('cal')}Save &amp; plan a day</button><button type="button" class="btn primary" id="ml-go">${made ? 'Save' : 'Add'}</button></div></div>`, { from });
   const el = s.el;
   $('#ml-st', el).onclick = (e) => { const b = e.target.closest('[data-st]'); if (!b) return; stored = stored === b.dataset.st ? '' : b.dataset.st; $$('[data-st]', el).forEach((x) => x.classList.toggle('on', x.dataset.st === stored)); };
   n = Math.max(1, Math.round(n) || 1);
@@ -1998,7 +2100,7 @@ function mealSheet({ name = '', recipe_id = null, n = 4, loc = '', made = false,
 const READY_KIND = 'Ready-made meal';
 const isReady = (it) => !!it && it.kind === READY_KIND;
 const READY_COS = ['Factor', 'CookUnity', 'Trifecta', 'Snap Kitchen', 'Freshly', 'Home Chef', 'HelloFresh'];
-function readySheet({ loc = 'fridge', date = '' } = {}) {
+function readySheet({ loc = 'fridge', date = '', from: parent = null } = {}) {
   loc = loc === 'freezer' ? 'freezer' : 'fridge';
   let from = S.get('readyFrom', 'delivery');
   const nutIn = (k, l) => `<input type="number" inputmode="decimal" min="0" data-k="${k}" placeholder="${l}" aria-label="${l}">`;
@@ -2014,7 +2116,7 @@ function readySheet({ loc = 'fridge', date = '' } = {}) {
     <div class="f"><span>Meals <small class="muted">· how many · nutrition for one (optional)</small></span><div class="stack" id="rd-list" style="gap:10px">${rowHtml()}</div>
       <button type="button" class="btn sm ghost" id="rd-more" style="align-self:flex-start">${icon('plus')}Another meal</button></div>
     <small class="muted" id="rd-hint"></small>
-    <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn" id="rd-plan">${icon('cal')}Add &amp; plan days</button><button type="button" class="btn primary" id="rd-go">Add</button></div></div>`);
+    <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn" id="rd-plan">${icon('cal')}Add &amp; plan days</button><button type="button" class="btn primary" id="rd-go">Add</button></div></div>`, { from: parent });
   const el = s.el;
   const paintFrom = () => {
     $$('#rd-f [data-f]', el).forEach((b) => b.classList.toggle('on', b.dataset.f === from));
@@ -2147,35 +2249,31 @@ function titleHas(title, typed) {
 }
 
 // Log food: a picture, a screenshot, or typed in. Diary only; a recipe's own "Log it" goes straight to logSheet.
-function logChooser({ date, slot }) {
+function logChooser({ date, slot, from }) {
   if (!profileId()) return toast('Add a person in Health first');
   const s = sheet(`<h2>Log food</h2><div class="row" style="flex-direction:column;align-items:stretch;gap:8px">
       <button class="btn primary" id="lc-cam">${icon('camera')}Take a picture</button><button class="btn" id="lc-shot">${icon('upload')}Upload a picture</button><button class="btn" id="lc-man">${icon('edit')}Enter manually</button>
       ${date === todayISO() ? `<button class="btn" id="lc-cook">${icon('chef')}Make it now</button>` : ''}</div>
-    <div class="row end" style="margin-top:12px"><button class="btn" data-close>Cancel</button></div>`);
-  const from = (camera, run) => async () => { const picked = pickPhoto(camera); s.close(true); const file = await picked; if (file) run(file); };
+    <div class="row end" style="margin-top:12px"><button class="btn" data-close>Cancel</button></div>`, { from });
+  // The sheet stays under the camera until there is a picture: a cancelled camera never answers.
+  const shoot = (camera, run) => () => pickPhoto(camera).then((file) => { if (file) run(file); });
   // Meal photos are recognised by the scan where it's turned on; elsewhere the photo goes on a typed entry.
-  $('#lc-cam', s.el).onclick = from(true, (file) => labelOffer(file, { date, slot }));
-  $('#lc-shot', s.el).onclick = from('gallery', (file) => logScreenshot(file, { date, slot }));
-  $('#lc-man', s.el).onclick = () => { s.close(true); logSheet({ date, slot }); };
-  if ($('#lc-cook', s.el)) $('#lc-cook', s.el).onclick = () => { s.close(true); logSheet({ date, slot, cooking: true }); };
+  $('#lc-cam', s.el).onclick = shoot(true, (file) => labelOffer(file, { date, slot, from: s }));
+  $('#lc-shot', s.el).onclick = shoot('gallery', (file) => { s.close(); logScreenshot(file, { date, slot }); });
+  $('#lc-man', s.el).onclick = () => logSheet({ date, slot, from: s });
+  if ($('#lc-cook', s.el)) $('#lc-cook', s.el).onclick = () => logSheet({ date, slot, cooking: true, from: s });
 }
 // The front picture is taken: the scan recognises it where that's on, else it goes on a typed entry.
-async function logFront(file, { date, slot }) {
-  return canScan() ? snapPhoto('meal', { date, slot, file, diary: true }) : logSheet({ date, slot, custom: { photo: await scanImage(file) } });
+async function logFront(file, { date, slot, from }) {
+  return canScan() ? snapPhoto('meal', { date, slot, file, diary: true, from }) : logSheet({ date, slot, custom: { photo: await scanImage(file) }, from });
 }
 // After the front picture: also photograph the Nutrition Facts panel (a packaged food or drink), read on this device
 // (web/label.js, no AI) so the numbers fill in. Skip keeps the plain flow.
 function labelOffer(front, opts) {
   const s = sheet(`<h2>Nutrition label too?</h2><p class="muted" style="margin-top:0">Got the picture. If this has a Nutrition Facts panel on the back, take a picture of that too and the numbers fill in by themselves.</p>
-    <div class="row end" style="margin-top:12px"><button class="btn" data-close>Cancel</button><button class="btn" id="lo-skip">Skip</button><button class="btn primary" id="lo-go">${icon('camera')}Take the label</button></div>`);
-  $('#lo-skip', s.el).onclick = () => { s.close(true); logFront(front, opts); };
-  $('#lo-go', s.el).onclick = async () => {
-    s.close(true);
-    const label = await pickPhoto(true);
-    if (!label) return labelOffer(front, opts);
-    labelQuick(front, label, opts);
-  };
+    <div class="row end" style="margin-top:12px"><button class="btn" data-close>Cancel</button><button class="btn" id="lo-skip">Skip the label</button><button class="btn primary" id="lo-go">${icon('camera')}Take the label</button></div>`, { from: opts.from });
+  $('#lo-skip', s.el).onclick = () => logFront(front, { ...opts, from: s });
+  $('#lo-go', s.el).onclick = () => pickPhoto(true).then((label) => { if (label) labelQuick(front, label, { ...opts, from: s }); });
 }
 // Upload the picture for a logged entry and tie it to what was logged (recipe: that recipe's own photos, only this
 // household; food: the food's picture by name, also this household's own, or everyone's when the owner uploads it). tie=false or nothing to tie to: a private
@@ -2190,7 +2288,7 @@ async function uploadEntryPhoto(file, { tie = true, recipe_id = null, item = '',
 }
 // Front picture + label picture. Ask only what it is and when, log it at once with the front picture and no
 // calories yet, and read the label in the background (bgRead): "Check it" then fills the calories in.
-async function labelQuick(front, labelFile, { date, slot }) {
+async function labelQuick(front, labelFile, { date, slot, from }) {
   const pid = profileId();
   if (!pid) return toast('Add a person in Health first');
   // Names to pick from: ready-made meals in the kitchen (Factor, CookUnity...) and recipe titles. Best effort.
@@ -2205,23 +2303,23 @@ async function labelQuick(front, labelFile, { date, slot }) {
       <label class="usualchk" style="margin:0"><input type="checkbox" id="lq-tie" checked><span>Use the picture as this food’s picture (${owner ? 'everyone sees it' : 'only your household sees it'})</span></label>
       <small class="muted">It goes in your diary now. The label is read in the background, so keep using the app. When it’s done, tap Check it to fill in the calories.</small>
       <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" id="lq-go">Log it</button></div></div>`,
-  { onClose: () => URL.revokeObjectURL(shot) });
+  { from, onClose: () => URL.revokeObjectURL(shot) });
   const el = s.el;
   $('#lq-n', el).focus();
   $('#lq-go', el).onclick = async (ev) => {
     const name = $('#lq-n', el).value.trim();
     if (!name) { toast('Give the food a name'); $('#lq-n', el).focus(); return; }
-    ev.currentTarget.disabled = true;
+    const btn = ev.currentTarget; btn.disabled = true;
     try {
       const pic = await scanImage(front);
       const photo_id = await uploadEntryPhoto(pic, { tie: $('#lq-tie', el).checked, item: name, caption: name });
       const day = $('#lq-date', el).value, meal = $('#lq-slot', el).value;
       const { id } = await POST('/api/diary', { profile_id: pid, date: day, slot: meal, text: name, photo_id });
-      s.close(); URL.revokeObjectURL(shot);
+      s.close();
       pendSet(id, { name });
       labelRead({ front: pic, labelFile, entryId: id, name });
       render();
-    } catch (e) { ev.currentTarget.disabled = false; fail(e); }
+    } catch (e) { btn.disabled = false; fail(e); }
   };
 }
 // Read a label photo for a logged entry in the background; Check it opens labelCheck.
@@ -2250,7 +2348,7 @@ function labelCheck(r, { front, labelFile, entryId, name }) {
       <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn" id="lm-again">${icon('camera')}Retake label</button><button type="button" class="btn primary" id="lm-go">Save</button></div></div>`,
   { onClose: () => URL.revokeObjectURL(shot) });
   const el = s.el, v = (id) => $('#' + id, el).value.trim();
-  $('#lm-again', el).onclick = async () => { s.close(); const f = await pickPhoto(true); if (f) labelRead({ front, labelFile: f, entryId, name: v('lm-n') || name }); };
+  $('#lm-again', el).onclick = () => pickPhoto(true).then((f) => { if (f) { s.close(); labelRead({ front, labelFile: f, entryId, name: v('lm-n') || name }); } });
   $('#lm-go', el).onclick = async (ev) => {
     const food = v('lm-n');
     if (!food) { toast('Give the food a name'); $('#lm-n', el).focus(); return; }
@@ -2260,11 +2358,11 @@ function labelCheck(r, { front, labelFile, entryId, name }) {
     const amt = Math.max(0.25, Number(v('lm-sv')) || 1);
     const put = { text: food + (amt === 1 ? '' : amountSuffix(amt, body.serving || '1 serving')) };
     for (const k of ENTRY_KEYS) put[k] = body[k] == null ? null : Math.round(body[k] * amt * 10) / 10;
-    ev.currentTarget.disabled = true;
+    const btn = ev.currentTarget; btn.disabled = true;
     try {
       await POST('/api/foods/label', body);
       await PUT(`/api/diary/${entryId}`, put);
-    } catch (e) { ev.currentTarget.disabled = false; return fail(e); }
+    } catch (e) { btn.disabled = false; return fail(e); }
     pendDel(entryId); s.close(); toast(`Added ${food} to your diary`); render();
   };
 }
@@ -2306,7 +2404,8 @@ function logScreenshot(file, { date, slot }) {
 // photo = { file }: a picture to keep with whatever gets logged (custom.photo does the same, on Custom).
 // cooking = opened by "Make it now": recipes only, with Cooking it picked.
 // kitchen = a kitchen row's id: opens on how much of it is being eaten, which then comes off the kitchen.
-async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0, photo, kitchen: kit0 }) {
+// from = the sheet it was opened from, for Back.
+async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0, photo, kitchen: kit0, from }) {
   const pid = profileId();
   if (!pid) return toast('Add a person in Health first');
   // A tapped meal card (or a planned meal's slot) or one the person picks wins; otherwise usualSlot().
@@ -2322,7 +2421,7 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
       <select id="l-slot" hidden>${SLOTS.map((x) => `<option ${x === slot ? 'selected' : ''}>${x}</option>`).join('')}</select>
       <label class="f"><span>Date</span><input type="date" id="l-date" value="${date}"></label></div>
     <div id="l-body"></div>
-    <div class="row"><button class="btn" id="l-back">Back</button><span class="m-kc" id="l-kc"></span><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="l-go">Log it</button></div>`, { onClose: () => shot && URL.revokeObjectURL(shot) });
+    <div class="row"><span class="m-kc grow" id="l-kc"></span><button class="btn sm" id="l-other" hidden></button><button class="btn" data-close>Cancel</button><button class="btn primary" id="l-go" hidden>Log it</button></div>`, { from, onClose: () => shot && URL.revokeObjectURL(shot) });
   // One search over everything ('search'), then what was picked: 'recipe', 'food' or 'custom' (typed in).
   let step = custom ? 'custom' : recipe ? 'recipe' : food0 ? 'food' : kit0 ? 'kitchen' : 'search', chosen = recipe || null, food = food0 || null, resuggest = null, cook = !!cooking;
   let q = '', kind = 'all', group = '', filters = false, online = null, typedName = custom?.text || '', seq = 0;
@@ -2330,13 +2429,33 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
   // Eating from the kitchen: the row (kitId), what /api/fridge/{id}/eat said (kit), the food its nutrition comes
   // from (src: undefined = the server's guess, null = typed in), and nutri = picking that food in the search.
   let kitId = kit0 || null, kit = null, src, nutri = false, ko = 0, kn = 1, typedNut = {}, keepTyped = true;
-  const body = $('#l-body', s.el);
-  // Each step puts its own Log it / Pick another in the pinned footer row (hidden while picking).
-  const foot = (go, back) => {
-    const g = $('#l-go', s.el), b = $('#l-back', s.el);
-    g.style.display = go ? '' : 'none'; g.onclick = go; g.textContent = 'Log it';
-    b.style.display = back ? '' : 'none'; b.onclick = back;
+  const body = $('#l-body', s.el), goBtn = $('#l-go', s.el), other = $('#l-other', s.el);
+  // The steps before this one (the search, what was picked), kept as they were on screen for Back.
+  const trail = [];
+  let drawn = 0, ready = false, rest = null; // drawn: a step still loading when Back is tapped must not paint over it
+  // Each step puts its own Log it in the bar (none while picking).
+  const foot = (run, label = 'Log it') => {
+    goBtn.hidden = !run; goBtn.onclick = run; goBtn.textContent = label;
+    other.hidden = trail.length > 0 || step === 'search'; // opened on something already picked: another can be
+    other.textContent = step === 'custom' ? 'Search instead' : 'Pick something else';
+    s.setBack(trail.length ? goBack : null, trail.length);
   };
+  const keep = () => trail.push({ nodes: [...body.childNodes], top: $('#res', body)?.scrollTop || 0, ready, rest, resuggest, run: goBtn.onclick, label: goBtn.textContent, kc: $('#l-kc', s.el).innerHTML,
+    onDate: $('#l-date', s.el).onchange, v: { step, chosen, food, mods, cook, q, kind, group, online, typedName, kitId, kit, src, nutri, ko, kn } });
+  const goBack = () => {
+    const t = trail.pop();
+    drawn++; seq++;
+    ({ step, chosen, food, mods, cook, q, kind, group, online, typedName, kitId, kit, src, nutri, ko, kn } = t.v);
+    if (!t.ready) return draw();
+    ({ ready, rest, resuggest } = t);
+    body.replaceChildren(...t.nodes);
+    if ($('#res', body)) $('#res', body).scrollTop = t.top;
+    frame(); foot(t.run, t.label);
+    $('#l-kc', s.el).innerHTML = t.kc; $('#l-date', s.el).onchange = t.onDate;
+    if (rest) rest(); // a search that was still loading
+  };
+  const fresh = () => { step = 'search'; chosen = food = null; mods = undefined; kitId = kit = null; src = undefined; nutri = false; draw(); };
+  other.onclick = () => { keep(); fresh(); };
   const save = async (payload) => {
     try {
       if (pic) {
@@ -2365,18 +2484,21 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
     }
     await save(payload);
   };
-  const back = () => { step = 'search'; chosen = food = null; mods = undefined; kitId = kit = null; src = undefined; nutri = false; draw(); };
   const syncSlots = () => $$('#l-slots .chip', s.el).forEach((b) => { const on = b.dataset.s === $('#l-slot', s.el).value; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
-  const draw = async () => {
+  // What is around the step: when it was eaten, and what happens to the picture.
+  const frame = () => {
     $('#l-when', s.el).hidden = step === 'search';
     syncSlots();
-    const tl = $('#l-tie', s.el);
-    if (tl) {
-      tl.hidden = step === 'search';
-      $('span', tl).textContent = step === 'recipe' ? 'Keep this picture with the recipe’s photos (only your household sees it)'
-        : `Use it as this food’s picture (${await isOwner() ? 'everyone sees it' : 'only your household sees it'})`;
-    }
-    foot(null, null);
+    const tl = $('#l-tie', s.el); if (!tl) return;
+    tl.hidden = step === 'search';
+    const say = (t) => { $('span', tl).textContent = t; };
+    if (step === 'recipe') say('Keep this picture with the recipe’s photos (only your household sees it)');
+    else isOwner().then((mine) => { if (step !== 'recipe') say(`Use it as this food’s picture (${mine ? 'everyone sees it' : 'only your household sees it'})`); });
+  };
+  const draw = async () => {
+    const my = ++drawn, stale = () => my !== drawn;
+    ready = false; rest = null;
+    frame(); foot(null);
     resuggest = null;
     $('#l-date', s.el).onchange = null;
     $('#l-kc', s.el).innerHTML = '';
@@ -2384,11 +2506,12 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
         const r = chosen; let sv = 1, total = null;
         const kcal = r.kcal_per_serving ?? r.est_kcal; // estimated from the ingredients when none is typed in
         // Changes: what this person usually does to the recipe, or what cook mode was told
-        if (mods === undefined) mods = await getUsual(r.id);
+        if (mods === undefined) { const m = await getUsual(r.id); if (stale()) return; mods = m; }
         if (!r.ingredients) { try { Object.assign(r, await GET(`/api/recipes/${r.id}`)); } catch { /* offline: no editor */ } }
         const per = currentProfile().stats.per_meal;
         // Already made (the usual) logs what was eaten; Cooking it (today only) counts the batch being made.
         const planned = toCook(await todaysPlan(), r.id);
+        if (stale()) return;
         let batch = Number(planned?.servings || state.recipeScale[r.id] || r.servings) || 1;
         const isToday = () => $('#l-date', s.el).value === todayISO();
         const cooks = () => cook && isToday();
@@ -2427,7 +2550,7 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
           if (!cooks()) return save({ recipe_id: r.id, servings: sv, mods: m });
           const meal = $('#l-slot', s.el).value;
           s.close(); startCooking(r, batch, m, meal);
-        }, back);
+        });
         const paint = () => {
           $('#l-how', body).hidden = !isToday();
           $$('#l-how button', body).forEach((b) => b.classList.toggle('on', (b.dataset.h === 'cook') === cook));
@@ -2442,9 +2565,9 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
         $('#l-date', s.el).onchange = paint;
         paint();
     } else if (step === 'food') {
-      foodPortion(body, food, saveFood, back, foot);
+      foodPortion(body, food, saveFood, foot);
     } else if (step === 'kitchen') {
-      await kitchenStep();
+      await kitchenStep(stale);
     } else if (step === 'custom') {
       body.innerHTML = `<div class="stack"><label class="f"><span>What did you eat?</span><input type="text" id="c-t" placeholder="e.g. Greek yogurt with berries" value="${esc(typedName)}"></label>
         <div class="grid2"><label class="f"><span>Calories</span><input type="number" inputmode="decimal" id="c-k"></label><label class="f"><span>Protein (g)</span><input type="number" inputmode="decimal" id="c-p"></label>
@@ -2464,21 +2587,20 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
           try { await POST('/api/foods/label', { ...nut, name: t, serving: '1 serving', typed: true }); } catch (e) { return fail(e); }
         }
         save({ text: t, ...nut, note: $('#c-n', body).value });
-      }, back);
+      });
       autofocus($('#c-t', body));
-    } else {
-      await search();
-      if (nutri) foot(null, () => { nutri = false; step = 'kitchen'; draw(); });
-    }
+    } else await search();
+    if (!stale()) ready = true;
   };
   // Eating something from the kitchen: how much (in the kitchen's unit, another that converts, or the food's own
   // portions), its nutrition (the food list's entry for it, or typed in), and that amount comes off the kitchen.
-  const kitchenStep = async () => {
+  const kitchenStep = async (stale) => {
     if (!kit) {
       body.innerHTML = '<p class="muted"><span class="spinner"></span> Looking in your kitchen...</p>';
-      try { kit = await api(`/api/fridge/${kitId}/eat`, { nocache: true }); } catch (e) { fail(e); return back(); }
-      if (step !== 'kitchen') return;
-      ko = 0; kn = 1;
+      let got;
+      try { got = await api(`/api/fridge/${kitId}/eat`, { nocache: true }); } catch (e) { if (stale()) return; fail(e); if (trail.length) goBack(); else fresh(); return; }
+      if (stale()) return;
+      kit = got; ko = 0; kn = 1;
     }
     if (src === undefined) src = kit.food || null;
     const it = kit.item, f = src, per100 = f ? parseJSON(f.per100, null) : null;
@@ -2563,7 +2685,7 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
       ko = Number(e.target.value); show(); upd();
     };
     $('#k-part', body).onclick = (e) => { const b = e.target.closest('[data-f]'); if (!b) return; kn = Math.max(0.01, Math.round(o0().have * Number(b.dataset.f) * 100) / 100); show(); upd(); };
-    $('#k-find', body).onclick = () => { nutri = true; q = it.name; step = 'search'; online = null; draw(); };
+    $('#k-find', body).onclick = () => { keep(); nutri = true; q = it.name; step = 'search'; online = null; draw(); };
     upd();
     foot(async () => {
       const o = o0(), n = nut();
@@ -2577,7 +2699,7 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
       const fridge = !$('#k-take', body).checked ? null : !counted ? { id: it.id, gone: true }
         : { id: it.id, qty: o.unit ? `${r3(kn)} ${o.text}` : `${r3(kn * o.g)} g` };
       await saveFood({ text: name + amountText(o), ...vals, ...(fridge ? { fridge } : {}) }, f);
-    }, back);
+    });
   };
   const search = async () => {
     const my0 = ++seq;
@@ -2601,7 +2723,7 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
     autofocus($('#q', body));
     let foods = [], pending = false, loading = false, t;
     const view = () => (cooking ? 'recipes' : nutri || group ? 'foods' : kind);
-    const row = (attr, title, sub) => `<li ${attr} style="cursor:pointer"><div class="grow"><b>${title}</b><div class="sub">${sub}</div></div>${icon('right')}</li>`;
+    const row = (attr, title, sub) => `<li ${attr} style="cursor:pointer"><div class="grow"><b>${title}</b><div class="sub">${sub}</div></div>${GO}</li>`;
     const head = (x) => `<li class="muted"><b>${x}</b></li>`;
     const marks = () => {
       if (cooking) return;
@@ -2614,7 +2736,7 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
       const hits = v === 'foods' ? [] : all.filter((r) => titleHas(r.title, typed));
       // Searching everything: a few recipes, so the foods below aren't buried
       const few = hits.slice(0, v === 'all' && typed ? 6 : 40);
-      const recipes = few.map((r) => `<li data-r="${r.id}" style="cursor:pointer"><div class="grow">${esc(r.title)}<div class="sub">${menu.has(r.id) ? 'On today’s menu · ' : ''}Recipe · ${esc(r.category)}${r.kcal_per_serving ? ' · ' + round(r.kcal_per_serving) + ' kcal/serving' : ''}</div></div>${icon('right')}</li>`).join('')
+      const recipes = few.map((r) => `<li data-r="${r.id}" style="cursor:pointer"><div class="grow">${esc(r.title)}<div class="sub">${menu.has(r.id) ? 'On today’s menu · ' : ''}Recipe · ${esc(r.category)}${r.kcal_per_serving ? ' · ' + round(r.kcal_per_serving) + ' kcal/serving' : ''}</div></div>${GO}</li>`).join('')
         + (v === 'all' && hits.length > few.length && typed ? row('data-show="recipes"', `All ${hits.length} recipes`, 'With this in the name') : '');
       const foodRows = foods.map((f) => foodRow(f, `data-f="${f.id}"`)).join('')
         + (v === 'all' && foods.length >= 15 ? row('data-show="foods"', 'More foods', 'Show the longer list') : '');
@@ -2627,7 +2749,7 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
       const own = cooking ? '' : row('data-own', typed ? `Add “${esc(typed)}” yourself` : 'Type it in yourself', 'Enter the calories by hand');
       const fresh = row('data-new', typed ? `Make “${esc(typed)}” a new recipe` : 'New recipe', 'Opens the recipe editor');
       const kits = nutri || cooking || v === 'recipes' || !typed ? [] : (kitList || []).filter((x) => titleHas(x.name, typed)).slice(0, 6);
-      const kitRows = kits.map((x) => `<li data-k="${x.id}" style="cursor:pointer"><div class="grow">${esc(x.name)}<div class="sub">In your kitchen${x.qty ? ' · ' + esc(x.qty) : ''}</div></div>${icon('right')}</li>`).join('');
+      const kitRows = kits.map((x) => `<li data-k="${x.id}" style="cursor:pointer"><div class="grow">${esc(x.name)}<div class="sub">In your kitchen${x.qty ? ' · ' + esc(x.qty) : ''}</div></div>${GO}</li>`).join('');
       const none = !kitRows && !recipes && !foodRows && !pending ? `<li class="muted">No match${typed ? '. Try fewer words.' : ''}</li>` : '';
       const parts = [['In your kitchen', kitRows], ['Recipes', recipes], ['Foods', foodRows]].filter(([, h]) => h);
       const found = none + parts.map(([t, h]) => (parts.length > 1 ? head(t) : '') + h).join('') + web;
@@ -2662,7 +2784,9 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
       if (my !== seq || step !== 'search') return;
       online = { q: typed, list }; loading = false; paint();
     };
-    const pick = (next) => {
+    rest = () => { if (pending || loading) load(); };
+    const pick = (next, set) => {
+      keep(); set();
       seq++; step = next;
       if (!slotFixed) $('#l-slot', s.el).value = usualSlot(chosen, last);
       draw();
@@ -2671,15 +2795,15 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
     $('#res', body).onclick = (e) => {
       const li = e.target.closest('li'); if (!li) return;
       const d = li.dataset;
-      const toKitchen = (f) => { src = f; nutri = false; seq++; step = 'kitchen'; draw(); };
+      const toKitchen = (f) => { ({ q, kind, group, online, ko, kn } = trail.pop().v); src = f; nutri = false; seq++; step = 'kitchen'; draw(); }; // back to the kitchen step, with this food
       if (nutri && (d.f || d.o || 'typed' in d)) return toKitchen(d.f ? foods.find((f) => f.id === Number(d.f)) : d.o ? online.list[Number(d.o)] : null);
-      if (d.k) { kitId = Number(d.k); kit = null; src = undefined; pick('kitchen'); }
-      else if (d.r) { chosen = all.find((r) => r.id === Number(d.r)); pick('recipe'); }
-      else if (d.f) { food = foods.find((f) => f.id === Number(d.f)); pick('food'); }
-      else if (d.o) { food = online.list[Number(d.o)]; pick('food'); }
+      if (d.k) pick('kitchen', () => { kitId = Number(d.k); kit = null; src = undefined; });
+      else if (d.r) pick('recipe', () => { chosen = all.find((r) => r.id === Number(d.r)); });
+      else if (d.f) pick('food', () => { food = foods.find((f) => f.id === Number(d.f)); });
+      else if (d.o) pick('food', () => { food = online.list[Number(d.o)]; });
       else if ('online' in d) searchOnline();
       else if (d.show) { kind = d.show; load(); }
-      else if ('own' in d) { const n = q.trim(); typedName = n.charAt(0).toUpperCase() + n.slice(1); pick('custom'); }
+      else if ('own' in d) pick('custom', () => { const n = q.trim(); typedName = n.charAt(0).toUpperCase() + n.slice(1); });
       else if ('new' in d) { state.newTitle = q.trim() || null; s.close(); location.hash = '#/recipe/new'; }
     };
     if (!cooking) {
@@ -2715,7 +2839,7 @@ function recipeCard(r) {
     r.protein_g ? `<span>${icon('bolt')}${round(r.protein_g)} g protein</span>` : '',
     r.meal_prep ? `<span>${icon('box')}prep</span>` : '', haveText(r) ? `<span class="have">${icon(r.missing_n ? 'cart' : 'check')}${haveText(r)}</span>` : ''].filter(Boolean).join('');
   return `<a class="rcard ${catClass(r.category)}" href="#/recipe/${r.id}" data-rid="${r.id}"><div class="ph">${photo ? `<img data-photo="${photo}" alt="" loading="lazy">` : `<span class="dicon">${FoodIcons.dishIcon(r.title, r.category)}</span>`}${catPill(r.category)}
-    <button type="button" class="favbtn ${r.favorite ? 'on' : ''}" data-fav="${r.id}" aria-pressed="${!!r.favorite}" aria-label="Favorite" title="Favorite">${icon('heart')}</button>
+    <button type="button" class="favbtn ${r.favorite ? 'on' : ''}" data-fav="${r.id}" aria-pressed="${!!r.favorite}" aria-label="Star" title="Star">${icon('star')}</button>
     ${t ? `<span class="tbadge">${icon('clock')}${minsLabel(t)}</span>` : ''}</div>
     <div class="body"><span class="t">${esc(r.title)}</span>${meta ? `<span class="m">${meta}</span>` : ''}</div></a>`;
 }
@@ -2778,17 +2902,17 @@ setInterval(() => {
   turnIdeas(1);
 }, 1000);
 
-// The heart on a recipe card (Recipes, the diary's ideas) or page: toggles without opening the recipe.
+// The star on a recipe card (Recipes, the diary's ideas) or page: toggles without opening the recipe.
 document.addEventListener('click', async (e) => {
   const b = e.target.closest('[data-fav]'); if (!b) return;
   e.preventDefault(); e.stopPropagation();
   const on = !b.classList.contains('on');
   b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); b.classList.add('pop'); setTimeout(() => b.classList.remove('pop'), 350);
   const idea = ideaDeck.by.get(Number(b.dataset.fav)); if (idea) idea.favorite = on ? 1 : 0;
-  try { await PUT(`/api/recipes/${b.dataset.fav}`, { favorite: on ? 1 : 0 }); toast(on ? 'Added to favorites' : 'Removed from favorites'); } catch (err) { b.classList.toggle('on', !on); fail(err); }
+  try { await PUT(`/api/recipes/${b.dataset.fav}`, { favorite: on ? 1 : 0 }); toast(on ? 'Starred' : 'Star removed'); } catch (err) { b.classList.toggle('on', !on); fail(err); }
 }, true);
 
-const RSORTS = [['new', 'Newest'], ['fav', 'Favorites first'], ['az', 'A to Z'], ['quick', 'Quickest'], ['kcal', 'Fewest calories'], ['protein', 'Most protein']];
+const RSORTS = [['new', 'Newest'], ['fav', 'Starred first'], ['az', 'A to Z'], ['quick', 'Quickest'], ['kcal', 'Fewest calories'], ['protein', 'Most protein']];
 const RFILTERS = [['quick', 'clock', 'Under 30 min', (r) => totalMin(r) > 0 && totalMin(r) <= 30], ['prep', 'box', 'Meal prep', (r) => !!r.meal_prep],
   ['protein', 'bolt', 'High protein', (r) => Number(r.protein_g) >= 25], ['light', 'flame', 'Under 500 kcal', (r) => r.kcal_per_serving && Number(r.kcal_per_serving) < 500]];
 function sortRecipes(xs, how) {
@@ -2824,7 +2948,7 @@ async function viewRecipes(main) {
   main.innerHTML = topbar('Recipes', `<a class="btn primary" href="#/recipe/new" id="radd">${icon('plus')}<span>Add recipe</span></a>`) + `
     <div class="rtools"><label class="searchbox">${icon('search')}<input type="search" id="rq" placeholder="Search recipes or ingredients" value="${esc(q)}"><button type="button" class="sclear" id="rqx" aria-label="Clear search" ${q ? '' : 'hidden'}>${icon('x')}</button></label></div>
     <div class="chips rchips" id="cats"><button type="button" class="chip fchip" id="rfilt" aria-label="Filters and sort">${icon('sliders')}Filters<b class="fbadge" id="rfn" hidden></b></button><span class="chipsep" aria-hidden="true"></span>
-      <button type="button" class="chip" data-c="">All <b>${list.length}</b></button><button type="button" class="chip" data-c="★">${icon('heart')}Favorites</button>
+      <button type="button" class="chip" data-c="">All <b>${list.length}</b></button><button type="button" class="chip" data-c="★">${icon('star')}Starred</button>
       ${catNames.map((c) => `<button type="button" class="chip ${catClass(c)}" data-c="${esc(c)}"><i class="cdot"></i>${esc(c)} <b>${(cats.find((x) => x.category === c) || {}).n || 0}</b></button>`).join('')}</div>
     <div class="rsum" id="rsum"></div>
     <div class="rgrid" id="grid"></div>
@@ -2973,7 +3097,7 @@ async function viewRecipe(main, [id, sub]) {
     const ik = ingKey(i.item), sw = !i.is_alt && cm.swap[ik], skip = !i.is_alt && cm.skip.includes(ik);
     if (sw) i = ingKey(sw.item) === ik ? { ...i, ...(sw.qty ? { qty: sw.qty, unit: sw.unit } : {}), resized: true } // just a new amount
       : { ...i, item: sw.item, prep: '', variety: '', ...(sw.qty ? { qty: sw.qty, unit: sw.unit } : {}), swappedFrom: ik };
-    return h + `<li class="${i.is_alt ? 'alt' : ''} ${got.has(k) ? 'got' : ''} ${skip ? 'skipped' : ''}" data-k="${k}"><button type="button" class="tick" aria-pressed="${got.has(k)}" aria-label="Got ${esc(i.item)}">${icon('check')}</button><button type="button" class="ithumb sm ${i.photo_id ? '' : 'none'}" data-ing="${k}" aria-label="Picture and details of ${esc(i.item)}" title="${r.mine ? 'Edit ingredient or picture' : 'Change picture'}">${i.photo_id ? `<img data-photo="${i.photo_id}" alt="">` : foodPic(i.item)}</button><span class="q">${i.is_alt ? 'or ' : ''}${esc(scaleQty(i.qty, f))} ${esc(i.unit)}</span><span class="grow">${esc(i.item)}${i.prep ? `<span class="muted">, ${esc(i.prep)}</span>` : ''}${i.variety ? ` <span class="tag kind" title="Recommended kind">${esc(i.variety)}</span>` : ''}${i.swappedFrom ? ` <span class="tag warm" title="Swapped this time">for ${esc(i.swappedFrom)}</span>` : ''}${i.resized ? ' <span class="tag warm" title="A different amount this time">changed</span>' : ''}${skip ? ' <span class="tag">skipping</span>' : ''}</span></li>`;
+    return h + `<li class="${i.is_alt ? 'alt' : ''} ${got.has(k) ? 'got' : ''} ${skip ? 'skipped' : ''}" data-k="${k}"><button type="button" class="tick" aria-pressed="${got.has(k)}" aria-label="Got ${esc(i.item)}">${icon('check')}</button><button type="button" class="ithumb sm ${i.photo_id ? '' : 'none'}" data-ing="${k}" aria-label="Picture and details of ${esc(i.item)}" title="${r.mine ? 'Edit ingredient or picture' : 'Change picture'}">${i.photo_id ? `<img data-photo="${i.photo_id}" alt="">` : foodPic(i.item)}</button><span class="q">${i.is_alt ? 'or ' : ''}${esc(scaleQty(i.qty, f))} ${esc(i.unit)}</span><span class="grow">${esc(i.item)}${i.prep ? `<span class="muted">, ${esc(i.prep)}</span>` : ''}${i.variety ? ` <span class="tag kind" title="Recommended kind">${esc(i.variety)}</span>` : ''}${i.swappedFrom ? ` <span class="tag warm" title="Swapped this time">for ${esc(i.swappedFrom)}</span>` : ''}${i.resized ? ' <span class="tag warm" title="A different amount this time">changed</span>' : ''}${skip ? ' <span class="tag">skipping</span>' : ''}</span>${GO}</li>`;
   }).join('') + cm.add.map((a) => `<li class="extra"><span class="q">+ ${esc(amtText(a))}</span><span class="grow">${esc(a.item)} <span class="muted">extra</span></span></li>`).join('');
   const t = totalMin(r);
   const tags = (r.tags || '').split(',').map((x) => x.trim()).filter(Boolean);
@@ -2986,9 +3110,9 @@ async function viewRecipe(main, [id, sub]) {
     <div class="cols">
       <div class="stack">
         <div class="herowrap">
-        ${cover ? `<figure class="hero ${catClass(r.category)}" ${r.mine || (coverPh && coverPh.votable) ? `id="hero" title="${r.mine ? 'Change photo' : 'Vote on photos'}"` : ''}><img data-photo="${cover}" alt="${esc(r.title)}">${coverPh && coverPh.votes ? `<span class="hvotes" title="Most votes">${icon('star')}Top pick · ${voteN(coverPh.votes)}</span>` : ''}${coverPh && coverPh.source_url ? `<figcaption>${/^https?:/.test(coverPh.source_url) ? `<a href="${esc(coverPh.source_url)}" target="_blank" rel="noopener">${esc(coverPh.caption || 'Photo source')}</a>` : esc(coverPh.caption || '')}</figcaption>` : ''}</figure>`
+        ${cover ? `<figure class="hero ${catClass(r.category)}" ${r.mine || (coverPh && coverPh.votable) ? `id="hero" title="${r.mine ? 'Change photo' : 'Vote on photos'}"` : ''}><img data-photo="${cover}" alt="${esc(r.title)}">${r.mine || (coverPh && coverPh.votable) ? `<span class="go hchg" aria-hidden="true">${icon(r.mine ? 'camera' : 'heart')}</span>` : ''}${coverPh && coverPh.votes ? `<span class="hvotes" title="Most votes">${icon('heart')}Top pick · ${voteN(coverPh.votes)}</span>` : ''}${coverPh && coverPh.source_url ? `<figcaption>${/^https?:/.test(coverPh.source_url) ? `<a href="${esc(coverPh.source_url)}" target="_blank" rel="noopener">${esc(coverPh.caption || 'Photo source')}</a>` : esc(coverPh.caption || '')}</figcaption>` : ''}</figure>`
     : `<figure class="hero dish ${catClass(r.category)}" ${r.mine ? `id="hero" title="Add a photo">${FoodIcons.dishIcon(r.title, r.category)}<span class="hadd">${icon('image')}Add a photo</span>` : `>${FoodIcons.dishIcon(r.title, r.category)}`}</figure>`}
-          <button type="button" class="favbtn big ${r.favorite ? 'on' : ''}" data-fav="${r.id}" aria-pressed="${!!r.favorite}" aria-label="Favorite" title="Favorite">${icon('heart')}</button>
+          <button type="button" class="favbtn big ${r.favorite ? 'on' : ''}" data-fav="${r.id}" aria-pressed="${!!r.favorite}" aria-label="Star" title="Star">${icon('star')}</button>
         </div>
         ${recipeVotes(r, cover)}
         <div class="statstrip">
@@ -3205,7 +3329,7 @@ async function editMealSheet(e) {
   let r;
   try { r = await GET(`/api/recipes/${e.recipe_id}`); } catch (err) { return err.status === 404 ? entrySheet(e) : fail(err); } // 404: the recipe was deleted
   let sv = Number(e.servings) || 1;
-  const s = sheet(`<h2 style="margin-bottom:2px">${esc(r.title)}</h2><p style="margin-top:0"><a href="#/recipe/${r.id}" id="em-view">View recipe</a></p>
+  const s = sheet(`<h2 style="margin-bottom:8px">${esc(r.title)}</h2><p style="margin-top:0"><button type="button" class="btn sm" id="em-view">${icon('book')}View recipe</button></p>
     <div class="stack" style="margin-bottom:10px">${entryPhoto(e)}${e.photo_id && !(r.photos || []).some((p) => p.id === e.photo_id && p.shared)
       ? `<button type="button" class="btn sm" id="em-share" style="align-self:flex-start">${icon('upload')}Share this photo on the recipe</button>` : ''}${slotPick(e)}</div>
     <div class="modserv"><div class="grow"><b>Servings eaten</b><div class="sub muted" id="em-what"></div></div><div class="stepper"><button id="em-m" aria-label="Less">−</button>${stepInp('em-sv', 'Servings eaten')}<button id="em-p" aria-label="More">+</button></div></div>
@@ -3220,10 +3344,11 @@ async function editMealSheet(e) {
   $('#em-p', s.el).onclick = () => step(0.25);
   hydratePhotos(s.el);
   const pic = entryPhotoPick(s);
-  $('#em-view', s.el).onclick = () => s.close(true);
+  $('#em-view', s.el).onclick = () => { s.close(); location.hash = `#/recipe/${r.id}`; };
   // A diary meal photo onto its recipe, where everyone can see it and vote (it then stays when the entry goes).
   if ($('#em-share', s.el)) $('#em-share', s.el).onclick = async (ev) => {
-    try { await POST(`/api/photos/${e.photo_id}/share`, { shared: true, recipe_id: r.id }); ev.currentTarget.remove(); toast('Shared on the recipe. Everyone can vote on it now.', 3500); } catch (err) { fail(err); }
+    const b = ev.currentTarget;
+    try { await POST(`/api/photos/${e.photo_id}/share`, { shared: true, recipe_id: r.id }); b.remove(); toast('Shared on the recipe. Everyone can vote on it now.', 3500); } catch (err) { fail(err); }
   };
   $('#em-save', s.el).onclick = async (ev) => {
     const btn = ev.currentTarget;
@@ -3281,7 +3406,7 @@ function cookMode(r, f, want) {
       <div class="cook-top"><b class="ck-title">${esc(r.title)}</b><span class="spacer"></span><button type="button" class="btn sm ghost" id="ck-chg" title="Skip or swap an ingredient this time">${icon('edit')}<span class="wide-only">Changes</span></button><span class="cooktimer" hidden>${icon('clock')}<b></b><button type="button" class="linkbtn" id="ck-stop">stop</button></span></div>
       <div class="cook-bar"><i id="ck-bar"></i></div>
       <div id="ck-body" class="ck-body"></div></div>
-    <div class="row"><button class="btn" id="ck-prev">${icon('left')}Back</button><span class="spacer"></span><button class="btn" data-close>Close</button><button class="btn primary" id="ck-next">Next${icon('right')}</button></div>`,
+    <div class="row"><span class="ck-nav"><button class="btn" id="ck-prev">${icon('left')}Previous</button><button class="btn primary" id="ck-next">Next${icon('right')}</button></span><button class="btn" data-close>Close</button></div>`,
   { wide: true, cls: 'cookmode', onClose: () => { if (lock) lock.release().catch(() => {}); document.removeEventListener('visibilitychange', onVis); document.removeEventListener('keydown', onKey); } });
   if ('wakeLock' in navigator) { wake(); document.addEventListener('visibilitychange', onVis); }
   const body = $('#ck-body', s.el);
@@ -3305,8 +3430,8 @@ function cookMode(r, f, want) {
         <p class="muted">Mark it made to take what it used out of your kitchen, or log what you ate.</p>
         <div class="row" style="justify-content:center"><button class="btn primary" id="ck-made">${icon('check')}Made it</button><button class="btn" id="ck-log">${icon('diary')}Log it</button><button class="btn" id="ck-kit">${icon('snow')}Keep some</button></div></div>`;
       $('#ck-made', s.el).onclick = () => { s.close(); madeRecipe(r, want, state.cookMods[r.id]); };
-      $('#ck-log', s.el).onclick = () => { s.close(); logSheet({ date: todayISO(), slot: cookSlotOf(r.id), recipe: r, mods: state.cookMods[r.id] }); };
-      $('#ck-kit', s.el).onclick = () => { s.close(); mealSheet({ name: r.title, recipe_id: r.id, n: want, loc: 'freezer' }); };
+      $('#ck-log', s.el).onclick = () => logSheet({ date: todayISO(), slot: cookSlotOf(r.id), recipe: r, mods: state.cookMods[r.id], from: s });
+      $('#ck-kit', s.el).onclick = () => mealSheet({ name: r.title, recipe_id: r.id, n: want, loc: 'freezer', from: s });
       state.cookStep[r.id] = 0; delete state.cookStart[r.id];
       return;
     }
@@ -3332,7 +3457,7 @@ function cookMode(r, f, want) {
   $('#ck-chg', s.el).onclick = () => changeSheet(r, want, () => { draw(); render(); });
   $('#ck-next', s.el).onclick = () => go(1);
   $('#ck-stop', s.el).onclick = () => { clearInterval(cookTimer.id); cookTimer.end = 0; $$('.cooktimer').forEach((el) => { el.hidden = true; }); };
-  const onKey = (e) => { if (!s.el.isConnected) return; if (e.key === 'ArrowRight') go(1); if (e.key === 'ArrowLeft') go(-1); };
+  const onKey = (e) => { if (topLayer() !== s) return; if (e.key === 'ArrowRight') go(1); if (e.key === 'ArrowLeft') go(-1); };
   document.addEventListener('keydown', onKey);
   let x0 = null;
   body.addEventListener('pointerdown', (e) => { x0 = e.target.closest('video, iframe') ? null : e.clientX; }); // scrubbing isn't a swipe
@@ -3423,9 +3548,9 @@ function ithumb(name, pid, tap = true, size = '') {
   return tap ? `<button type="button" class="ithumb ${size} ${pid ? '' : 'none'}" data-ipic="${esc(name)}" data-pid="${pid || ''}" aria-label="Picture of ${esc(name)}" title="Change picture">${inner}</button>`
     : `<span class="ithumb ${size} ${pid ? '' : 'none'}" aria-hidden="true">${inner}</span>`;
 }
-function ipicClick(e) {
+function ipicClick(e, from) {
   const b = e.target.closest('[data-ipic]'); if (!b) return false;
-  itemPhotoSheet(b.dataset.ipic);
+  itemPhotoSheet(b.dataset.ipic, from);
   return true;
 }
 // While a photo sheet is open, Ctrl+V with a picture on the clipboard (a screenshot, a copied image)
@@ -3434,6 +3559,7 @@ const PASTE_HINT = matchMedia('(pointer: fine)').matches ? '<p class="muted" sty
 function onPasteImage(el, upload) {
   const h = (e) => {
     if (!el.isConnected) { document.removeEventListener('paste', h); return; }
+    if (topLayer()?.el !== el) return; // another sheet is on top of it
     const item = [...(e.clipboardData?.items || [])].find((i) => i.kind === 'file' && i.type.startsWith('image/'));
     if (!item) return;
     e.preventDefault();
@@ -3443,7 +3569,7 @@ function onPasteImage(el, upload) {
   document.addEventListener('paste', h);
 }
 const itemPicNote = (name) => `<p class="muted" id="ipnote" hidden style="margin:0;font-size:.85rem">Every "${esc(name)}" in the grocery list, kitchen and recipes uses this picture<span id="ipn"></span>. Tap ${icon('heart')} on your favourite.</p>`;
-function itemPhotoSheet(name) {
+function itemPhotoSheet(name, from) {
   let changed = false;
   const s = sheet(`<h2>${esc(name)}</h2><div class="stack">
     <div id="ip" class="stack"></div>
@@ -3451,7 +3577,7 @@ function itemPhotoSheet(name) {
     <div class="row"><label class="btn">${icon('upload')}Upload my own<input type="file" accept="image/*" hidden id="iu"></label></div>
     ${PASTE_HINT}
     <div class="row"><button class="btn danger" id="id">${icon('trash')}Remove</button><span class="spacer"></span><button class="btn" data-close>Close</button></div></div>`,
-  { onClose: () => { if (changed) render(); } });
+  { from, onClose: () => { if (changed) render(); } });
   itemPics(s, name, () => { changed = true; });
 }
 
@@ -3506,7 +3632,7 @@ function itemPics(s, name, onChange) {
 const voteN = (n) => `${n} vote${n === 1 ? '' : 's'}`;
 function voteStrip(list, { sel = null, top = null, add = '' } = {}) {
   return `<div class="vstrip">${list.map((p) => `<figure class="vph ${p.id === top ? 'top' : ''} ${p.id === sel ? 'sel' : ''}" data-vp="${p.id}">
-      <img data-photo="${p.id}" alt="${esc(p.caption || '')}" loading="lazy">${p.id === top ? `<span class="vtop" title="Most votes">${icon('star')}</span>` : ''}
+      <img data-photo="${p.id}" alt="${esc(p.caption || '')}" loading="lazy">${p.id === top ? `<span class="vtop" title="Most votes">${icon('crown')}</span>` : ''}
       ${p.votable ? `<button type="button" class="vote ${p.my_vote ? 'on' : ''}" data-vote="${p.id}" aria-pressed="${!!p.my_vote}" title="${p.my_vote ? 'Your favourite (tap to take back)' : 'Vote for this one'}">${icon('heart')}${p.votes || ''}</button>`
         : `<span class="vpriv" title="Only your household sees it">${icon('lock')}</span>`}</figure>`).join('')}${add}</div>`;
 }
@@ -3595,7 +3721,7 @@ function ingSheet(r, k) {
     <div class="row"><span class="spacer"></span><button class="btn" data-close>${r.mine ? 'Cancel' : 'Close'}</button>${r.mine ? `<button class="btn primary" id="is">${icon('check')}Save</button>` : ''}</div></div>`,
   { onClose: () => { if (changed) render(); } });
   itemPics(s, name, () => { changed = true; });
-  $('#ifood', s.el).onclick = () => { s.close(); foodSheet(i, r); };
+  $('#ifood', s.el).onclick = () => foodSheet(i, r, s);
   if (r.mine) $('#is', s.el).onclick = async (e) => {
     const item = $('#ii', s.el).value.trim();
     if (!item) { toast('Give the ingredient a name'); $('#ii', s.el).focus(); return; }
@@ -3611,7 +3737,8 @@ function ingSheet(r, k) {
 // (the 12 oz in the can), serving and nutrition per serving. A name with no catalog match starts a new food (the label
 // endpoint). Foods are the household's own; changing a shared one (USDA) saves the household's own version of it, but
 // the owner changes it for everyone. A recipe is weighed with the foods of the household it belongs to (`r`).
-async function foodSheet(ing, r) {
+// Saving goes back to the ingredient it was opened from: its amount may be half typed.
+async function foodSheet(ing, r, from) {
   let found, owner = false;
   try { ({ foods: found, keeper: owner } = await api(`/api/foods/match?item=${encodeURIComponent(ing.item)}&prep=${encodeURIComponent(ing.prep || '')}&unit=${encodeURIComponent(ing.unit || '')}`)); } catch (e) { return fail(e); }
   const nf = ([k, l, u]) => `<label class="f"><span>${l}${u ? ' ' + u : ''}</span><input type="number" inputmode="decimal" step="any" min="0" data-k="${k}"></label>`;
@@ -3627,7 +3754,7 @@ async function foodSheet(ing, r) {
     <div class="grid2 g4">${LABEL_FIELDS.map(nf).join('')}</div>
     <small class="muted" id="fd-who"></small>
     <small class="muted">The serving weight in grams is what lets the calorie estimate use these numbers.</small>
-    <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" id="fd-s">Save</button></div></div>`);
+    <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" id="fd-s">Save</button></div></div>`, { from });
   const el = s.el;
   let cur = null, rest = [];
   const fill = (f) => {
@@ -3661,7 +3788,7 @@ async function foodSheet(ing, r) {
     const b = e.currentTarget; b.disabled = true;
     try {
       if (cur) await PUT(`/api/foods/${cur.id}`, body); else await POST('/api/foods/label', { ...body, brand: '' });
-      s.close(); toast(`Saved ${name}`); render();
+      s.leave(); toast(`Saved ${name}`); render();
     } catch (err) { b.disabled = false; fail(err); }
   };
 }
@@ -4166,8 +4293,8 @@ function recipeEditor(main, r, opts = {}) {
         <label class="f"><span>Leftovers: reheat &amp; serve</span><textarea name="reheat" rows="2" placeholder="e.g. Freeze without the pasta; cook fresh spaghetti while it heats">${esc(r.reheat || '')}</textarea><small class="muted">Shown with the thaw and reheat steps when you plan leftovers.</small></label>
         <label class="f"><span>Source (link or where it came from)</span><input type="text" name="source" value="${esc(r.source)}"></label>
         <label class="f"><span>Recipe video (link, optional)</span><input type="url" name="video_url" placeholder="YouTube or video link: cook mode offers it on steps without their own" value="${esc(r.video_url)}"></label></div>
-      <div class="row savebar">${r.id ? `<button type="button" class="btn danger" id="del">${icon('trash')}Delete</button>` : ''}<span class="spacer"></span>
-        <a class="btn" href="${r.id ? '#/recipe/' + r.id : '#/recipes'}">Cancel</a><button class="btn primary" type="submit">Save recipe</button></div>
+      ${r.id ? `<div class="row"><button type="button" class="btn danger" id="del">${icon('trash')}Delete recipe</button></div>` : ''}
+      <div class="savebar"><button class="btn primary" type="submit">Save recipe</button><a class="btn" href="${r.id ? '#/recipe/' + r.id : '#/recipes'}">Cancel</a></div>
     </form>`;
   const form = $('#ed'), ings = $('#ings'), steps = $('#steps');
   bindPickOrType(form);
@@ -4423,7 +4550,7 @@ async function viewGrocery(main) {
       : `<button class="check" data-chk="${i.id}" aria-label="Got ${esc(i.name)}: move to kitchen" title="Got it: move to the kitchen"></button>`;
   const li = (i) => `<li class="swipe" data-row="${i.id}" tabindex="0">${swipeBg('fridge', i.checked || !cart ? 'Got it' : 'In cart')}<div class="swipe-in">${chk(i)}
     ${ithumb(i.name, i.photo_id)}<div class="grow"><div>${esc(i.name)}${kinds[i.id].show ? ` <span class="tag kind" title="${kinds[i.id].isUsual ? 'Your usual kind' : 'Kind'}">${esc(kinds[i.id].show)}${kinds[i.id].isUsual ? ' ★' : ''}</span>` : ''}${i.qty ? ` <span class="muted">· ${esc(i.qty)}</span>` : ''}</div>${i.recipe_title || i.note || i.need ? `<div class="sub">${esc([i.note, i.need && `meals need ${i.need}`, i.recipe_title && 'for ' + i.recipe_title].filter(Boolean).join(' · '))}</div>` : ''}${!i.checked ? priceHint(pg[i.id], byStore) : ''}</div>
-</div></li>`;
+    ${DOTS}</div></li>`;
   main.innerHTML = topbar('Grocery list', `${Object.keys(pg).length ? `<button class="btn sm ${byStore ? 'primary' : ''}" id="bystore" title="Group the list by where to buy each item" aria-pressed="${byStore}">${icon('tag')}<span>By store</span></button>` : ''}<button class="btn sm" id="pasteg" title="Add many items at once: type, paste, or read a screenshot of a list">${icon('plus')}<span>Add</span></button><button class="btn sm" id="copy" title="Copy as text">${icon('copy')}<span>Copy</span></button>`) + `
     <form id="add" class="row" style="margin-bottom:12px;flex-wrap:nowrap"><input type="text" id="g-name" placeholder="Add an item" autocomplete="off" style="flex:3">${amtField('', { id: 'g-qty', cls: 'inl' })}<button class="btn primary icon" aria-label="Add">${icon('plus')}</button></form>
     <div class="row" style="gap:8px;margin-bottom:8px;flex-wrap:wrap"><span class="muted">When I tick an item:</span><div class="seg" id="gtick" role="group" aria-label="When I tick an item">${[['kitchen', 'Move it to my kitchen'], ['cart', 'Put it in my cart']].map(([k, l]) => `<button data-tk="${k}" class="${(cart ? 'cart' : 'kitchen') === k ? 'on' : ''}" aria-pressed="${(cart ? 'cart' : 'kitchen') === k}">${l}</button>`).join('')}</div></div>
@@ -4479,8 +4606,8 @@ async function viewGrocery(main) {
     it.checked ? { icon: 'left', label: 'Take it out of the cart', run: () => setCart(it.id, false) }
       : cart ? { icon: 'cart', label: 'In my cart', run: () => setCart(it.id, true) } : null,
     { icon: 'upload', label: 'Share', run: () => shareItem(it.qty ? `${it.name} (${it.qty})` : it.name) },
-    { icon: 'tag', label: pg[it.id]?.own?.startsWith('store:') ? `Store: ${pg[it.id].own.slice(6)}` : 'Set my store', run: () => groceryStoreSheet(it, pg[it.id]) },
-    { icon: 'edit', label: 'Edit details', run: () => groceryEdit(it, prefs, pg[it.id]) },
+    { icon: 'tag', label: pg[it.id]?.own?.startsWith('store:') ? `Store: ${pg[it.id].own.slice(6)}` : 'Set my store', next: true, run: (s) => groceryStoreSheet(it, pg[it.id], s) },
+    { icon: 'edit', label: 'Edit details', next: true, run: (s) => groceryEdit(it, prefs, pg[it.id], s) },
     { icon: 'trash', label: 'Remove from list', danger: true, run: () => remove(it) },
   ]);
   main.onclick = async (e) => {
@@ -4598,7 +4725,7 @@ async function viewPrices(main) {
     const sg = g.suggest, low = g.latest.length > 1 && g.latest[0].unit_price != null ? g.latest[0] : null;
     const say = sg ? (sg.why === 'pick' ? `Your store: ${esc(sg.store)}` : sg.why === 'cheapest' ? `Cheapest at ${esc(sg.store)}` : '') : g.mode === 'none' && g.latest.length > 1 ? 'Prices only (fresh food)' : '';
     const chips = g.latest.map((x) => `<span class="tag ${low && x === low ? 'best' : ''}" title="${esc(x.raw || '')}">${esc(x.store)} ${perUnit(x)}${x.regular > x.paid + 0.005 ? ' <i>sale</i>' : ''} <small class="muted">${priceDay(x.bought)}</small></span>`).join(' ');
-    return `<li data-k="${esc(g.key)}" tabindex="0" style="cursor:pointer"><div class="grow"><div>${esc(g.name)}${say ? ` <span class="muted">· ${say}</span>` : ''}</div><div class="sub price-chips">${chips}</div></div>${icon('right')}</li>`;
+    return `<li data-k="${esc(g.key)}" tabindex="0" style="cursor:pointer"><div class="grow"><div>${esc(g.name)}${say ? ` <span class="muted">· ${say}</span>` : ''}</div><div class="sub price-chips">${chips}</div></div>${GO}</li>`;
   };
   const draw = () => {
     const q = ($('#pr-q')?.value || '').trim().toLowerCase();
@@ -4648,16 +4775,16 @@ async function priceItemSheet(g, d) {
     const others = d.groups.filter((x) => x.key !== g.key);
     const m = sheet(`<h2>Same item as…</h2><p class="muted">Pick the same product as it's named on another receipt. Its prices are put together, and later receipts follow.</p>
       <input type="search" id="sm-q" placeholder="Search" value="${esc(g.name.split(' ').slice(-1)[0] || '')}"><ul class="list" id="sm-l" style="margin-top:8px"></ul>
-      <div class="row end" style="margin-top:12px"><button class="btn" data-close>Cancel</button></div>`);
+      <div class="row end" style="margin-top:12px"><button class="btn" data-close>Cancel</button></div>`, { from: s });
     const fill = () => {
       const q = $('#sm-q', m.el).value.trim().toLowerCase();
       $('#sm-l', m.el).innerHTML = others.filter((x) => !q || x.name.toLowerCase().includes(q)).slice(0, 40)
-        .map((x) => `<li data-to="${esc(x.key)}" style="cursor:pointer"><div class="grow">${esc(x.name)}<div class="sub">${x.latest.map((p) => `${esc(p.store)} ${perUnit(p)}`).join(' · ')}</div></div></li>`).join('') || '<li class="muted">Nothing matches.</li>';
+        .map((x) => `<li data-to="${esc(x.key)}" style="cursor:pointer"><div class="grow">${esc(x.name)}<div class="sub">${x.latest.map((p) => `${esc(p.store)} ${perUnit(p)}`).join(' · ')}</div></div>${GO}</li>`).join('') || '<li class="muted">Nothing matches.</li>';
     };
     fill(); $('#sm-q', m.el).oninput = fill;
     $('#sm-l', m.el).onclick = async (e) => {
       const li = e.target.closest('[data-to]'); if (!li) return;
-      try { await POST('/api/prices/merge', { from: g.key, to: li.dataset.to }); m.close(); s.close(); toast('Put together'); } catch (err) { fail(err); }
+      try { await POST('/api/prices/merge', { from: g.key, to: li.dataset.to }); m.close(); toast('Put together'); } catch (err) { fail(err); }
     };
   };
 }
@@ -4730,18 +4857,18 @@ async function saveFoodStore(name, p, value) {
   }
   return true;
 }
-async function groceryStoreSheet(it, p) {
+async function groceryStoreSheet(it, p, from) {
   const s = sheet(`<h2>Where to buy ${esc(it.name)}</h2>
     <p class="muted" style="margin-top:-6px">It stays with this item on later lists too, and shows under it and in By store.</p>
     ${storeField(p, await storeNames())}
-    <div class="row end" style="margin-top:12px"><button class="btn" data-close>Cancel</button><button class="btn primary" id="gs-ok">Save</button></div>`);
+    <div class="row end" style="margin-top:12px"><button class="btn" data-close>Cancel</button><button class="btn primary" id="gs-ok">Save</button></div>`, { from });
   const value = storeFieldWire(s.el);
   $('#gs-ok', s.el).onclick = async () => {
     const v = value(); if (v == null) return $('#gs-n', s.el).focus();
     try { if (await saveFoodStore(it.name, p, v)) toast(v.startsWith('store:') ? `${it.name}: ${v.slice(6)}` : 'Saved'); s.close(); render(); } catch (e) { console.error(e); toast(e.message || String(e), 8000); }
   };
 }
-function groceryEdit(it, prefs = {}, price = null) {
+function groceryEdit(it, prefs = {}, price = null, from = null) {
   const s = sheet(`<h2>Edit item</h2><div class="stack">
     <label class="f"><span>Item</span><input type="text" id="e-n" value="${esc(it.name)}"></label>
     <div id="e-kind" hidden><div class="grid2"><label class="f"><span>Kind</span><select id="e-k"></select></label>
@@ -4751,7 +4878,7 @@ function groceryEdit(it, prefs = {}, price = null) {
     <label class="f"><span>Aisle</span><select id="e-a">${[...new Set([...AISLES, it.aisle])].map((a) => `<option ${a === it.aisle ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></label></div>
     <label class="f"><span>Description</span><input type="text" id="e-no" value="${esc(it.note)}" placeholder="e.g. Prego three cheese"></label>
     ${it.checked ? '' : '<div id="e-st"></div>'}
-    <div class="row"><button class="btn danger" id="e-d">${icon('trash')}Remove</button><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="e-s">Save</button></div></div>`);
+    <div class="row"><button class="btn danger" id="e-d">${icon('trash')}Remove</button><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="e-s">Save</button></div></div>`, { from });
   // Kind: "My usual (…)" / "Any kind" saves no kind on the row, so changing the usual one later follows.
   const sel = $('#e-k', s.el), other = $('#e-ko', s.el), box = $('#e-u', s.el);
   let k = null;
@@ -4875,7 +5002,7 @@ async function viewFridge(main) {
     }
     return `<li class="fitem swipe exp-${x.cls}" data-fid="${it.id}" tabindex="0">${swipeBg('cart', 'Buy again')}<div class="swipe-in">${ithumb(it.name, it.photo_id)}<div class="grow"><div>${esc(it.name)}${it.qty ? ` <span class="muted">· ${esc(it.qty)}</span>` : ''}${levelBar(it)}</div>${it.note ? `<div class="sub">${esc(it.note)}</div>` : ''}
       ${x.text ? `<span class="exp exp-${x.cls} inrow">${x.text}</span>` : ''}${runOut(it)}<div class="sub">${it.location === 'freezer' && it.frozen_at ? 'Frozen ' + fmtWhen(it.frozen_at) : (it.meal && !isReady(it) ? 'Made ' : 'Got ') + fmtWhen(it.purchased_at)}${it.opened_at && !it.meal ? ' · opened ' + fmtDay(it.opened_at, { month: 'short', day: 'numeric' }) : ''}${it.kind && !it.meal ? ' · ' + esc(it.kind) : ''}${it.package && !it.meal ? ' · ' + esc(pkgLabel(it.package)) : ''}${it.meal && it.stored ? ' · ' + esc(Reheat.storedLabel(it.stored).toLowerCase()) : ''}${it.expires_manual ? ' · date set by hand' : ''}${it.daily && !it.meal ? ' · every day in ' + esc(it.daily.uses.join(', ')) : ''}${(it.planned || []).length ? ` · <span class="held">for ${it.planned.map((u) => `${esc(u.title || 'a meal')} (${fmtDay(u.date, { weekday: 'short' })}${u.qty ? ', ' + esc(u.qty) : ''})`).join(', ')}</span>` : ''}</div></div>
-      ${ftype(it)}</div></li>`;
+      ${ftype(it)}${DOTS}</div></li>`;
   };
   const nSel = fsel ? fsel.size : 0;
   const right = (fsel ? `<button class="btn primary" id="fselect" title="Leave select mode">Done</button>` : '')
@@ -5055,14 +5182,14 @@ function fridgeActions(it) {
   const frozen = it.location === 'freezer';
   actionSheet(it.name, fridgeSub(it), [
     eatOne(it) && { icon: 'check', label: `Ate one (${it.qty} left)`, run: () => mealUsed(it) },
-    it.meal && { icon: 'cal', label: 'Plan it for a day', run: () => planSheet({ date: addDays(todayISO(), 1), leftoverId: it.id }) },
-    it.meal && { icon: 'flame', label: 'How to thaw and reheat', run: () => reheatSheet({ title: it.name, recipe_id: it.recipe_id, src: it }) },
+    it.meal && { icon: 'cal', label: 'Plan it for a day', next: true, run: (s) => planSheet({ date: addDays(todayISO(), 1), leftoverId: it.id, from: s }) },
+    it.meal && { icon: 'flame', label: 'How to thaw and reheat', next: true, run: (s) => reheatSheet({ title: it.name, recipe_id: it.recipe_id, src: it, from: s }) },
     { icon: 'check', label: it.meal ? 'All eaten' : 'Used it up', run: () => fridgeUsedUp(it) },
     frozen ? { icon: 'sun', label: 'Thaw in the fridge', run: () => fridgeMove(it, 'fridge') } : { icon: 'snow', label: 'Freeze it', run: () => fridgeMove(it, 'freezer') },
     !it.meal && { icon: 'cart', label: 'Add to grocery list', run: () => fridgeBuyAgain(it) },
     !it.meal && !it.opened_at && it.opened_days != null && !frozen && { icon: 'check', label: `Opened it (keeps ~${it.opened_days} days)`, run: () => fridgeOpened(it) },
     { icon: 'upload', label: 'Share', run: () => shareItem(it.qty ? `${it.name} (${it.qty})` : it.name) },
-    { icon: 'edit', label: 'Edit details', run: () => fridgeEdit(it) },
+    { icon: 'edit', label: 'Edit details', next: true, run: (s) => fridgeEdit(it, s) },
     { icon: 'trash', label: 'Tossed it', danger: true, run: () => fridgeRemove(it) },
   ]);
 }
@@ -5070,7 +5197,7 @@ function fridgeRowGestures(li, it, skip) {
   if (!it) return;
   itemGestures(li, { left: () => fridgeRemove(it), right: () => fridgeBuyAgain(it), rightKeep: true, tap: () => fridgeActions(it), dbl: () => fridgeEdit(it), skip });
 }
-function fridgeEdit(it) {
+function fridgeEdit(it, from) {
   const s = sheet(`<h2>${esc(it.name)}</h2><div class="stack">
     <div class="grid2"><label class="f"><span>Item</span><input type="text" id="fe-n" value="${esc(it.name)}"></label><div class="f"><span>Qty</span>${amtField(it.qty, { id: 'fe-q' })}</div></div>
     <div class="f"><span style="font-size:.85rem;color:var(--ink-2);font-weight:500">Meal or item/recipe?</span><div class="seg" id="fe-t"><button type="button" data-t="0" class="${it.meal ? '' : 'on'}">Item</button><button type="button" data-t="1" class="${it.meal ? 'on' : ''}">Meal</button></div></div>
@@ -5089,7 +5216,7 @@ function fridgeEdit(it) {
     ${opensRow(it)}
     <label class="f"><span>Use by</span><input type="date" id="fe-x" value="${esc(it.expires_at)}"><small class="muted">Worked out for you${it.kind ? ` (${esc(it.kind)})` : ''}. Changing the bought date works it out again; change this only if you know better.</small></label>
     <label class="f"><span>Description</span><input type="text" id="fe-no" value="${esc(it.note)}" placeholder="e.g. Prego three cheese"></label>
-    <div class="row"><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="fe-s">Save</button></div></div>`);
+    <div class="row"><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="fe-s">Save</button></div></div>`, { from });
   let meal = it.meal ? 1 : 0, pkg = it.package || 'fresh', stored = it.stored || '', loc = it.location;
   $('#fe-st', s.el).onclick = (e) => { const b = e.target.closest('[data-st]'); if (!b) return; stored = stored === b.dataset.st ? '' : b.dataset.st; $$('#fe-st [data-st]', s.el).forEach((x) => x.classList.toggle('on', x.dataset.st === stored)); };
   $('#fe-t', s.el).onclick = (e) => { const b = e.target.closest('[data-t]'); if (!b) return; meal = Number(b.dataset.t); $$('#fe-t [data-t]', s.el).forEach((x) => x.classList.toggle('on', x === b)); $('#fe-pw', s.el).hidden = $('#fe-uw', s.el).hidden = !!meal; $('#fe-sw', s.el).hidden = !meal; };
@@ -5161,13 +5288,12 @@ function scanNotice(ask = true) {
 let adminPin = ''; // remembered until the page reloads, never stored
 function askPin(title, { label = null } = {}) {
   return new Promise((resolve) => {
+    let out = null; // however it closes, there's an answer
     const s = sheet(`<h2>${esc(title)}</h2><div class="stack">
       ${label != null ? `<label class="f"><span>Name for this device</span><input type="text" id="pn-l" value="${esc(label)}" placeholder="Sam's phone"></label>` : ''}
       <label class="f"><span>Owner PIN</span><input type="password" id="pn-p" inputmode="numeric" autocomplete="off" value="${esc(adminPin)}"><small class="muted">ADMIN_PIN from the PC's .env.</small></label>
-      <div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary" id="pn-ok">OK</button></div></div>`);
-    let done = false;
-    $('#pn-ok', s.el).onclick = () => { done = true; adminPin = $('#pn-p', s.el).value.trim(); const l = $('#pn-l', s.el); s.close(); resolve({ pin: adminPin, label: l ? l.value.trim() : '' }); };
-    s.el.parentElement.addEventListener('click', (e) => { if (!done && (e.target.closest('[data-close]') || e.target === s.el.parentElement)) resolve(null); });
+      <div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary" id="pn-ok">OK</button></div></div>`, { onClose: () => resolve(out) });
+    $('#pn-ok', s.el).onclick = () => { adminPin = $('#pn-p', s.el).value.trim(); const l = $('#pn-l', s.el); out = { pin: adminPin, label: l ? l.value.trim() : '' }; s.close(); };
   });
 }
 async function newScanToken(label) {
@@ -5193,14 +5319,14 @@ async function manageScanDevices() {
 const SHARES = [
   ['kitchen', 'Kitchen', 'one fridge, freezer and pantry list'],
   ['grocery', 'Grocery list', 'one shopping list, and the same usual kinds'],
-  ['recipes', 'Recipes', 'each can edit the other\'s recipes, one set of favourites'],
+  ['recipes', 'Recipes', 'each can edit the other\'s recipes, one set of stars'],
 ];
 const shareBoxes = (h = {}) => SHARES.map(([k, l, d]) => `<label class="row" style="gap:8px;align-items:flex-start"><input type="checkbox" data-share="${k}"${h['share_' + k] ? ' checked' : ''}><span><b>${l}</b> <span class="muted">· ${d}</span></span></label>`).join('');
 const readShares = (el) => Object.fromEntries($$('[data-share]', el).map((b) => [b.dataset.share, b.checked]));
 const shareText = (h) => SHARES.filter(([k]) => h['share_' + k]).map(([, l]) => l.toLowerCase()).join(', ');
 // Each household's link carries its key, so one link serves the whole family; it is only shown now. A PC that doesn't
 // take keys any more (LEGACY_AUTH=0) answers with an invite code for the first person instead. way: { key } or { code }.
-function householdInvite(name, way) {
+function householdInvite(name, way, from) {
   const own = way.code ? { code: way.code, key: undefined, join: 1 } : { key: way.key, join: 1 };
   const link = baseInviteLink(own);
   const s = sheet(`<h2>Invite people to ${esc(name)}</h2><div class="stack">
@@ -5209,7 +5335,7 @@ function householdInvite(name, way) {
     <p class="muted" style="margin:0">It won't be shown again. Manage households can make a new one${way.code ? '' : ' (the old one then stops working)'}.</p>
     <label class="row" style="gap:8px"><input type="checkbox" id="hi-scan"> Let them use photo scanning</label>
     <input type="text" readonly value="${esc(link)}" id="hi-l">
-    <div class="row end"><button class="btn" data-close>Close</button><button class="btn" id="hi-c">${icon('copy')}Copy</button>${navigator.share ? `<button class="btn primary" id="hi-s">${icon('upload')}Share</button>` : ''}</div></div>`);
+    <div class="row end"><button class="btn" data-close>Close</button><button class="btn ${navigator.share ? '' : 'primary'}" id="hi-c">${icon('copy')}Copy</button>${navigator.share ? `<button class="btn primary" id="hi-s">${icon('upload')}Share</button>` : ''}</div></div>`, { from });
   let url = link, scanUrl = null; // one scan device per sheet, however often the box is ticked
   $('#hi-scan', s.el).onchange = async (e) => {
     if (!e.target.checked) { url = link; $('#hi-l', s.el).value = url; return; }
@@ -5249,14 +5375,14 @@ async function addHousehold() {
     householdInvite(h.name, h);
   };
 }
-function householdSharing(h, pin, done) {
+function householdSharing(h, pin, from, done) {
   const s = sheet(`<h2>What ${esc(h.name)} shares</h2><div class="stack">
     <p class="muted" style="margin:0">A shared list is one list for you and every household that shares it. Turning a list on adds ${esc(h.name)}'s items to yours. Turning it off keeps the list with you, and ${esc(h.name)} starts an empty one.</p>
     ${shareBoxes(h)}
-    <div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary" id="sh-ok">Save</button></div></div>`);
+    <div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary" id="sh-ok">Save</button></div></div>`, { from });
   $('#sh-ok', s.el).onclick = async () => {
     const share = readShares(s.el);
-    try { await POST(`/api/households/${h.id}/sharing`, { pin, share }); s.close(); toast('Sharing saved'); done(share); } catch (e) { fail(e); }
+    try { await POST(`/api/households/${h.id}/sharing`, { pin, share }); s.leave(); toast('Sharing saved'); done(share); } catch (e) { fail(e); }
   };
 }
 async function manageHouseholds() {
@@ -5269,7 +5395,7 @@ async function manageHouseholds() {
   const mine = state.profiles;
   const people = (h) => !h.members ? (h.people ? `${h.people} ${h.people === 1 ? 'person' : 'people'}` : '') : h.members.map((m) => `<span class="tag">${esc(m.name)}${m.has_password ? '' : ' (no password yet)'} <button class="linkbtn" data-hreset="${m.id}" data-hname="${esc(m.name)}">reset password</button></span>`).join(' ');
   const shares = (h) => (shareText(h) ? `Shares ${shareText(h)} with you` : 'Shares nothing with you');
-  const s = sheet(`<h2>Households</h2><ul class="list">${list.map((h) => `<li style="flex-wrap:wrap"><div class="grow">${esc(h.name)}${h.id === 1 ? ' (yours)' : ''}<div class="sub">${people(h) || 'No people yet'}</div>${h.id === 1 ? '' : `<div class="sub" data-hshares="${h.id}">${shares(h)}</div>`}</div>
+  const s = sheet(`<h2>Households</h2><ul class="list">${list.map((h) => `<li style="flex-wrap:wrap"><div class="grow" style="flex:1 1 200px">${esc(h.name)}${h.id === 1 ? ' (yours)' : ''}<div class="sub">${people(h) || 'No people yet'}</div>${h.id === 1 ? '' : `<div class="sub" data-hshares="${h.id}">${shares(h)}</div>`}</div>
       ${h.id === 1 ? '' : `<button class="btn sm" data-hshare="${h.id}">Sharing</button><button class="btn sm" data-hkey="${h.id}">New invite link</button>${mine.length ? `<button class="btn sm" data-hmove="${h.id}">Move a person here</button>` : ''}<button class="btn sm danger" data-hdel="${h.id}">Remove</button>`}</li>`).join('')}</ul>
     ${others.length ? '' : '<p class="muted">No other households yet.</p>'}
     <div class="row end" style="margin-top:12px"><button class="btn" data-close>Close</button></div>`);
@@ -5278,7 +5404,7 @@ async function manageHouseholds() {
     const k = e.target.closest('[data-hkey]'), m = e.target.closest('[data-hmove]'), d = e.target.closest('[data-hdel]'), r = e.target.closest('[data-hreset]'), sh = e.target.closest('[data-hshare]');
     if (sh) {
       const h = byId(sh.dataset.hshare);
-      householdSharing(h, a.pin, (share) => {
+      householdSharing(h, a.pin, s, (share) => {
         for (const [key, on] of Object.entries(share)) h['share_' + key] = on ? 1 : 0;
         const el = $(`[data-hshares="${h.id}"]`, s.el); if (el) el.textContent = shares(h);
       });
@@ -5290,16 +5416,16 @@ async function manageHouseholds() {
       const h = byId(k.dataset.hkey);
       // key: devices there still sign in with its old key, which a new link replaces (a PC from before says nothing)
       if (h.key !== false && !(await confirmSheet(`Make a new invite link for ${h.name}? Their devices keep working only after they open the new link.`, 'New link'))) return;
-      try { const r = await POST(`/api/households/${h.id}/key`, { pin: a.pin }); s.close(); householdInvite(h.name, r); } catch (err) { fail(err); }
+      try { const r = await POST(`/api/households/${h.id}/key`, { pin: a.pin }); householdInvite(h.name, r, s); } catch (err) { fail(err); }
     } else if (m) {
       const h = byId(m.dataset.hmove);
       const ps = sheet(`<h2>Move a person to ${esc(h.name)}</h2><p class="muted">Their diary and weights go with them. Kitchen, grocery and plan items stay here.</p>
         <label class="f"><span>Person</span><select id="mv-p">${mine.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></label>
-        <div class="row end" style="margin-top:12px"><button class="btn" data-close>Cancel</button><button class="btn primary" id="mv-ok">Move</button></div>`);
+        <div class="row end" style="margin-top:12px"><button class="btn" data-close>Cancel</button><button class="btn primary" id="mv-ok">Move</button></div>`, { from: s });
       $('#mv-ok', ps.el).onclick = async () => {
         const pid = Number($('#mv-p', ps.el).value);
         try {
-          await POST(`/api/profiles/${pid}/move`, { pin: a.pin, household_id: h.id }); ps.close(); s.close();
+          await POST(`/api/profiles/${pid}/move`, { pin: a.pin, household_id: h.id }); ps.close();
           await loadProfiles(); if (pid === S.get('profileId')) signOut();
           toast(`Moved to ${h.name}.${(mine.find((p) => p.id === pid) || {}).has_account ? '' : ` Send them ${h.name}'s invite link.`}`, 3500); render();
         } catch (err) { fail(err); }
@@ -5380,55 +5506,45 @@ function scanResult(res, mode, opts, blob) {
   if (res.kind === 'meal' && res.meal) return scanMealSheet(res.meal, blob, opts);
   if (res.kind === 'groceries' && res.items.length) return scanGrocerySheet(res.items, blob, opts);
   const s = sheet(`<h2>No food found</h2><p class="muted">Couldn't spot any food in that photo.</p>
-    <div class="row end" style="margin-top:12px"><button class="btn" id="as-g">It's groceries</button><button class="btn" id="as-m">It's a meal</button>${mode === 'meal' ? '<button class="btn" id="as-t">Enter manually</button>' : ''}<button class="btn primary" data-close>OK</button></div>`);
-  if ($('#as-t', s.el)) $('#as-t', s.el).onclick = () => { s.close(); logSheet({ date: opts.date || todayISO(), slot: opts.slot, custom: { photo: blob } }); };
+    <div class="row end" style="margin-top:12px"><button class="btn" id="as-g">It's groceries</button><button class="btn" id="as-m">It's a meal</button>${mode === 'meal' ? '<button class="btn" id="as-t">Enter manually</button>' : ''}<button class="btn" data-close>Close</button></div>`);
+  if ($('#as-t', s.el)) $('#as-t', s.el).onclick = () => logSheet({ date: opts.date || todayISO(), slot: opts.slot, custom: { photo: blob }, from: s });
   $('#as-g', s.el).onclick = () => { s.close(); snapPhoto('groceries', { ...opts, blob }); };
   $('#as-m', s.el).onclick = () => { s.close(); snapPhoto('meal', { ...opts, blob }); };
 }
-async function snapPhoto(mode = 'auto', opts = {}) {
-  if (!opts.prev && !(await scanNotice())) {
-    if (opts.diary && (opts.file || opts.blob)) logSheet({ date: opts.date || todayISO(), slot: opts.slot, custom: { photo: opts.blob || await scanImage(opts.file) } });
+// from: the sheet the photo was taken from; it goes once the photo is being read. again: a review sheet that asks for
+// the other kind ("It's a meal"); that one waits under the new review, with its edits, for Back.
+async function snapPhoto(mode = 'auto', { from = null, again = null, ...opts } = {}) {
+  if (!again && !(await scanNotice())) {
+    if (opts.diary && (opts.file || opts.blob)) logSheet({ date: opts.date || todayISO(), slot: opts.slot, custom: { photo: opts.blob || await scanImage(opts.file) }, from });
     return;
   }
   const file = opts.blob || opts.file || await pickPhoto();
   if (!file) return;
   const day = opts.date || todayISO();
-  // From the menu: in the background. Switching kind inside a review sheet (opts.prev) keeps its place, so it waits.
-  if (!opts.prev) {
+  if (!again) { // in the background; switching kind inside a review sheet keeps its place, so that waits
+    if (from) from.close();
     return bgRead({ kind: 'scan', title: mode === 'meal' ? 'Meal photo' : mode === 'groceries' ? 'Grocery photo' : 'Photo',
       run: () => scanCall(file, mode, day, opts.blob), review: ({ res, blob }) => scanResult(res, mode, opts, blob) });
   }
   const busy = sheet(`<div class="row" style="gap:12px"><span class="spinner"></span><h2 style="margin:0">Looking at your photo...</h2></div>`, { sticky: true });
   let got;
-  try { got = await scanCall(file, mode, day, opts.blob); } catch (e) { busy.close(); opts.prev.show(); return fail(e); }
+  try { got = await scanCall(file, mode, day, opts.blob); } catch (e) { busy.close(); return fail(e); }
   busy.close();
   const { res, blob } = got;
-  if (!(res.kind === 'meal' && res.meal) && !(res.kind === 'groceries' && res.items.length)) { opts.prev.show(); return toast(mode === 'meal' ? 'No meal found in that photo' : 'No groceries found in that photo', 3500); }
-  scanResult(res, mode, opts, blob);
-}
-// "It's a meal" / "It's groceries" hides this sheet with its edits and asks again; the new sheet's
-// Back button brings it back as it was. Finishing or cancelling the new sheet discards the hidden one.
-function switchScan(s, mode, opts, blob) {
-  const scrim = s.el.parentElement;
-  scrim.classList.add('hide');
-  snapPhoto(mode, { ...opts, blob, prev: { show: () => scrim.classList.remove('hide'), close: () => s.close() } });
-}
-const backBtn = (id) => `<button class="btn sm ghost" id="${id}">${icon('left')}Back</button>`;
-function bindSwitch(s, id, mode, opts, blob) {
-  $('#' + id, s.el).onclick = () => {
-    if (opts.prev) { s.close(true); opts.prev.show(); } else switchScan(s, mode, opts, blob);
-  };
+  if (!(res.kind === 'meal' && res.meal) && !(res.kind === 'groceries' && res.items.length)) return toast(mode === 'meal' ? 'No meal found in that photo' : 'No groceries found in that photo', 3500);
+  scanResult(res, mode, { ...opts, from: again }, blob);
 }
 // Receipt: read on this device by Tesseract.js (web/receipt.js), no AI and nothing uploaded but the
 // item names, which the PC sorts into fridge/freezer/pantry with use-by dates (non-food dropped).
-async function receiptImport() {
+async function receiptImport(from) {
   const file = await pickPhoto(false);
   if (!file) return;
+  if (from) from.close();
   bgRead({ kind: 'receipt', title: 'Receipt', review: ({ r, items }) => {
     if (!items.length && !r.items.some((i) => i.price)) {
       const s = sheet(`<h2>No groceries found</h2><p class="muted">Couldn't read any food items on that receipt. A straight, well-lit photo of just the receipt works best, or a screenshot of a digital receipt.</p>
         <div class="row end" style="margin-top:12px"><button class="btn" data-close>Close</button><button class="btn primary" id="rc-again">Try another</button></div>`);
-      $('#rc-again', s.el).onclick = () => { s.close(); receiptImport(); };
+      $('#rc-again', s.el).onclick = () => receiptImport(s);
       return;
     }
     // Items ticked into the cart on the grocery list: the receipt covers them, so they leave the list.
@@ -5448,9 +5564,10 @@ async function receiptImport() {
 const LABEL_FIELDS = [['kcal', 'Calories', ''], ['fat_g', 'Fat', 'g'], ['sat_fat_g', 'Saturated fat', 'g'], ['carbs_g', 'Carbs', 'g'],
   ['fiber_g', 'Fiber', 'g'], ['sugar_g', 'Sugars', 'g'], ['added_sugar_g', 'Added sugars', 'g'], ['protein_g', 'Protein', 'g'], ['sodium_mg', 'Sodium', 'mg'],
   ['cholesterol_mg', 'Cholesterol', 'mg'], ['potassium_mg', 'Potassium', 'mg']];
-async function labelFood(pre, onAdd) {
+async function labelFood(pre, onAdd, from) {
   const file = await pickPhoto(false);
   if (!file) return;
+  if (from) from.close();
   bgRead({ kind: 'label', title: pre.name ? `${pre.name} label` : 'Label', run: (p) => Label.readLabel(file, p), review: (r) => labelFoodSheet(r, pre, onAdd) });
 }
 function labelFoodSheet(r, pre, onAdd) {
@@ -5477,7 +5594,7 @@ function labelFoodSheet(r, pre, onAdd) {
       <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn" id="lb-again">${icon('camera')}Another photo</button><button type="button" class="btn primary" id="lb-go">Add ingredient</button></div></div>`);
   const el = s.el, v = (id) => $('#' + id, el).value.trim();
   if (!pre.name) $('#lb-n', el).focus();
-  $('#lb-again', el).onclick = () => { s.close(); labelFood({ ...pre, name: v('lb-n') || pre.name }, onAdd); };
+  $('#lb-again', el).onclick = () => labelFood({ ...pre, name: v('lb-n') || pre.name }, onAdd, s);
   $('#lb-go', el).onclick = async () => {
     const name = v('lb-n');
     if (!name) { toast('Give the food a name'); $('#lb-n', el).focus(); return; }
@@ -5520,7 +5637,7 @@ function scanGrocerySheet(items, blob, opts) {
     ${cart.length ? `<h3 style="margin:14px 0 4px">In your cart (${cart.length})</h3>
       <p class="muted" style="margin-top:0">Ticked ones are on this receipt, so they come off your grocery list and only the receipt's line goes in the kitchen. Unticked ones stay in your cart.</p>
       <ul class="list">${cart.map(cartRow).join('')}</ul>` : ''}
-    <div class="row" style="margin-top:12px">${opts.receipt ? '' : opts.prev ? backBtn('sc-meal') : `<button class="btn sm ghost" id="sc-meal">It's a meal</button>`}<span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="sc-add">Add to kitchen</button></div>`, { wide: true, sticky: true, onClose: () => opts.prev && opts.prev.close() });
+    <div class="row" style="margin-top:12px">${opts.receipt || opts.from ? '' : `<button class="btn sm" id="sc-meal">It's a meal</button>`}<span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="sc-add">Add to kitchen</button></div>`, { wide: true, sticky: true, from: opts.from });
   const upd = () => {
     $$('.scanrow', s.el).forEach((li) => {
       const it = items[li.dataset.i], loc = $('.sc-l', li).value;
@@ -5540,7 +5657,7 @@ function scanGrocerySheet(items, blob, opts) {
     const m = storeMatch($('#sc-store', s.el).value, known);
     if (m) $('#sc-store', s.el).value = m;
   }).catch(() => {});
-  if (!opts.receipt) bindSwitch(s, 'sc-meal', 'meal', opts, blob);
+  if ($('#sc-meal', s.el)) $('#sc-meal', s.el).onclick = () => snapPhoto('meal', { ...opts, blob, again: s });
   $('#sc-add', s.el).onclick = async () => {
     const chosen = $$('.scanrow', s.el).filter((li) => $('.sc-on', li).checked)
       .map((li) => ({ name: $('.sc-n', li).value.trim(), qty: amtValue($('.sc-q', li)), location: $('.sc-l', li).value })).filter((x) => x.name);
@@ -5584,8 +5701,7 @@ function eatOffer(items, { date, slot }, blob) {
     <div class="row end" style="margin-top:12px"><button class="btn" data-close>Close</button></div>`);
   $('.list', s.el).onclick = (e) => {
     const li = e.target.closest('[data-k]'); if (!li) return;
-    s.close(true);
-    logSheet({ date: date || todayISO(), slot, kitchen: Number(li.dataset.k), photo: blob && items.length === 1 ? { file: blob } : undefined });
+    logSheet({ date: date || todayISO(), slot, kitchen: Number(li.dataset.k), photo: blob && items.length === 1 ? { file: blob } : undefined, from: s });
   };
 }
 async function scanMealSheet(m, blob, opts) {
@@ -5608,8 +5724,8 @@ async function scanMealSheet(m, blob, opts) {
       <small class="muted">Amounts are estimates from the photo. Adjust if you know better.</small>
       <label class="row" style="gap:8px"><input type="checkbox" id="sm-lo"> Save leftovers to the kitchen</label>
       <div class="grid2 hide" id="sm-lob"><label class="f"><span>Leftovers</span><input type="text" id="sm-lon" value="Leftovers: ${esc(m.description)}"></label><div class="f"><span>How much</span>${amtField('', { id: 'sm-loq' })}</div></div>
-      <div class="row">${opts.prev ? backBtn('sm-g') : `<button class="btn sm ghost" id="sm-g">It's groceries</button>`}<span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="sm-save">${icon('check')}Log it</button></div>
-    </div>`, { wide: true, sticky: true, onClose: () => opts.prev && opts.prev.close() });
+      <div class="row">${opts.from ? '' : `<button class="btn sm" id="sm-g">It's groceries</button>`}<span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="sm-save">${icon('check')}Log it</button></div>
+    </div>`, { wide: true, sticky: true, from: opts.from, onClose: () => URL.revokeObjectURL(url) });
   const per1 = (v) => (typeof v === 'number' && m.servings ? v / m.servings : null); // per serving; unknown stays unknown, never 0
   const per = m.recipe_id ? { k: per1(m.kcal), p: per1(m.protein_g), c: per1(m.carbs_g), f: per1(m.fat_g) } : null;
   if (per && $('#sm-s', s.el)) $('#sm-s', s.el).oninput = (e) => { // servings changed: rescale the recipe's numbers
@@ -5617,7 +5733,7 @@ async function scanMealSheet(m, blob, opts) {
     [['sm-k', 'k'], ['sm-p', 'p'], ['sm-c', 'c'], ['sm-f', 'f']].forEach(([id, k]) => { if (per[k] != null) $('#' + id, s.el).value = round(per[k] * n); });
   };
   $('#sm-lo', s.el).onchange = (e) => $('#sm-lob', s.el).classList.toggle('hide', !e.target.checked);
-  bindSwitch(s, 'sm-g', 'groceries', opts, blob);
+  if ($('#sm-g', s.el)) $('#sm-g', s.el).onclick = () => snapPhoto('groceries', { ...opts, blob, again: s });
   $('#sm-save', s.el).onclick = async () => {
     const val = (id) => { const v = $('#' + id, s.el)?.value; return v === '' || v == null ? null : +v; };
     const text = $('#sm-t', s.el).value.trim() || m.description;
@@ -5678,7 +5794,7 @@ async function viewPlan(main) {
     .sort((a, b) => (a.expires_at || '9').localeCompare(b.expires_at || '9'));
   const readyCard = !waiting.length ? '' : `<div class="card" id="readycard" style="margin-bottom:12px"><div class="section-title" style="margin-top:0"><h2>Ready to eat</h2><button class="btn sm primary" id="sched">${icon('cal')}Plan days</button></div>
     <p class="muted" style="margin:0 0 6px;font-size:.85rem">In My kitchen and not planned yet. Tap one to pick its day.</p>
-    <ul class="list">${waiting.slice(0, 8).map((it) => { const c = mealLeft(it), x = expInfo(it); return `<li data-wait="${it.id}" tabindex="0" style="cursor:pointer"><div class="grow">${esc(it.name)}<div class="sub">${[isReady(it) ? 'ready-made' : 'leftovers', c ? `${c.free} to plan` : '', x.text ? `<span class="exp exp-${x.cls}">${x.text}</span>` : ''].filter(Boolean).join(' · ')}</div></div>${icon('plus')}</li>`; }).join('')}</ul>
+    <ul class="list">${waiting.slice(0, 8).map((it) => { const c = mealLeft(it), x = expInfo(it); return `<li data-wait="${it.id}" tabindex="0" style="cursor:pointer"><div class="grow">${esc(it.name)}<div class="sub">${[isReady(it) ? 'ready-made' : 'leftovers', c ? `${c.free} to plan` : '', x.text ? `<span class="exp exp-${x.cls}">${x.text}</span>` : ''].filter(Boolean).join(' · ')}</div></div>${PLUS}</li>`; }).join('')}</ul>
     ${waiting.length > 8 ? `<p class="muted" style="margin:6px 0 0;font-size:.85rem">And ${waiting.length - 8} more.</p>` : ''}</div>`;
   // Suggested meals (not sides) that aren't already in this week. None for a week that's over.
   const planned = new Set(plan.map((x) => x.recipe_id));
@@ -5687,7 +5803,7 @@ async function viewPlan(main) {
   const sugg = state.tryNew ? mains.filter((r) => !r.times) : known.length ? known : mains;
   const shown = sugg.slice(0, state.suggN || 5);
   const suggCard = end < today || !ideas.length ? '' : `<div class="card" id="sugg" style="margin-bottom:12px"><div class="section-title" style="margin-top:0"><h2>Suggested meals</h2>${newChip()}</div>
-    <ul class="list">${shown.map((r) => `<li data-sugg="${r.id}" tabindex="0" style="cursor:pointer"><div class="grow">${esc(r.title)}<div class="sub">${esc(whySuggested(r))}</div></div>${icon('plus')}</li>`).join('') || '<li class="muted">Nothing left to suggest this week.</li>'}</ul>
+    <ul class="list">${shown.map((r) => `<li data-sugg="${r.id}" tabindex="0" style="cursor:pointer"><div class="grow">${esc(r.title)}<div class="sub">${esc(whySuggested(r))}</div></div>${PLUS}</li>`).join('') || '<li class="muted">Nothing left to suggest this week.</li>'}</ul>
     ${sugg.length > shown.length ? '<button class="btn sm ghost" id="sugg-more">Show more</button>' : ''}</div>`;
   main.innerHTML = topbar('Meal plan', `<div class="row" style="gap:4px"><button class="btn sm icon" id="pw" aria-label="Previous week">${icon('left')}</button><button class="btn sm" id="tw" title="Choose a week">${weekLabel(start)}</button><button class="btn sm icon" id="nw" aria-label="Next week">${icon('right')}</button></div>`) + `
     <p class="muted" style="margin-top:-4px">${fmtDay(start, { month: 'long', day: 'numeric' })} to ${fmtDay(end, { month: 'long', day: 'numeric' })}</p>
@@ -5698,7 +5814,7 @@ async function viewPlan(main) {
       const xs = plan.filter((p) => p.date === d);
       const kc = xs.reduce((s, x) => s + (x.kcal_per_serving || 0), 0);
       return `<div class="day ${d === today ? 'today' : ''}"><h3><a class="dayhead" href="${d === today ? '#/diary' : '#/diary/' + d}" title="Open the food diary for this day"><span>${fmtDay(d)}</span>${kc ? `<span>${round(kc)} kcal/pp</span>` : ''}</a></h3>
-        ${xs.map((x) => `<div class="pitem swipe ${catClass(x.category)} ${x.made_at ? 'made' : ''}" data-pid="${x.id}" tabindex="0">${swipeBg('check', x.leftover ? 'Ate it' : 'Made it')}<div class="swipe-in"><div class="grow"><span class="ptitle">${esc(x.recipe_title || x.note)}</span><div class="muted" style="font-size:.75rem">${esc(x.slot)}${loTag(x)} · ${x.kcal_per_serving ? round(x.kcal_per_serving) + ' kcal' : 'no kcal set'}${x.repeat_id ? ' · every day' : ''}${frozenLo(x) ? ' · in the freezer' : ''}${x.made_at ? (x.leftover ? ' · eaten' : ' · made') : ''}</div></div></div></div>`).join('')}
+        ${xs.map((x) => `<div class="pitem swipe ${catClass(x.category)} ${x.made_at ? 'made' : ''}" data-pid="${x.id}" tabindex="0">${swipeBg('check', x.leftover ? 'Ate it' : 'Made it')}<div class="swipe-in"><div class="grow"><span class="ptitle">${esc(x.recipe_title || x.note)}</span><div class="muted" style="font-size:.75rem">${esc(x.slot)}${loTag(x)} · ${x.kcal_per_serving ? round(x.kcal_per_serving) + ' kcal' : 'no kcal set'}${x.repeat_id ? ' · every day' : ''}${frozenLo(x) ? ' · in the freezer' : ''}${x.made_at ? (x.leftover ? ' · eaten' : ' · made') : ''}</div></div>${DOTS}</div></div>`).join('')}
         <button class="btn sm ghost" data-addplan="${d}">${icon('plus')}Add</button></div>`;
     }).join('')}</div>`;
   const go = (iso) => { S.set('planWeek', iso); render(); };
@@ -5728,7 +5844,7 @@ async function viewPlan(main) {
     const remove = async () => { await unplanMeal(x, false); render(); };
     itemGestures(el, { right: x.made_at ? null : made, left: remove, tap: () => actionSheet(x.recipe_title || x.note || 'Meal', `${esc(x.slot)} · ${fmtDay(x.date)} · ${fmtNum(x.servings)} serving${x.servings == 1 ? '' : 's'}`, [
       !x.made_at && { icon: 'check', label: x.leftover ? 'Ate it' : 'Made it', run: made },
-      x.leftover && !x.made_at && { icon: 'flame', label: 'How to thaw and reheat', run: () => reheatPlan(x) },
+      x.leftover && !x.made_at && { icon: 'flame', label: 'How to thaw and reheat', next: true, run: (s) => reheatPlan(x, s) },
       x.recipe_id && { icon: 'book', label: 'Open recipe', run: () => { location.hash = `#/recipe/${x.recipe_id}`; } },
       { icon: 'diary', label: 'Open this day in the food diary', run: () => { location.hash = x.date === today ? '#/diary' : '#/diary/' + x.date; } },
       { icon: 'trash', label: 'Remove from plan', danger: true, run: remove },
@@ -5772,7 +5888,7 @@ async function viewPlan(main) {
 const planSlot = (r) => (isDrink(r) ? 'Drinks' : !goodFor(r).length || goodFor(r).includes('Dinner') ? 'Dinner' : goodFor(r)[0]);
 // Cook it = shop for it and cook that day (as before). Leftovers = eat servings of a cooked meal in My kitchen:
 // nothing to buy, and the servings are set aside on the kitchen row until Ate it.
-async function planSheet({ date, recipe, leftoverId }) {
+async function planSheet({ date, recipe, leftoverId, from }) {
   let mode = leftoverId ? 'lo' : 'cook';
   const s = sheet(`<h2>Plan a meal</h2><div class="stack">
     <div class="seg" id="p-mode"><button type="button" data-m="cook">Cook it</button><button type="button" data-m="lo">Ready to eat<span id="p-lon"></span></button></div>
@@ -5784,7 +5900,7 @@ async function planSheet({ date, recipe, leftoverId }) {
       ${recipe ? `<div class="modserv"><div class="grow"><span class="sub muted">Recipe</span><b style="display:block">${esc(recipe.title)}</b></div></div>`
       : `<input type="search" id="p-q" placeholder="Search recipes"><div class="row" style="gap:8px"><span class="muted grow" style="font-size:.8rem">What you have the ingredients for is listed first:</span>${newChip()}</div><ul class="list picklist" id="p-res"></ul>`}</div>
     <div id="p-lo" class="stack" hidden><div class="muted" style="font-size:.8rem">Leftovers and ready-made meals in My kitchen. Pick one to eat on this day:</div><ul class="list picklist" id="p-lores"><li class="muted">Loading...</li></ul></div>
-    <div class="row end"><button class="btn" data-close>Cancel</button>${recipe ? '<button class="btn primary" id="p-go">Add to plan</button>' : ''}</div></div>`);
+    <div class="row end"><button class="btn" data-close>Cancel</button>${recipe ? '<button class="btn primary" id="p-go">Add to plan</button>' : ''}</div></div>`, { from });
   // Picking from the list moves the meal to suit the recipe, unless it was already chosen.
   let mealPicked = false;
   $('#p-s', s.el).onchange = () => { mealPicked = true; };
@@ -5810,9 +5926,9 @@ async function planSheet({ date, recipe, leftoverId }) {
     $('#p-lores', s.el).innerHTML = xs.map((it) => {
       const c = mealLeft(it), x = expInfo(it);
       const where = [it.location === 'freezer' ? 'Freezer' : 'Fridge', Reheat.storedLabel(it.stored).toLowerCase()].filter(Boolean).join(', ');
-      return `<li data-lo="${it.id}" style="cursor:pointer" class="${it.id === leftoverId ? 'sel' : ''}"><div class="grow">${esc(it.name)}<div class="sub">${[it.qty ? esc(it.qty) + ' left' : '', c && c.held ? `${c.held} already planned` : '', esc(where), x.text ? `<span class="exp exp-${x.cls}">${x.text}</span>` : ''].filter(Boolean).join(' · ')}</div></div>${icon('plus')}</li>`;
+      return `<li data-lo="${it.id}" style="cursor:pointer" class="${it.id === leftoverId ? 'sel' : ''}"><div class="grow">${esc(it.name)}<div class="sub">${[it.qty ? esc(it.qty) + ' left' : '', c && c.held ? `${c.held} already planned` : '', esc(where), x.text ? `<span class="exp exp-${x.cls}">${x.text}</span>` : ''].filter(Boolean).join(' · ')}</div></div>${PLUS}</li>`;
     }).join('') || '<li class="muted">No meals in My kitchen yet. After Made it, save the leftovers, or add ready-made meals below.</li>';
-    $('#p-lores', s.el).insertAdjacentHTML('beforeend', `<li data-addready style="cursor:pointer"><div class="grow"><b>Add ready-made meals</b><div class="sub">A delivery box (Factor, CookUnity...) or food from family</div></div>${icon('box')}</li>`);
+    $('#p-lores', s.el).insertAdjacentHTML('beforeend', `<li data-addready style="cursor:pointer"><div class="grow"><b>Add ready-made meals</b><div class="sub">A delivery box (Factor, CookUnity...) or food from family</div></div>${GO}</li>`);
   };
   const setMode = (m) => {
     mode = m;
@@ -5826,7 +5942,7 @@ async function planSheet({ date, recipe, leftoverId }) {
   $('#p-mode', s.el).onclick = (e) => { const b = e.target.closest('[data-m]'); if (b) setMode(b.dataset.m); };
   setMode(mode);
   $('#p-lores', s.el).onclick = async (e) => {
-    if (e.target.closest('[data-addready]')) { const d = $('#p-d', s.el).value; s.close(); return readySheet({ date: d }); }
+    if (e.target.closest('[data-addready]')) return readySheet({ date: $('#p-d', s.el).value, from: s });
     const li = e.target.closest('[data-lo]'); if (!li) return;
     const it = meals.find((x) => x.id === Number(li.dataset.lo)); if (!it) return;
     const c = mealLeft(it);
@@ -5849,7 +5965,7 @@ async function planSheet({ date, recipe, leftoverId }) {
   }).catch(() => { $('#p-lores', s.el).innerHTML = '<li class="muted">Couldn\'t load My kitchen.</li>'; });
   if (recipe) { $('#p-go', s.el).onclick = () => add(recipe.id); return; }
   const ideas = await GET('/api/ideas?limit=-1'); // every recipe, so the search finds any of them
-  const show = (q) => { $('#p-res', s.el).innerHTML = (!q && state.tryNew ? mainsFirst(ideas.filter((r) => !r.times)) : ideas.filter((r) => r.title.toLowerCase().includes(q.toLowerCase()))).slice(0, 50).map((r) => `<li data-r="${r.id}" style="cursor:pointer"><div class="grow">${esc(r.title)}<div class="sub">${[esc(r.category), haveText(r), r.last_eaten ? 'last eaten ' + fmtDay(r.last_eaten) : ''].filter(Boolean).join(' · ')}</div></div>${icon('plus')}</li>`).join(''); };
+  const show = (q) => { $('#p-res', s.el).innerHTML = (!q && state.tryNew ? mainsFirst(ideas.filter((r) => !r.times)) : ideas.filter((r) => r.title.toLowerCase().includes(q.toLowerCase()))).slice(0, 50).map((r) => `<li data-r="${r.id}" style="cursor:pointer"><div class="grow">${esc(r.title)}<div class="sub">${[esc(r.category), haveText(r), r.last_eaten ? 'last eaten ' + fmtDay(r.last_eaten) : ''].filter(Boolean).join(' · ')}</div></div>${PLUS}</li>`).join(''); };
   show('');
   $('#p-q', s.el).oninput = (e) => show(e.target.value);
   $('[data-trynew]', s.el).onclick = (e) => {
@@ -5870,16 +5986,16 @@ function mealLeft(it) {
 // A planned meal from My kitchen: ready-made, else leftovers (the source row is gone once it's eaten).
 const loTag = (x) => (!x.leftover ? '' : isReady(x.source) ? ' · ready-made' : x.source || x.recipe_id ? ' · leftovers' : '');
 const frozenLo = (x) => !!(x.leftover && !x.made_at && x.source && x.source.location === 'freezer');
-function reheatPlan(x) {
+function reheatPlan(x, from) {
   if (!x) return;
-  reheatSheet({ title: x.recipe_title || x.note || 'Leftovers', recipe_id: x.recipe_id, src: x.source, servings: x.servings, date: x.date, note: x.reheat });
+  reheatSheet({ title: x.recipe_title || x.note || 'Leftovers', recipe_id: x.recipe_id, src: x.source, servings: x.servings, date: x.date, note: x.reheat, from });
 }
 // The steps come from Reheat.guide (web/reheat.js) for the food, where it is and how it was put away;
 // "Serve with" is the recipe's own note (recipes.reheat), plus starches the recipe uses that are often cooked fresh.
-async function reheatSheet({ title, recipe_id, src, servings, date, note }) {
+async function reheatSheet({ title, recipe_id, src, servings, date, note, from }) {
   src = src ? { ...src } : null;
   const s = sheet(`<h2>Reheat ${esc(title)}</h2><div class="stack" id="rh"></div>
-    <div class="row end"><button class="btn" data-close>Close</button></div>`, { cls: 'reheat' });
+    <div class="row end"><button class="btn" data-close>Close</button></div>`, { cls: 'reheat', from });
   let r = null;
   if (recipe_id) { try { r = await GET(`/api/recipes/${recipe_id}`); } catch { r = null; } }
   if (r && note == null) note = r.reheat;
@@ -5958,7 +6074,7 @@ async function viewDiary(main, [routeDay] = []) {
   const who = nameInTitle();
   const wave = '<span aria-hidden="true">👋</span>';
   const title = who ? `${greeting()}, <span class="nowrap">${who} ${wave}</span>` : `${greeting()} ${wave}`;
-  const sub = !isToday ? dayWords(day) : other ? `looking at ${esc(p.name)}'s day` : "here's your day";
+  const sub = !isToday ? dayWords(day) : other ? `looking at ${esc(p.name)}'s day` : '';
   // What's planned for the day: Made it takes it out of the kitchen; Log it puts a serving in the diary.
   const menu = plan.map((x) => `<li class="pitem ${catClass(x.category)} ${x.made_at ? 'made' : ''}"><div class="grow">${x.recipe_id ? `<a href="#/recipe/${x.recipe_id}">${esc(x.recipe_title)}</a>` : esc(x.note || '')}
       <div class="sub">${SLOT_EMOJI[x.slot] || ''} ${esc(x.slot)}${loTag(x)} · ${fmtNum(x.servings)} serving${x.servings == 1 ? '' : 's'}${x.kcal_per_serving ? ` · ${round(x.kcal_per_serving)} kcal each` : ''}${frozenLo(x) ? ' · still frozen' : ''}</div></div>
@@ -5968,7 +6084,7 @@ async function viewDiary(main, [routeDay] = []) {
       ${other || x.made_at || logged(x) ? '' : `<button class="btn sm icon ghost" title="Didn't have it: take it off this day's plan" aria-label="Take it off this day's plan" data-skipplan="${x.id}">${icon('x')}</button>`}</li>`).join('');
   main.innerHTML = topbar(title) + `<div class="row daynav"><span>${fmtDay(day, { weekday: 'long' })}</span>
       <span class="daypick"><button class="btn icon" id="dp" aria-label="Previous day">${icon('left')}</button><input type="date" id="dd" value="${day}" aria-label="Day"><button class="btn icon" id="dn" aria-label="Next day">${icon('right')}</button></span>
-      <span>${sub}</span>${isToday ? '' : '<button class="btn sm" id="dt">Back to today</button>'}${other ? '' : `<button class="btn primary" id="log">${icon('plus')}Log food</button>`}</div>
+      ${sub ? `<span>${sub}</span>` : ''}${isToday ? '' : '<button class="btn sm" id="dt">Back to today</button>'}${other ? '' : `<button class="btn primary" id="log">${icon('plus')}Log food</button>`}</div>
     ${viewingBanner()}
     <div class="cols">
       <div class="stack">${calorieCard(p, entries, { cheer: isToday && !other })}${diaryDay(entries, p, isToday, !other, pics)}</div>
@@ -5977,7 +6093,7 @@ async function viewDiary(main, [routeDay] = []) {
           ${plan.length ? `<ul class="list">${menu}</ul>` : `<p class="muted">Nothing planned yet. Pick an idea below or open the planner.</p>`}
           ${thawNext.map((x) => `<div class="thawnote">${icon('snow')}<span class="grow">Tomorrow's ${esc(x.slot.toLowerCase())}, <b>${esc(x.recipe_title || x.note)}</b>, is in the freezer. Move it to the fridge tonight to thaw.</span><button class="btn sm" data-thaw="${x.id}">Move it</button><button class="btn sm ghost" data-reheat="${x.id}">How</button></div>`).join('')}</div>` : ''}
         ${useSoon.length ? `<div class="card"><div class="section-title" style="margin-top:0"><h2><span aria-hidden="true">⏳</span> Use soon</h2><a class="btn sm" href="#/fridge">My kitchen</a></div>
-          <ul class="list">${useSoon.map((i) => { if (tossed.has(i.id)) return `<li class="fitem" data-tossed="${i.id}"><span class="grow muted">Removed ${esc(i.name)}</span><button class="btn sm" data-untoss="${i.id}">Undo</button></li>`; const x = expInfo(i); return `<li class="fitem swipe exp-${x.cls}" data-toss="${i.id}" tabindex="0">${swipeBg('cart', 'Buy again')}<div class="swipe-in"><span class="grow">${esc(i.name)}</span><span class="exp exp-${x.cls}">${x.text}</span></div></li>`; }).join('')}</ul>
+          <ul class="list">${useSoon.map((i) => { if (tossed.has(i.id)) return `<li class="fitem" data-tossed="${i.id}"><span class="grow muted">Removed ${esc(i.name)}</span><button class="btn sm" data-untoss="${i.id}">Undo</button></li>`; const x = expInfo(i); return `<li class="fitem swipe exp-${x.cls}" data-toss="${i.id}" tabindex="0">${swipeBg('cart', 'Buy again')}<div class="swipe-in"><span class="grow">${esc(i.name)}</span><span class="exp exp-${x.cls}">${x.text}</span>${DOTS}</div></li>`; }).join('')}</ul>
           <p class="muted hint" style="margin:10px 0 0">Tap for options. Swipe left to remove, right to buy again.</p></div>` : ''}
         ${isToday && ideas.length ? `<div class="card" id="ideabox"><div class="section-title" style="margin-top:0"><h2><span aria-hidden="true">✨</span> Ideas</h2>${ideaArrows()}</div>
           <div style="margin-bottom:10px">${newChip()}</div>${noIdeas()}<div class="rgrid" id="ideas">${ideaCards()}</div></div>` : ''}
@@ -6204,7 +6320,7 @@ function detailsSheet(p, other) {
     } catch (err) { fail(err); }
   };
   // Only your own profile (the server checks): afterwards this device signs in again.
-  if ($('#dp', s.el) && onAccount()) $('#dp', s.el).onclick = () => { s.close(); deleteAccountSheet(); };
+  if ($('#dp', s.el) && onAccount()) $('#dp', s.el).onclick = () => deleteAccountSheet(s);
   else if ($('#dp', s.el)) $('#dp', s.el).onclick = async () => { if (await confirmSheet(`Delete your profile, ${p.name}, with your food diary and weights?`)) { try { await DEL(`/api/profiles/${p.id}`); s.close(); signOut(); state.profiles = []; toast('Profile deleted'); location.hash = '#/join'; } catch (e) { fail(e); } } };
 }
 function weightChart(ws, goal) {
@@ -6396,7 +6512,7 @@ async function viewNotes(main) {
   $$('[data-en]').forEach((b) => b.onclick = () => noteSheet(notes.find((n) => n.id === Number(b.dataset.en))));
   // Each bullet is a food (or a few): tap for its picture, what's in the kitchen, and add to grocery.
   const lis = $$('#notes .prose li');
-  lis.forEach((li) => { li.classList.add('nitem'); li.tabIndex = 0; li.setAttribute('role', 'button'); });
+  lis.forEach((li) => { li.classList.add('nitem'); li.tabIndex = 0; li.setAttribute('role', 'button'); li.insertAdjacentHTML('beforeend', GO); });
   $('#notes').onclick = (e) => { const li = e.target.closest('li.nitem'); if (li && !e.target.closest('a')) noteItemSheet(li.textContent); };
   $('#notes').onkeydown = (e) => { const li = e.target.closest('li.nitem'); if (li && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); noteItemSheet(li.textContent); } };
   // a small picture or icon in front of each bullet (its first food), when there is one
@@ -6456,7 +6572,8 @@ async function noteItemSheet(text) {
     <div class="stack" id="ni">${items.map((n, i) => `<div class="card ni" data-i="${i}"><div class="row"><span class="ithumb none" aria-hidden="true">${foodPic(n)}</span><h3 class="grow" style="margin:0">${esc(n)}</h3></div><div class="muted">Checking your kitchen...</div></div>`).join('')}</div>
     <div class="row end"><button class="btn" data-close>Close</button></div></div>`, { wide: true });
   let info = [];
-  try { info = await api('/api/items/lookup', { method: 'POST', body: { names: items }, nocache: true }); } catch { /* old server: names only */ }
+  const look = async () => { try { info = await api('/api/items/lookup', { method: 'POST', body: { names: items }, nocache: true }); } catch { /* old server: names only */ } };
+  await look();
   const foods = await Promise.all(items.map((n) => api('/api/foods?q=' + encodeURIComponent(n) + '&limit=5', { nocache: true }).then((r) => r.find((f) => catalogFits(n, f)) || null).catch(() => null)));
   const card = (n, i) => {
     const x = info.find((y) => y.name === n) || { kitchen: [], on_list: [] }, f = foods[i];
@@ -6471,12 +6588,14 @@ async function noteItemSheet(text) {
   };
   const paint = () => { const box = $('#ni', s.el); if (!box) return; box.innerHTML = items.map((n, i) => `<div class="card ni">${card(n, i)}</div>`).join(''); hydratePhotos(box); };
   paint();
+  s.onBack = () => look().then(paint); // a new picture, or one more on the grocery list
   $('#ni', s.el).onclick = async (e) => {
-    if (ipicClick(e)) return s.close(true);
+    if (ipicClick(e, s)) return;
     const b = e.target.closest('[data-add]'); if (!b) return;
     const i = Number(b.dataset.add), n = items[i], f = foods[i];
     const add = async (x) => { await POST('/api/grocery', { name: x.name, qty: x.qty, note: x.note }); toast(`Added ${x.name}`); const y = info.find((z) => z.name === n); if (y) y.on_list = [...y.on_list, { name: x.name, qty: x.qty }]; paint(); };
-    if (f) foodQtySheet({ ...f, name: n, source: 'note' }, { title: 'Add to the grocery list' }, add);
+    // added: back to the note, whose other foods may be wanted too
+    if (f) { const q = foodQtySheet({ ...f, name: n, source: 'note' }, { title: 'Add to the grocery list', from: s }, (x) => add(x).then(() => q.leave())); }
     else try { await add({ name: n, qty: '' }); } catch (err) { fail(err); }
   };
 }
@@ -6533,5 +6652,6 @@ if (/^#(setup|invite)=/.test(location.hash)) {
   if (shared) state.importUrl = shared;
 }
 render();
+syncHistory(); // a reload can land on a sheet's history entry with no sheet open
 try { const said = sessionStorage.getItem('mp.said'); if (said) { sessionStorage.removeItem('mp.said'); toast(said, 6000); } } catch { /* private window */ }
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
