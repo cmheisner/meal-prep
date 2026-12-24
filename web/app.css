@@ -1444,3 +1444,36 @@ div.held { display: flex; align-items: flex-start; gap: 5px; font-size: .88rem; 
 div.held svg { flex: none; width: 14px; height: 14px; margin-top: 2px; }
 
 @media (max-width: 399px) { .toast { gap: 8px; } .toast-act { padding: 0 10px; } }
+
+/* Snap: the photos button beside it, "What is it?", what was found, and the photos that wait */
+.snaprow { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) 84px; gap: 10px; }
+.snaprow .tile { height: 124px; } .snaprow .tile.snap { grid-column: auto; }
+.waitrow { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 60px; margin-bottom: 12px; padding: 6px 12px; border: 1.5px solid var(--edge); border-radius: 18px; background: var(--accent-soft); color: var(--ink);
+  box-shadow: 0 2px 0 var(--lip); font: 700 1rem/1.2 var(--font); text-align: left; cursor: pointer; }
+.waitrow img { width: 44px; height: 44px; border-radius: 12px; object-fit: cover; flex: none; } .waitrow .grow { flex: 1; }
+.waitrow:hover { border-color: var(--accent); } .waitrow:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.laterow { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--line); } .laterow:last-child { border-bottom: 0; }
+.laterow .qrow { border-bottom: 0; } .laterow > .btn { flex: none; }
+.bigphoto.shotpic { height: 190px; border-radius: 20px; object-fit: cover; }
+h2.whath { margin: 12px 0 10px; }
+#wh .shotpic { height: 150px; }
+.tile.big { width: 100%; height: 72px; flex-direction: row; gap: 12px; margin-bottom: 12px; border-color: transparent; background: var(--accent); color: var(--accent-ink); font: 600 1.4rem/1 var(--serif);
+  box-shadow: 0 3px 0 color-mix(in srgb, var(--accent) 72%, #000); }
+.tile.big svg { color: inherit; }
+.whmore { margin-bottom: 12px; }
+.tile.done { border-color: transparent; background: var(--ok-btn); color: var(--accent-ink); } .tile.done svg { color: inherit; }
+.rname, .rsub { flex-wrap: nowrap; gap: 8px; margin-top: 14px; } .rname[hidden] { display: none; }
+.rname h2 { margin: 0; min-width: 0; overflow-wrap: anywhere; } .rname .grow, .rsub .grow { flex: 1; min-width: 0; }
+.rsub { flex-wrap: wrap; margin: 8px 0 14px; color: var(--ink-2); } .rsub .grow { flex-basis: 120px; }
+@media (max-height: 700px) { .bigphoto.shotpic { height: 140px; } #wh .shotpic { height: 104px; } }
+
+/* stores: where they are */
+.list li.strow { flex-wrap: wrap; } .strow > .grow { min-width: 0; overflow-wrap: anywhere; flex: 1 1 50%; }
+.stplace { width: 100%; gap: 8px 12px; } .stplace .switch { gap: 8px; font-size: .92rem; }
+.stpin { display: grid; place-items: center; width: 40px; height: 40px; flex: none; border-radius: 14px; background: var(--surface-2); color: var(--accent); }
+.strow2.on .stpin { background: var(--accent); color: var(--accent-ink); } .strow2 > svg { width: 22px; height: 22px; flex: none; color: var(--accent); }
+@media (max-width: 699px) { .topbar .btn:is(#bystore, #gstores, #pasteg, #copy) { flex: 1 1 40%; } }
+.stfoot[hidden] { display: none; }
+.stfoot { margin-top: 10px; flex-wrap: nowrap; } .stfoot .grow { flex: 1; font-size: .85rem; }
+#st-paste { margin-top: 12px; } #st-paste > .btn { width: 100%; justify-content: center; } #st-f { flex-wrap: nowrap; margin-top: 10px; } #st-f .grow { flex: 1; min-width: 0; }
+#st-pick { margin-top: 14px; } #st-ad { margin: 8px 0 12px; } #st-ad:empty { display: none; }

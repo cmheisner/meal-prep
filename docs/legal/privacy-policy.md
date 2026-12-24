@@ -53,6 +53,8 @@ active, never your card details.
 Receipts and nutrition labels are read on your phone. Those pictures are not sent to us. (The reading
 software is downloaded from a public code server, which sees your IP address, as any website would.)
 
+Pictures you keep for **Later** stay on your phone until you use or remove them. Signing out deletes them.
+
 ## Photo scanning (paid feature)
 
 When you use **Scan a photo**, the photo is sent to Anthropic, the company that makes the Claude AI
@@ -67,6 +69,7 @@ saving.
 |---|---|---|
 | Anthropic | Scan photos and recipe titles (see above) | Photo scanning |
 | Google Play | Purchase status | Payments |
+| Google Maps | The store name or street you search for, and the Google Maps links you paste | Finding a store on the map |
 | USDA FoodData Central, Open Food Facts | The food name you search for | Online food search |
 | Wikimedia Commons | Recipe names (never your data) | Finding pictures |
 | YouTube / Vimeo | Your IP address, when you play a recipe video | Recipe videos (privacy-enhanced mode) |

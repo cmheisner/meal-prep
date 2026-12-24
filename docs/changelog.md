@@ -19,6 +19,22 @@
 - **What is still free in My kitchen**: a bar shows what is free (green), what is saved for a planned meal (striped) and what is used,
   with "2 free" and "10 for Sat Egg fried rice". The grocery list says which meal an item is for and on what day.
 - A picture of groceries can now go on the grocery list too ("To buy"), not only in the kitchen.
+- **Snap asks what it is**: tap Snap, take the picture (or pick one with the Photos button beside it), then say what it is: Identify it,
+  Receipt, Food label, Groceries, Shopping list, My photo or Later. The camera buttons in Food, Recipe, Plan a meal, Groceries and
+  Kitchen know already and skip the question; "Something else" there brings it up, with the same picture.
+- **Identify it** shows what it found with three buttons: Log it (one tap), Get recipe and Plan it. Details has the amount, meal, date, recipe
+  and leftovers, and the pencil fixes the name. It stays open after logging, so you can plan it too.
+- **While a picture is being read** you see it with a spinner, and the result opens by itself. "Keep going" reads on in the background as before.
+  Going back and tapping the same choice again never reads it, or pays for the scan, twice.
+- **Food label** from Snap: log it, or only save the food. The Food camera no longer asks for the label first: tap "Its label" on a food you type
+  in with a picture, or "Read its label" when you edit a food in the diary.
+- **My photo**: use a picture for a recipe, a food or a meal in your diary. If everyone will see it, it says so first.
+- **Later**: keep pictures on your phone until you have time. The + shows how many are waiting and they are on top of its menu. They never
+  leave the phone by themselves, only you see them, and signing out deletes them.
+- On a device without photo scanning, Snap has a big Log it instead: you type what it is and the picture goes with it.
+- **Stores on the map**: a Stores button on the grocery list, and Add a store in Stores & picks. Search by name or street, or find it in Google
+  Maps and paste its link; just a name still works. Each store shows its address and a Maps button.
+- **Help others find it** (off until you turn it on): other households can then find that store. They never see who shared it.
 - **Undo** after each of these puts everything back as it was, also the amount of an item that was on the list already. Two quick taps count once.
 - **One row of buttons under everything that opens**: Back on the left, the main button in the middle, Cancel on the
   right, in the same exact spot every time. Other buttons (Remove, Take it again) are in a row above them.
@@ -36,7 +52,7 @@
 - **Fixed**: a change made on another device while something was open here didn't show until the next change. "Share this
   photo on the recipe" and two label buttons stopped with an error after they had worked.
 - For the code: `sheet(html, { from })`, `openLayer`, `sheetBar`, `addMenu`, `logSheet`, `waterSheet`, `planSheet`, `pickRecipe`, `recipeMatches`,
-  `quickSheet`, `newRecipe` in `web/app.js` (architecture.md, Web).
+  `quickSheet`, `newRecipe`, `newShot`, `readPhoto`, `whatSheet`, `mealResult`, `later`, `addStoreSheet` in `web/app.js` (architecture.md, Web).
 
 ## 2026-12-23: Icons for every food instead of AI pictures
 

@@ -385,16 +385,16 @@ other address), and `address` is only filled from the text of a pasted link. Sea
 name, address, link and place ID, never whose it is, one row per place, without the places you have. Nothing is copied, so turning it off, removing the store
 or deleting the household takes it away at once. A store that joins or leaves a shared grocery list keeps its place but not `shared`.
 Remembered names (`receipt_names`): a name fixed in the review sheet (`fixed: true` on that price line) or a
-Prices rename is stored under the line's code key and `raw:` + its letters (`_rkeys`); `receiptImport` asks
+Prices rename is stored under the line's code key and `raw:` + its letters (`_rkeys`); `readReceipt` asks
 `POST /api/prices/names` right after reading and uses them before the preview. Amounts: `parseReceipt` reads
 the size off the end of the name (`sizeOf`, misread digits S→5 B→8 b/h→5) and gives `qty` as the kitchen keeps
 it ("2 × 59 oz each", "0.41 lb", "1 each") with `count` = how many; squashed words with one misread letter
 are split against `VOCAB` (`segment`: "milkihole" → milk whole).
 Log food (diary button, meal-card Add, + > Food) opens `logSheet({ date, slot })`, the Food sheet: `usualFoods` (from their own diary, one tap = `again(e)`: the amount, numbers and
-changes of last time, without its note, picture or kitchen row), the search, camera → `labelOffer` ("Nutrition label too?"): Skip → `logFront` = `snapPhoto('meal')` on scan-enabled
-devices, else `logSheet` with the photo attached; Take the label → `labelMeal` (`Label.readLabel` on the device, check sheet, `POST /api/foods/label` with `typed: true`, then `logSheet({ food, photo })` on a client-built food object; the label image isn't stored). `logSheet` ties its attached picture on save (`#l-tie-c` ticked): recipe → `kind='personal'` + `recipe_id` (household-only), food/typed → `kind='personal'` + `item=<name>` (the food's picture: this household's own, or everyone's from the owner), else `kind='meal'`; only `kind='meal'` photos are deleted with the entry; "Make it now" (today) → the
+changes of last time, without its note, picture or kitchen row), the search, camera → `foodPhoto` (the scan on scan-enabled
+devices, else `typePhoto` = `logSheet` with the photo attached, which has "Its label" → `labelQuick`; Edit food has "Read its label"; the label image isn't stored). `logSheet` ties its attached picture on save (`#l-tie-c` ticked): recipe → `kind='personal'` + `recipe_id` (household-only), food/typed → `kind='personal'` + `item=<name>` (the food's picture: this household's own, or everyone's from the owner), else `kind='meal'`; only `kind='meal'` photos are deleted with the entry; "Make it now" (today) → the
 recipe step switches Already made / Cooking it: cooking runs `startCooking` (no diary row or deduction; a plan row
-with `shop: false, have: true` (`have` sets `shopped`, so `/api/plan/shop` skips it), or the existing unmade one, then cook mode, where Made it / Log it are as usual); screenshot → `Label.readShot` (same reader, `parseShot`:
+with `shop: false, have: true` (`have` sets `shopped`, so `/api/plan/shop` skips it), or the existing unmade one, then cook mode, where Made it / Log it are as usual); Upload (READS.shot, `uploadShow`) → `Label.readShot` (same reader, `parseShot`:
 panels go to `parseLabel`, app/menu text in either word order) pre-filling the Custom tab, falling back to
 the scan only when no numbers are read and it's enabled; Type it in → the Custom step.
 List screenshots (Grocery → Add → From a screenshot) use the same reader (`readText`; `binarize` inverts
@@ -403,11 +403,11 @@ buttons, spreadsheet column letters, row numbers and header row; stops at Keep's
 second cell that's an amount becomes ", qty"; "Ib" → lb; a word one letter off a `VOCAB` word is fixed
 ("Mik" → milk). The lines go into the Add a list box for editing; nothing is sent until Add.
 
-Background readers (`bgRead` in `web/app.js`): every photo reader (`labelRead`/`labelFood`, `receiptImport`, `logScreenshot`,
-`snapPhoto` via `scanCall`/`scanResult`, the grocery list screenshot) is a job `{ kind, title, run(progress), review(result), onFail,
-entryId }` on one serial queue (a text read is heavy, so one at a time). `#bgtray` (fixed above the tab bar) shows the running job
+Background readers (`bgRead` in `web/app.js`): every photo reader (`labelRead`/`labelFood`, and all of Snap through `readPhoto`)
+is a job `{ kind, title, run(progress), review(result), onFail,
+entryId, light, front }` on one serial queue (a text read is heavy, so one at a time; `light` ones, the AI scan, only wait for the PC and run at once). `front` = a sheet is waiting for it: it goes first and the tray stays out of it. `#bgtray` (fixed above the tab bar) shows the running job
 and a "Check it" chip per finished one, so a later toast can't lose a result; the toast is only the first nudge, and a review
-never opens by itself. Jobs live in page memory (a reload drops them; hash routing keeps them). Log food's label photo logs a
+never opens by itself (only one with a `front` does). Jobs live in page memory (a reload drops them; hash routing keeps them). Log food's label photo logs a
 placeholder diary entry first (`labelQuick`: name + meal, front picture tied by `uploadEntryPhoto`, no kcal); `labelCheck` later
 PUTs the numbers on that entry. `mp.pendingReads` (localStorage, `pendSet/pendDel/pendText`) marks such entries: a live job reads
 "Reading the label…", none "Label not read" (Edit food then offers Read the label again). Receipts and grocery scans have no placeholder.
@@ -655,7 +655,7 @@ which stays in the DOM, hidden (`.scrim.under`), so ids in sheets are looked up 
 All of it is `openLayer` (the `layers` stack; only `topLayer()` reacts to Escape, a tap outside and the phone's Back) and `syncHistory`: one history entry per open step, evened out just after something opens or closes, because
 `history.back()` answers late and a sheet often closes on the way to another page. Nothing else may push or pop history entries for a sheet.
 What the + opens: rows are `qrow` (PLUS = one tap does it, GO = the next step), the search box `searchBox`. Whatever saves with one tap runs in `once(kind, run)` (a second tap within 0.6 s
-does nothing; don't nest one kind), says so in a `toast` with `undoBtn(run)`, and draws the page with `refresh()` (never over a form being filled in). `snapNow` is the Snap tile.
+does nothing; don't nest one kind), says so in a `toast` with `undoBtn(run)`, and draws the page with `refresh()` (never over a form being filled in).
 A camera button calls `pickPhoto(true)` directly in the tap, before any await, or the browser refuses.
 - Water: `waterSheet({ date, from })`, `waterCard(w)` in `viewDiary` (own diary, `water_on`), a row in Settings. `hasWater()` = the PC sends `water_on` at all.
 - Recipe: `addRecipeSheet({ title, from })` → `linkSheet` (reads the page in the sheet, so a failure keeps the link), `recipeFromPhoto(file, { title, date, from })` (the scan where it's on for the
@@ -665,6 +665,16 @@ A camera button calls `pickPhoto(true)` directly in the tap, before any await, o
   body `POST /api/plan` gets; only the newest answer counts and Plan it waits for it. Unticked rows go as `skip`. Without the preview on the PC (404/405) it plans without the lists.
 - Groceries and Kitchen: `quickSheet({ title, top, foot, cam, none, from, suggest, add, food, more })`. `buyAgain` = kitchen food that runs out within a week, is at a quarter or less, or expired, then the
   most bought (`/api/prices`), minus what's on the list. `stockItem(id, variety)` = bought, `listed(res, text)` = the toast with Undo for `POST /api/grocery`. `scanGrocerySheet` with `to: 'buy'` starts on To buy.
+- Snap: `snapNow` (the tile, or Photos beside it) → `whatSheet(p)` "What is it?". `p = newShot(file)` is one picture on its way: what was read off it (`p.got[choice]`), what is still being read (`p.jobs`), whether it's
+  logged (`p.logged`) or kept for later (`p.late`). Sheets carry it (`sheet(..., { shot })`, passed on to the ones they open), and whatever saves calls `shotUsed(p)` (Undo: `shotUsed(p, false)`), which takes it off Later.
+  `readPhoto(p, kind, from, show, failed)` reads one of `READS` (auto, meal, groceries = `/api/scan`; receipt, label, list, shot = on the device): from `p.got` when it's there, joining the job when it's still running, else
+  with a sheet that opens `show(result, from)` when done; Keep going drops `job.front`, so the tray has it. A scan answer also counts for `auto` and for what it turned out to be: nothing is paid for twice. Failures aren't kept.
+  `scanShow` → `mealResult` (Log it = `logMeal`; Details = `scanMealSheet`), `scanGrocerySheet` or back to the question; `receiptShow`, `labelShow`, `listShow`, `uploadShow`; `photoOfSheet` = My photo. The picture buttons of the
+  other sheets (`foodPhoto`, `foodsPhoto`, `recipeFromPhoto`, `receiptImport`) skip the question; `elseBtn`/`elseWire` = their "Something else". The scan runs only from those and from Identify it / Groceries.
+- Later: `later.list`, in IndexedDB `mealprep` / `later` (`{ who, at, type, data, got }`, 2600 px so text can still be read; `who` = profile id @ server). `lateLoad` runs from `drawNav` when the person changes and deletes anyone else's;
+  `dropCopies` and `forgetDevice` clear it. The count is `addBadge(n)`.
+- Stores: `storesSheet(d, from)` (Prices → Stores & picks) and `addStoreSheet({ store, from })` (Stores on the grocery page too; with `store` it says where that one is). `GET /api/places?q=` with no text tells if the search is on;
+  404/405 = an older PC, names only. A search result is saved by `place_id`, a pasted or shared one by the `maps_url` the PC gave. Links open only through `mapsLink()` (https, Google Maps hosts).
 - My kitchen rows: `freeBar`, `freeText`, `heldLines` from `free_pct`, `free_qty`, `held_qty`, `planned`. Grocery rows name the first coming meal of their recipe (`/api/plan`).
 Fonts: Nunito (`--font`) and Fredoka (`--serif`, the display face) are self-hosted in `web/fonts`. Theme follows the system unless Settings → Look sets
 `mp.theme` (light/dark → `html[data-theme]`). Category colours come from `catClass()` + `--c-*` vars.
