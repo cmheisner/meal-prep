@@ -14,6 +14,7 @@
   --edge: #cda98f; /* around everything that can be tapped, with a lip under it */
   --lip: #d9bda8;
   --star-line: #8a5414; --warm-btn: #8a5414; --warm-btn-ink: #ffffff; --ok-btn: #526a30;
+  --water: #2b6f9e; --water-soft: #d9ebf5; --water-ink: #1d5478; --water-edge: #8fbdd8; --held-1: #e0a35c; --held-2: #f3cf9f;
   --accent: #b04631; /* dark enough for white text on it, and for itself as text on every light surface (AA) */
   --accent-2: #e8836c;
   --accent-ink: #ffffff;
@@ -51,7 +52,7 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme=light]) {
     --bg: #1d1613; --surface: #2a201b; --surface-2: #372a23; --ink: #f7ede5; --ink-2: #c4ad9e;
-    --line: #463830; --edge: #8a7060; --lip: #14100d; --star-line: #f4bb55; --warm-btn: #f4bb55; --warm-btn-ink: #2a120a; --ok-btn: #a9d78c; --accent: #ff8f6b; --accent-2: #ffb46e; --accent-ink: #2a120a; --accent-soft: #4a2d22;
+    --line: #463830; --edge: #8a7060; --lip: #14100d; --star-line: #f4bb55; --warm-btn: #f4bb55; --warm-btn-ink: #2a120a; --ok-btn: #a9d78c; --water: #6db6e3; --water-soft: #1f3a4b; --water-ink: #c5e4f6; --water-edge: #4d7f9d; --held-1: #c98d3f; --held-2: #7d5a2c; --accent: #ff8f6b; --accent-2: #ffb46e; --accent-ink: #2a120a; --accent-soft: #4a2d22;
     --warm: #f4bb55; --warm-soft: #42321f; --danger: #ff8a80; --ok: #a9d78c; --ok-soft: #2d3b27;
     --sage: #3c4431; --honey: #4b3a23;
     --glass: rgba(45, 34, 28, .82); --glass-line: rgba(255, 228, 205, .08);
@@ -70,7 +71,7 @@
 }
 :root[data-theme=dark] {
   --bg: #1d1613; --surface: #2a201b; --surface-2: #372a23; --ink: #f7ede5; --ink-2: #c4ad9e;
-    --line: #463830; --edge: #8a7060; --lip: #14100d; --star-line: #f4bb55; --warm-btn: #f4bb55; --warm-btn-ink: #2a120a; --ok-btn: #a9d78c; --accent: #ff8f6b; --accent-2: #ffb46e; --accent-ink: #2a120a; --accent-soft: #4a2d22;
+    --line: #463830; --edge: #8a7060; --lip: #14100d; --star-line: #f4bb55; --warm-btn: #f4bb55; --warm-btn-ink: #2a120a; --ok-btn: #a9d78c; --water: #6db6e3; --water-soft: #1f3a4b; --water-ink: #c5e4f6; --water-edge: #4d7f9d; --held-1: #c98d3f; --held-2: #7d5a2c; --accent: #ff8f6b; --accent-2: #ffb46e; --accent-ink: #2a120a; --accent-soft: #4a2d22;
     --warm: #f4bb55; --warm-soft: #42321f; --danger: #ff8a80; --ok: #a9d78c; --ok-soft: #2d3b27;
     --sage: #3c4431; --honey: #4b3a23;
     --glass: rgba(45, 34, 28, .82); --glass-line: rgba(255, 228, 205, .08);
@@ -661,12 +662,6 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent-2); 
 .ftype { font-size: .72rem; font-weight: 600; padding: 3px 9px; border-radius: 999px; white-space: nowrap; flex: none;
   background: var(--surface-2); color: var(--ink-2); }
 .ftype.meal { background: var(--accent-soft); color: var(--accent); }
-/* how full a container is (qty / full) */
-.lvl { display: inline-block; vertical-align: middle; width: 42px; height: 6px; margin-left: 8px; border-radius: 3px;
-  background: var(--surface-2); overflow: hidden; }
-.lvl i { display: block; height: 100%; background: var(--ok); border-radius: 3px; }
-.lvl.low i { background: var(--danger); }
-
 /* recipe equipment list */
 .equip { margin: 6px 0 0; padding-left: 20px; line-height: 1.6; }
 .equip details summary { cursor: pointer; }
@@ -1360,3 +1355,92 @@ button.calrow { border: 1.5px solid var(--edge); }
   box-shadow: 0 3px 0 color-mix(in srgb, var(--accent) 72%, #000); }
 .tile.snap svg { width: 44px; height: 44px; color: inherit; }
 .tile.snap { flex-direction: row; gap: 16px; }
+
+/* ---------- the + sheets: rows to tap, the search box with a camera, and the buttons that share a line */
+.tiles.two { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 12px; }
+.tile.water { background: var(--water-soft); border-color: var(--water-edge); } .tile.water svg { color: var(--water); }
+.lwhen { margin: -4px 0 10px; }
+.searchbox.hascam input, .planhead + .searchbox input { min-height: 54px; }
+.searchbox.hascam input { padding-right: 58px; border-radius: 16px; }
+.searchbox.hascam .btn { position: absolute; right: 5px; top: 50%; margin-top: -22px; background: var(--accent-soft); }
+.searchbox .btn svg { position: static; transform: none; width: 22px; height: 22px; color: var(--accent); }
+.qrows { margin-top: 6px; }
+.qrow { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 58px; padding: 8px 2px; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.qrow:last-child { border-bottom: 0; }
+.qrow .grow, .need .grow, .planhead .grow, .water-card .grow, .whead .grow { flex: 1; }
+.qrow .grow { min-width: 0; overflow-wrap: anywhere; }
+.qrow b, .qrow .sub { display: block; }
+.qrow .sub { font-size: .85rem; line-height: 1.3; color: var(--ink-2); }
+.qrow:hover .go { border-color: var(--accent); }
+.qrow:active .go { transform: translateY(1px); box-shadow: 0 1px 0 var(--lip); }
+.qpic { cursor: inherit; }
+.qpic.cover { padding: 0; } .qpic.cover img { object-fit: cover; }
+.qpic.lg { width: 52px; height: 52px; border-radius: 14px; object-fit: cover; }
+.sheet-extra > .qx { flex: 1 1 0; min-width: 0; padding-inline: 6px; line-height: 1.12; }
+.qx[hidden] { display: none; }
+@media (max-width: 379px) { .sheet-extra > .qx svg { display: none; } }
+
+/* water: the card in the diary and its sheet */
+.wdrop { flex: none; width: 42px; height: 42px; }
+.water-card { padding: 14px; }
+.water-card h3 { margin: 0; }
+.water-card .row { flex-wrap: nowrap; gap: 10px; }
+.water-card .sub, .whead .sub { font-size: .88rem; color: var(--ink-2); }
+.btn.wbtn { flex: none; background: var(--water-soft); border-color: var(--water-edge); color: var(--water-ink); font-weight: 700; }
+.wbar { height: 10px; margin-top: 12px; border-radius: 5px; background: var(--water-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--water-edge) 60%, transparent); overflow: hidden; }
+.wbar i { display: block; height: 100%; border-radius: 5px; background: var(--water); }
+.whead { flex-wrap: nowrap; gap: 12px; margin-bottom: 14px; } .whead h2 { margin: 0; }
+.wamts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.wamt { height: 84px; padding: 0; border: 1.5px solid var(--water-edge); border-radius: 20px; background: var(--water-soft); color: var(--water-ink); box-shadow: 0 2px 0 var(--water-edge); font: 600 1.65rem/1 var(--serif); cursor: pointer; }
+.wamt small { display: block; color: inherit; margin-top: 4px; font: 600 .88rem/1 var(--font); }
+.wamt:hover { border-color: var(--water); }
+.wamt:active { transform: translateY(1px); box-shadow: 0 1px 0 var(--water-edge); }
+.wother { flex-wrap: nowrap; margin-top: 10px; } .wother[hidden] { display: none; }
+.wother input { flex: 1; min-width: 0; }
+.gbtns { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.gbtns.two { grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 4px 0 12px; }
+.chip.gbtn { justify-content: center; min-height: 48px; padding: 4px; border-radius: 14px; font-weight: 700; line-height: 1.1; white-space: normal; text-align: center; }
+
+/* Plan it: the recipe, the day, what is saved from the kitchen (green) and what goes on the list (honey) */
+.planhead { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+.planhead h2 { margin: 0; overflow-wrap: anywhere; }
+.planhead .grow { min-width: 0; }
+.planhead .grow .btn { margin-top: 6px; max-width: 100%; text-align: left; white-space: normal; line-height: 1.15; }
+.planhead .btn svg { width: 16px; height: 16px; transition: transform .15s; } #p-more[aria-expanded=true] svg { transform: rotate(180deg); }
+.planhead .favbtn { position: relative; top: auto; right: auto; flex: none; align-self: flex-start; }
+.planbox { margin-bottom: 14px; } .planbox[hidden] { display: none; }
+.daychips { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
+.daychip { position: relative; display: grid; place-content: center; justify-items: center; height: 56px; padding: 0; border: 1.5px solid var(--edge); border-radius: 16px; background: var(--surface); color: var(--ink); box-shadow: 0 2px 0 var(--lip);
+  font: 700 .95rem/1.2 var(--font); cursor: pointer; }
+.daychip small { color: inherit; font: 600 .85rem/1.2 var(--font); }
+.daychip svg { width: 20px; height: 20px; color: var(--accent); }
+.daychip:hover { border-color: var(--accent); }
+.daychip.on { background: var(--accent); color: var(--accent-ink); border-color: transparent; box-shadow: 0 2px 0 color-mix(in srgb, var(--accent) 72%, #000); }
+.daychip input { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; padding: 0; border: 0; opacity: 0; cursor: pointer; }
+.daychip:focus-visible, .daychip:focus-within, .qrow:focus-visible, .need:focus-visible, .wamt:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.sheet .needs { margin-top: 12px; padding: 12px 14px 6px; border-radius: 18px; background: var(--ok-soft); }
+.needs h3 { display: flex; align-items: center; gap: 7px; margin: 0 0 4px; font: 700 .92rem var(--font); color: var(--ok-btn); }
+.needs h3 svg { width: 18px; height: 18px; }
+.needs.buy { background: var(--warm-soft); } .needs.buy h3 { color: var(--warm-btn); }
+.need { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; padding: 5px 0; border: 0; background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.need .grow { min-width: 0; overflow-wrap: anywhere; }
+.need .ithumb { width: 34px; height: 34px; }
+.need .muted { color: color-mix(in srgb, var(--ink-2) 70%, var(--ink)); }
+.need .check:not(.on) svg { display: none; }
+.need:not([aria-pressed=true]) .ithumb, .need:not([aria-pressed=true]) .grow { opacity: .6; }
+.why { display: block; margin: 0; font-size: .86rem; line-height: 1.3; color: var(--warm-btn); } p.why { padding: 4px 0 8px; }
+#p-need { transition: opacity .15s; } #p-need.stale { opacity: .55; }
+#p-need > .muted { margin: 14px 0 0; }
+
+/* My kitchen: how much is free (green), saved for meals (striped) and used already (empty) */
+.fname { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.fname > span { min-width: 0; overflow-wrap: anywhere; }
+.fname > b { flex: none; color: var(--ok-btn); } .fname > b.none { color: var(--danger); }
+.fbar { display: flex; height: 10px; margin: 6px 0 5px; border-radius: 5px; overflow: hidden; background: color-mix(in srgb, var(--ink-2) 20%, var(--surface-2)); }
+.fbar i { display: block; flex: none; height: 100%; background: var(--ok); }
+.fbar.low i:not(.kept) { background: var(--danger); }
+.fbar i.kept { background: repeating-linear-gradient(135deg, var(--held-1) 0 5px, var(--held-2) 5px 10px); }
+div.held { display: flex; align-items: flex-start; gap: 5px; font-size: .88rem; line-height: 1.35; color: var(--warm-btn); }
+div.held svg { flex: none; width: 14px; height: 14px; margin-top: 2px; }
+
+@media (max-width: 399px) { .toast { gap: 8px; } .toast-act { padding: 0 10px; } }

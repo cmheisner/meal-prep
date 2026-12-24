@@ -84,6 +84,9 @@ const ICONS = {
   sort: '<path d="M3 6h18M6 12h12M10 18h4"/>',
   play: '<path d="M7 4.5v15l12-7.5z"/>',
   lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+  drop: '<path d="M12 2.5s7 7.5 7 12.5a7 7 0 0 1-14 0c0-5 7-12.5 7-12.5z"/>',
+  link: '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7L12 5"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7L12 19"/>',
+  receipt: '<path d="M5 2h14v20l-3-2-2 2-2-2-2 2-2-2-3 2zM9 7h6M9 11h6"/>',
   chef: '<path d="M6 13.9A4 4 0 0 1 7.5 6a5 5 0 0 1 9 0A4 4 0 0 1 18 13.9V20H6z"/><path d="M6 17h12"/>',
 };
 const icon = (n) => `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] || ''}</svg>`;
@@ -319,15 +322,16 @@ function scaleQty(q, f) {
 }
 
 // ------------------------------------------------------------------ UI primitives
+// action: { label, run }, or a list of them (View and Undo).
 function toast(msg, ms = 2400, action = null) {
   $$('.toast').forEach((x) => x.remove());
   const t = document.createElement('div');
   t.className = 'toast'; t.setAttribute('role', 'status');
   t.innerHTML = `<span>${esc(msg)}</span>`;
-  if (action) {
+  for (const a of action ? [action].flat() : []) {
     const b = document.createElement('button');
-    b.className = 'toast-act'; b.textContent = action.label;
-    b.onclick = () => { t.remove(); action.run(); };
+    b.className = 'toast-act'; b.textContent = a.label;
+    b.onclick = () => { t.remove(); a.run(); };
     t.appendChild(b);
     ms = Math.max(ms, 6000);
   }
@@ -335,6 +339,19 @@ function toast(msg, ms = 2400, action = null) {
   setTimeout(() => t.remove(), ms);
 }
 function fail(e) { console.error(e); toast(e.message || String(e), 3500); }
+// Undo for a toast: run() puts it back on the server, then the page shows it.
+const undoBtn = (run) => ({ label: 'Undo', run: async () => { try { await run(); toast('Undone'); refresh(); } catch (e) { fail(e); } } });
+// The page drawn again after something was saved from a sheet, but never over a form someone is filling in.
+const refresh = () => { if (!state.editing) render(); };
+// What saves with one tap must not save twice: until the first tap is done, and for a moment after it (a quick server
+// answers before a double tap is over), another one of the same kind does nothing.
+const tapped = new Set();
+async function once(kind, run) {
+  if (tapped.has(kind)) return;
+  tapped.add(kind);
+  const t = Date.now();
+  try { await run(); } finally { setTimeout(() => tapped.delete(kind), Math.max(0, 600 - (Date.now() - t))); }
+}
 
 // Background readers. Reading a photo (a receipt, a label, a list, the AI scan) takes seconds, so it runs here while
 // the person keeps using the app. One at a time (each text read is heavy on a phone). When one is done a toast says
@@ -665,29 +682,34 @@ function addBadge(n = state.addCount || 0) {
   $$('.addbtn').forEach((b) => { if (n) b.title = `${n} waiting`; else b.removeAttribute('title'); });
 }
 // The + in the middle of the tab bar (Add in the sidebar): everything that can be added, from one place.
+const tile = (id, label, ic, cls = '') => `<button type="button" class="tile ${cls}" id="${id}">${icon(ic)}${label}</button>`;
 function addMenu() {
   const today = todayISO();
-  const tile = (id, label, ic, cls = '') => `<button type="button" class="tile ${cls}" id="ad-${id}">${icon(ic)}${label}</button>`;
-  const s = sheet(`<h2 class="sr">Add</h2><div class="tiles">${tile('snap', 'Snap', 'camera', 'snap')}${tile('food', 'Food', 'fork', 'food')}${tile('recipe', 'Recipe', 'book', 'recipe')}${tile('plan', 'Plan a meal', 'cal', 'meal')}${tile('groc', 'Groceries', 'cart')}${tile('kit', 'Kitchen', 'fridge')}</div>
+  const s = sheet(`<h2 class="sr">Add</h2><div class="tiles">${tile('ad-snap', 'Snap', 'camera', 'snap')}${tile('ad-food', 'Food', 'fork', 'food')}${tile('ad-water', 'Water', 'drop', 'water')}${tile('ad-recipe', 'Recipe', 'book', 'recipe')}${tile('ad-plan', 'Plan a meal', 'cal', 'meal')}${tile('ad-groc', 'Groceries', 'cart')}${tile('ad-kit', 'Kitchen', 'fridge')}</div>
     <div class="row end"><button type="button" class="btn" data-close>Cancel</button></div>`);
   const on = (id, run) => { $('#ad-' + id, s.el).onclick = run; };
-  // The camera opens right in the tap, and the menu stays until there is a picture (a cancelled camera never answers).
-  on('snap', () => pickPhoto(true).then((file) => { if (file) { if (canScan()) snapPhoto('auto', { file, from: s }); else labelOffer(file, { date: today, from: s }); } }));
-  on('food', () => logChooser({ date: today, from: s }));
-  on('recipe', () => { s.close(); location.hash = '#/recipe/new'; });
+  on('snap', () => snapNow(s));
+  on('food', () => logSheet({ date: today, from: s }));
+  on('water', () => waterSheet({ date: today, from: s }));
+  on('recipe', () => addRecipeSheet({ from: s }));
   on('plan', () => planSheet({ date: today, from: s }));
-  on('groc', () => { s.close(); goAdd('grocery', '#g-name'); });
-  on('kit', () => { s.close(); goAdd('fridge', '#f-name'); });
+  on('groc', () => groceriesSheet(s));
+  on('kit', () => kitchenSheet(s));
 }
-// Go to a page and put the cursor in its add box: at once when it's already open, else once it's drawn (render).
-function goAdd(page, box) {
-  state.addTo = box;
-  if (location.hash === `#/${page}`) focusAdd(); else location.hash = `#/${page}`;
+// Snap: the camera opens right in the tap, and the menu stays until there is a picture (a cancelled camera never answers).
+function snapNow(from) {
+  pickPhoto(true).then((file) => {
+    if (!file) return;
+    if (canScan()) snapPhoto('auto', { file, from }); else labelOffer(file, { date: todayISO(), from });
+  });
 }
-function focusAdd() {
-  const el = state.addTo && $(state.addTo, $('#main')); state.addTo = null;
-  if (el) { el.scrollIntoView({ block: 'center' }); el.focus(); }
-}
+// The rows of the + sheets: a picture, a name, a line under it, and what a tap does: PLUS = done at once, GO = the
+// next step. sub is HTML, name is not.
+const qrow = (attr, pic, name, sub = '', end = PLUS) => `<button type="button" class="qrow" ${attr}>${pic}<span class="grow"><b>${esc(name)}</b>${sub ? `<span class="sub">${sub}</span>` : ''}</span>${end}</button>`;
+const recipePic = (r) => { const p = r.cover_photo_id || r.first_photo_id; return `<span class="ithumb qpic ${p ? 'cover' : ''}" aria-hidden="true">${p ? `<img data-photo="${p}" alt="">` : FoodIcons.dishIcon(r.title, r.category)}</span>`; };
+const itemPic = (name, pid) => ithumb(name, pid, false, 'qpic');
+// Their search box. cam: with a camera button in it (data-cam).
+const searchBox = (id, hint, value = '', cam = false) => `<div class="searchbox ${cam ? 'hascam' : ''}">${icon('search')}<input type="search" id="${id}" placeholder="${hint}" aria-label="${hint}" value="${esc(value)}" autocomplete="off">${cam ? `<button type="button" class="btn icon" data-cam aria-label="Use a picture" title="Use a picture">${icon('camera')}</button>` : ''}</div>`;
 function topbar(title, right = '') {
   return `<div class="topbar"><h1>${title}</h1>${right}<span class="status" id="conn">${connBadge()}</span></div>
   <div class="banner ${state.offline ? '' : 'hide'}" id="offline-banner">Can't reach the home PC. Showing the last saved copy; changes won't save until it's back.</div>`;
@@ -723,7 +745,6 @@ async function render() {
     if (parts[0] !== 'recipes' && S.get('recipeQ', '')) S.set('recipeQ', ''); // leaving Recipes clears its search
     await v(main, parts.slice(1));
     hydratePhotos(main);
-    if (state.addTo && seq === renderSeq) focusAdd();
   } catch (e) {
     if (seq !== renderSeq) return;
     main.innerHTML = topbar('Hmm') + `<div class="card"><p>${esc(e.message)}</p><div class="row"><button class="btn" onclick="render()">Try again</button><a class="btn" href="#/settings">Settings</a></div></div>`;
@@ -1119,6 +1140,8 @@ function viewSettings(main) {
       <div class="row"><button class="btn" id="pw-ch">Change password</button><button class="btn" id="sign-out">Sign out</button></div></div>` : ''}
     ${currentProfile() ? `<div class="card stack" id="privacy"><h2>Privacy</h2><p class="muted" style="margin:0">What the others in your household can see. Everything is off until you turn it on, and turning it off hides it straight away.</p>
       ${[['share_diary', 'My food diary', 'What I eat, day by day'], ['share_weight', 'My weight log', 'The weights I log and the chart'], ['share_profile', 'My details and targets', 'Height, weight, goal and calorie targets']].map(([k, l, d]) => `<label class="row" style="gap:8px;align-items:flex-start;flex-wrap:nowrap"><input type="checkbox" data-share="${k}" ${currentProfile()[k] ? 'checked' : ''}><span><b>${l}</b><br><small class="muted">${d}</small></span></label>`).join('')}</div>` : ''}
+    ${hasWater() ? `<div class="card stack" id="wset"><h2>Water</h2><p class="muted" style="margin:0">${currentProfile().water_on ? `On: the goal is ${ozText(currentProfile().water_goal_oz || (currentProfile().stats || {}).water_oz || 64)} oz a day.` : 'Off.'} Only you see it.</p>
+      <div><button class="btn" id="w-set">${currentProfile().water_on ? 'Change or turn off' : 'Turn on'}</button></div></div>` : ''}
     <div class="card stack"><h2>Invite someone<span class="muted" id="hh-name" style="font-weight:400;font-size:.9rem"></span></h2><p class="muted">${onAccount() ? "Send this link to one person. It holds a code that lets them join your household, to share your kitchen, grocery list and plan; it works once, for 7 days. They can start their own household instead. For your own other device, open the link there and sign in with your email." : "Send this link to someone new, or to your own other device (tap Sign in there). A new person starts their own household, or joins yours to share your kitchen, grocery list and plan. It contains your household's key, so send it privately (a direct text, not a group chat)."}</p>
       <p class="muted" id="hh-shared" style="margin:0" hidden></p>
       ${!onAccount() && currentProfile() ? '<label class="row" style="gap:8px;align-items:flex-start;flex-wrap:nowrap"><input type="checkbox" id="inv-code"><span>For someone outside your household: send a one-time code, not your household\'s key<br><small class="muted">They make an account and start their own household, or join yours. It works once, for 7 days.</small></span></label>' : ''}
@@ -1146,6 +1169,7 @@ function viewSettings(main) {
     try { await PUT(`/api/profiles/${profileId()}`, { [k]: e.target.checked }); await loadProfiles(); toast(e.target.checked ? 'Shared with your household' : 'Hidden from your household'); }
     catch (err) { e.target.checked = !e.target.checked; fail(err); }
   };
+  if ($('#w-set')) $('#w-set').onclick = () => waterSheet();
   $('#theme').onclick = (e) => { const b = e.target.closest('[data-th]'); if (!b) return; S.set('theme', b.dataset.th); applyTheme(); $$('#theme button').forEach((x) => x.classList.toggle('on', x === b)); };
   $('#autoph').onclick = async () => {
     try { const r = await POST('/api/photos/autofill', { retry: true }); $('#autoph-msg').textContent = `Looking for photos in the background (${r.left || 'checking'} recipes to go, about 20 s each). They appear as they're found.`; } catch (e) { fail(e); }
@@ -1347,6 +1371,75 @@ function linkAccount() {
 function viewMore(main) {
   main.innerHTML = topbar('More') + `<div class="card"><ul class="list">${NAV.filter(([k]) => !TABS.some((t) => t && t[0] === k)).map(([k, l, i]) =>
     `<li><a href="#/${k}" class="row" style="flex:1;text-decoration:none;color:inherit;gap:12px">${icon(i)}<span class="grow">${l}</span>${GO}</a></li>`).join('')}</ul></div>`;
+}
+
+// ------------------------------------------------------------------ WATER
+// Off until the person turns it on, and only ever their own: nobody else sees it, sharing or not. The daily goal is a
+// number they pick, or by weight (profile water_goal_oz empty). A PC server from before water has no /api/water and no
+// water_on on a person: the sheet says so and nothing else shows.
+const ozText = (n) => String(Math.round(n * 10) / 10);
+const waterLeft = (w) => (w.goal_oz - w.oz >= 0.05 ? `${ozText(w.goal_oz - w.oz)} oz to go` : 'Goal met');
+const waterSoFar = (w) => `${ozText(w.oz)} of ${ozText(w.goal_oz)} oz`;
+const hasWater = () => 'water_on' in (currentProfile() || {});
+const waterDrop = `<span class="wdrop" aria-hidden="true">${FoodIcons.foodIcon('water')}</span>`;
+// One tap logs it, with Undo. s: the sheet to close once it's saved.
+const drink = (date, oz, s) => once('water', async () => {
+  try {
+    const r = await POST('/api/water', { profile_id: profileId(), date, oz });
+    if (s) s.close();
+    toast(`${ozText(oz)} oz added`, 6000, undoBtn(() => DEL(`/api/water/${r.id}`)));
+    refresh();
+  } catch (e) { fail(e); }
+});
+// The food diary's card, on your own diary once water is on (w = GET /api/water).
+const waterCard = (w) => `<div class="card water-card"><div class="row">${waterDrop}<div class="grow"><h3>${waterLeft(w)}</h3><div class="sub">${waterSoFar(w)}</div></div>
+    <button type="button" class="btn wbtn" id="w-8">+8 oz</button><button type="button" class="btn icon" id="w-more" aria-label="Other amounts and the daily goal" title="Other amounts and the daily goal">${icon('more')}</button></div>
+  <div class="wbar" role="img" aria-label="${waterSoFar(w)}"><i style="width:${Math.min(100, (w.oz / w.goal_oz) * 100)}%"></i></div></div>`;
+// + > Water, the diary card's "..." and Settings: tap what you drank, and set the daily goal (which turns water on or off).
+async function waterSheet({ date = todayISO(), from = null } = {}) {
+  const pid = profileId();
+  if (!pid) return toast('Add a person in Health first');
+  const s = sheet(`<div id="w-body"><h2>Water</h2><p class="muted"><span class="spinner"></span></p></div><div class="row end"><button type="button" class="btn" data-close>Cancel</button></div>`, { from });
+  const body = $('#w-body', s.el);
+  const load = async () => {
+    let w;
+    try { w = await api(`/api/water?profile_id=${pid}&date=${date}`, { nocache: true }); if (!hasWater()) await loadProfiles(); } catch (e) {
+      body.innerHTML = `<h2>Water</h2><p class="muted">${[404, 405].includes(e.status) ? 'The app on your home PC needs an update before it can count water.' : esc(e.message) + '. Try again in a moment.'}</p>`;
+      return;
+    }
+    if (s.open) draw(w);
+  };
+  const setGoal = (on, oz) => once('goal', async () => {
+    const p = currentProfile(), was = { water_on: p.water_on ? 1 : 0, water_goal_oz: p.water_goal_oz ?? null };
+    const put = async (x) => { await PUT(`/api/profiles/${pid}`, x); await loadProfiles(); if (s.open) await load(); };
+    try {
+      await put(on ? { water_on: 1, water_goal_oz: oz } : { water_on: 0 });
+      const g = currentProfile().water_goal_oz || (currentProfile().stats || {}).water_oz || 64;
+      toast(on ? `Goal: ${ozText(g)} oz a day` : 'Water is off', 6000, undoBtn(() => put(was)));
+      refresh();
+    } catch (e) { fail(e); }
+  });
+  const draw = (w) => {
+    const p = currentProfile(), own = p.water_goal_oz, is = !w.on ? 'off' : own == null ? 'weight' : own === 64 ? '64' : 'own';
+    const goal = (k, l) => `<button type="button" class="chip gbtn ${is === k ? 'on' : ''}" data-goal="${k}" aria-pressed="${is === k}">${l}</button>`;
+    body.innerHTML = `<div class="row whead">${waterDrop}<div class="grow"><h2>${w.on ? waterLeft(w) : 'Water'}</h2><div class="sub">${w.on ? waterSoFar(w) + (date === todayISO() ? '' : ` · ${fmtDay(date)}`) : 'Pick a daily goal to turn it on. Only you see it.'}</div></div></div>
+      ${w.on ? `<div class="wamts">${[8, 12, 16, 24].map((n) => `<button type="button" class="wamt" data-oz="${n}">${n}<small>oz</small></button>`).join('')}</div>
+        <form class="row wother" id="w-add"><input type="number" id="w-oz" min="0.1" max="200" step="any" inputmode="decimal" placeholder="Another amount" aria-label="Another amount, in ounces"><span class="muted">oz</span><button class="btn">Add</button></form>` : ''}
+      <h3 class="flabel">Daily goal</h3><div class="gbtns">${goal('64', '64 oz')}${goal('weight', 'By weight')}${goal('own', is === 'own' ? `${ozText(own)} oz` : 'Other')}${goal('off', 'Off')}</div>
+      <form class="row wother" id="w-own" hidden><input type="number" id="w-goal" min="8" max="300" step="any" inputmode="decimal" placeholder="Your goal" aria-label="Your own daily goal, in ounces" value="${is === 'own' ? own : ''}"><span class="muted">oz a day</span><button class="btn">Set</button></form>
+      ${is === 'weight' && !(p.stats || {}).water_oz ? '<p class="muted" style="margin:10px 0 0">Add your weight in Health and the goal goes by it. Until then it is 64 oz.</p>' : ''}`;
+    const num = (id, lo, hi) => { const v = Number($(id, body).value); if (v >= lo && v <= hi) return v; toast(`Type a number from ${lo} to ${hi}`); $(id, body).focus(); return 0; };
+    if ($('#w-add', body)) $('#w-add', body).onsubmit = (e) => { e.preventDefault(); const n = num('#w-oz', 0.1, 200); if (n) drink(date, n, s); };
+    $('#w-own', body).onsubmit = (e) => { e.preventDefault(); const n = num('#w-goal', 8, 300); if (n) setGoal(1, n); };
+    body.onclick = (e) => {
+      const a = e.target.closest('[data-oz]'), g = e.target.closest('[data-goal]');
+      if (a) drink(date, Number(a.dataset.oz), s);
+      else if (!g) return;
+      else if (g.dataset.goal === 'own') { $('#w-own', body).hidden = false; $('#w-goal', body).focus(); }
+      else if (g.dataset.goal !== is) setGoal(g.dataset.goal === 'off' ? 0 : 1, g.dataset.goal === '64' ? 64 : null);
+    };
+  };
+  load();
 }
 
 // ------------------------------------------------------------------ diary pieces (the Food diary page is under DIARY)
@@ -2248,21 +2341,20 @@ function titleHas(title, typed) {
   return ws.length > 0 && (ws.every((w) => st.includes(w)) || st.includes(ws.join('')));
 }
 
-// Log food: a picture, a screenshot, or typed in. Diary only; a recipe's own "Log it" goes straight to logSheet.
-function logChooser({ date, slot, from }) {
-  if (!profileId()) return toast('Add a person in Health first');
-  const s = sheet(`<h2>Log food</h2><div class="row" style="flex-direction:column;align-items:stretch;gap:8px">
-      <button class="btn primary" id="lc-cam">${icon('camera')}Take a picture</button><button class="btn" id="lc-shot">${icon('upload')}Upload a picture</button><button class="btn" id="lc-man">${icon('edit')}Enter manually</button>
-      ${date === todayISO() ? `<button class="btn" id="lc-cook">${icon('chef')}Make it now</button>` : ''}</div>
-    <div class="row end" style="margin-top:12px"><button class="btn" data-close>Cancel</button></div>`, { from });
-  // The sheet stays under the camera until there is a picture: a cancelled camera never answers.
-  const shoot = (camera, run) => () => pickPhoto(camera).then((file) => { if (file) run(file); });
-  // Meal photos are recognised by the scan where it's turned on; elsewhere the photo goes on a typed entry.
-  $('#lc-cam', s.el).onclick = shoot(true, (file) => labelOffer(file, { date, slot, from: s }));
-  $('#lc-shot', s.el).onclick = shoot('gallery', (file) => { s.close(); logScreenshot(file, { date, slot }); });
-  $('#lc-man', s.el).onclick = () => logSheet({ date, slot, from: s });
-  if ($('#lc-cook', s.el)) $('#lc-cook', s.el).onclick = () => logSheet({ date, slot, cooking: true, from: s });
+// What this person eats: their diary of the last 30 days, each food or recipe once (its newest entry), the ones they have
+// often, lately and at this meal first. One tap in the Food sheet logs it again, the same amount.
+async function usualFoods(pid, slot) {
+  const today = todayISO(), xs = await GET(`/api/diary?profile_id=${pid}&start=${addDays(today, -29)}&end=${today}`), by = new Map();
+  for (const e of xs) {
+    const name = entryName(e); if (!name) continue;
+    const k = e.recipe_id ? 'r' + e.recipe_id : name.trim().toLowerCase(), g = by.get(k) || { e, score: 0 };
+    if (e.date > g.e.date || (e.date === g.e.date && e.id > g.e.id)) g.e = e;
+    g.score += (e.slot === slot ? 2 : 1) / (1 + Math.max(0, -daysUntil(e.date)) / 7);
+    by.set(k, g);
+  }
+  return [...by.values()].sort((a, b) => b.score - a.score).slice(0, 8).map((g) => g.e);
 }
+const entryName = (e) => (e.recipe_id ? e.recipe_title || e.text : e.text) || '';
 // The front picture is taken: the scan recognises it where that's on, else it goes on a typed entry.
 async function logFront(file, { date, slot, from }) {
   return canScan() ? snapPhoto('meal', { date, slot, file, diary: true, from }) : logSheet({ date, slot, custom: { photo: await scanImage(file) }, from });
@@ -2400,7 +2492,9 @@ function logScreenshot(file, { date, slot }) {
   } });
 }
 
-// custom = { kcal, protein_g, carbs_g, fat_g, photo } from logChooser: opens on Custom, filled in.
+// With only a day (and a meal), it's the Food sheet: + > Food, Log food and a meal's Add. What the person often has comes
+// first (one tap logs it), then the search, the camera, a picture from the gallery, typing it in, and Make it now.
+// custom = { kcal, protein_g, carbs_g, fat_g, photo } from a picture: opens on Custom, filled in.
 // photo = { file }: a picture to keep with whatever gets logged (custom.photo does the same, on Custom).
 // cooking = opened by "Make it now": recipes only, with Cooking it picked.
 // kitchen = a kitchen row's id: opens on how much of it is being eaten, which then comes off the kitchen.
@@ -2410,22 +2504,26 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
   if (!pid) return toast('Add a person in Health first');
   // A tapped meal card (or a planned meal's slot) or one the person picks wins; otherwise usualSlot().
   let slotFixed = !!slot;
-  const last = await lastSlots(pid);
+  const quick = !recipe && !custom && !cooking && !food0 && !photo && !kit0;
+  const last = quick ? {} : await lastSlots(pid);
+  if (quick) lastSlots(pid).then((x) => Object.assign(last, x)); // the sheet opens at once
   slot = slot || usualSlot(recipe, last);
   const pic = custom?.photo || photo?.file || null;
   const shot = pic ? URL.createObjectURL(pic) : '';
-  const s = sheet(`<h2>${cooking ? 'What are you making?' : `Log food for ${esc(currentProfile().name)}`}</h2>
+  const title = cooking ? 'What are you making?' : `Log food for ${currentProfile().name}`;
+  const s = sheet(`<h2 id="l-title">${quick ? 'Food' : esc(title)}</h2>
     ${shot ? `<img class="bigphoto" src="${shot}" alt="Your picture" style="margin-bottom:8px;max-height:150px;object-fit:cover">
       <label class="usualchk" id="l-tie" style="margin:0 0 8px" hidden><input type="checkbox" id="l-tie-c" checked><span></span></label>` : ''}
     <div class="stack" id="l-when" style="margin:4px 0 10px" hidden><div class="chips filt wrap" id="l-slots" role="group" aria-label="Meal"><span class="muted chips-l">Put it under</span>${SLOTS.map((x) => `<button type="button" class="chip" data-s="${x}">${x}</button>`).join('')}</div>
       <select id="l-slot" hidden>${SLOTS.map((x) => `<option ${x === slot ? 'selected' : ''}>${x}</option>`).join('')}</select>
       <label class="f"><span>Date</span><input type="date" id="l-date" value="${date}"></label></div>
     <div id="l-body"></div>
-    <div class="row"><span class="m-kc grow" id="l-kc"></span><button class="btn sm" id="l-other" hidden></button><button class="btn" data-close>Cancel</button><button class="btn primary" id="l-go" hidden>Log it</button></div>`, { from, onClose: () => shot && URL.revokeObjectURL(shot) });
+    <div class="row"><span class="m-kc grow" id="l-kc"></span><button class="btn sm" id="l-other" hidden></button>
+      ${quick ? `<button type="button" class="btn sm qx" id="l-up">${icon('image')}Upload</button><button type="button" class="btn sm qx" id="l-type">${icon('edit')}Type it in</button>${date === todayISO() ? `<button type="button" class="btn sm qx" id="l-make">${icon('chef')}Make it now</button>` : ''}` : ''}<button class="btn" data-close>Cancel</button><button class="btn primary" id="l-go" hidden>Log it</button></div>`, { from, onClose: () => shot && URL.revokeObjectURL(shot) });
   // One search over everything ('search'), then what was picked: 'recipe', 'food' or 'custom' (typed in).
   let step = custom ? 'custom' : recipe ? 'recipe' : food0 ? 'food' : kit0 ? 'kitchen' : 'search', chosen = recipe || null, food = food0 || null, resuggest = null, cook = !!cooking;
   let q = '', kind = 'all', group = '', filters = false, online = null, typedName = custom?.text || '', seq = 0;
-  let all = null, menu = new Set(), groups = null, kitList = null;
+  let all = null, menu = new Set(), groups = null, kitList = null, usual = null;
   // Eating from the kitchen: the row (kitId), what /api/fridge/{id}/eat said (kit), the food its nutrition comes
   // from (src: undefined = the server's guess, null = typed in), and nutri = picking that food in the search.
   let kitId = kit0 || null, kit = null, src, nutri = false, ko = 0, kn = 1, typedNut = {}, keepTyped = true;
@@ -2433,14 +2531,18 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
   // The steps before this one (the search, what was picked), kept as they were on screen for Back.
   const trail = [];
   let drawn = 0, ready = false, rest = null; // drawn: a step still loading when Back is tapped must not paint over it
+  let main = null; // what the bar's button does now
   // Each step puts its own Log it in the bar (none while picking).
   const foot = (run, label = 'Log it') => {
-    goBtn.hidden = !run; goBtn.onclick = run; goBtn.textContent = label;
+    main = run || null;
+    goBtn.hidden = !run; goBtn.onclick = run ? () => once('log', run) : null; goBtn.textContent = label;
     other.hidden = trail.length > 0 || step === 'search'; // opened on something already picked: another can be
     other.textContent = step === 'custom' ? 'Search instead' : 'Pick something else';
     s.setBack(trail.length ? goBack : null, trail.length);
   };
-  const keep = () => trail.push({ nodes: [...body.childNodes], top: $('#res', body)?.scrollTop || 0, ready, rest, resuggest, run: goBtn.onclick, label: goBtn.textContent, kc: $('#l-kc', s.el).innerHTML,
+  // The + Food sheet scrolls as a whole (the usual ones are above the list), the others keep the list in its own box.
+  const scroller = () => (quick ? body.closest('.sheet-body') : $('#res', body));
+  const keep = () => trail.push({ nodes: [...body.childNodes], top: scroller()?.scrollTop || 0, ready, rest, resuggest, run: main, label: goBtn.textContent, kc: $('#l-kc', s.el).innerHTML,
     onDate: $('#l-date', s.el).onchange, v: { step, chosen, food, mods, cook, q, kind, group, online, typedName, kitId, kit, src, nutri, ko, kn } });
   const goBack = () => {
     const t = trail.pop();
@@ -2449,14 +2551,14 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
     if (!t.ready) return draw();
     ({ ready, rest, resuggest } = t);
     body.replaceChildren(...t.nodes);
-    if ($('#res', body)) $('#res', body).scrollTop = t.top;
-    frame(); foot(t.run, t.label);
+    frame();
+    if (scroller()) scroller().scrollTop = t.top; foot(t.run, t.label);
     $('#l-kc', s.el).innerHTML = t.kc; $('#l-date', s.el).onchange = t.onDate;
     if (rest) rest(); // a search that was still loading
   };
   const fresh = () => { step = 'search'; chosen = food = null; mods = undefined; kitId = kit = null; src = undefined; nutri = false; draw(); };
   other.onclick = () => { keep(); fresh(); };
-  const save = async (payload) => {
+  const save = async (payload, name) => {
     try {
       if (pic) {
         // The picture goes with what was logged: a recipe's own photos (just this household's), or the food's
@@ -2469,12 +2571,19 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
       s.close();
       const k = r.kitchen; // eaten from the kitchen: Undo deletes the entry, which puts it back
       if (k) toast(k.gone ? `Logged. That was the last of the ${k.name}` : `Logged. ${k.left} left in your kitchen`, 6000, { label: 'Undo', run: async () => {
-        try { await DEL(`/api/diary/${r.id}`); toast('Undone: back in your kitchen'); render(); } catch (e) { fail(e); }
+        try { await DEL(`/api/diary/${r.id}`); toast('Undone: back in your kitchen'); refresh(); } catch (e) { fail(e); }
       } });
-      else toast('Logged');
-      render();
+      else toast(`${name || payload.text || (chosen && chosen.title) || 'Food'} logged`, 6000, undoBtn(() => DEL(`/api/diary/${r.id}`)));
+      refresh();
     } catch (e) { fail(e); }
   };
+  // A usual one again: the same amount, numbers and changes as last time, but not its note, its picture or the kitchen
+  // row it came from. No changes is sent as none, so the server doesn't put the usual ones in.
+  const again = (e) => once('log', async () => {
+    const recipe_id = e.recipe_title ? e.recipe_id : null;
+    if (!slotFixed) $('#l-slot', s.el).value = recipe_id ? usualSlot({ id: recipe_id }, last) : e.slot === 'Drinks' ? 'Drinks' : timeSlot();
+    await save({ recipe_id, text: e.text || (recipe_id ? '' : entryName(e)), servings: e.servings ?? 1, mods: parseJSON(e.mods, null) || '', ...Object.fromEntries(ENTRY_KEYS.map((k) => [k, e[k] ?? null])) }, entryName(e));
+  });
   // An online food is added to our food list when it's logged, so next time the normal search finds it.
   const saveFood = async (payload, f = food) => {
     if (f && (f.source === 'fdc' || f.source === 'off')) {
@@ -2488,6 +2597,11 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
   // What is around the step: when it was eaten, and what happens to the picture.
   const frame = () => {
     $('#l-when', s.el).hidden = step === 'search';
+    if (quick) {
+      const top = step === 'search' && !nutri;
+      $('#l-title', s.el).textContent = top ? 'Food' : title;
+      $$('.qx', s.el).forEach((b) => { b.hidden = !top; });
+    }
     syncSlots();
     const tl = $('#l-tie', s.el); if (!tl) return;
     tl.hidden = step === 'search';
@@ -2702,26 +2816,29 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
     });
   };
   const search = async () => {
-    const my0 = ++seq;
-    if (!all) {
-      all = await GET('/api/recipes').catch(() => []);
-      // Cooking: what's on today's menu and not made yet comes first.
-      if (cooking) menu = new Set((await todaysPlan()).filter((x) => !x.made_at && !x.leftover).map((x) => x.recipe_id));
-      all = [...all].sort((a, b) => menu.has(b.id) - menu.has(a.id));
-      if (my0 !== seq || step !== 'search') return;
-    }
-    if (!kitList && !cooking) { // what's in the kitchen can be logged too, and comes off it
-      kitList = (await api('/api/fridge', { nocache: true }).catch(() => [])).filter((x) => !x.meal);
-      if (my0 !== seq || step !== 'search') return;
-    }
-    body.innerHTML = `<div class="row" style="gap:8px"><input type="search" id="q" placeholder="${cooking ? 'Search recipes' : 'Search everything: bagel, chili, pad thai'}" aria-label="Search" value="${esc(q)}" style="flex:1;min-width:0">
+    seq++;
+    const when = quick && !nutri ? [slotFixed && slot, date !== todayISO() && fmtDay(date)].filter(Boolean).join(', ') : '';
+    body.innerHTML = `${when ? `<p class="muted lwhen">For ${esc(slotFixed ? when.charAt(0).toLowerCase() + when.slice(1) : when)}</p>` : ''}<div class="row" style="gap:8px;flex-wrap:nowrap">${searchBox('q', cooking ? 'Search recipes' : 'Search or type', q, quick && !nutri)}
         ${cooking ? '' : `<button type="button" class="btn icon" id="l-filt" aria-label="Filters" title="Filters">${icon('filter')}</button>`}</div>
       <div class="stack" id="l-filters" style="margin-top:8px" ${filters ? '' : 'hidden'}>
         <div class="chips filt" id="l-kind"><span class="muted chips-l">Show</span>${[['all', 'Everything'], ['recipes', 'Recipes'], ['foods', 'Foods']].map(([k, l]) => `<button type="button" class="chip" data-k="${k}">${l}</button>`).join('')}</div>
         <select id="fg" aria-label="Browse restaurant meals and snacks" hidden></select></div>
-      <ul class="list picklist" id="res" style="max-height:56vh"></ul>`;
+      <div class="qrows" id="l-usual" hidden></div>
+      <ul class="list picklist" id="res" style="max-height:${quick ? 'none' : '56vh'}"></ul>`;
     autofocus($('#q', body));
     let foods = [], pending = false, loading = false, t;
+    const mine = $('#l-usual', body);
+    let late = false; // the lists came while another step was on screen
+    // The lists behind it, once each; the box is there to type in meanwhile.
+    const lists = async () => {
+      if (all && (cooking || kitList) && (!quick || usual)) return;
+      const [rs, plan, kits, diary] = await Promise.all([all || GET('/api/recipes').catch(() => []),
+        cooking && !all ? todaysPlan() : [], // cooking: what's on today's menu and not made yet comes first
+        cooking ? null : kitList || api('/api/fridge', { nocache: true }).then((xs) => xs.filter((x) => !x.meal)).catch(() => []), // what's in the kitchen can be logged too, and comes off it
+        quick ? usual || usualFoods(pid, slot).catch(() => []) : null]);
+      if (!all) { if (cooking) menu = new Set(plan.filter((x) => !x.made_at && !x.leftover).map((x) => x.recipe_id)); all = [...rs].sort((a, b) => menu.has(b.id) - menu.has(a.id)); }
+      kitList = kits; usual = diary;
+    };
     const view = () => (cooking ? 'recipes' : nutri || group ? 'foods' : kind);
     const row = (attr, title, sub) => `<li ${attr} style="cursor:pointer"><div class="grow"><b>${title}</b><div class="sub">${sub}</div></div>${GO}</li>`;
     const head = (x) => `<li class="muted"><b>${x}</b></li>`;
@@ -2732,7 +2849,17 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
       $('#l-filt', body).setAttribute('aria-expanded', filters);
     };
     const paint = () => {
-      const typed = q.trim(), v = view();
+      const typed = q.trim(), v = view(), res = $('#res', body), often = $('#l-usual', body);
+      const top = quick && !nutri && !typed && v === 'all';
+      often.hidden = !top || !(usual && usual.length); res.hidden = !often.hidden && usual.length > 3;
+      if (!all) { res.innerHTML = '<li class="muted"><span class="spinner"></span></li>'; return; }
+      if (!often.hidden) {
+        often.innerHTML = usual.map((e, i) => { const r = e.recipe_title && all.find((x) => x.id === e.recipe_id), sv = Number(e.servings) || 1;
+          return qrow(`data-u="${i}"`, r ? recipePic(r) : e.recipe_title ? recipePic({ title: e.recipe_title }) : itemPic(entryFood(e)), entryName(e),
+            [sv !== 1 && `${fmtNum(sv)} serving${sv <= 1 ? '' : 's'}`, e.kcal != null && `${round(e.kcal)} kcal`, !modsEmpty(e.mods) && esc(modsSummary(e.mods))].filter(Boolean).join(' · ')); }).join('');
+        hydratePhotos(often);
+        if (res.hidden) return;
+      }
       const hits = v === 'foods' ? [] : all.filter((r) => titleHas(r.title, typed));
       // Searching everything: a few recipes, so the foods below aren't buried
       const few = hits.slice(0, v === 'all' && typed ? 6 : 40);
@@ -2757,6 +2884,7 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
         $('#res', body).innerHTML = head(`Nutrition for ${esc(kit.item.name)}`) + found + row('data-typed', 'Type the numbers yourself', 'From the label');
         return;
       }
+      if (top) { res.innerHTML = recipes || '<li class="muted">Type what you had. It shows here next time.</li>'; return; } // typing it in and the rest are in the buttons below
       // With nothing typed the two "add" rows are on top: below every recipe they'd never be seen
       $('#res', body).innerHTML = typed || group ? found + own + fresh : own + fresh + found;
     };
@@ -2784,13 +2912,24 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
       if (my !== seq || step !== 'search') return;
       online = { q: typed, list }; loading = false; paint();
     };
-    rest = () => { if (pending || loading) load(); };
+    rest = () => { if (pending || loading || late || !all) { late = false; start(); } };
     const pick = (next, set) => {
       keep(); set();
       seq++; step = next;
       if (!slotFixed) $('#l-slot', s.el).value = usualSlot(chosen, last);
       draw();
     };
+    $('#l-usual', body).onclick = (e) => { const b = e.target.closest('[data-u]'); if (b) again(usual[Number(b.dataset.u)]); };
+    if (quick && !nutri) {
+      // The sheet stays under the camera until there is a picture: a cancelled camera never answers.
+      const shoot = (camera, run) => () => pickPhoto(camera).then((file) => { if (file) run(file); });
+      const opts = { date, slot: slotFixed ? slot : undefined };
+      // Meal photos are recognised by the scan where it's turned on; elsewhere the photo goes on a typed entry.
+      $('[data-cam]', body).onclick = shoot(true, (file) => labelOffer(file, { ...opts, from: s }));
+      $('#l-up', s.el).onclick = shoot('gallery', (file) => { s.close(); logScreenshot(file, opts); });
+      $('#l-type', s.el).onclick = () => pick('custom', () => { typedName = capFirst(q.trim()); });
+      if ($('#l-make', s.el)) $('#l-make', s.el).onclick = () => logSheet({ ...opts, cooking: true, from: s });
+    }
     $('#q', body).oninput = (e) => { q = e.target.value; load(); };
     $('#res', body).onclick = (e) => {
       const li = e.target.closest('li'); if (!li) return;
@@ -2803,8 +2942,8 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
       else if (d.o) pick('food', () => { food = online.list[Number(d.o)]; });
       else if ('online' in d) searchOnline();
       else if (d.show) { kind = d.show; load(); }
-      else if ('own' in d) pick('custom', () => { const n = q.trim(); typedName = n.charAt(0).toUpperCase() + n.slice(1); });
-      else if ('new' in d) { state.newTitle = q.trim() || null; s.close(); location.hash = '#/recipe/new'; }
+      else if ('own' in d) pick('custom', () => { typedName = capFirst(q.trim()); });
+      else if ('new' in d) { s.close(); newRecipe({ title: q.trim() }); }
     };
     if (!cooking) {
       $('#l-filt', body).onclick = () => { filters = !filters; $('#l-filters', body).hidden = !filters; marks(); };
@@ -2822,7 +2961,8 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
       if (groups) fill();
       else GET('/api/foods/groups').then((gs) => { groups = gs; fill(); }).catch(() => {}); // an older server has no groups
     }
-    load();
+    const start = () => { load(); if (!all || (quick && !usual)) lists().then(() => { if (mine.isConnected) load(); else late = true; }); };
+    start();
   };
   $('#l-slot', s.el).onchange = () => { slotFixed = true; syncSlots(); resuggest?.(); };
   $('#l-slots', s.el).onclick = (e) => { const b = e.target.closest('[data-s]'); if (!b) return; $('#l-slot', s.el).value = b.dataset.s; $('#l-slot', s.el).onchange(); };
@@ -2945,7 +3085,7 @@ async function viewRecipes(main) {
   state.allTags = [...new Set(list.flatMap((r) => (r.tags || '').split(',').map((t) => t.trim().toLowerCase()).filter(Boolean)))];
   const opts = () => ({ cat: S.get('recipeCat', ''), meal: S.get('recipeGood', ''), fs: S.get('recipeFilt', []) || [], sort: S.get('recipeSort', 'new') });
   const plural = (n) => `${n} recipe${n === 1 ? '' : 's'}`;
-  main.innerHTML = topbar('Recipes', `<a class="btn primary" href="#/recipe/new" id="radd">${icon('plus')}<span>Add recipe</span></a>`) + `
+  main.innerHTML = topbar('Recipes', `<button type="button" class="btn primary" id="radd">${icon('plus')}<span>Add recipe</span></button>`) + `
     <div class="rtools"><label class="searchbox">${icon('search')}<input type="search" id="rq" placeholder="Search recipes or ingredients" value="${esc(q)}"><button type="button" class="sclear" id="rqx" aria-label="Clear search" ${q ? '' : 'hidden'}>${icon('x')}</button></label></div>
     <div class="chips rchips" id="cats"><button type="button" class="chip fchip" id="rfilt" aria-label="Filters and sort">${icon('sliders')}Filters<b class="fbadge" id="rfn" hidden></b></button><span class="chipsep" aria-hidden="true"></span>
       <button type="button" class="chip" data-c="">All <b>${list.length}</b></button><button type="button" class="chip" data-c="★">${icon('star')}Starred</button>
@@ -2966,7 +3106,7 @@ async function viewRecipes(main) {
       + act.map(([k, l]) => `<button type="button" class="rsx" data-x="${k}" aria-label="Remove filter ${esc(l)}">${esc(l)}${icon('x')}</button>`).join('')
       + (n ? '<button type="button" class="linkbtn" data-clear>Clear all</button>' : '') : '';
     $('#grid').innerHTML = shown.map(recipeCard).join('') || (!list.length
-      ? `<div class="empty rempty">${icon('book')}<h2>Your cookbook is empty</h2><p>Paste a link to any recipe page and it fills itself in.</p><a class="btn primary" href="#/recipe/new">${icon('spark')}Import a recipe</a></div>`
+      ? `<div class="empty rempty">${icon('book')}<h2>Your cookbook is empty</h2><p>Paste a link to any recipe page and it fills itself in.</p><button type="button" class="btn primary" data-addq>${icon('plus')}Add recipe</button></div>`
       : qq && !base.length // the search found nothing at all: offer to add it
         ? `<div class="empty rempty">${icon('book')}<h2>No “${esc(qq)}” yet</h2><p>Add it now. The name is filled in from your search.</p><button type="button" class="btn primary" data-addq>${icon('plus')}Add “${esc(capFirst(qq))}”</button></div>`
         : `<div class="empty rempty"><h2>Nothing matches</h2><p>Try fewer filters.</p><button type="button" class="btn" data-clear>Clear all filters</button></div>`);
@@ -2980,7 +3120,7 @@ async function viewRecipes(main) {
     base = xs; paint();
   };
   const clearAll = () => { S.set('recipeGood', ''); S.set('recipeFilt', []); S.set('recipeCat', ''); paint(); };
-  const addFromSearch = () => { state.newTitle = capFirst(typed()) || null; };
+  const addFromSearch = () => addRecipeSheet({ title: capFirst(typed()) });
   $('#radd').onclick = addFromSearch;
   $('#cats').onclick = (e) => {
     if (e.target.closest('#rfilt')) return filtersSheet();
@@ -2996,7 +3136,7 @@ async function viewRecipes(main) {
   };
   $('#grid').onclick = (e) => {
     if (e.target.closest('[data-clear]')) clearAll();
-    else if (e.target.closest('[data-addq]')) { addFromSearch(); location.hash = '#/recipe/new'; }
+    else if (e.target.closest('[data-addq]')) addFromSearch();
   };
   let t; $('#rq').oninput = (e) => { S.set('recipeQ', e.target.value); $('#rqx').hidden = !e.target.value; clearTimeout(t); t = setTimeout(draw, 250); };
   $('#rqx').onclick = () => { $('#rq').value = ''; S.set('recipeQ', ''); $('#rqx').hidden = true; $('#rq').focus(); clearTimeout(t); draw(); };
@@ -3056,7 +3196,7 @@ async function viewRecipes(main) {
 }
 
 async function viewRecipe(main, [id, sub]) {
-  if (id === 'new') { const url = state.importUrl, title = state.newTitle; state.importUrl = state.newTitle = null; return recipeEditor(main, null, { url, title }); }
+  if (id === 'new') { const known = state.newRecipe || {}; state.newRecipe = null; return recipeEditor(main, null, known); }
   const r = await GET(`/api/recipes/${id}`);
   // Recipes are shared by every household; only the one that added a recipe can change it.
   if (sub === 'edit' && !r.mine) { toast('This recipe belongs to another household. Use Copy to make your own version.', 3500); location.hash = `#/recipe/${r.id}`; return; }
@@ -3859,6 +3999,8 @@ function shopText(res) {
   return [n ? `${n} item${n === 1 ? '' : 's'} to the grocery list` : 'nothing to buy', k ? `${k} from the kitchen` : ''].filter(Boolean).join(', ');
 }
 const cap = (t) => t.replace(/^./, (c) => c.toUpperCase());
+// '12 each' reads better as '12'.
+const shortQty = (q) => String(q || '').replace(/(\d|[¼½¾⅓⅔]) each\b/g, '$1').trim();
 async function addRecipeToGrocery(r, servings, mods) {
   try {
     const res = await POST(`/api/recipes/${r.id}/shop`, { servings, mods });
@@ -4213,12 +4355,131 @@ function draftRecipe(d) {
     steps: (d.steps || []).map((s) => (typeof s === 'string' ? { text: s, phase: '' } : { text: s.text, phase: '', _img: s.image || '', video_url: s.video || '' })).filter((s) => s.text) };
 }
 
+// To the editor for a new recipe, with what is known already (used once): title, url (read it there), draft (read already),
+// file (a picture for the cover), paste (open the box for its text) and plan: { date } = go on to Plan it once it's saved.
+async function newRecipe(known = {}) {
+  const there = location.hash === '#/recipe/new', any = Object.values(known).some(Boolean);
+  if (there && state.editing && (!any || !(await confirmSheet('Replace the recipe you are writing now?', 'Replace')))) return;
+  state.newRecipe = known;
+  if (there) render(); else location.hash = '#/recipe/new';
+}
+// + > Recipe, and Add recipe on the Recipes page (with the name typed in its search): from a link, a picture or written.
+function addRecipeSheet({ title = '', from = null } = {}) {
+  const s = sheet(`<h2>Add recipe</h2>${title ? `<p class="muted lwhen">${esc(title)}</p>` : ''}
+    <div class="tiles">${tile('ar-link', 'Link', 'link', 'food')}${tile('ar-cam', 'Picture', 'camera', 'recipe')}${tile('ar-write', 'Write it', 'edit')}</div>
+    <div class="row end"><button type="button" class="btn" data-close>Cancel</button></div>`, { from });
+  $('#ar-link', s.el).onclick = () => linkSheet({ title, from: s });
+  $('#ar-cam', s.el).onclick = () => pickPhoto(true).then((file) => { if (file) recipeFromPhoto(file, { title, from: s }); });
+  $('#ar-write', s.el).onclick = () => { s.close(); newRecipe({ title }); };
+}
+// A recipe page's address: the PC reads the page, then the editor opens with it to check over and save.
+function linkSheet({ title = '', file = null, plan = null, from = null } = {}) {
+  const s = sheet(`<h2>Paste a link</h2><form id="lk-f"><div class="searchbox">${icon('link')}<input type="url" id="lk" inputmode="url" enterkeyhint="go" autocomplete="off" placeholder="A recipe page" aria-label="Recipe link"></div></form>
+    <p class="muted" id="lk-no" style="margin:12px 0 0" hidden></p>
+    <div class="row"><button type="button" class="btn sm" id="lk-text" hidden>${icon('copy')}Paste its text instead</button><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" id="lk-go">Get recipe</button></div>`, { from });
+  const inp = $('#lk', s.el), go = $('#lk-go', s.el);
+  const known = (x) => { s.close(); newRecipe({ title, file, plan, ...x }); };
+  const read = async () => {
+    let url = inp.value.trim();
+    if (!url) return inp.focus();
+    if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
+    go.disabled = true; go.innerHTML = '<span class="spinner sm"></span>Reading…'; $('#lk-no', s.el).hidden = true;
+    try {
+      const d = await api('/api/recipes/import', { method: 'POST', body: { url }, timeout: 45000 });
+      if (s.open) known({ draft: { ...draftRecipe(d), _image: d.image, _site: d.site }, file: d.image ? null : file });
+    } catch (e) {
+      if (!s.open) return;
+      go.disabled = false; go.textContent = 'Get recipe';
+      $('#lk-no', s.el).textContent = e.message; $('#lk-no', s.el).hidden = $('#lk-text', s.el).hidden = false;
+    }
+  };
+  go.onclick = () => once('link', read);
+  $('#lk-f', s.el).onsubmit = (e) => { e.preventDefault(); go.click(); };
+  $('#lk-text', s.el).onclick = () => known({ paste: true });
+}
+// A picture of a dish, to find its recipe (from Recipe and Plan a meal). Where the scan is on for this device it names
+// the dish, else the person types it. Either way "Which one?" opens, with the picture kept for a recipe written there.
+async function recipeFromPhoto(file, { title = '', date, from = null } = {}) {
+  const blob = await scanImage(file);
+  const which = (q, first) => pickRecipe({ title: 'Which one?', q, first, photo: blob, date, from });
+  if (!canScan() || !(await scanNotice())) return which(title);
+  const url = URL.createObjectURL(blob);
+  const s = sheet(`<h2 class="row"><span class="spinner"></span>Looking at your photo</h2><img class="bigphoto" src="${url}" alt="Your picture" style="margin-top:12px;max-height:240px;object-fit:cover">
+    <div class="row end"><button type="button" class="btn" data-close>Cancel</button></div>`, { from, onClose: () => URL.revokeObjectURL(url) });
+  let meal = null;
+  try { meal = (await scanCall(blob, 'meal', date, blob)).res.meal; if (s.open && !meal) toast('No meal found in that photo. Type its name.', 4000); } catch (e) { if (s.open) fail(e); }
+  if (!s.open) return; // cancelled meanwhile
+  s.leave();
+  which(meal ? meal.recipe_title || meal.description || '' : title, meal && meal.recipe_id);
+}
+// The recipes a name could mean, best first: the same name, all its words in the title (or the title's in it), then half
+// or more of the words. strict: only the first two kinds, as a search box finds them.
+function recipeMatches(name, recipes, strict = false) {
+  const q = squash(name), words = new Set(foodWords(name));
+  if (!q) return [...recipes];
+  const score = (r) => {
+    const t = squash(r.title);
+    if (t === q) return 4;
+    if (titleHas(r.title, name)) return 3;
+    if (strict) return 0;
+    if (t.length > 3 && titleHas(name, r.title)) return 2;
+    const both = foodWords(r.title), n = both.filter((w) => words.has(w)).length;
+    return both.length && n / Math.max(both.length, words.size) >= 0.5 ? 1 + n / both.length / 2 : 0;
+  };
+  return recipes.map((r) => [score(r), r]).filter(([k]) => k).sort((a, b) => b[0] - a[0]).map(([, r]) => r);
+}
+// Pick a recipe to plan (+ > Plan a meal, Add on a day), or the one a picture shows ("Which one?": photo, with the name
+// already in the search; first: the recipe the scan recognised). pick(recipe, sheet) gets the choice; without it, Plan it opens.
+function pickRecipe({ title = 'Plan a meal', q = '', first = null, photo = null, date = todayISO(), from = null, pick } = {}) {
+  const url = photo ? URL.createObjectURL(photo) : '';
+  const s = sheet(`<div class="planhead">${url ? `<img class="qpic lg" src="${url}" alt="Your picture">` : ''}<h2 class="grow">${esc(title)}</h2>${url ? '' : newChip()}</div>
+    ${searchBox('pr-q', 'Search', q, !url)}
+    <div class="qrows" id="pr-l"><p class="muted"><span class="spinner"></span></p></div>
+    <div class="row"><button type="button" class="btn sm qx" id="pr-link">${icon('link')}Link</button><button type="button" class="btn sm qx" id="pr-write">${icon('edit')}Write it</button>${url ? '' : `<button type="button" class="btn sm qx" id="pr-ready">${icon('box')}Ready to eat</button>`}<button type="button" class="btn" data-close>Cancel</button></div>`,
+  { from, onClose: () => url && URL.revokeObjectURL(url) });
+  const box = $('#pr-q', s.el), list = $('#pr-l', s.el), plan = pick ? null : { date };
+  let all = null, guess = !!q; // guess: the name came with the picture, so near ones count too
+  const draw = () => {
+    if (!all) return;
+    const t = box.value.trim();
+    let xs = !t && state.tryNew && !url ? mainsFirst(all.filter((r) => !r.times)) : recipeMatches(t, all, !guess);
+    if (t && !xs.length) xs = recipeMatches(t, all);
+    if (guess && first) xs = [...xs.filter((r) => r.id === first), ...xs.filter((r) => r.id !== first)];
+    list.innerHTML = xs.slice(0, 50).map((r) => qrow(`data-r="${r.id}"`, recipePic(r), r.title,
+      [capFirst(haveText(r)), r.last_eaten ? 'had ' + fmtDay(r.last_eaten, { month: 'short', day: 'numeric' }) : r.mine ? 'Your recipes' : r.library ? 'Starter library' : ''].filter(Boolean).join(' · '), GO)).join('')
+      || `<p class="muted">${!all.length ? 'No recipes yet. Add one from a link, or write it.' : t ? 'No match. Add it from a link, or write it.' : 'Nothing new left to try.'}</p>`;
+    hydratePhotos(list);
+  };
+  // What there is food for comes first (/api/ideas); whose recipe it is comes from the recipe list.
+  Promise.all([GET('/api/ideas?limit=-1'), GET('/api/recipes').catch(() => [])]).then(([ideas, rs]) => {
+    const by = new Map(rs.map((r) => [r.id, r]));
+    all = ideas.map((r) => ({ ...r, mine: (by.get(r.id) || {}).mine, library: (by.get(r.id) || {}).library }));
+    draw();
+  }).catch((e) => { list.innerHTML = `<p class="muted">${esc(e.message)}.</p>`; });
+  box.oninput = () => { guess = false; draw(); };
+  list.onclick = (e) => {
+    const b = e.target.closest('[data-r]'); if (!b) return;
+    const r = all.find((x) => x.id === Number(b.dataset.r));
+    if (pick) pick(r, s); else planSheet({ date, recipe: r, from: s });
+  };
+  if ($('[data-cam]', s.el)) $('[data-cam]', s.el).onclick = () => pickPhoto(true).then((file) => { if (file) recipeFromPhoto(file, { date, from: s }); });
+  $('#pr-link', s.el).onclick = () => linkSheet({ title: box.value.trim(), file: photo, plan, from: s });
+  $('#pr-write', s.el).onclick = () => { const t = capFirst(box.value.trim()); s.close(); newRecipe({ title: t, file: photo, plan }); };
+  if ($('#pr-ready', s.el)) $('#pr-ready', s.el).onclick = () => planReady({ date, from: s });
+  if ($('[data-trynew]', s.el)) $('[data-trynew]', s.el).onclick = (e) => {
+    state.tryNew = !state.tryNew; ideaDeck.start = 0;
+    e.currentTarget.classList.toggle('on', state.tryNew); e.currentTarget.setAttribute('aria-pressed', String(state.tryNew));
+    draw();
+  };
+  return s;
+}
+
 // The editor. Everything is on one page in cards; ingredients are one readable line each (tap to
 // change), with section headings as rows of their own, and rows and steps move by dragging.
 function recipeEditor(main, r, opts = {}) {
   state.editing = true;
   const isNew = !r || !r.id;
-  r = r || { title: opts.title || '', category: 'Mains', servings: 4, ingredients: [], steps: [], notes: '', tags: '', source: '' };
+  r = r || { title: opts.title || '', category: 'Mains', servings: 4, ingredients: [], steps: [], notes: '', tags: '', source: '', _file: opts.file || null };
   const calc = r.calc || {};
   r = { ...r, ingredients: r.ingredients.map(fixIng) };
   const ingSum = (i) => `${ithumb(i.item, i.photo_id, false, 'sm')}<span class="isum-t">${i.is_alt ? '<i class="or">or</i> ' : ''}${i.qty || i.unit ? `<b>${esc(amtJoin(i.qty, i.unit))}</b> ` : ''}${esc(i.item || 'New ingredient')}${i.prep ? `<span class="muted">, ${esc(i.prep)}</span>` : ''}${i.variety ? ` <span class="tag kind">${esc(i.variety)}</span>` : ''}</span>`;
@@ -4464,7 +4725,7 @@ function recipeEditor(main, r, opts = {}) {
     for (const [k, v] of Object.entries(d)) if (v != null && v !== '' && !(Array.isArray(v) && !v.length) && (isNew || k === 'ingredients' || k === 'steps' || merged[k] == null || merged[k] === '')) merged[k] = v;
     if (d.tags) merged.tags = [...new Set([...(cur.tags ? cur.tags.split(', ') : []), ...d.tags.split(', ')])].join(', ');
     merged.calc = r.calc; merged.photos = r.photos; merged._file = r._file;
-    recipeEditor(main, merged, { imported: true });
+    recipeEditor(main, merged, { imported: true, plan: opts.plan });
     scrollTo({ top: 0, behavior: 'smooth' });
   };
   const go = $('#imp-go'), url = $('#imp-url');
@@ -4485,6 +4746,9 @@ function recipeEditor(main, r, opts = {}) {
       s.close(); applyDraft({ ...draftRecipe(d), _site: '' });
     };
   };
+
+  if (opts.draft) applyDraft(opts.draft); // a link that was read already (linkSheet)
+  if (opts.paste) $('#imp-text').onclick();
 
   if (r.id) $('#del').onclick = async () => { if (await confirmSheet(`Delete "${r.title}"?`)) { try { await DEL(`/api/recipes/${r.id}`); toast('Deleted'); location.hash = '#/recipes'; } catch (e) { fail(e); } } };
   form.onsubmit = async (e) => {
@@ -4510,7 +4774,10 @@ function recipeEditor(main, r, opts = {}) {
       const items = $$('.srow', steps).map((row, pos) => ({ pos, url: row.dataset.img })).filter((x, k) => x.url && !body.steps[k].photo_id);
       if (items.length) api(`/api/recipes/${id}/step-photos`, { method: 'POST', body: { page: body.source, items }, timeout: 180000 }).catch(() => {});
       state.editing = false; location.hash = `#/recipe/${id}`;
-      toast('Saved');
+      // Made for a day (from Plan a meal): on to Plan it. Any other new one: Plan it is offered.
+      const planIt = (date) => planSheet({ date, recipe: { id, title: body.title, category: body.category, good_for: body.good_for, servings: body.servings } });
+      toast('Saved', 2400, isNew && !opts.plan ? { label: 'Plan it', run: () => planIt(todayISO()) } : null);
+      if (opts.plan) planIt(opts.plan.date);
     } catch (err) { btn.disabled = false; fail(err); }
   };
 }
@@ -4530,8 +4797,136 @@ function kindInfo(name, variety, prefs = {}) {
   const kind = variety || implied || usual;
   return { v, usual, implied, kind, show: kind && kind !== implied ? kind : '', isUsual: !!kind && kind === usual };
 }
+// Put on the grocery list: said, with Undo.
+function listed(res, text) {
+  toast(text, 6000, undoBtn(() => POST('/api/grocery/undo', { added: res.added || [], merged: res.merged || [] })));
+}
+// Bought: off the list and into the kitchen, said, with Undo (the row back as it was, ticked or not).
+async function stockItem(id, variety) {
+  const res = await POST(`/api/grocery/${id}/to-fridge`, { variety }), name = res.grocery.name;
+  toast(res.fridge_id ? `${name} put away` : `${name} ticked off`, 6000, undoBtn(async () => {
+    if (res.fridge_id) await DEL(`/api/fridge/${res.fridge_id}`);
+    await POST('/api/grocery/restore', { rows: [res.grocery] });
+  }));
+}
+// Several items at once: one a line, the amount after a comma. s = the sheet they were typed in.
+async function addPasted(text, s) {
+  const list = text.split('\n').map((l) => l.replace(/^[-•*\s\u200b]+/, '').trim()).filter(Boolean).map((l) => {
+    const k = l.lastIndexOf(',');
+    if (k <= 0) return { name: l, qty: '' };
+    const f = fixIng({ qty: l.slice(k + 1), prep: '' });
+    return { name: l.slice(0, k).trim(), qty: amtJoin(f.qty, f.unit), ...(f.prep ? { note: f.prep } : {}) };
+  });
+  if (!list.length) return;
+  try {
+    const res = await POST('/api/grocery', { items: list });
+    if (s) s.close();
+    listed(res, `Added ${list.length} item${list.length === 1 ? '' : 's'}`);
+    refresh();
+  } catch (e) { fail(e); }
+}
+// Add a list. initial = text already in the box (lines read from a screenshot in the background are put in it).
+function listSheet(initial = '', from = null) {
+  const s = sheet(`<h2>Add a list</h2><p class="muted">One item per line. Put the amount after a comma, like "Chicken breasts, 2 lb". Headings or blank lines are fine to leave out. Or read a screenshot of a list (Google Keep, a spreadsheet, notes), then check it before adding.</p><textarea id="pg" aria-label="Your list" style="min-height:220px">${esc(initial)}</textarea><div class="row" style="margin-top:10px"><button class="btn" id="pg-shot" title="Screenshot or photo of a list. Read on this device, in the background.">${icon('camera')}From a screenshot</button><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="ok">Add</button></div>`, { from });
+  $('#ok', s.el).onclick = () => once('list', () => addPasted($('#pg', s.el).value, s));
+  $('#pg-shot', s.el).onclick = () => pickPhoto(false).then((file) => { if (file) readList(file, $('#pg', s.el).value, s); });
+}
+// A picture of a list: read on the device (web/receipt.js, no AI) in the background; Check it opens Add a list with the
+// lines in the box (after what was typed there before), for editing before Add.
+function readList(file, before, s) {
+  s.close();
+  bgRead({ kind: 'list', title: 'List', run: (p) => Receipt.readList(file, p), review: (lines) => {
+    if (!lines.length) { toast("Couldn't read a list in that picture", 4000); return before.trim() ? listSheet(before) : null; }
+    listSheet((before.trim() ? before.trimEnd() + '\n' : '') + lines.join('\n'));
+    toast(`Read ${lines.length} item${lines.length === 1 ? '' : 's'}. Check them, then Add.`, 4000);
+  } });
+}
+// The Groceries and Kitchen sheets of the + menu: suggestions that one tap adds, and a box to type anything else in.
+// top / foot: HTML over the box and buttons in the bar. suggest() -> [{ name, sub, pic, run(s) }] (PLUS = one tap does it).
+// add(name, s): what was typed, as it is. food(f, s): one from the food list, which asks how much. more(typed) -> more
+// rows for what is typed ([{ name, sub, pic, run(s) }], each a next step). none: said when there's nothing to suggest.
+function quickSheet({ title, top = '', foot = '', cam = null, none, from, suggest, add, food, more = async () => [] }) {
+  const s = sheet(`<h2>${title}</h2>${top}<form id="q-f">${searchBox('q-q', 'Search or type', '', !!cam)}</form><div class="qrows" id="q-l"><p class="muted"><span class="spinner"></span></p></div>
+    <div class="row">${foot}<button type="button" class="btn" data-close>Cancel</button></div>`, { from });
+  const box = $('#q-q', s.el), list = $('#q-l', s.el);
+  let known = null, found = [], shown = [], seq = 0, wait = 0;
+  const typed = () => box.value.trim();
+  const draw = () => {
+    const t = typed();
+    if (!t) shown = (known || []).slice(0, 12);
+    else {
+      const near = (known || []).filter((x) => titleHas(x.name, t)).slice(0, 5), names = new Set(near.map((x) => squash(x.name)));
+      shown = [...(names.has(squash(t)) ? [] : [{ name: `Add “${t}”`, pic: itemPic(t), run: () => add(capFirst(t), s) }]), ...near, ...found.filter((x) => !names.has(squash(x.name)))];
+    }
+    list.innerHTML = shown.map((x, i) => qrow(`data-i="${i}"`, x.pic || itemPic(x.name, x.pid), capFirst(x.name), esc(x.sub || ''), x.go ? GO : PLUS)).join('')
+      || (known ? `<p class="muted">${none}</p>` : '<p class="muted"><span class="spinner"></span></p>');
+    hydratePhotos(list);
+  };
+  const search = async () => {
+    const t = typed(), my = ++seq;
+    if (t.length < 2) return;
+    const [fs, xs] = await Promise.all([api('/api/foods?q=' + encodeURIComponent(t) + '&limit=20', { nocache: true }).catch(() => []), more(t).catch(() => [])]);
+    if (my !== seq || !s.open) return;
+    const seen = new Set();
+    found = [...xs, ...fs.filter((f) => { const k = squash(shortFood(f)); return !seen.has(k) && seen.add(k); }).slice(0, 8)
+      .map((f) => ({ name: shortFood(f), sub: f.name !== shortFood(f) ? f.name : f.package || f.food_group || '', go: true, run: () => food(f, s) }))];
+    draw();
+  };
+  const run = (x) => (x.go ? x.run(s) : once('quick', async () => { try { await x.run(s); } catch (e) { fail(e); } }));
+  box.oninput = () => { found = []; seq++; draw(); clearTimeout(wait); wait = setTimeout(search, 180); };
+  $('#q-f', s.el).onsubmit = (e) => { e.preventDefault(); if (typed() && shown.length) run(shown[0]); };
+  list.onclick = (e) => { const b = e.target.closest('[data-i]'); if (b && shown[b.dataset.i]) run(shown[b.dataset.i]); };
+  if (cam) $('[data-cam]', s.el).onclick = () => cam(s);
+  suggest().then((xs) => { known = xs; draw(); }).catch(() => { known = []; draw(); });
+  return s;
+}
+// + > Groceries: what's running out or bought often and isn't on the list yet.
+function groceriesSheet(from) {
+  const put = (body) => async (s) => { const r = await POST('/api/grocery', body); s.close(); listed(r, `${body.name} on the list`); refresh(); };
+  const s = quickSheet({ title: 'Groceries', from, none: 'Type what to buy.', suggest: () => buyAgain(put), add: (name, s) => put({ name })(s),
+    foot: `<button type="button" class="btn sm qx" id="q-list">${icon('copy')}Add a list</button>`,
+    food: (f, s) => foodQtySheet(f, { title: 'Add to the grocery list', from: s }, async (x) => { listed(await POST('/api/grocery', { name: x.name, qty: x.qty, note: x.note }), `${x.name} on the list`); refresh(); }),
+    // With the photo scan on it sees food or a written list; without it, a list is read on the device.
+    cam: (s) => pickPhoto(true).then((file) => { if (file) { if (canScan()) snapPhoto('groceries', { file, from: s, to: 'buy' }); else readList(file, '', s); } }) });
+  $('#q-list', s.el).onclick = () => listSheet('', s);
+}
+const sameFoodKey = (n) => foodWords(n).sort().join(' ') || squash(n);
+async function buyAgain(put) {
+  const [list, kit, pr] = await Promise.all([GET('/api/grocery'), GET('/api/fridge').catch(() => []), GET('/api/prices').catch(() => ({ groups: [] }))]);
+  const skip = new Set(list.map((i) => sameFoodKey(i.name))), out = [];
+  const add = (name, sub, body, pid) => { const k = sameFoodKey(name); if (!skip.has(k)) { skip.add(k); out.push({ name, sub, pid, run: put({ name, ...body }) }); } };
+  const why = (it) => { const x = expInfo(it); return it.daily && it.daily.days <= 7 ? (it.daily.days <= 0 ? 'Not enough for today' : `Runs out ${dayName(it.daily.runout)}`) : it.level != null && it.level <= 0.25 ? 'Almost out' : x.d < 0 ? 'Expired' : ''; };
+  const food = kit.filter((it) => !it.meal), enough = new Set(food.filter((it) => !why(it)).map((it) => sameFoodKey(it.name)));
+  food.filter((it) => !enough.has(sameFoodKey(it.name))).forEach((it) => add(it.name, why(it), { qty: it.full || it.qty, aisle: it.aisle }, it.photo_id));
+  enough.forEach((k) => skip.add(k));
+  [...pr.groups].sort((a, b) => b.n - a.n).forEach((g) => add(g.name, g.n > 1 ? `Bought ${g.n} times` : 'Bought before', { aisle: g.aisle }));
+  return out;
+}
+// + > Kitchen: a receipt, a picture, or what's on the grocery list (one tap = bought).
+function kitchenSheet(from) {
+  const scan = canScan();
+  const s = quickSheet({ title: 'Put in my kitchen', from, none: 'Type what you have.',
+    top: `<div class="tiles two">${tile('q-rec', 'Receipt', 'receipt', 'recipe')}${scan ? tile('q-cam', 'Picture', 'camera', 'food') : tile('q-ready', 'Ready-made meal', 'box', 'meal')}</div>`,
+    foot: scan ? `<button type="button" class="btn sm qx" id="q-ready">${icon('box')}Ready-made meal</button>` : '',
+    suggest: async () => {
+      const [list, prefs] = await Promise.all([GET('/api/grocery'), GET('/api/varieties/prefs').catch(() => ({}))]);
+      return [...list].sort((a, b) => b.checked - a.checked).map((i) => ({ name: i.name, pid: i.photo_id, sub: [i.checked ? 'In your cart' : 'On your list', shortQty(i.qty)].filter(Boolean).join(' · '),
+        run: async (s) => { await stockItem(i.id, kindInfo(i.name, i.variety, prefs).kind); s.close(); refresh(); } }));
+    },
+    add: async (name, s) => { const r = await POST('/api/fridge', { name }); s.close(); toast(`${name} put away`, 6000, undoBtn(() => DEL(`/api/fridge/${r.id}`))); refresh(); },
+    food: (f, s) => foodQtySheet(f, { title: 'Put in my kitchen', withLoc: true, from: s }, async (x) => { const r = await POST('/api/fridge', x); toast(`${x.name} put away`, 6000, undoBtn(() => DEL(`/api/fridge/${r.id}`))); refresh(); }),
+    // A dish they cooked: one of their recipes, or just its name.
+    more: async (t) => [...recipeMatches(t, await GET('/api/recipes'), true).slice(0, 3).map((r) => ({ name: r.title, sub: 'A meal you cooked', pic: recipePic(r), go: true, run: (s) => mealSheet({ name: r.title, recipe_id: r.id, from: s }) })),
+      { name: `“${capFirst(t)}” as a meal`, sub: 'Something you cooked', pic: `<span class="ithumb qpic" aria-hidden="true">${icon('fork')}</span>`, go: true, run: (s) => mealSheet({ name: capFirst(t), from: s }) }] });
+  $('#q-rec', s.el).onclick = () => receiptImport(s);
+  $('#q-ready', s.el).onclick = () => readySheet({ from: s });
+  if (scan) $('#q-cam', s.el).onclick = () => pickPhoto(true).then((file) => { if (file) snapPhoto('groceries', { file, from: s }); });
+}
 async function viewGrocery(main) {
-  const [items, prefs, pg] = await Promise.all([GET('/api/grocery'), GET('/api/varieties/prefs').catch(() => ({})), GET('/api/prices/grocery').catch(() => ({}))]);
+  // The planned meals too, to say what an item is for (the list still shows without them).
+  const [items, prefs, pg, meals] = await Promise.all([GET('/api/grocery'), GET('/api/varieties/prefs').catch(() => ({})), GET('/api/prices/grocery').catch(() => ({})),
+    GET(`/api/plan?start=${todayISO()}&end=${addDays(todayISO(), 28)}`).catch(() => [])]);
+  const mealFor = (i) => { const p = i.recipe_id && meals.find((x) => x.recipe_id === i.recipe_id && !x.made_at && !x.leftover); return p ? `${i.recipe_title}, ${cap(dayName(p.date))}` : i.recipe_title; };
   const kinds = Object.fromEntries(items.map((i) => [i.id, kindInfo(i.name, i.variety, prefs)]));
   const open = items.filter((i) => !i.checked), done = items.filter((i) => i.checked);
   const byAisle = {};
@@ -4549,7 +4944,7 @@ async function viewGrocery(main) {
     : cart ? `<button class="check" data-chk="${i.id}" aria-label="${esc(i.name)} is in my cart" title="In my cart"></button>`
       : `<button class="check" data-chk="${i.id}" aria-label="Got ${esc(i.name)}: move to kitchen" title="Got it: move to the kitchen"></button>`;
   const li = (i) => `<li class="swipe" data-row="${i.id}" tabindex="0">${swipeBg('fridge', i.checked || !cart ? 'Got it' : 'In cart')}<div class="swipe-in">${chk(i)}
-    ${ithumb(i.name, i.photo_id)}<div class="grow"><div>${esc(i.name)}${kinds[i.id].show ? ` <span class="tag kind" title="${kinds[i.id].isUsual ? 'Your usual kind' : 'Kind'}">${esc(kinds[i.id].show)}${kinds[i.id].isUsual ? ' ★' : ''}</span>` : ''}${i.qty ? ` <span class="muted">· ${esc(i.qty)}</span>` : ''}</div>${i.recipe_title || i.note || i.need ? `<div class="sub">${esc([i.note, i.need && `meals need ${i.need}`, i.recipe_title && 'for ' + i.recipe_title].filter(Boolean).join(' · '))}</div>` : ''}${!i.checked ? priceHint(pg[i.id], byStore) : ''}</div>
+    ${ithumb(i.name, i.photo_id)}<div class="grow"><div>${esc(capFirst(i.name))}${kinds[i.id].show ? ` <span class="tag kind" title="${kinds[i.id].isUsual ? 'Your usual kind' : 'Kind'}">${esc(kinds[i.id].show)}${kinds[i.id].isUsual ? ' ★' : ''}</span>` : ''}${i.qty ? ` <span class="muted">· ${esc(shortQty(i.qty))}</span>` : ''}</div>${i.recipe_title || i.note || i.need ? `<div class="sub">${esc([mealFor(i), i.need && `meals need ${shortQty(i.need)}`, i.note].filter(Boolean).join(' · '))}</div>` : ''}${!i.checked ? priceHint(pg[i.id], byStore) : ''}</div>
     ${DOTS}</div></li>`;
   main.innerHTML = topbar('Grocery list', `${Object.keys(pg).length ? `<button class="btn sm ${byStore ? 'primary' : ''}" id="bystore" title="Group the list by where to buy each item" aria-pressed="${byStore}">${icon('tag')}<span>By store</span></button>` : ''}<button class="btn sm" id="pasteg" title="Add many items at once: type, paste, or read a screenshot of a list">${icon('plus')}<span>Add</span></button><button class="btn sm" id="copy" title="Copy as text">${icon('copy')}<span>Copy</span></button>`) + `
     <form id="add" class="row" style="margin-bottom:12px;flex-wrap:nowrap"><input type="text" id="g-name" placeholder="Add an item" autocomplete="off" style="flex:3">${amtField('', { id: 'g-qty', cls: 'inl' })}<button class="btn primary icon" aria-label="Add">${icon('plus')}</button></form>
@@ -4586,12 +4981,7 @@ async function viewGrocery(main) {
   const gotIt = async (id) => {
     const row = $(`[data-row="${id}"]`, main), c = row && $('[data-chk]', row);
     if (c) { c.classList.add('on'); c.innerHTML = icon('check'); row.classList.add('leaving'); }
-    try {
-      const res = await POST(`/api/grocery/${id}/to-fridge`, { variety: kinds[id].kind });
-      toast(res.fridge_id ? `${res.grocery.name} moved to the kitchen` : `${res.grocery.name} ticked off`, 6000, {
-        label: 'Undo', run: async () => { try { await POST(`/api/fridge/${res.fridge_id || 0}/unstock`, { grocery: res.grocery }); render(); } catch (err) { fail(err); } },
-      });
-    } catch (err) { fail(err); }
+    try { await stockItem(id, kinds[id].kind); } catch (err) { fail(err); }
     render();
   };
   const remove = async (it) => {
@@ -4635,39 +5025,7 @@ async function viewGrocery(main) {
     e.preventDefault();
     addPasted(t);
   });
-  async function addPasted(text, s) {
-    const list = text.split('\n').map((l) => l.replace(/^[-•*\s\u200b]+/, '').trim()).filter(Boolean).map((l) => {
-      const k = l.lastIndexOf(',');
-      if (k <= 0) return { name: l, qty: '' };
-      const f = fixIng({ qty: l.slice(k + 1), prep: '' });
-      return { name: l.slice(0, k).trim(), qty: amtJoin(f.qty, f.unit), ...(f.prep ? { note: f.prep } : {}) };
-    });
-    if (!list.length) return;
-    try {
-      const res = await POST('/api/grocery', { items: list });
-      if (s) s.close();
-      toast(`Added ${list.length} items`, 6000, { label: 'Undo', run: async () => { try { await POST('/api/grocery/undo', { added: res.added || [], merged: res.merged || [] }); render(); } catch (e) { fail(e); } } });
-      render();
-    } catch (e) { fail(e); }
-  }
-  // initial = text already in the box (lines read from a screenshot in the background are put in it)
-  const openList = (initial = '') => {
-    const s = sheet(`<h2>Add a list</h2><p class="muted">One item per line. Put the amount after a comma, like "Chicken breasts, 2 lb". Headings or blank lines are fine to leave out. Or read a screenshot of a list (Google Keep, a spreadsheet, notes), then check it before adding.</p><textarea id="pg" style="min-height:220px">${esc(initial)}</textarea><div class="row" style="margin-top:10px"><button class="btn" id="pg-shot" title="Screenshot or photo of a list. Read on this device, in the background.">${icon('camera')}From a screenshot</button><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="ok">Add</button></div>`);
-    $('#ok', s.el).onclick = () => addPasted($('#pg', s.el).value, s);
-    // Screenshot of a list: read on the device (web/receipt.js, no AI) in the background; Check it reopens this
-    // sheet with the lines in the box, for editing before Add.
-    $('#pg-shot', s.el).onclick = async () => {
-      const file = await pickPhoto(false); if (!file) return;
-      const before = $('#pg', s.el).value;
-      s.close();
-      bgRead({ kind: 'list', title: 'List', run: (p) => Receipt.readList(file, p), review: (lines) => {
-        if (!lines.length) return toast("Couldn't read a list in that picture", 4000);
-        openList((before.trim() ? before.trimEnd() + '\n' : '') + lines.join('\n'));
-        toast(`Read ${lines.length} item${lines.length === 1 ? '' : 's'}. Check them, then Add.`, 4000);
-      } });
-    };
-  };
-  $('#pasteg').onclick = () => openList();
+  $('#pasteg').onclick = () => listSheet();
   if ($('#bystore')) $('#bystore').onclick = () => { S.set('gByStore', !byStore); render(); };
   $('#copy').onclick = async () => {
     const txt = order.filter((a) => byAisle[a]).map((a) => `${a}\n` + byAisle[a].map((i) => `- ${i.name}${kinds[i.id].show ? ', ' + kinds[i.id].show : ''}${i.qty ? ' (' + i.qty + ')' : ''}`).join('\n')).join('\n\n');
@@ -4927,8 +5285,26 @@ function groceryEdit(it, prefs = {}, price = null, from = null) {
 // a date only needs typing to override the guess.
 const LOCS = [['fridge', 'Fridge', 'fridge'], ['freezer', 'Freezer', 'snow'], ['pantry', 'Pantry', 'box']];
 const LEVELS = [[1, 'Full'], [0.75, '¾'], [0.5, '½'], [0.25, '¼'], [0.1, 'Almost out']];
-// How full a container is: a small bar after the amount (level from the server: qty / full).
-const levelBar = (it) => (it.level == null || it.meal ? '' : `<span class="lvl${it.level <= 0.25 ? ' low' : ''}" title="About ${Math.round(it.level * 100)}% left of ${esc(it.full)}" aria-label="About ${Math.round(it.level * 100)}% left"><i style="width:${Math.max(4, Math.round(it.level * 100))}%"></i></span>`);
+// What's left of a kitchen row, as a bar: green = free, striped = saved for planned meals, empty = used already (level
+// from the server: qty / full). Amounts that can't be compared (a hold of "some", cups of a row in lb) show without it.
+function freeBar(it) {
+  const m = it.meal && mealLeft(it), pct = m && m.n ? Math.round(100 * m.free / m.n) : it.free_pct ?? null, wide = it.meal || it.level == null ? 100 : Math.max(4, Math.min(100, Math.round(it.level * 100)));
+  if (pct == null && (it.meal || it.level == null)) return '';
+  const free = Math.round(wide * (pct ?? 100) / 100), said = [wide < 100 && `About ${wide}% left of ${shortQty(it.full)}`, pct != null && pct < 100 && freeText(it)].filter(Boolean).join(', ');
+  return `<span class="fbar ${!it.meal && it.level != null && it.level <= 0.25 ? 'low' : ''}" role="img" aria-label="${esc(said || 'All free')}" ${said ? `title="${esc(said)}"` : ''}><i style="width:${free}%"></i><i class="kept" style="width:${wide - free}%"></i></span>`;
+}
+// "4 free" at the end of a row some of which is saved for meals, or None free. '' = nothing saved, or it can't be said.
+function freeText(it) {
+  if (it.meal) { const m = mealLeft(it); return !m || !m.held ? '' : m.free ? `${m.free} free` : 'None free'; }
+  return !it.held_qty || it.free_pct == null ? '' : it.free_pct > 0 ? `${shortQty(it.free_qty)} free` : 'None free';
+}
+// What it is saved for: "2 for Thu Egg fried rice", one line for each meal (an every-day one once).
+function heldLines(it) {
+  const by = new Map();
+  (it.planned || []).forEach((u) => { const k = u.leftover ? '' : u.title || 'a meal'; by.set(k, [...(by.get(k) || []), u]); });
+  const xs = [...by].map(([t, us]) => `${esc(shortQty(us[0].qty) || 'Some')} for ${esc(cap(dayName(us[0].date)))}${t ? ' ' + esc(t) : ''}${us.length > 1 ? ` and ${us.length - 1} more day${us.length === 2 ? '' : 's'}` : ''}`);
+  return [...xs.slice(0, 3), ...(xs.length > 3 ? [`and ${xs.length - 3} more meals`] : [])].map((t) => `<div class="held">${icon('lock')}<span>${t}</span></div>`).join('');
+}
 // How it was bought (server/shelf_life.py PACKAGES); it changes the use-by date. '' = fresh / not said.
 const PKGS = [['fresh', 'Fresh'], ['bag', 'Bag'], ['frozen', 'Frozen pack'], ['can', 'Can'], ['jar', 'Jar'], ['box', 'Box']];
 const pkgLabel = (k) => (PKGS.find((p) => p[0] === k) || [])[1] || '';
@@ -5000,8 +5376,8 @@ async function viewFridge(main) {
       return `<li class="fitem sel exp-${x.cls} ${on ? 'picked' : ''}" data-pick="${it.id}"><span class="check ${on ? 'on' : ''}" aria-hidden="true">${on ? icon('check') : ''}</span>
         ${ithumb(it.name, it.photo_id, false)}<div class="grow"><div>${esc(it.name)}${it.qty ? ` <span class="muted">· ${esc(it.qty)}</span>` : ''}</div>${it.note ? `<div class="sub">${esc(it.note)}</div>` : ''}${x.text ? `<span class="exp exp-${x.cls} inrow">${x.text}</span>` : ''}<div class="sub">${it.location === 'freezer' && it.frozen_at ? 'Frozen ' + fmtWhen(it.frozen_at) : (it.meal && !isReady(it) ? 'Made ' : 'Got ') + fmtWhen(it.purchased_at)}${it.opened_at && !it.meal ? ' · opened' : ''}</div></div>${ftype(it)}</li>`;
     }
-    return `<li class="fitem swipe exp-${x.cls}" data-fid="${it.id}" tabindex="0">${swipeBg('cart', 'Buy again')}<div class="swipe-in">${ithumb(it.name, it.photo_id)}<div class="grow"><div>${esc(it.name)}${it.qty ? ` <span class="muted">· ${esc(it.qty)}</span>` : ''}${levelBar(it)}</div>${it.note ? `<div class="sub">${esc(it.note)}</div>` : ''}
-      ${x.text ? `<span class="exp exp-${x.cls} inrow">${x.text}</span>` : ''}${runOut(it)}<div class="sub">${it.location === 'freezer' && it.frozen_at ? 'Frozen ' + fmtWhen(it.frozen_at) : (it.meal && !isReady(it) ? 'Made ' : 'Got ') + fmtWhen(it.purchased_at)}${it.opened_at && !it.meal ? ' · opened ' + fmtDay(it.opened_at, { month: 'short', day: 'numeric' }) : ''}${it.kind && !it.meal ? ' · ' + esc(it.kind) : ''}${it.package && !it.meal ? ' · ' + esc(pkgLabel(it.package)) : ''}${it.meal && it.stored ? ' · ' + esc(Reheat.storedLabel(it.stored).toLowerCase()) : ''}${it.expires_manual ? ' · date set by hand' : ''}${it.daily && !it.meal ? ' · every day in ' + esc(it.daily.uses.join(', ')) : ''}${(it.planned || []).length ? ` · <span class="held">for ${it.planned.map((u) => `${esc(u.title || 'a meal')} (${fmtDay(u.date, { weekday: 'short' })}${u.qty ? ', ' + esc(u.qty) : ''})`).join(', ')}</span>` : ''}</div></div>
+    return `<li class="fitem swipe exp-${x.cls}" data-fid="${it.id}" tabindex="0">${swipeBg('cart', 'Buy again')}<div class="swipe-in">${ithumb(it.name, it.photo_id)}<div class="grow"><div class="fname"><span>${esc(it.name)}${it.qty ? ` <span class="muted">· ${esc(shortQty(it.qty))}</span>` : ''}</span>${freeText(it) ? `<b class="${freeText(it) === 'None free' ? 'none' : ''}">${esc(freeText(it))}</b>` : ''}</div>${freeBar(it)}${heldLines(it)}${it.note ? `<div class="sub">${esc(it.note)}</div>` : ''}
+      ${x.text ? `<span class="exp exp-${x.cls} inrow">${x.text}</span>` : ''}${runOut(it)}<div class="sub">${it.location === 'freezer' && it.frozen_at ? 'Frozen ' + fmtWhen(it.frozen_at) : (it.meal && !isReady(it) ? 'Made ' : 'Got ') + fmtWhen(it.purchased_at)}${it.opened_at && !it.meal ? ' · opened ' + fmtDay(it.opened_at, { month: 'short', day: 'numeric' }) : ''}${it.kind && !it.meal ? ' · ' + esc(it.kind) : ''}${it.package && !it.meal ? ' · ' + esc(pkgLabel(it.package)) : ''}${it.meal && it.stored ? ' · ' + esc(Reheat.storedLabel(it.stored).toLowerCase()) : ''}${it.expires_manual ? ' · date set by hand' : ''}${it.daily && !it.meal ? ' · every day in ' + esc(it.daily.uses.join(', ')) : ''}</div></div>
       ${ftype(it)}${DOTS}</div></li>`;
   };
   const nSel = fsel ? fsel.size : 0;
@@ -5628,7 +6004,9 @@ function scanGrocerySheet(items, blob, opts) {
     <div class="grow stack" style="gap:6px"><div class="grid2"><input type="text" class="sc-n" value="${esc(it.name)}" aria-label="Item">${amtField(it.qty, { cls: 'sc-q' })}</div>
     <div class="row" style="gap:8px"><select class="sc-l" style="width:auto">${LOCS.map(([k, l]) => `<option value="${k}" ${it.location === k ? 'selected' : ''}>${l}</option>`).join('')}</select><span class="muted sc-x" style="font-size:.8rem"></span></div>
     ${it.raw ? `<small class="muted">On the receipt: ${esc(it.raw)}${paidOf(it.raw) ? ` · <b>${money(paidOf(it.raw))}</b>` : ''}${knownOf(it.raw) ? ' · your name for it' : ''}</small>` : ''}</div></li>`;
+  let buy = opts.to === 'buy'; // a picture (not a receipt) can also be of things to buy
   const s = sheet(`<h2>${icon(opts.receipt ? 'cart' : 'camera')} Found ${items.length} item${items.length === 1 ? '' : 's'}${opts.receipt ? ' on the receipt' : ''}</h2>
+    ${opts.receipt ? '' : `<div class="gbtns two" id="sc-to" role="group" aria-label="What to do with them">${[['have', 'I have it'], ['buy', 'To buy']].map(([k, l]) => `<button type="button" class="chip gbtn" data-to="${k}">${l}</button>`).join('')}</div>`}
     <p class="muted" style="margin-top:0">Untick anything wrong, fix names or amounts, then add.${prices.length ? ' A name you fix is remembered for the next receipt.' : ''}</p>
     ${opts.receipt ? `<div class="grid2" style="margin-bottom:8px"><label class="f"><span>Bought on</span><input type="date" id="sc-date" value="${opts.date}" max="${todayISO()}"></label>
       ${prices.length ? `<label class="f"><span>Store</span><input type="text" id="sc-store" list="sc-stores" value="${esc(opts.store)}" placeholder="e.g. Giant" autocomplete="off"><datalist id="sc-stores"></datalist></label>` : ''}</div>
@@ -5643,14 +6021,17 @@ function scanGrocerySheet(items, blob, opts) {
       const it = items[li.dataset.i], loc = $('.sc-l', li).value;
       $('.sc-x', li).textContent = expInfo({ location: loc, expires_at: it.expires[loc] }).text;
       li.classList.toggle('off', !$('.sc-on', li).checked);
+      $('.sc-l', li).parentElement.hidden = buy;
     });
+    $$('#sc-to [data-to]', s.el).forEach((b) => { const on = (b.dataset.to === 'buy') === buy; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
     const n = $$('.sc-on', s.el).filter((c) => c.checked).length, pr = $('#sc-pr', s.el)?.checked;
     const nc = $$('.sc-cart', s.el).filter((c) => c.checked).length;
     $$('.sc-cart', s.el).forEach((c) => c.closest('li').classList.toggle('off', !c.checked));
-    $('#sc-add', s.el).textContent = n ? `Add ${n} to kitchen` : pr ? 'Save prices' : nc ? 'Clear cart items' : 'Nothing ticked';
+    $('#sc-add', s.el).textContent = n ? (buy ? `Add ${n} to list` : `Add ${n} to kitchen`) : pr ? 'Save prices' : nc ? 'Clear cart items' : 'Nothing ticked';
     $('#sc-add', s.el).disabled = !n && !pr && !nc;
   };
   s.el.addEventListener('change', upd); upd();
+  if ($('#sc-to', s.el)) $('#sc-to', s.el).onclick = (e) => { const b = e.target.closest('[data-to]'); if (b) { buy = b.dataset.to === 'buy'; upd(); } };
   // The store read off the receipt's top, matched to one already used ("Kimberton Whole Fo" -> the saved name).
   if ($('#sc-store', s.el)) GET('/api/prices/stores').then((known) => {
     $('#sc-stores', s.el).innerHTML = known.map((k) => `<option value="${esc(k)}">`).join('');
@@ -5658,12 +6039,17 @@ function scanGrocerySheet(items, blob, opts) {
     if (m) $('#sc-store', s.el).value = m;
   }).catch(() => {});
   if ($('#sc-meal', s.el)) $('#sc-meal', s.el).onclick = () => snapPhoto('meal', { ...opts, blob, again: s });
-  $('#sc-add', s.el).onclick = async () => {
+  $('#sc-add', s.el).onclick = () => once('found', async () => {
     const chosen = $$('.scanrow', s.el).filter((li) => $('.sc-on', li).checked)
       .map((li) => ({ name: $('.sc-n', li).value.trim(), qty: amtValue($('.sc-q', li)), location: $('.sc-l', li).value })).filter((x) => x.name);
     const savePrices = $('#sc-pr', s.el)?.checked, store = $('#sc-store', s.el)?.value.trim();
     if (savePrices && !store) { toast('Which store is the receipt from?'); $('#sc-store', s.el).focus(); return; }
     try {
+      if (buy) {
+        const r = await POST('/api/grocery', { items: chosen.map(({ name, qty }) => ({ name, qty })) });
+        s.close(); listed(r, `${chosen.length} item${chosen.length === 1 ? '' : 's'} on the list`);
+        return refresh();
+      }
       let said = '';
       if (savePrices) {
         // Every priced line, food or not; a name fixed above is used for its line.
@@ -5690,7 +6076,7 @@ function scanGrocerySheet(items, blob, opts) {
       // A picture taken from the food diary: it's in the kitchen now, and some of it may be what's being eaten.
       if (opts.diary && !opts.receipt && r.ids.length) eatOffer(r.ids.map((id, i) => ({ id, ...chosen[i] })), opts, blob);
     } catch (e) { fail(e); }
-  };
+  });
 }
 // After a food diary picture went to the kitchen: log some of it now. The amount eaten comes off the kitchen
 // (logSheet's kitchen step). With one item the picture goes with it, as that food's picture.
@@ -5885,40 +6271,141 @@ async function viewPlan(main) {
   };
 }
 // Dinner is what gets planned most, so it's the default for anything that suits it or doesn't say.
-const planSlot = (r) => (isDrink(r) ? 'Drinks' : !goodFor(r).length || goodFor(r).includes('Dinner') ? 'Dinner' : goodFor(r)[0]);
-// Cook it = shop for it and cook that day (as before). Leftovers = eat servings of a cooked meal in My kitchen:
-// nothing to buy, and the servings are set aside on the kitchen row until Ate it.
-async function planSheet({ date, recipe, leftoverId, from }) {
-  let mode = leftoverId ? 'lo' : 'cook';
-  const s = sheet(`<h2>Plan a meal</h2><div class="stack">
-    <div class="seg" id="p-mode"><button type="button" data-m="cook">Cook it</button><button type="button" data-m="lo">Ready to eat<span id="p-lon"></span></button></div>
-    <div class="grid3"><label class="f"><span>Date</span><input type="date" id="p-d" value="${date}"></label>
-      <label class="f"><span>Meal</span><select id="p-s">${SLOTS.map((x) => `<option ${x === planSlot(recipe) ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
-      <label class="f"><span id="p-nl">Servings</span><input type="number" id="p-n" step="0.5" min="0.5" value="${recipe ? recipe.servings || 2 : 2}"></label></div>
-    <div id="p-cook" class="stack">
-      <label class="row" style="gap:8px"><input type="checkbox" id="p-rep"><span>Every day from this date <small class="muted">(like a morning coffee: shows how long the kitchen's stock lasts)</small></span></label>
-      ${recipe ? `<div class="modserv"><div class="grow"><span class="sub muted">Recipe</span><b style="display:block">${esc(recipe.title)}</b></div></div>`
-      : `<input type="search" id="p-q" placeholder="Search recipes"><div class="row" style="gap:8px"><span class="muted grow" style="font-size:.8rem">What you have the ingredients for is listed first:</span>${newChip()}</div><ul class="list picklist" id="p-res"></ul>`}</div>
-    <div id="p-lo" class="stack" hidden><div class="muted" style="font-size:.8rem">Leftovers and ready-made meals in My kitchen. Pick one to eat on this day:</div><ul class="list picklist" id="p-lores"><li class="muted">Loading...</li></ul></div>
-    <div class="row end"><button class="btn" data-close>Cancel</button>${recipe ? '<button class="btn primary" id="p-go">Add to plan</button>' : ''}</div></div>`, { from });
-  // Picking from the list moves the meal to suit the recipe, unless it was already chosen.
-  let mealPicked = false;
-  $('#p-s', s.el).onchange = () => { mealPicked = true; };
-  const add = async (rid) => {
-    try {
-      const rep = $('#p-rep', s.el).checked;
-      const res = await POST('/api/plan', { date: $('#p-d', s.el).value, slot: $('#p-s', s.el).value, recipe_id: rid, servings: Number($('#p-n', s.el).value) || 2, ...(rep ? { repeat: 'daily' } : {}) });
-      s.close();
-      // Undo takes the meal off the plan (which frees its fridge stock) and its items off the grocery list.
-      toast(`${rep ? 'Planned every day' : 'Planned'}. ${res.shop ? cap(shopText(res.shop)) : ''}`, 6000, { label: 'Undo', run: async () => { try { await DEL(`/api/plan/${res.id}${rep ? '?stop=true' : ''}`); if (res.shop) await undoGrocery(res.shop); render(); } catch (e) { fail(e); } } });
-      if (location.hash.startsWith('#/plan')) render();
-    } catch (e) { fail(e); }
+const planSlot = (r) => (isDrink(r) ? 'Drinks' : !goodFor(r).length && r?.category === 'Breakfast' ? 'Breakfast' : !goodFor(r).length || goodFor(r).includes('Dinner') ? 'Dinner' : goodFor(r)[0]);
+// Put a meal on the plan. With a recipe: Plan it (planRecipe). With a meal that waits in My kitchen: planReady. Else pick
+// the recipe first. mods: changes to the recipe ({ skip, swap, add }), used for what it takes and what to buy.
+function planSheet({ date, recipe, leftoverId, mods, from }) {
+  if (leftoverId) return planReady({ date, leftoverId, from });
+  return recipe ? planRecipe({ date, recipe, mods, from }) : pickRecipe({ date, from });
+}
+// The next five days as chips, then any other date. pick(iso) runs when another day is chosen.
+function dayPicker(box, date, pick) {
+  const draw = () => {
+    const near = [0, 1, 2, 3, 4].map((n) => addDays(todayISO(), n)), far = !near.includes(date), had = box.contains(document.activeElement);
+    box.innerHTML = near.map((d) => `<button type="button" class="daychip ${d === date ? 'on' : ''}" data-day="${d}" aria-pressed="${d === date}" aria-label="${d === near[0] ? 'Today, ' : ''}${fmtDay(d)}">${fmtDay(d, { weekday: 'short' })}<small>${Number(d.slice(8))}</small></button>`).join('')
+      + `<label class="daychip ${far ? 'on' : ''}">${far ? `${fmtDay(date, { month: 'short' })}<small>${Number(date.slice(8))}</small>` : `${icon('cal')}<small>Other</small>`}<input type="date" value="${date}" aria-label="Another date"></label>`;
+    if (had) $('.on, .on input', box)?.focus();
   };
-  // An every-day meal is usually one serving (one coffee); 2 is the dinner default. Typed-in servings stay.
+  const set = (d) => { if (d && d >= '2000' && d !== date) { date = d; draw(); pick(d); } };
+  box.onclick = (e) => {
+    const b = e.target.closest('[data-day]');
+    if (b) set(b.dataset.day);
+    else if (e.target.type === 'date') try { e.target.showPicker(); } catch { /* opens by itself */ }
+  };
+  box.onchange = (e) => { if (e.target.type === 'date') set(e.target.value); };
+  draw();
+}
+const dayName = (d) => (d === todayISO() ? 'today' : d > todayISO() && d < addDays(todayISO(), 7) ? fmtDay(d, { weekday: 'short' }) : fmtDay(d, { month: 'short', day: 'numeric' }));
+// To the week a day is in, on the Plan page.
+function showPlan(day) { S.set('planWeek', weekStart(day)); if (location.hash === '#/plan') render(); else location.hash = '#/plan'; }
+// Plan it: the day, what is saved for it from the kitchen and what goes on the grocery list (/api/plan/preview works
+// that out without saving; a row that's unticked is sent as skip). Servings, the meal and Every day are behind one
+// button. A PC server from before the preview plans it as it always did, without the two lists.
+function planRecipe({ date, recipe: r, mods, from }) {
+  const today = todayISO(), off = new Set(); // unticked: 'have:key', 'buy:key'. Kept when the day or the servings change
+  let n = Number(r.servings) || 2, typed = false, slot = planSlot(r), rep = false;
+  let got = null, err = '', plain = false, seq = 0, timer = 0, busy = null, free = null;
+  const s = sheet(`<div class="planhead">${recipePic(r).replace('qpic', 'qpic lg')}<div class="grow"><h2>${esc(r.title)}</h2><button type="button" class="btn sm" id="p-more" aria-expanded="false" aria-controls="p-box"></button></div>
+      <button type="button" class="favbtn ${r.favorite ? 'on' : ''}" data-fav="${r.id}" aria-pressed="${!!r.favorite}" aria-label="Star" title="Star">${icon('star')}</button></div>
+    <div class="stack planbox" id="p-box" hidden><div class="grid2"><div class="f"><span>Servings</span><div class="stepper"><button type="button" id="p-m" aria-label="Fewer">−</button>${stepInp('p-n', 'Servings')}<button type="button" id="p-p" aria-label="More">+</button></div></div>
+        <label class="f"><span>Meal</span><select id="p-s">${SLOTS.map((x) => `<option ${x === slot ? 'selected' : ''}>${x}</option>`).join('')}</select></label></div>
+      <label class="switch"><input type="checkbox" id="p-rep"><i></i><span>Every day <small class="muted">from this day on, like a morning coffee</small></span></label></div>
+    <div class="daychips" id="p-days" role="group" aria-label="Day"></div>
+    <div id="p-need"></div>
+    <div class="row"><button type="button" class="btn sm" id="p-lo" hidden></button><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" id="p-go">Plan it</button></div>`, { from });
+  const need = $('#p-need', s.el), more = $('#p-more', s.el), go = $('#p-go', s.el);
+  const body = () => ({ date, slot, recipe_id: r.id, servings: n, ...(rep ? { repeat: 'daily' } : {}), ...(mods ? { mods } : {}) });
+  const label = () => { more.innerHTML = `${fmtNum(n)} serving${n <= 1 ? '' : 's'}, ${slot.toLowerCase()}${rep ? ', every day' : ''}${icon('down')}`; };
+  const row = (side, x) => {
+    const k = `${side}:${x.key}`, on = !off.has(k);
+    return `<button type="button" class="need" data-k="${esc(k)}" aria-pressed="${on}">${itemPic(x.item)}<span class="grow"><b>${esc(capFirst(x.item))}</b> <span class="muted">${esc(shortQty(x.list_qty || x.qty))}</span>${x.why ? `<span class="why">${esc(shortQty(x.why))}</span>` : ''}</span><span class="check ${on ? 'on' : ''}" aria-hidden="true">${icon('check')}</span></button>`;
+  };
+  const paint = () => {
+    const wait = !got && !err, part = (side, cls, ic, t, xs, end = '') => (xs.length || end ? `<div class="needs ${cls}"><h3>${icon(ic)}${t}</h3>${xs.map((x) => row(side, x)).join('')}${end}</div>` : '');
+    need.classList.toggle('stale', !wait && !!busy);
+    if (plain) need.innerHTML = '';
+    else if (wait) need.innerHTML = '<p class="muted"><span class="spinner sm"></span> Checking your kitchen</p>';
+    else if (err) need.innerHTML = `<p class="muted">${esc(err)}. <button type="button" class="linkbtn" id="p-again">Try again</button></p>`;
+    else {
+      need.innerHTML = part('have', 'have', 'lock', 'Save from my kitchen', got.have) + part('buy', 'buy', 'cart', 'Add to groceries', got.buy,
+        (got.low || []).length ? `<p class="why">Running low, so also: ${esc(got.low.map((x) => x.item).join(', '))}</p>` : '') || '<p class="muted">Nothing to save or buy.</p>';
+    }
+  };
+  // Asked again a moment after the last change; only the newest answer counts. Plan it waits for it.
+  let release = null;
+  const ask = (ms = 350) => {
+    label();
+    if (plain) return;
+    clearTimeout(timer); if (release) release();
+    const my = ++seq;
+    busy = new Promise((done) => {
+      release = done;
+      timer = setTimeout(async () => {
+        try { const x = await POST('/api/plan/preview', body()); if (my === seq) { got = x; err = ''; } } catch (e) {
+          if (my === seq) { if ([404, 405].includes(e.status)) plain = true; else err = e.message; }
+        }
+        if (my === seq) { busy = null; if (s.open) paint(); }
+        done();
+      }, ms);
+    });
+    paint();
+  };
+  need.onclick = (e) => {
+    if (e.target.closest('#p-again')) { err = ''; got = null; return ask(0); }
+    const b = e.target.closest('[data-k]'); if (!b) return;
+    const k = b.dataset.k, on = off.has(k);
+    if (on) off.delete(k); else off.add(k);
+    b.setAttribute('aria-pressed', on); $('.check', b).classList.toggle('on', on);
+  };
+  more.onclick = () => { const b = $('#p-box', s.el); b.hidden = !b.hidden; more.setAttribute('aria-expanded', !b.hidden); };
+  const show = typedStep($('#p-n', s.el), () => n, (v) => { typed = true; if (v !== n) { n = v; ask(); } });
+  const step = (v) => { typed = true; n = v; show(); ask(); };
+  $('#p-m', s.el).onclick = () => step(n > 1 ? Math.max(1, Math.ceil(n) - 1) : 0.5);
+  $('#p-p', s.el).onclick = () => step(n < 1 ? 1 : Math.floor(n) + 1);
+  $('#p-s', s.el).onchange = (e) => { slot = e.target.value; label(); };
+  // An every-day meal is usually one serving (one coffee), unless the servings were set here.
+  $('#p-rep', s.el).onchange = (e) => { rep = e.target.checked; if (!typed) { n = rep ? 1 : Number(r.servings) || 2; show(); } ask(); };
+  dayPicker($('#p-days', s.el), date, (d) => { date = d; ask(); });
+  go.onclick = () => once('plan', async () => {
+    go.disabled = true;
+    try {
+      while (busy) await busy;
+      if (!s.open) return;
+      const keys = got ? [...got.have.map((x) => 'have:' + x.key), ...got.buy.map((x) => 'buy:' + x.key)] : [], skip = [...off].filter((k) => keys.includes(k));
+      const res = await POST('/api/plan', { ...body(), ...(skip.length ? { skip } : {}) }), shop = res.shop, day = date;
+      s.close();
+      const saved = shop ? shop.from_fridge.length : 0, buy = shop ? shop.ids.length : 0;
+      // Undo takes the meal off the plan (which frees its kitchen stock) and its items off the grocery list.
+      toast([`Planned ${rep ? 'every day' : 'for ' + dayName(day)}`, saved && `${saved} saved`, buy && `${buy} to buy`].filter(Boolean).join(', '), 7000,
+        [{ label: 'View', run: () => showPlan(day) }, undoBtn(async () => { await DEL(`/api/plan/${res.id}${rep ? '?stop=true' : ''}`); if (shop) await POST('/api/grocery/undo', { added: shop.added || [], merged: shop.merged || [] }); })]);
+      refresh();
+    } catch (e) { fail(e); } finally { go.disabled = false; }
+  });
+  // Some of this recipe is in the kitchen already: eat that instead.
+  GET('/api/fridge').then((all) => {
+    free = all.filter((it) => it.meal && it.recipe_id === r.id && (mealLeft(it) ? mealLeft(it).free > 0 : true));
+    const b = $('#p-lo', s.el), c = free.reduce((t, it) => t + (mealLeft(it)?.free || 0), 0);
+    if (!free.length) return;
+    b.hidden = false; b.innerHTML = `${icon('box')}Ready to eat${c ? ` (${c} left)` : ''}`;
+    b.onclick = () => planReady({ date, recipe: r, from: s });
+  }).catch(() => {});
+  ask(0);
+  return s;
+}
+// Eat servings of a meal in My kitchen that day (leftovers, or a ready-made one): nothing to buy, and the servings are
+// set aside on the kitchen row until Ate it.
+function planReady({ date, recipe, leftoverId, from }) {
+  // One serving (or container) each, not the whole batch a recipe makes.
+  const s = sheet(`<h2>Ready to eat</h2><p class="muted" style="margin-top:0">Leftovers and ready-made meals in My kitchen. Tap one to eat it that day.</p>
+    <div class="daychips" id="p-days" role="group" aria-label="Day"></div>
+    <div class="grid2" style="margin:12px 0 4px"><label class="f"><span>Meal</span><select id="p-s">${SLOTS.map((x) => `<option ${x === planSlot(recipe) ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
+      <label class="f"><span>How many</span><input type="number" id="p-n" step="0.5" min="0.5" value="${Math.max(1, (state.profiles || []).length)}"></label></div>
+    <ul class="list picklist" id="p-lores"><li class="muted">Loading...</li></ul>
+    <div class="row end"><button class="btn" data-close>Cancel</button></div>`, { from });
+  dayPicker($('#p-days', s.el), date, (d) => { date = d; });
   let nTyped = false;
   $('#p-n', s.el).oninput = () => { nTyped = true; };
-  $('#p-rep', s.el).onchange = (e) => { if (!nTyped) $('#p-n', s.el).value = e.target.checked ? 1 : recipe ? recipe.servings || 2 : 2; };
-  // Leftovers: kitchen meal rows, this recipe's (or the one just saved) first.
+  // This recipe's (or the one just saved) first.
   let meals = [];
   const loList = () => {
     const rank = (it) => (it.id === leftoverId ? 0 : recipe && it.recipe_id === recipe.id ? 1 : 2);
@@ -5930,50 +6417,26 @@ async function planSheet({ date, recipe, leftoverId, from }) {
     }).join('') || '<li class="muted">No meals in My kitchen yet. After Made it, save the leftovers, or add ready-made meals below.</li>';
     $('#p-lores', s.el).insertAdjacentHTML('beforeend', `<li data-addready style="cursor:pointer"><div class="grow"><b>Add ready-made meals</b><div class="sub">A delivery box (Factor, CookUnity...) or food from family</div></div>${GO}</li>`);
   };
-  const setMode = (m) => {
-    mode = m;
-    $$('#p-mode [data-m]', s.el).forEach((x) => x.classList.toggle('on', x.dataset.m === m));
-    $('#p-cook', s.el).hidden = m !== 'cook'; $('#p-lo', s.el).hidden = m !== 'lo';
-    if ($('#p-go', s.el)) $('#p-go', s.el).hidden = m !== 'cook';
-    // Leftovers: one serving (or container) each, not the whole batch the recipe makes.
-    $('#p-nl', s.el).textContent = m === 'lo' ? 'How many' : 'Servings';
-    if (!nTyped) $('#p-n', s.el).value = m === 'lo' ? Math.max(1, (state.profiles || []).length) : recipe ? recipe.servings || 2 : 2;
-  };
-  $('#p-mode', s.el).onclick = (e) => { const b = e.target.closest('[data-m]'); if (b) setMode(b.dataset.m); };
-  setMode(mode);
   $('#p-lores', s.el).onclick = async (e) => {
-    if (e.target.closest('[data-addready]')) return readySheet({ date: $('#p-d', s.el).value, from: s });
+    if (e.target.closest('[data-addready]')) return readySheet({ date, from: s });
     const li = e.target.closest('[data-lo]'); if (!li) return;
     const it = meals.find((x) => x.id === Number(li.dataset.lo)); if (!it) return;
     const c = mealLeft(it);
     let n = Number($('#p-n', s.el).value) || 1;
     if (c && c.free <= 0) return toast(`All of ${it.name} is already planned`);
     if (c && n > c.free) n = c.free;
-    const d = $('#p-d', s.el).value, asked = Number($('#p-n', s.el).value) || 1;
-    try {
+    const d = date, asked = Number($('#p-n', s.el).value) || 1;
+    once('plan', async () => { try {
       const res = await POST('/api/plan', { date: d, slot: $('#p-s', s.el).value, leftover_id: it.id, servings: n });
       s.close();
-      toast(`Planned ${res.take || 'leftovers'} of ${it.name} for ${fmtDay(d)}${n < asked && nTyped ? " (all that's left)" : ''}`, 6000, { label: 'Undo', run: async () => { try { await DEL(`/api/plan/${res.id}`); render(); } catch (err) { fail(err); } } });
-      render();
-    } catch (err) { fail(err); }
+      toast(`Planned ${res.take || 'leftovers'} of ${it.name} for ${dayName(d)}${n < asked && nTyped ? " (all that's left)" : ''}`, 7000, [{ label: 'View', run: () => showPlan(d) }, undoBtn(() => DEL(`/api/plan/${res.id}`))]);
+      refresh();
+    } catch (err) { fail(err); } });
   };
   GET('/api/fridge').then((all) => {
     meals = all.filter((it) => it.meal);
-    const mine = recipe ? meals.filter((it) => it.recipe_id === recipe.id).length : meals.length;
-    $('#p-lon', s.el).textContent = mine ? ` (${mine})` : '';
     loList();
   }).catch(() => { $('#p-lores', s.el).innerHTML = '<li class="muted">Couldn\'t load My kitchen.</li>'; });
-  if (recipe) { $('#p-go', s.el).onclick = () => add(recipe.id); return; }
-  const ideas = await GET('/api/ideas?limit=-1'); // every recipe, so the search finds any of them
-  const show = (q) => { $('#p-res', s.el).innerHTML = (!q && state.tryNew ? mainsFirst(ideas.filter((r) => !r.times)) : ideas.filter((r) => r.title.toLowerCase().includes(q.toLowerCase()))).slice(0, 50).map((r) => `<li data-r="${r.id}" style="cursor:pointer"><div class="grow">${esc(r.title)}<div class="sub">${[esc(r.category), haveText(r), r.last_eaten ? 'last eaten ' + fmtDay(r.last_eaten) : ''].filter(Boolean).join(' · ')}</div></div>${PLUS}</li>`).join(''); };
-  show('');
-  $('#p-q', s.el).oninput = (e) => show(e.target.value);
-  $('[data-trynew]', s.el).onclick = (e) => {
-    state.tryNew = !state.tryNew; ideaDeck.start = 0;
-    e.currentTarget.classList.toggle('on', state.tryNew); e.currentTarget.setAttribute('aria-pressed', String(state.tryNew));
-    show($('#p-q', s.el).value);
-  };
-  $('#p-res', s.el).onclick = (e) => { const li = e.target.closest('[data-r]'); if (!li) return; const r = ideas.find((x) => x.id === Number(li.dataset.r)); if (!mealPicked) $('#p-s', s.el).value = planSlot(r); add(r.id); };
 }
 
 // ------------------------------------------------------------------ LEFTOVERS: thaw and reheat
@@ -6052,12 +6515,13 @@ async function viewDiary(main, [routeDay] = []) {
     bindProfileChips(main);
     return;
   }
-  const [entries, hist, plan2, fridge, ideas] = await Promise.all([
+  const [entries, hist, plan2, fridge, ideas, water] = await Promise.all([
     pid ? GET(`/api/diary?profile_id=${pid}&start=${day}`) : [],
     pid ? GET(`/api/diary?profile_id=${pid}&start=${from}&end=${day}`) : [],
     GET(`/api/plan?start=${day}&end=${isToday ? addDays(day, 1) : day}`).catch(() => []),
     isToday ? GET('/api/fridge').catch(() => []) : [],
     isToday ? GET('/api/ideas?limit=-1').catch(() => []) : [],
+    !other && hasWater() ? GET(`/api/water?profile_id=${pid}&date=${day}`).catch(() => null) : null,
   ]);
   if (isToday) loadIdeas(ideas, 4);
   const plan = plan2.filter((x) => x.date === day);
@@ -6087,7 +6551,7 @@ async function viewDiary(main, [routeDay] = []) {
       ${sub ? `<span>${sub}</span>` : ''}${isToday ? '' : '<button class="btn sm" id="dt">Back to today</button>'}${other ? '' : `<button class="btn primary" id="log">${icon('plus')}Log food</button>`}</div>
     ${viewingBanner()}
     <div class="cols">
-      <div class="stack">${calorieCard(p, entries, { cheer: isToday && !other })}${diaryDay(entries, p, isToday, !other, pics)}</div>
+      <div class="stack">${calorieCard(p, entries, { cheer: isToday && !other })}${water && water.on ? waterCard(water) : ''}${diaryDay(entries, p, isToday, !other, pics)}</div>
       <div class="stack">
         ${plan.length || isToday ? `<div class="card"><div class="section-title" style="margin-top:0"><h2><span aria-hidden="true">🍽️</span> On the menu</h2><a class="btn sm" href="#/plan">Plan</a></div>
           ${plan.length ? `<ul class="list">${menu}</ul>` : `<p class="muted">Nothing planned yet. Pick an idea below or open the planner.</p>`}
@@ -6106,8 +6570,9 @@ async function viewDiary(main, [routeDay] = []) {
   $('#dp').onclick = () => go(addDays(day, -1)); $('#dn').onclick = () => go(addDays(day, 1));
   $('#dd').onchange = (e) => e.target.value && go(e.target.value);
   if ($('#dt')) $('#dt').onclick = () => go(todayISO());
-  if ($('#log')) $('#log').onclick = () => logChooser({ date: day });
-  $$('[data-logslot]', main).forEach((b) => b.onclick = () => logChooser({ date: day, slot: b.dataset.logslot }));
+  if ($('#w-8', main)) { $('#w-8', main).onclick = () => drink(day, 8); $('#w-more', main).onclick = () => waterSheet({ date: day }); }
+  if ($('#log')) $('#log').onclick = () => logSheet({ date: day });
+  $$('[data-logslot]', main).forEach((b) => b.onclick = () => logSheet({ date: day, slot: b.dataset.logslot }));
   $$('[data-day]', main).forEach((li) => li.onclick = () => go(li.dataset.day));
   bindIdeas();
   $$('[data-toss]', main).forEach((li) => { const it = useSoon.find((i) => String(i.id) === li.dataset.toss); itemGestures(li, {
@@ -6232,7 +6697,7 @@ const TARGET_MODES = [['standard', 'Standard day'], ['general', 'General profile
 const AGE_BANDS = ['18-34', '35-54', '55+'];
 function targetsCard(p, other) {
   if (other && !p.share_profile) return `<h2>Daily targets</h2><p class="muted">${esc(p.name)} keeps their details and targets to themselves.</p>`;
-  const st = p.stats || {}, mode = st.mode || 'own';
+  const st = p.stats || {}, mode = st.mode || 'own', water = (!other && p.water_on && p.water_goal_oz) || st.water_oz; // their own goal, else by weight
   const kv = (v, label) => (v == null ? '' : `<div><b>${v}</b><span>${label}</span></div>`);
   const pick = other ? '' : `<div class="seg" id="t-mode" style="margin:8px 0 10px">${TARGET_MODES.map(([k, l]) => `<button type="button" data-tm="${k}" class="${mode === k ? 'on' : ''}">${l}</button>`).join('')}</div>`;
   const why = {
@@ -6250,7 +6715,7 @@ function targetsCard(p, other) {
     <div class="kv">${kv(st.target_kcal, `kcal / day${mode === 'own' ? ` to ${st.direction < 0 ? 'lose' : st.direction > 0 ? 'gain' : 'maintain'}` : ''}`)}
       ${mode === 'own' ? kv(st.tdee, 'maintenance kcal') + kv(st.bmr, 'resting burn (BMR)') : ''}
       ${kv(st.protein_g != null ? `${st.protein_g} g` : null, 'protein')}${kv(st.carbs_g != null ? `${st.carbs_g} g` : null, 'carbs')}${kv(st.fat_g != null ? `${st.fat_g} g` : null, 'fat')}${kv(st.added_sugar_g != null ? `${st.added_sugar_g} g` : null, 'added sugar at most')}
-      ${mode === 'own' ? kv(st.bmi, 'BMI') : ''}${kv(st.water_oz != null ? `${st.water_oz} oz` : null, 'water')}
+      ${mode === 'own' ? kv(st.bmi, 'BMI') : ''}${kv(water != null ? `${ozText(water)} oz` : null, 'water')}
       ${st.weeks_to_goal ? kv(st.weeks_to_goal, 'weeks to goal') : ''}</div>
     <h3 style="margin-top:14px">Per meal</h3><div class="kv">${Object.entries(st.per_meal || {}).map(([k, v]) => `<div><b>${v}</b><span>${k}</span></div>`).join('')}</div>
     ${st.floor_applied ? '<p class="banner" style="margin-top:12px">The pace you picked would go below a safe minimum, so the target is held at the floor. A slower pace is gentler.</p>' : ''}
@@ -6649,7 +7114,7 @@ if (/^#(setup|invite)=/.test(location.hash)) {
   const q = new URLSearchParams(location.search);
   const shared = q.get('url') || ((q.get('text') || '').match(/https?:\/\/\S+/) || [])[0];
   if (q.has('url') || q.has('text') || q.has('title')) history.replaceState(null, '', location.pathname + (shared ? '#/recipe/new' : location.hash));
-  if (shared) state.importUrl = shared;
+  if (shared) state.newRecipe = { url: shared };
 }
 render();
 syncHistory(); // a reload can land on a sheet's history entry with no sheet open

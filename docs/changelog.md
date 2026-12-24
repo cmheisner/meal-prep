@@ -3,8 +3,23 @@
 ## 2026-12-23: One + button to add things, and Back and Cancel always in the same place
 
 - **The + button**: a big round + in the middle of the bar at the bottom of the phone (Add at the top of the menu on a
-  computer). It opens Snap, Food, Recipe, Plan a meal, Groceries and Kitchen. The bar is now Diary, Recipes, Plan, +, Grocery,
+  computer). It opens Snap, Food, Water, Recipe, Plan a meal, Groceries and Kitchen. The bar is now Diary, Recipes, Plan, +, Grocery,
   Kitchen, More. What you could add from each page is still there too.
+- **Food**: what you often have at this time of day is on top, one tap logs it like last time. Or type, take a picture, upload one, type
+  the numbers in, or Make it now. Log food and the Add buttons in the diary open the same thing, for their day and meal.
+- **Water** (off until you turn it on, only you see it): tap 8, 12, 16 or 24 oz, or type an amount. The goal is 64 oz, by your weight or your
+  own number. The diary then has a water card with a +8 oz button. Turn it off in the same place, or in Settings.
+- **Add recipe**: from a link, from a picture (it finds the recipe that looks like it, or you type the name) or written. After saving
+  a new one you can plan it right away.
+- **Plan a meal**: pick the recipe, tap the day, and see first what is saved for it from your kitchen and what goes on the grocery
+  list. Untick what you don't want. It says why something has to be bought ("10 of your 12 are saved for Sat Egg fried rice").
+  Servings, the meal and Every day are behind the button under the name. Leftovers and ready-made meals are under Ready to eat.
+- **Groceries**: what is running out, expired or bought often, one tap puts it on the list. Or type, take a picture, or add a whole list.
+- **Kitchen**: a receipt, a picture, or tap what is on your grocery list to put it away. Or type it, or add a ready-made meal.
+- **What is still free in My kitchen**: a bar shows what is free (green), what is saved for a planned meal (striped) and what is used,
+  with "2 free" and "10 for Sat Egg fried rice". The grocery list says which meal an item is for and on what day.
+- A picture of groceries can now go on the grocery list too ("To buy"), not only in the kitchen.
+- **Undo** after each of these puts everything back as it was, also the amount of an item that was on the list already. Two quick taps count once.
 - **One row of buttons under everything that opens**: Back on the left, the main button in the middle, Cancel on the
   right, in the same exact spot every time. Other buttons (Remove, Take it again) are in a row above them.
 - **Back goes one step back** and everything is as you left it: what you typed, ticked and picked. Cancel leaves it all. The phone's
@@ -20,7 +35,8 @@
 - Editing a recipe: Save and Cancel stay in one row at the bottom, and "Delete recipe" is just above them.
 - **Fixed**: a change made on another device while something was open here didn't show until the next change. "Share this
   photo on the recipe" and two label buttons stopped with an error after they had worked.
-- For the code: `sheet(html, { from })`, `openLayer`, `sheetBar`, `addMenu` in `web/app.js` (architecture.md, Web).
+- For the code: `sheet(html, { from })`, `openLayer`, `sheetBar`, `addMenu`, `logSheet`, `waterSheet`, `planSheet`, `pickRecipe`, `recipeMatches`,
+  `quickSheet`, `newRecipe` in `web/app.js` (architecture.md, Web).
 
 ## 2026-12-23: Icons for every food instead of AI pictures
 

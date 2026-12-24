@@ -390,12 +390,13 @@ Prices rename is stored under the line's code key and `raw:` + its letters (`_rk
 the size off the end of the name (`sizeOf`, misread digits S→5 B→8 b/h→5) and gives `qty` as the kitchen keeps
 it ("2 × 59 oz each", "0.41 lb", "1 each") with `count` = how many; squashed words with one misread letter
 are split against `VOCAB` (`segment`: "milkihole" → milk whole).
-Log food (diary button and meal-card Add) opens `logChooser`: camera → `labelOffer` ("Nutrition label too?"): Skip → `logFront` = `snapPhoto('meal')` on scan-enabled
-devices, else `logSheet` with the photo attached; Take the label → `labelMeal` (`Label.readLabel` on the device, check sheet, `POST /api/foods/label` with `typed: true`, then `logSheet({ food, photo })` on a client-built food object; the label image isn't stored). `logSheet` ties its attached picture on save (`#l-tie-c` ticked): recipe → `kind='personal'` + `recipe_id` (household-only), food/typed → `kind='personal'` + `item=<name>` (the food's picture: this household's own, or everyone's from the owner), else `kind='meal'`; only `kind='meal'` photos are deleted with the entry; "Make it now" (today) → `logSheet({cooking})`, whose
+Log food (diary button, meal-card Add, + > Food) opens `logSheet({ date, slot })`, the Food sheet: `usualFoods` (from their own diary, one tap = `again(e)`: the amount, numbers and
+changes of last time, without its note, picture or kitchen row), the search, camera → `labelOffer` ("Nutrition label too?"): Skip → `logFront` = `snapPhoto('meal')` on scan-enabled
+devices, else `logSheet` with the photo attached; Take the label → `labelMeal` (`Label.readLabel` on the device, check sheet, `POST /api/foods/label` with `typed: true`, then `logSheet({ food, photo })` on a client-built food object; the label image isn't stored). `logSheet` ties its attached picture on save (`#l-tie-c` ticked): recipe → `kind='personal'` + `recipe_id` (household-only), food/typed → `kind='personal'` + `item=<name>` (the food's picture: this household's own, or everyone's from the owner), else `kind='meal'`; only `kind='meal'` photos are deleted with the entry; "Make it now" (today) → the
 recipe step switches Already made / Cooking it: cooking runs `startCooking` (no diary row or deduction; a plan row
 with `shop: false, have: true` (`have` sets `shopped`, so `/api/plan/shop` skips it), or the existing unmade one, then cook mode, where Made it / Log it are as usual); screenshot → `Label.readShot` (same reader, `parseShot`:
 panels go to `parseLabel`, app/menu text in either word order) pre-filling the Custom tab, falling back to
-the scan only when no numbers are read and it's enabled; manual → `logSheet`.
+the scan only when no numbers are read and it's enabled; Type it in → the Custom step.
 List screenshots (Grocery → Add → From a screenshot) use the same reader (`readText`; `binarize` inverts
 dark-mode pictures first) and `parseList`: drops checkboxes/bullets/numbering, phone status bar, Keep's
 buttons, spreadsheet column letters, row numbers and header row; stops at Keep's "N checked items"; a
@@ -557,11 +558,11 @@ least half had in any amount (also through `_have_some`, looser names for rankin
 prep, recent (eaten or planned within 7 days), tier, `missing_n`, `times`; ties shuffle once a day, so the order
 is stable across refreshes. `limit=-1` returns all. In the app `ideaDeck` pages through that order (one timer
 advances it, on the diary and Ideas & notes); tier 4 is hidden unless `state.tryNew` (the **Try something new**
-chip, memory only), which shows only `times` 0, mains first. The Plan a meal list shows everything, or only `times` 0; typing a search ignores the chip.
+chip, memory only), which shows only `times` 0, mains first. The Plan a meal list (`pickRecipe`) shows everything, or only `times` 0; typing a search ignores the chip.
 The Plan page's **Suggested meals** card (`viewPlan`) is the same ranking, mains only, without what's already in
 the shown week. **Fill empty dinners** follows `state.tryNew` and asks again for each day and takes the first main below tier 4.
 
-Recipe list sorting/filters are in the browser (`RSORTS`, `RFILTERS`, `filterRecipes`, saved in `mp.recipeSort`/`mp.recipeGood`/`mp.recipeFilt`). Sort, Good for and the quick filters are set in the Filters & sort sheet, which edits a copy and saves it only on Show. Pick for me (`#rpick`) picks from what's shown. Add recipe passes the search as `state.newTitle`. A card's
+Recipe list sorting/filters are in the browser (`RSORTS`, `RFILTERS`, `filterRecipes`, saved in `mp.recipeSort`/`mp.recipeGood`/`mp.recipeFilt`). Sort, Good for and the quick filters are set in the Filters & sort sheet, which edits a copy and saves it only on Show. Pick for me (`#rpick`) picks from what's shown. Add recipe (`addRecipeSheet`) takes the search along as the name. A card's
 star (`[data-fav]`) is handled by one document-level capture listener so it never opens the card. Cook mode
 (`cookMode`) is a sheet, so the 5 s refresh doesn't reset it; `state.cookStep` and `state.ingGot` (ticked
 ingredients) live in memory per recipe. `stepIngredients` matches a step's words to ingredient names; the
@@ -644,7 +645,7 @@ shows when the PC is off. On a network failure the app re-reads the Gist (GitHub
 raw URL, which caches for minutes) and retries once. Photos are fetched with the key and shown as
 blob URLs. Ingredient quantities scale by parsing numbers/fractions in the qty text.
 
-Bottom bar (`TABS`: Diary, Recipes, Plan, the round +, Grocery, Kitchen, More) under 900 px, sidebar above with Add on top (each page has its own colour, `.nav-<route>` sets `--nc`). The + and Add open `addMenu()`; `addBadge(n)` puts a count on them; `goAdd(page, box)` opens a page with the cursor in its add box.
+Bottom bar (`TABS`: Diary, Recipes, Plan, the round +, Grocery, Kitchen, More) under 900 px, sidebar above with Add on top (each page has its own colour, `.nav-<route>` sets `--nc`). The + and Add open `addMenu()`; `addBadge(n)` puts a count on them.
 The + stands `--plus-up` above the bar, so what floats at the bottom (toast, `.selbar`, `.savebar`, `.pickfab`, `.bgtray`) keeps clear of it with that and `--float-up`.
 Sheets: `sheet(html, { from, sticky, wide, cls, onClose })` returns `s`. `sheetBar` makes its bottom bar out of the last button row in the html (`.foot`, or a `.row` with a `[data-close]` in it): `[data-close]` right, the last
 direct `.btn.primary` in the middle, Back left when there is something to go back to, the rest in a row above. The bar's size and place depend only on the screen (`--sheet-gap`, `.sheet-bar`). `from: s2` = the next step after `s2`,
@@ -652,7 +653,20 @@ which stays in the DOM, hidden (`.scrim.under`), so ids in sheets are looked up 
 `s.onBack()` runs then. `s.setBack(fn, deep)` = a step inside the sheet (`logSheet`, `photoViewer`): Back runs `fn` first. Without `from` a sheet opened over another is a question: that one stays in sight and untouched. A promise is resolved in `onClose`, which runs however it closes.
 `actionSheet` items with `next: true` keep the menu under what they open (`run(s)` passes `s` on as `from`). `sticky: true` = only its own buttons close it (work that would be lost).
 All of it is `openLayer` (the `layers` stack; only `topLayer()` reacts to Escape, a tap outside and the phone's Back) and `syncHistory`: one history entry per open step, evened out just after something opens or closes, because
-`history.back()` answers late and a sheet often closes on the way to another page. Nothing else may push or pop history entries for a sheet. Fonts: Nunito (`--font`) and Fredoka (`--serif`, the display face) are self-hosted in `web/fonts`. Theme follows the system unless Settings → Look sets
+`history.back()` answers late and a sheet often closes on the way to another page. Nothing else may push or pop history entries for a sheet.
+What the + opens: rows are `qrow` (PLUS = one tap does it, GO = the next step), the search box `searchBox`. Whatever saves with one tap runs in `once(kind, run)` (a second tap within 0.6 s
+does nothing; don't nest one kind), says so in a `toast` with `undoBtn(run)`, and draws the page with `refresh()` (never over a form being filled in). `snapNow` is the Snap tile.
+A camera button calls `pickPhoto(true)` directly in the tap, before any await, or the browser refuses.
+- Water: `waterSheet({ date, from })`, `waterCard(w)` in `viewDiary` (own diary, `water_on`), a row in Settings. `hasWater()` = the PC sends `water_on` at all.
+- Recipe: `addRecipeSheet({ title, from })` → `linkSheet` (reads the page in the sheet, so a failure keeps the link), `recipeFromPhoto(file, { title, date, from })` (the scan where it's on for the
+  device, else the name is typed) → `pickRecipe` as "Which one?", or Write it. All end in `newRecipe({ title, url, draft, file, paste, plan })`, which hands that to the editor once (`state.newRecipe`);
+  `plan: { date }` goes on to Plan it after saving. `recipeMatches(name, recipes, strict)` ranks the recipes a name could mean.
+- Plan a meal: `planSheet({ date, recipe, leftoverId, mods, from })` → `pickRecipe`, `planRecipe` or `planReady` (kitchen meals). `planRecipe` asks `POST /api/plan/preview` after every change with the same
+  body `POST /api/plan` gets; only the newest answer counts and Plan it waits for it. Unticked rows go as `skip`. Without the preview on the PC (404/405) it plans without the lists.
+- Groceries and Kitchen: `quickSheet({ title, top, foot, cam, none, from, suggest, add, food, more })`. `buyAgain` = kitchen food that runs out within a week, is at a quarter or less, or expired, then the
+  most bought (`/api/prices`), minus what's on the list. `stockItem(id, variety)` = bought, `listed(res, text)` = the toast with Undo for `POST /api/grocery`. `scanGrocerySheet` with `to: 'buy'` starts on To buy.
+- My kitchen rows: `freeBar`, `freeText`, `heldLines` from `free_pct`, `free_qty`, `held_qty`, `planned`. Grocery rows name the first coming meal of their recipe (`/api/plan`).
+Fonts: Nunito (`--font`) and Fredoka (`--serif`, the display face) are self-hosted in `web/fonts`. Theme follows the system unless Settings → Look sets
 `mp.theme` (light/dark → `html[data-theme]`). Category colours come from `catClass()` + `--c-*` vars.
 
 ## Tests
