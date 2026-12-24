@@ -888,8 +888,13 @@ details.card[open] > summary::after { transform: rotate(-135deg); }
 .cook { display: flex; flex-direction: column; gap: 12px; flex: 1; min-height: 0; width: 100%; }
 .cook-top { display: flex; align-items: center; gap: 10px; }
 .ck-title { font: 600 1rem var(--serif); color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cooktimer { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 999px; background: var(--warm-soft); color: var(--warm); font-weight: 600; }
-.cooktimer svg { width: 16px; height: 16px; }
+.ck-timers { display: flex; flex-direction: column; gap: 6px; flex: none; max-height: 30vh; overflow-y: auto; }
+.ck-timers:empty { display: none; }
+.cooktimer { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 12px; border-radius: 14px; background: var(--warm-soft); color: var(--warm); font-weight: 600; }
+.cooktimer.done { background: var(--warm); color: var(--surface); }
+.cooktimer .ct-name { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.2; }
+.cooktimer .ct-name small { font-weight: 500; color: inherit; opacity: .85; }
+.cooktimer svg { width: 16px; height: 16px; flex: none; }
 .cooktimer b { font-variant-numeric: tabular-nums; font-size: 1.05rem; }
 .cook-bar { height: 6px; border-radius: 99px; background: var(--surface-2); overflow: hidden; flex: none; }
 .cook-bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--accent-2), var(--accent)); transition: width .3s; }
@@ -961,7 +966,6 @@ details.card[open] > summary::after { transform: rotate(-135deg); }
 .tag.ph-finish { background: color-mix(in srgb, var(--c-breakfast) 22%, var(--surface)); color: color-mix(in srgb, var(--c-breakfast) 75%, var(--ink)); }
 .cols > * { min-width: 0; }
 .cookbtn small { opacity: 1; }
-.cooktimer[hidden] { display: none; }
 .cookbtn small { color: inherit; opacity: .9; }
 @media (min-width: 700px) { .statstrip { flex-wrap: wrap; } }
 .sortlist, body:has(.sorting) { overflow-anchor: none; }

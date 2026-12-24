@@ -3509,24 +3509,65 @@ async function editMealSheet(e) {
 
 // Cook mode: one step at a time in big type, the ingredients that step uses, a timer when the step
 // says "20 minutes", swipe or arrow keys to move, and the screen kept awake. The last page offers
-// Made it / Log it. A running timer keeps going if the sheet is closed.
-const cookTimer = { end: 0, label: '', id: 0 };
+// Made it / Log it. Several timers can run at once, and they keep going if the sheet is closed.
+let timers = []; // { key, rid, title, name, step, end, done }
+let timerTick = 0, audio = null;
+function audioCtx() { // made and woken on the Start tap, so it may sound later
+  try { audio ||= new (window.AudioContext || window.webkitAudioContext)(); if (audio.state === 'suspended') audio.resume(); } catch { audio = null; }
+  return audio;
+}
 function beep() {
-  try {
-    const a = new (window.AudioContext || window.webkitAudioContext)();
-    [0, .35, .7].forEach((d) => { const o = a.createOscillator(), g = a.createGain(); o.frequency.value = 880; g.gain.setValueAtTime(.25, a.currentTime + d); g.gain.exponentialRampToValueAtTime(.001, a.currentTime + d + .3); o.connect(g).connect(a.destination); o.start(a.currentTime + d); o.stop(a.currentTime + d + .3); });
-  } catch { /* no audio */ }
+  const a = audioCtx();
+  if (a) [0, .35, .7].forEach((d) => { const o = a.createOscillator(), g = a.createGain(); o.frequency.value = 880; g.gain.setValueAtTime(.25, a.currentTime + d); g.gain.exponentialRampToValueAtTime(.001, a.currentTime + d + .3); o.connect(g).connect(a.destination); o.start(a.currentTime + d); o.stop(a.currentTime + d + .3); });
   if (navigator.vibrate) navigator.vibrate([300, 150, 300, 150, 300]);
 }
-function startTimer(min, label) {
-  clearInterval(cookTimer.id);
-  Object.assign(cookTimer, { end: Date.now() + min * 60000, label });
-  const tick = () => {
-    const left = Math.max(0, cookTimer.end - Date.now());
-    $$('.cooktimer').forEach((el) => { el.hidden = false; el.querySelector('b').textContent = `${Math.floor(left / 60000)}:${String(Math.floor(left / 1000) % 60).padStart(2, '0')}`; });
-    if (!left) { clearInterval(cookTimer.id); cookTimer.end = 0; $$('.cooktimer').forEach((el) => { el.hidden = true; }); beep(); toast(`⏰ Time's up: ${label}`, 8000); }
-  };
-  tick(); cookTimer.id = setInterval(tick, 500);
+const clock = (ms) => { const t = Math.ceil(ms / 1000), h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60; return `${h ? `${h}:${String(m).padStart(2, '0')}` : m}:${String(t % 60).padStart(2, '0')}`; };
+// The list under the cook mode bar. Rebuilt only when a timer comes, goes or finishes, so a tap on
+// Stop is never lost to the countdown.
+function drawTimers() {
+  const box = $('.ck-timers');
+  if (!box) return;
+  const rid = Number(box.dataset.rid);
+  box.innerHTML = timers.map((t) => `<div class="cooktimer${t.done ? ' done' : ''}" data-k="${t.key}">${icon('clock')}<span class="ct-name">${esc(t.name)}<small>${t.rid === rid ? '' : `${esc(t.title)} · `}Step ${t.step}</small></span><b>${t.done ? "Time's up" : clock(t.end - Date.now())}</b><button type="button" class="btn sm">${t.done ? 'OK' : 'Stop'}</button></div>`).join('');
+  $$('.cooktimer button', box).forEach((btn) => { btn.onclick = () => { timers = timers.filter((t) => t.key !== btn.parentElement.dataset.k); drawTimers(); }; });
+}
+function tickTimers() {
+  const now = Date.now(), up = timers.filter((t) => !t.done && t.end <= now);
+  if (up.length) {
+    up.forEach((t) => { t.done = true; });
+    drawTimers(); beep();
+    // in cook mode the list says it; anywhere else, one message for all that just ended
+    if (!topLayer()?.el?.querySelector('.ck-timers')) toast(`⏰ Time's up: ${up.map((t) => `${t.name} (step ${t.step})`).join(', ')}`, 8000);
+  }
+  $$('.cooktimer:not(.done)').forEach((el) => { const t = timers.find((x) => x.key === el.dataset.k); if (t) el.querySelector('b').textContent = clock(t.end - now); });
+  if (!timers.some((t) => !t.done)) { clearInterval(timerTick); timerTick = 0; }
+}
+function startTimer(t, min) { // the same Start again restarts its timer
+  audioCtx();
+  timers = [...timers.filter((x) => x.key !== t.key), { ...t, end: Date.now() + min * 60000, done: false }];
+  drawTimers();
+  timerTick ||= setInterval(tickTimers, 500);
+}
+// Every time a step names, each with what it is for: "bacon 8 minutes, then eggs 3 minutes" is two
+// timers. "1 hour 30 minutes" is one, and "stir every 5 minutes" is none.
+function stepTimes(text, uses) {
+  const re = /(\d+(?:\.\d+)?)(?:\s*(?:-|–|to)\s*(\d+(?:\.\d+)?))?[\s-]*(minutes?|mins?|hours?|hrs?)\b/gi;
+  const found = [];
+  for (const m of text.matchAll(re)) {
+    const min = Number(m[2] || m[1]) * (/^h/i.test(m[3]) ? 60 : 1), prev = found[found.length - 1], end = m.index + m[0].length;
+    if (prev && prev.hours && !/^h/i.test(m[3]) && /^\s*(?:and|,)?\s*$/i.test(text.slice(prev.end, m.index))) { Object.assign(prev, { min: prev.min + min, end, hours: false }); continue; }
+    found.push({ min, at: m.index, end, hours: /^h/i.test(m[3]) });
+  }
+  let from = 0;
+  return found.map((t) => {
+    const before = text.slice(from, t.at); from = t.end;
+    if (/\bevery\s*(?:\w+\s+)?$/i.test(before) || t.min > 600 || !t.min) return null;
+    const clause = before.split(/[.;!]\s+/).filter((x) => /[a-z]{3}/i.test(x)).pop() || text;
+    const hit = stepIngredients(clause, uses);
+    const words = clause.replace(/^[^a-z0-9]+/i, '').replace(/^(?:(?:and|then)\s+)+/i, '').split(/\s+/).slice(0, 4).join(' ').replace(/[\s,]*\b(?:for|about|another|until|a|an|the)?[\s,(]*$/i, '');
+    const name = hit.length === 1 ? hit[0].item.replace(/\(.*?\)/g, '').split(',')[0].trim() : words;
+    return { min: t.min, name: name || 'Timer' };
+  }).filter(Boolean);
 }
 const STOP = new Set('fresh large small medium chopped diced sliced minced ground boneless skinless whole extra virgin plus more taste divided optional cups pound ounces'.split(' '));
 function stepIngredients(text, ings) {
@@ -3544,8 +3585,9 @@ function cookMode(r, f, want) {
   const wake = async () => { try { lock = await navigator.wakeLock.request('screen'); } catch { lock = null; } };
   const onVis = () => { if (document.visibilityState === 'visible' && $('.cookmode')) wake(); };
   const s = sheet(`<div class="cook" id="ck">
-      <div class="cook-top"><b class="ck-title">${esc(r.title)}</b><span class="spacer"></span><button type="button" class="btn sm ghost" id="ck-chg" title="Skip or swap an ingredient this time">${icon('edit')}<span class="wide-only">Changes</span></button><span class="cooktimer" hidden>${icon('clock')}<b></b><button type="button" class="linkbtn" id="ck-stop">stop</button></span></div>
+      <div class="cook-top"><b class="ck-title">${esc(r.title)}</b><span class="spacer"></span><button type="button" class="btn sm ghost" id="ck-chg" title="Skip or swap an ingredient this time">${icon('edit')}<span class="wide-only">Changes</span></button></div>
       <div class="cook-bar"><i id="ck-bar"></i></div>
+      <div class="ck-timers" data-rid="${r.id}"></div>
       <div id="ck-body" class="ck-body"></div></div>
     <div class="row"><span class="ck-nav"><button class="btn" id="ck-prev">${icon('left')}Previous</button><button class="btn primary" id="ck-next">Next${icon('right')}</button></span><button class="btn" data-close>Close</button></div>`,
   { wide: true, cls: 'cookmode', onClose: () => { if (lock) lock.release().catch(() => {}); document.removeEventListener('visibilitychange', onVis); document.removeEventListener('keydown', onKey); } });
@@ -3580,30 +3622,28 @@ function cookMode(r, f, want) {
     const cm = modsOf(state.cookMods[r.id]);
     const st = steps[i], uses = stepIngredients(st.text, r.ingredients).filter((x) => !cm.skip.includes(ingKey(x.item)))
       .map((x) => { const sw = cm.swap[ingKey(x.item)]; return sw ? { ...x, item: ingKey(sw.item) === ingKey(x.item) ? x.item : `${sw.item} (for ${ingKey(x.item)})`, prep: '', ...(sw.qty ? { qty: sw.qty, unit: sw.unit } : {}) } : x; });
-    const tm = st.text.match(/(\d+)(?:\s*(?:-|–|to)\s*(\d+))?\s*(minutes?|mins?|hours?|hrs?)\b/i);
-    const mins = tm ? Number(tm[2] || tm[1]) * (/^h/i.test(tm[3]) ? 60 : 1) : 0;
+    const times = stepTimes(st.text, uses);
     const media = mediaHTML(st);
     body.innerHTML = `${media ? `<div class="ck-media">${media}</div>` : r.video_url && isHttp(r.video_url) ? `<button class="btn sm ghost ck-vbtn" id="ck-vid">${icon('play')}Watch the recipe video</button>` : ''}
       <div class="ck-step"><span class="ck-n">Step ${i + 1} of ${n}</span><span class="tag ph-${ph[i]}">${PHASES.find(([k]) => k === ph[i])[1]}</span></div>
       <p class="ck-text">${esc(st.text)}</p>
-      ${mins && mins <= 600 ? `<button class="btn warm" id="ck-timer">${icon('clock')}Start ${minsLabel(mins)} timer</button>` : ''}
+      ${times.map((t, k) => `<button class="btn warm" data-timer="${k}">${icon('clock')}Start ${minsLabel(t.min)} timer${times.length > 1 ? ` · ${esc(t.name)}` : ''}</button>`).join('')}
       ${uses.length ? `<div class="ck-uses"><div class="muted">You'll need</div><ul>${uses.map((x) => `<li><b>${esc(scaleQty(x.qty, f))} ${esc(x.unit)}</b> ${esc(x.item)}${x.prep ? `<span class="muted">, ${esc(x.prep)}</span>` : ''}</li>`).join('')}</ul></div>` : ''}`;
     hydrateMedia(body);
     if ($('#ck-vid', s.el)) $('#ck-vid', s.el).onclick = (e) => { e.currentTarget.outerHTML = `<div class="ck-media">${mediaHTML({ video_url: r.video_url }, { loop: false })}</div>`; hydrateMedia(body); };
     const nx = steps[i + 1]; if (nx && nx.photo_id && !isClip(nx)) photoURL(nx.photo_id); // next picture ready before Next
-    if ($('#ck-timer', s.el)) $('#ck-timer', s.el).onclick = () => { startTimer(mins, `step ${i + 1}`); toast(`Timer set: ${minsLabel(mins)}`); };
+    $$('[data-timer]', body).forEach((b) => { const k = Number(b.dataset.timer); b.onclick = () => startTimer({ key: `${r.id}-${i}-${k}`, rid: r.id, title: r.title, name: times[k].name, step: i + 1 }, times[k].min); });
   };
   const go = (d) => { i = Math.max(0, Math.min(n, i + d)); draw(); body.animate?.([{ opacity: 0, transform: `translateX(${d * 24}px)` }, { opacity: 1, transform: 'none' }], { duration: 200, easing: 'ease-out' }); };
   $('#ck-prev', s.el).onclick = () => go(-1);
   $('#ck-chg', s.el).onclick = () => changeSheet(r, want, () => { draw(); render(); });
   $('#ck-next', s.el).onclick = () => go(1);
-  $('#ck-stop', s.el).onclick = () => { clearInterval(cookTimer.id); cookTimer.end = 0; $$('.cooktimer').forEach((el) => { el.hidden = true; }); };
   const onKey = (e) => { if (topLayer() !== s) return; if (e.key === 'ArrowRight') go(1); if (e.key === 'ArrowLeft') go(-1); };
   document.addEventListener('keydown', onKey);
   let x0 = null;
   body.addEventListener('pointerdown', (e) => { x0 = e.target.closest('video, iframe') ? null : e.clientX; }); // scrubbing isn't a swipe
   body.addEventListener('pointerup', (e) => { if (x0 != null && Math.abs(e.clientX - x0) > 60) go(e.clientX < x0 ? 1 : -1); x0 = null; });
-  if (cookTimer.end > Date.now()) startTimer((cookTimer.end - Date.now()) / 60000, cookTimer.label);
+  drawTimers();
   draw();
 }
 

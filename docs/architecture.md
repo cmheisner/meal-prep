@@ -565,8 +565,10 @@ the shown week. **Fill empty dinners** follows `state.tryNew` and asks again for
 Recipe list sorting/filters are in the browser (`RSORTS`, `RFILTERS`, `filterRecipes`, saved in `mp.recipeSort`/`mp.recipeGood`/`mp.recipeFilt`). Sort, Good for and the quick filters are set in the Filters & sort sheet, which edits a copy and saves it only on Show. Pick for me (`#rpick`) picks from what's shown. Add recipe (`addRecipeSheet`) takes the search along as the name. A card's
 star (`[data-fav]`) is handled by one document-level capture listener so it never opens the card. Cook mode
 (`cookMode`) is a sheet, so the 5 s refresh doesn't reset it; `state.cookStep` and `state.ingGot` (ticked
-ingredients) live in memory per recipe. `stepIngredients` matches a step's words to ingredient names; the
-timer (`cookTimer`) is module-level and uses the Wake Lock API while the sheet is open.
+ingredients) live in memory per recipe. `stepIngredients` matches a step's words to ingredient names, and
+the sheet holds a Wake Lock while open. `stepTimes` finds every time a step names (with what it is for), and the
+timers (`timers`, one interval) are module-level, so several run at once and outlive the sheet. A finished one
+stays in cook mode's list until OK; a toast is only used when cook mode isn't the top sheet. A page reload drops them.
 
 Step media: `steps.photo_id` (a picture or an uploaded clip, `photos.kind='step'` with no `recipe_id`, so it is
 never a cover, a list thumbnail or a gallery photo) and `steps.video_url` (YouTube/Vimeo become an embed with the

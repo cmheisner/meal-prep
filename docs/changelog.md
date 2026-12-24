@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-24: Several cooking timers at once
+
+- Start a timer on one step, move on and start more. Each shows under the progress bar with what it is for,
+  its step and the time left, with its own Stop.
+- A step with more than one time ("bacon 8 minutes, eggs 3 minutes") has a Start button for each.
+- A finished timer stays there saying "Time's up" until you tap OK, so two ending together are both seen.
+  Outside cook mode you get a message naming them.
+- "1 hour 30 minutes" is one 90 minute timer, and "stir every 5 minutes" no longer offers one.
+
 ## 2026-12-23: One + button to add things, and Back and Cancel always in the same place
 
 - **The + button**: a big round + in the middle of the bar at the bottom of the phone (Add at the top of the menu on a
