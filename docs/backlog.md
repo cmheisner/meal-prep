@@ -133,7 +133,7 @@ server (not kept only on each phone), because households share data and photo sc
 | Own domain | ~$12/year | Needed for the store wrapper (`/.well-known/assetlinks.json` must be at the domain root, which `cmheisner.github.io/meal-prep` can't do). Point it at GitHub Pages or the server. Also gives a business email for the policies. |
 | Hosting | ~$5–10/month | Small VPS (Hetzner or similar) running the same FastAPI + SQLite. Litestream for continuous backup to object storage. |
 | Photo storage | ~$0–2/month at first | Cloudflare R2 (no download fees). |
-| TheMealDB supporter key | Not needed | Decided to replace their pictures with our own AI-generated ones (item 5). |
+| TheMealDB supporter key | Not needed | Their pictures are gone; foods have icons (item 5). |
 | Anthropic API | ~$0.001 per scan | Set a monthly spend cap in the Anthropic console before launch. |
 | Error reporting | $0 (Sentry free tier) | |
 | Policy review | $0–few hundred | Lawyer or policy-generator check of `docs/legal/`. |
@@ -162,44 +162,9 @@ What was checked (2026-12-17), and what's left:
   - The starter library ships with "source" set to the app, not to the original sites.
 - **Photos**: 550 Wikimedia Commons covers all have licences that allow commercial use, credited under the
   picture. Done in code: the photo finder now skips non-commercial / no-derivative / unknown licences. Left to do:
-  595 TheMealDB pictures (62 covers, 533 single-food pictures).
-  **Decided (2026-12-17): replace them with AI-generated pictures made free on the PC.**
-  **Status (2026-12-21): all 1,051 made (62 covers, 989 foods). Review in progress at http://127.0.0.1:8772/
-  (`tools/imagegen/review.py`, one at a time, starts on the undecided): 91 keep, 65 redo, 895 still to review.
-  Nothing swapped yet; `swap.py --apply` puts in only the kept ones.**
-  **2026-12-23:** the code looks nothing up on TheMealDB any more. Only the undecided pictures the app uses need
-  review, 250 of them (the review page shows them first); the rest are library extras. The prompts for the redos
-  below are fixed in `gen.py`; the 65 redos
-  are being remade on the shared GPU box, then need a review too. The 91 kept ones are swapped in (140 photo rows, 70 foods
-  in the library); 456 rows still hold a TheMealDB picture. Still to do: review, then `swap.py --apply` again.
-  - **Redos so far (2026-12-21)**, remade with `gen.py --redo-marked` (new seed; `--remote USER@HOST` makes them on
-    the shared GPU box with schnell):
-    - 41 covers (of 62; 21 kept): Meatball Recipe, Black Beans, Taco Salad with Ground Beef, Fried Rice, Orange
-      Chicken, Kung Pao Chicken, Egg Foo Young, Beef Stew, Sloppy Joes, Cheese Omelette, Drunken Noodles, Green
-      Curry, Red Curry with Chicken, Pad Thai, Tom Kha Gai, Banh Xeo, Com Tam with Grilled Pork Chops, Beef Pho,
-      Black Bean Soup, Buffalo Chicken Salad, Southwest Chicken Salad, Poutine, Mashed Potatoes, Southern Green
-      Beans, Fettuccine Alfredo, Chicken Fettuccine Alfredo, Lasagna, Osso Buco, Tandoori Chicken, Lamb Biryani,
-      Lamb Rogan Josh, Roti, Falafel, Chicken Shawarma, Shakshuka, Greek Salad, Lamb Chops, Moussaka, Duck Confit,
-      French Onion Soup, Ratatouille.
-    - 24 single foods (of the 94 reviewed; 70 kept): Anchovy Fillet, Apple Cider Vinegar, Beef Brisket, Black Pepper,
-      Blueberries, Brandy, Cabbage, Cacao, Capers, Caramel, Cardamom, Celery, Chicken, Chicken Legs, Chicken Thighs,
-      Chicken Wings, Chinese Broccoli, Chocolate Chips, Chuck Roast, Cider Vinegar, Clams, Cloves, Condensed Milk,
-      Cucumber.
-    - Fix the prompts before redoing, or a new seed gives the same mistake: 19 of the 24 foods were asked for as
-      "a single <plural>" ("a single blueberries", "a single chicken wings"); plurals and loose foods need "a small
-      heap of" or "a few" (`item_prompt` in `gen.py`, or `data/aigen/overrides.json` per picture). The covers' prompt
-      lists the 4 first ingredients, which are often spices or sauces, not what the dish looks like (Beef Pho: star
-      anise, cinnamon, cloves, coriander), so describe the plated dish instead.
-  - Model: FLUX.1 [schnell] (Apache 2.0 licence, so the pictures can be used commercially), run locally on the
-    PC's RTX 3070 Ti (8 GB) with a quantized model via ComfyUI or `diffusers`. Roughly 10–30 s a picture, so a
-    few hours for all of them, run overnight. No online image service.
-  - Look: realistic, not glossy or odd. Covers: the plated dish, natural light, overhead or 45°, plain table.
-    Single foods: one food on a plain light background, matching the style of the current item pictures.
-  - The owner reviews every picture before it replaces the old one (a contact-sheet page with keep / redo).
-  - Credit caption "AI-generated image", so users know (transparency, item 8).
-  - The online hosted server will have no graphics card, so before leaving the PC, pre-make pictures for the
-    whole single-food list (about 1,000 names), and stop the TheMealDB lookups. New foods outside the list get
-    a Commons picture or none.
+  nothing. **Done 2026-12-23:** the owner chose Fluent Emoji icons (Microsoft, MIT) over AI pictures, which too often looked
+  wrong. Every food and every recipe without a photo has an icon (`web/foodicons.js`); all TheMealDB and AI pictures are out
+  of the app, and nothing is looked up on TheMealDB. The AI picture tools are in the git history (last in 85db794).
 - **In the app**: Settings → About with Privacy policy, Terms and Credits; a "not medical advice" line at sign-up
   and on Health → Daily targets; "estimate, check it" on scan results; account deletion in the app and on the web
   (Play requirement).

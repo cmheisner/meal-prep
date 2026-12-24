@@ -102,7 +102,7 @@ def main():
     for i in (1, 2, 3):  # as the server does: row, then file
         p.sql("DELETE FROM photos WHERE filename=?", f"p{i}.jpg")
         (p.data / "photos" / f"p{i}.jpg").unlink()
-    p.sql("UPDATE photos SET filename='new4.jpg' WHERE filename='p4.jpg'")  # a picture replaced by another (imagegen/swap.py)
+    p.sql("UPDATE photos SET filename='new4.jpg' WHERE filename='p4.jpg'")  # a picture replaced by another
     (p.data / "photos" / "p4.jpg").rename(p.data / "photos" / "new4.jpg")
     before = p.there()
     code, out = p.run("--check")

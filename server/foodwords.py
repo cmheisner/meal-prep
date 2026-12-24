@@ -1,6 +1,6 @@
 """
 The words of a food's name, for matching one name against another: 'Fresh tomatoes (ripe)' -> ('tomato',).
-Its own module so tools (tools/imagegen/swap.py) can match names the way the server does without starting it.
+Its own module so tools can match names the way the server does without starting it.
 """
 
 from __future__ import annotations
@@ -39,7 +39,3 @@ def item_key(name: str) -> str:
     """What one food's picture belongs to: its words without the DESCRIPTORS ('White rice' -> 'white rice')."""
     w = words(name)
     return " ".join(x for x in w if x not in DESCRIPTORS) or " ".join(w)
-
-
-def item_words(name: str) -> tuple:
-    return tuple(item_key(name).split())

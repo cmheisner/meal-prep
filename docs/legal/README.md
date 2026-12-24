@@ -16,14 +16,14 @@ Use the LLC's details and a business contact address.
 - Recipe cover photos found online show their credit and licence under the picture, linked to the source.
 - The photo finder only keeps Wikimedia Commons pictures whose licence allows commercial use (CC0, public
   domain, CC BY, CC BY-SA). All 550 stored Commons covers already had one of those licences.
-- TheMealDB pictures are being replaced with AI-generated ones (backlog item 5); no TheMealDB lookups remain.
-  The stored pictures not replaced yet must be gone before release.
+- No TheMealDB or AI-generated pictures are left, and nothing is looked up on TheMealDB. Foods, and recipes without a
+  photo, show icons (Fluent Emoji, MIT; its notice is in `web/foodicons.js`).
 - Receipts and nutrition labels are read on the phone; those pictures never leave it.
 
 ## Still to do before release
 
 See backlog item "Release: legal cleanup of the starter library and app" (`docs/backlog.md`) for the list
-with recipe ids. In short: finish replacing the TheMealDB pictures; rewrite or drop the recipes that came
+with recipe ids. In short: rewrite or drop the recipes that came
 from other people's sources (out of the starter library until then) and rename those that carry a person's name;
 a web page for asking to delete an account; an expiry for the server log, which has none yet; and the
 Play Console Data Safety and health declarations.

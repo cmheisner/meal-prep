@@ -140,7 +140,6 @@ Tables: `profiles`, `weight_log`, `recipes`, `ingredients` (qty text, unit, item
 `is_alt` for "OR" substitutes), `steps`, `photos`, `grocery`, `diary`, `plan`, `foods` (calorie
 reference table), `notes`, `fridge` (bought food: location fridge/freezer/pantry, purchased_at,
 expires_at, expires_manual, frozen_at, kind, `meal` = homemade meal vs bought item, `package` = how it was bought: '' fresh, bag, frozen, can, jar, box), `autophoto` (which recipes the photo finder tried),
-`item_tried` (which single foods the item-picture finder tried, and which pictures it has shown),
 `item_pref` (usual kind per item group, see Item kinds).
 
 Cart mode (per device, `S` key `gTick` = 'cart'): a tick only sets `grocery.checked` ("In the cart"). The receipt review (`scanGrocerySheet`, `opts.cart`) pre-ticks cart rows whose words match a receipt line (`sameFoodName`) and sends them as `cart` to `POST /api/fridge/bulk`, which deletes those checked rows in the same transaction and returns them as `cleared`; `POST /api/grocery/restore` puts them back for Undo.
@@ -385,42 +384,20 @@ thread fills recipes with no photo, one every ~20 s, and waits 10 min on HTTP 42
 Licences (for a public, paid app): Commons results are kept only if `OK_LICENCE` matches (CC0, public
 domain, CC BY / BY-SA); non-commercial, no-derivatives and unknown are skipped. The credit must stay visible (cover
 figcaption; `docs/legal/credits.md`). Nothing is looked up on TheMealDB (its pictures aren't licensed for a paid app):
-covers come from Commons only, single foods from the AI library only.
-AI pictures (they replace the TheMealDB ones already stored): made with FLUX.1 schnell (Apache 2.0, NF4,
-`tools/imagegen/`, own `.venv`, not the server's). `gen.py` makes 62 covers (1024x576; the title and main ingredients,
-or for dishes those say little about, a description of the plate in `DISHES`) and ~1,000 single foods (one food on a
-light background, 640x640; `SPECIFIC` and the word rules in `item_prompt` say "a small heap of", "a few", "a bottle of")
-into `data/aigen/` (git-ignored; resumes; `--redo-marked`). What an earlier run knew in `manifest.json` (which photo
-rows a picture is for) is kept, so pictures can still be remade after the swap. `gen.py --remote USER@HOST` makes them
-on a shared GPU box instead: its `imagegen-mcp` over ssh (stdio MCP, key `~/.ssh/imagegen_key`), always
-`model: "schnell"` (it stops if the box answers with another model; the box's default model is non-commercial), same
-seeds, and fetches each full-size PNG at once (the box keeps only the last 20).
-`review.py` is the keep / redo page (127.0.0.1:8772, one picture at a time, Back; `/grid` shows all; writes
-`decisions.json`); undecided pictures that a photo row uses come first and are counted ("in use left"), the rest are
-library extras. `gen.py` and `review.py` change `decisions.json` only under a lock file, reading it again first, and
-replace files in one step (`jsonfile.py`), so neither loses the other's marks.
-`swap.py --apply` backs up the DB and old files to `data/backups/pre-aigen-*`, then points each kept picture's photo row
-at the new file (same id, so votes and covers stay; `bytes` set), caption "AI-generated image", `source_url`
-`ai:flux1-schnell` (the app shows no link for a non-http source). Only rows whose `source_url` still is TheMealDB's are
-touched (also ones that got the same food's picture after it was made), so running it again is safe (a picture remade after its swap reaches the library, not that row). It copies the
-food pictures to `data/itempics/` + `index.json` and forgets `item_tried` misses the library can answer now (below).
-The replaced files are in `gone_files` (trigger `photos_swapped`), so `backup.py` counts them as deleted; it refuses to
-swap a database without that trigger. All three take the data folder from `MEALPREP_DATA_DIR`.
+covers come from Commons only, single foods aren't looked up at all.
+Icons (`web/foodicons.js`, Fluent Emoji flat, MIT, in the app shell so they work offline): every food without an uploaded
+picture and every recipe without a photo gets one. `foodIcon(name)` and `dishIcon(title, category)` return inline SVG.
+`FOODS` and `DISHES` are ordered word lists, first match wins, names made singular first (`words()`); a dish tries `DISHES`
+first and the title before " with " first. `jar|#hex`, `salt|#hex`, `bottle|#hex`, `can|...`, `bell-pepper|...` colour the
+contents. No match = a plate; not food (`NOT_FOOD`: paper towels) = '' and the app shows the first letter. To give a food
+another icon, add its words above the line that catches it, then run `node tools/foodicons_check.js`.
 
 Item pictures (a single food: rice, milk): a photo with `item_key` set, the item's words singular
 with `DESCRIPTORS` removed (`item_key()`), so "White rice" rows share one picture and "fresh basil"
 = "basil". GET grocery, fridge and recipe add `photo_id` to each row; `/api/photos` leaves item
-pictures out. `images.find_item` matches the words to the names in `data/itempics/index.json` (the pre-made AI
-library: exact, then a shorter name ending in the same word, then the name run together; "Find another" also
-tries any name ending in the same word) and stores a copy of the .jpg (`source_url` `ai:<name>`). No picture in
-the library = none (the key is marked tried). Food names are matched by `server/foodwords.py` (also used by
-`swap.py`). A background thread (`_autofill_items`,
-started by those GETs) fills grocery/fridge names (not Household) and the ingredients of opened
-recipes, 2 s apart. Removing the last picture everyone sees marks the key tried so it isn't refilled.
-`item_tried.removed` tells those apart (1 = removed on purpose, 0 = none was found, NULL = from before it was recorded):
-`swap.py` forgets only the 0 ones. An uploaded food picture is
+pictures out. Without one the app shows the food's icon (above). An uploaded food picture is
 its household's own (`shared` 0): only it sees it, and before any other. The owner's uploads are shared. The pictures
-everyone sees are the owner's (`_library_keeper`) to replace (`POST /api/items/photo`), edit or delete, and only the
+everyone sees are the owner's (`_library_keeper`) to edit or delete, and only the
 owner starts `POST /api/photos/autofill`; others get 409, and the app hides those buttons (`isOwner()`,
 `can_change` on each picture).
 
@@ -430,7 +407,7 @@ person (`_require_me`); only photos everyone sees can be voted for (`_votable`: 
 delete, a person or household removed): most votes; a tie keeps the current cover; no votes leaves the cover as it is.
 The owner setting a cover marks it shared and, once anyone has voted, counts as the owner's vote (`_cover_picked`), so
 the owner's pick wins ties but not more votes. Food pictures: `_with_item_photos` takes the household's own, then most votes, then newest;
-uploads add a candidate (no longer replace), "Find another" replaces only found-online pictures nobody voted for.
+uploads add a candidate (no longer replace).
 `POST/DELETE /api/photos/{id}/vote`, `POST /api/photos/{id}/share` (own household's; a diary meal photo needs
 `recipe_id` and becomes a `personal` photo of the recipe, so it outlives the entry; unsharing drops its votes and its
 cover spot), `GET /api/items/photos?name=`. GET one recipe adds `votes`, `my_vote`, `votable`, `own`, `by` to each

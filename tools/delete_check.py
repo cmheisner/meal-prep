@@ -552,7 +552,6 @@ def owners_household(s, other: World):
     con = s.db()
     with con:
         pic = make(con, s, "photos", m, mark="KEPT-food", item_key="zzplum", shared=1, recipe_id=None, caption="")
-        con.execute("INSERT OR REPLACE INTO item_tried(item_key, tried_at, found) VALUES('zzplum', '2026-01-01', 1)")
     con.close()
     for body in ({}, {"erase_household": True}):
         same("an operator", delete(s, s.op, **body), (409, {"detail": "This account runs this Meal Prep server, so it can't be deleted in the app."}))
@@ -560,10 +559,10 @@ def owners_household(s, other: World):
     before, pts = snapshot(s)
     same("a member of household 1", delete(s, m)[0], 200)
     after, _ = snapshot(s)
-    compare("household 1 member", before, after, pts, {"profiles": {m.pid}, "accounts": {m.aid}}, lambda t, r: t == "item_tried",
+    compare("household 1 member", before, after, pts, {"profiles": {m.pid}, "accounts": {m.aid}}, lambda t, r: False,
             {"photos": {"profile_id", "shared"}, "invites": {"made_by"}})
     clean("household 1 member", s, m, False, ["MARKMAX", m.email])
-    same("their food picture", (after["photos"][(pic,)]["shared"], ("zzplum",) in after["item_tried"]), (0, False))
+    same("their food picture", after["photos"][(pic,)]["shared"], 0)
     same("the old key deletes no account", [s.call(x, "/api/auth/delete", {"password": "x"}, OWNER)[0] for x in ("GET", "POST")], [401, 401])
     same("an account can't half-delete itself", s.call("DELETE", f"/api/profiles/{other.pid}", tok=other.tok)[0], 409)
 

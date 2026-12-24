@@ -1010,7 +1010,7 @@ function viewSettings(main) {
       <p style="margin:0" id="scan-st">${canScan() ? 'On for this device.' : 'Off for this device.'}</p>
       <div class="row">${canScan() ? '<button class="btn" id="scan-off">Turn off here</button>' : '<button class="btn primary" id="scan-on">Turn on for this device</button>'}<button class="btn" id="scan-what">What a scan sends</button><button class="btn" id="scan-man">Manage devices</button></div></div>
     <div class="card stack"><h2>Look</h2><div class="seg" id="theme">${[['auto', 'Match my device'], ['light', 'Light'], ['dark', 'Dark']].map(([k, l]) => `<button data-th="${k}" class="${S.get('theme', 'auto') === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
-    <div class="card stack"><h2>Food photos</h2><p class="muted">Recipes without a photo get one found online automatically (free-licence photos from Wikimedia Commons, saved on the PC; single foods get a pre-made AI-generated picture). On a recipe you can swap a wrong match or upload your own.</p>
+    <div class="card stack"><h2>Food photos</h2><p class="muted">Recipes without a photo get one found online automatically (free-licence photos from Wikimedia Commons, saved on the PC), or an icon when none fits. On a recipe you can swap a wrong match or upload your own. Single foods have an icon; tap it to use your own picture.</p>
       <div class="row" id="autoph-row" hidden><button class="btn" id="autoph">${icon('image')}Find photos now</button><span class="muted" id="autoph-msg"></span></div></div>
     <div class="card stack"><h2>Backup</h2><p class="muted">The PC backs the database and photos up to Google Drive every night. You can also download everything as a file.</p>
       <div><button class="btn" id="export">Download data (JSON)</button></div></div>
@@ -1308,12 +1308,12 @@ function diaryRow(e, canEdit, pics) {
   const servings = e.recipe_id || sv !== 1 ? ` · ${fmtNum(sv)} serving${sv <= 1 ? '' : 's'}` : '';
   const tap = canEdit || e.recipe_id;
   return `<li class="drow" data-entry="${e.id}">
-    <span class="ithumb dpic ${photo ? 'cover' : 'none'}" ${photo ? picButton(name) : 'aria-hidden="true"'} ${photo || e.recipe_id ? '' : `data-food="${esc(entryFood(e))}"`}>${photo ? `<img data-photo="${photo}" alt="" draggable="false">` : `<span>${esc((name || '?').trim()[0] || '?')}</span>`}</span>
+    <span class="ithumb dpic ${photo ? 'cover' : 'none'}" ${photo ? picButton(name) : 'aria-hidden="true"'} ${photo || e.recipe_id ? '' : `data-food="${esc(entryFood(e))}"`}>${photo ? `<img data-photo="${photo}" alt="" draggable="false">` : e.recipe_id ? FoodIcons.dishIcon(name) : foodPic(entryFood(e))}</span>
     <div class="grow" ${tap ? `role="button" tabindex="0" aria-label="${canEdit ? 'Edit' : 'Open'} ${esc(name)}"` : ''}><div class="dname">${esc(name)}</div>
       <div class="sub">${pendText(e.id) || (e.kcal != null ? round(e.kcal) + ' kcal' : 'no calories set') + servings}</div>${modsEmpty(e.mods) ? '' : `<div class="sub mods">${esc(modsSummary(e.mods))}</div>`}</div>
     ${canEdit ? `<button class="btn sm icon ghost" title="Remove" aria-label="Remove ${esc(name)}" data-deldiary="${e.id}">${icon('x')}</button>` : ''}</li>`;
 }
-// Item pictures for foods logged without a photo (the lookup also queues ones not found yet).
+// A picture someone uploaded for the food replaces its icon, on foods logged without a photo.
 async function diaryFoodPics(root) {
   const els = $$('[data-food]', root);
   if (!els.length) return;
@@ -1663,10 +1663,9 @@ const slotPick = (e) => `<label class="f"><span>Meal</span><select id="de-slot">
 const entryPhoto = (e) => `<div class="stack" id="de-pic">${e.photo_id ? `<img class="bigphoto" data-photo="${e.photo_id}" alt="">` : ''}
   <label class="btn sm" style="align-self:flex-start">${icon('camera')}<span id="de-piclbl">${e.photo_id ? 'Change photo' : 'Add a photo'}</span><input type="file" accept="image/*" hidden></label>${PASTE_HINT}</div>`;
 // The picked (or pasted) picture is only previewed; save() uploads it, so Cancel leaves nothing behind.
-function entryPhotoPick(s, name) {
+function entryPhotoPick(s) {
   let file = null;
   const box = $('#de-pic', s.el);
-  isOwner().then((yes) => { if (yes) $('input', box)._find = () => foundFile(() => api('/api/items/photo', { method: 'POST', body: { name: name() }, timeout: 60000 })); });
   const pick = (f) => {
     file = f;
     const img = new Image(), url = URL.createObjectURL(f);
@@ -1747,7 +1746,7 @@ function entrySheet(e) {
     <label class="f"><span>Note</span><input type="text" id="de-note" value="${esc(e.note)}"></label>
     <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" id="de-save">Save</button></div></div>`);
   hydratePhotos(s.el);
-  const pic = entryPhotoPick(s, () => { const x = $('#de-text', s.el).value.trim(); return (readAmount(x) || {}).name || x; });
+  const pic = entryPhotoPick(s);
   entryAmount(s, e);
   // Left unread (the app was closed mid-read): read the label again from a new photo.
   if (pendText(e.id) && !bg.jobs.some((j) => j.entryId === e.id)) {
@@ -2715,7 +2714,7 @@ function recipeCard(r) {
   const meta = [r.kcal_per_serving ? `<span>${icon('flame')}${r.kcal_est ? '~' : ''}${round(r.kcal_per_serving)} kcal</span>` : '',
     r.protein_g ? `<span>${icon('bolt')}${round(r.protein_g)} g protein</span>` : '',
     r.meal_prep ? `<span>${icon('box')}prep</span>` : '', haveText(r) ? `<span class="have">${icon(r.missing_n ? 'cart' : 'check')}${haveText(r)}</span>` : ''].filter(Boolean).join('');
-  return `<a class="rcard ${catClass(r.category)}" href="#/recipe/${r.id}" data-rid="${r.id}"><div class="ph">${photo ? `<img data-photo="${photo}" alt="" loading="lazy">` : `<span class="mono">${esc((r.title || '?').trim()[0])}</span>`}${catPill(r.category)}
+  return `<a class="rcard ${catClass(r.category)}" href="#/recipe/${r.id}" data-rid="${r.id}"><div class="ph">${photo ? `<img data-photo="${photo}" alt="" loading="lazy">` : `<span class="dicon">${FoodIcons.dishIcon(r.title, r.category)}</span>`}${catPill(r.category)}
     <button type="button" class="favbtn ${r.favorite ? 'on' : ''}" data-fav="${r.id}" aria-pressed="${!!r.favorite}" aria-label="Favorite" title="Favorite">${icon('heart')}</button>
     ${t ? `<span class="tbadge">${icon('clock')}${minsLabel(t)}</span>` : ''}</div>
     <div class="body"><span class="t">${esc(r.title)}</span>${meta ? `<span class="m">${meta}</span>` : ''}</div></a>`;
@@ -2919,7 +2918,7 @@ async function viewRecipes(main) {
       const others = pool.filter((r) => r !== cur); cur = others[Math.floor(Math.random() * others.length)] || pool[0];
       const photo = cur.cover_photo_id || cur.first_photo_id, m = totalMin(cur);
       const meta = [cur.category, m ? minsLabel(m) : '', cur.kcal_per_serving ? `${cur.kcal_est ? '~' : ''}${round(cur.kcal_per_serving)} kcal` : '', cur.protein_g ? `${round(cur.protein_g)} g protein` : ''].filter(Boolean).map(esc).join(' · ');
-      $('#pcard', s.el).innerHTML = `<a class="rcard pickcard ${catClass(cur.category)}" href="#/recipe/${cur.id}"><div class="ph">${photo ? `<img data-photo="${photo}" alt="">` : `<span class="mono">${esc((cur.title || '?').trim()[0])}</span>`}</div>
+      $('#pcard', s.el).innerHTML = `<a class="rcard pickcard ${catClass(cur.category)}" href="#/recipe/${cur.id}"><div class="ph">${photo ? `<img data-photo="${photo}" alt="">` : `<span class="dicon">${FoodIcons.dishIcon(cur.title, cur.category)}</span>`}</div>
         <div class="body"><span class="t">${esc(cur.title)}</span>${meta ? `<span class="m">${meta}</span>` : ''}</div></a>`;
       hydratePhotos(s.el);
     };
@@ -2974,7 +2973,7 @@ async function viewRecipe(main, [id, sub]) {
     const ik = ingKey(i.item), sw = !i.is_alt && cm.swap[ik], skip = !i.is_alt && cm.skip.includes(ik);
     if (sw) i = ingKey(sw.item) === ik ? { ...i, ...(sw.qty ? { qty: sw.qty, unit: sw.unit } : {}), resized: true } // just a new amount
       : { ...i, item: sw.item, prep: '', variety: '', ...(sw.qty ? { qty: sw.qty, unit: sw.unit } : {}), swappedFrom: ik };
-    return h + `<li class="${i.is_alt ? 'alt' : ''} ${got.has(k) ? 'got' : ''} ${skip ? 'skipped' : ''}" data-k="${k}"><button type="button" class="tick" aria-pressed="${got.has(k)}" aria-label="Got ${esc(i.item)}">${icon('check')}</button><button type="button" class="ithumb sm ${i.photo_id ? '' : 'blank'}" data-ing="${k}" aria-label="Picture and details of ${esc(i.item)}" title="${r.mine ? 'Edit ingredient or picture' : 'Change picture'}">${i.photo_id ? `<img data-photo="${i.photo_id}" alt="">` : icon('image')}</button><span class="q">${i.is_alt ? 'or ' : ''}${esc(scaleQty(i.qty, f))} ${esc(i.unit)}</span><span class="grow">${esc(i.item)}${i.prep ? `<span class="muted">, ${esc(i.prep)}</span>` : ''}${i.variety ? ` <span class="tag kind" title="Recommended kind">${esc(i.variety)}</span>` : ''}${i.swappedFrom ? ` <span class="tag warm" title="Swapped this time">for ${esc(i.swappedFrom)}</span>` : ''}${i.resized ? ' <span class="tag warm" title="A different amount this time">changed</span>' : ''}${skip ? ' <span class="tag">skipping</span>' : ''}</span></li>`;
+    return h + `<li class="${i.is_alt ? 'alt' : ''} ${got.has(k) ? 'got' : ''} ${skip ? 'skipped' : ''}" data-k="${k}"><button type="button" class="tick" aria-pressed="${got.has(k)}" aria-label="Got ${esc(i.item)}">${icon('check')}</button><button type="button" class="ithumb sm ${i.photo_id ? '' : 'none'}" data-ing="${k}" aria-label="Picture and details of ${esc(i.item)}" title="${r.mine ? 'Edit ingredient or picture' : 'Change picture'}">${i.photo_id ? `<img data-photo="${i.photo_id}" alt="">` : foodPic(i.item)}</button><span class="q">${i.is_alt ? 'or ' : ''}${esc(scaleQty(i.qty, f))} ${esc(i.unit)}</span><span class="grow">${esc(i.item)}${i.prep ? `<span class="muted">, ${esc(i.prep)}</span>` : ''}${i.variety ? ` <span class="tag kind" title="Recommended kind">${esc(i.variety)}</span>` : ''}${i.swappedFrom ? ` <span class="tag warm" title="Swapped this time">for ${esc(i.swappedFrom)}</span>` : ''}${i.resized ? ' <span class="tag warm" title="A different amount this time">changed</span>' : ''}${skip ? ' <span class="tag">skipping</span>' : ''}</span></li>`;
   }).join('') + cm.add.map((a) => `<li class="extra"><span class="q">+ ${esc(amtText(a))}</span><span class="grow">${esc(a.item)} <span class="muted">extra</span></span></li>`).join('');
   const t = totalMin(r);
   const tags = (r.tags || '').split(',').map((x) => x.trim()).filter(Boolean);
@@ -2988,7 +2987,7 @@ async function viewRecipe(main, [id, sub]) {
       <div class="stack">
         <div class="herowrap">
         ${cover ? `<figure class="hero ${catClass(r.category)}" ${r.mine || (coverPh && coverPh.votable) ? `id="hero" title="${r.mine ? 'Change photo' : 'Vote on photos'}"` : ''}><img data-photo="${cover}" alt="${esc(r.title)}">${coverPh && coverPh.votes ? `<span class="hvotes" title="Most votes">${icon('star')}Top pick · ${voteN(coverPh.votes)}</span>` : ''}${coverPh && coverPh.source_url ? `<figcaption>${/^https?:/.test(coverPh.source_url) ? `<a href="${esc(coverPh.source_url)}" target="_blank" rel="noopener">${esc(coverPh.caption || 'Photo source')}</a>` : esc(coverPh.caption || '')}</figcaption>` : ''}</figure>`
-    : `<figure class="hero empty ${catClass(r.category)}" ${r.mine ? `id="hero"><span>${icon('image')}Add a photo</span>` : '>'}</figure>`}
+    : `<figure class="hero dish ${catClass(r.category)}" ${r.mine ? `id="hero" title="Add a photo">${FoodIcons.dishIcon(r.title, r.category)}<span class="hadd">${icon('image')}Add a photo</span>` : `>${FoodIcons.dishIcon(r.title, r.category)}`}</figure>`}
           <button type="button" class="favbtn big ${r.favorite ? 'on' : ''}" data-fav="${r.id}" aria-pressed="${!!r.favorite}" aria-label="Favorite" title="Favorite">${icon('heart')}</button>
         </div>
         ${recipeVotes(r, cover)}
@@ -3220,7 +3219,7 @@ async function editMealSheet(e) {
   $('#em-m', s.el).onclick = () => step(-0.25);
   $('#em-p', s.el).onclick = () => step(0.25);
   hydratePhotos(s.el);
-  const pic = entryPhotoPick(s, () => r.title);
+  const pic = entryPhotoPick(s);
   $('#em-view', s.el).onclick = () => s.close(true);
   // A diary meal photo onto its recipe, where everyone can see it and vote (it then stays when the entry goes).
   if ($('#em-share', s.el)) $('#em-share', s.el).onclick = async (ev) => {
@@ -3415,10 +3414,12 @@ function equipmentCard(r) {
     : `<li>${esc(e.name)}</li>`).join('')}</ul></div>`;
 }
 
-// A small picture of one food ('White rice' -> rice) on grocery, fridge and ingredient rows.
-// The server matches the name and finds most of them online; tapping one changes it.
+// A food's icon (web/foodicons.js), or its first letter for what isn't food (paper towels).
+const foodPic = (name) => FoodIcons.foodIcon(name) || `<span>${esc((name || '?').trim()[0] || '?')}</span>`;
+// A small picture of one food on grocery, fridge and ingredient rows: the one uploaded for it (the server matches the
+// name, 'White rice' -> rice), else its icon. Tapping it is how to upload one.
 function ithumb(name, pid, tap = true, size = '') {
-  const inner = pid ? `<img data-photo="${pid}" alt="">` : `<span>${esc((name || '?').trim()[0] || '?')}</span>`;
+  const inner = pid ? `<img data-photo="${pid}" alt="">` : foodPic(name);
   return tap ? `<button type="button" class="ithumb ${size} ${pid ? '' : 'none'}" data-ipic="${esc(name)}" data-pid="${pid || ''}" aria-label="Picture of ${esc(name)}" title="Change picture">${inner}</button>`
     : `<span class="ithumb ${size} ${pid ? '' : 'none'}" aria-hidden="true">${inner}</span>`;
 }
@@ -3441,14 +3442,13 @@ function onPasteImage(el, upload) {
   };
   document.addEventListener('paste', h);
 }
-const itemPicNote = (name) => `<p class="muted" style="margin:0;font-size:.85rem">Every "${esc(name)}" in the grocery list, kitchen and recipes uses this picture<span id="ipn"></span>. Tap ${icon('heart')} on your favourite.</p>`;
+const itemPicNote = (name) => `<p class="muted" id="ipnote" hidden style="margin:0;font-size:.85rem">Every "${esc(name)}" in the grocery list, kitchen and recipes uses this picture<span id="ipn"></span>. Tap ${icon('heart')} on your favourite.</p>`;
 function itemPhotoSheet(name) {
   let changed = false;
   const s = sheet(`<h2>${esc(name)}</h2><div class="stack">
     <div id="ip" class="stack"></div>
     ${itemPicNote(name)}
-    <div class="row"><button class="btn" id="if" hidden>${icon('image')}<span></span></button>
-      <label class="btn">${icon('upload')}Upload my own<input type="file" accept="image/*" hidden id="iu"></label></div>
+    <div class="row"><label class="btn">${icon('upload')}Upload my own<input type="file" accept="image/*" hidden id="iu"></label></div>
     ${PASTE_HINT}
     <div class="row"><button class="btn danger" id="id">${icon('trash')}Remove</button><span class="spacer"></span><button class="btn" data-close>Close</button></div></div>`,
   { onClose: () => { if (changed) render(); } });
@@ -3456,9 +3456,9 @@ function itemPhotoSheet(name) {
 }
 
 // The pictures of one food this household sees (GET /api/items/photos, the default first), in a sheet with #ip (the
-// pictures), itemPicNote, #if (find online, with a <span> label), #iu (upload), #id (remove). The big one is the default
+// pictures, or the food's icon), itemPicNote, #iu (upload), #id (remove). The big one is the default
 // or the one tapped in the strip; the hearts vote. A household's own picture is only its own, and its default; the ones
-// everyone sees are the owner's to find, upload and remove. onChange runs after anything is saved.
+// everyone sees are the owner's to upload and remove. onChange runs after anything is saved.
 function itemPics(s, name, onChange) {
   let list = [], sel = null, owner = false;
   const cur = () => list.find((x) => x.id === sel) || list[0] || null;
@@ -3466,10 +3466,9 @@ function itemPics(s, name, onChange) {
     const box = $('#ip', s.el); if (!box) return;
     const c = cur();
     box.innerHTML = c ? `<img data-photo="${c.id}" alt="" class="ibig">${list.length > 1 || c.votes ? voteStrip(list, { sel: c.id, top: list[0].votes ? list[0].id : null }) : ''}${c.own && !c.shared ? '<p class="muted" style="margin:0">Your own picture: only your household sees it.</p>' : ''}`
-      : '<p class="muted" style="margin:0">No picture yet.</p>';
+      : `<div class="ibig iicon">${foodPic(name)}</div><p class="muted" style="margin:0">This is the built-in icon. Upload a picture to use that instead, wherever this food shows.</p>`;
+    $('#ipnote', s.el).hidden = !c;
     $('#ipn', s.el).textContent = owner ? ', the one with the most votes' : ': your own if you add one, else the one with the most votes';
-    $('#if', s.el).hidden = !owner;
-    $('#if span', s.el).textContent = list.length ? 'Find another picture' : 'Find a picture';
     $('#id', s.el).hidden = !(c && (c.can_change ?? (c.own || c.household_id == null)));
     hydratePhotos(box);
   };
@@ -3486,11 +3485,6 @@ function itemPics(s, name, onChange) {
     const v = e.target.closest('[data-vote]'), f = e.target.closest('[data-vp]');
     if (v) { if (await castVote(list.find((x) => x.id === Number(v.dataset.vote)))) changed(); }
     else if (f) { sel = Number(f.dataset.vp); paint(); }
-  };
-  $('#if', s.el).onclick = async (e) => {
-    const b = e.currentTarget; b.disabled = true; $('#if span', s.el).textContent = 'Looking...';
-    try { const x = await api('/api/items/photo', { method: 'POST', body: { name }, timeout: 60000 }); await changed(x.id, 'Found a picture'); } catch (err) { fail(err); paint(); }
-    b.disabled = false;
   };
   const upload = async (file) => {
     const fd = new FormData();
@@ -3589,8 +3583,7 @@ function ingSheet(r, k) {
   const s = sheet(`<h2>${esc(name)}</h2><div class="stack">
     <div id="ip" class="stack"></div>
     ${itemPicNote(name)}
-    <div class="row"><button class="btn" id="if" hidden>${icon('image')}<span></span></button>
-      <label class="btn">${icon('upload')}Upload my own<input type="file" accept="image/*" hidden id="iu"></label>
+    <div class="row"><label class="btn">${icon('upload')}Upload my own<input type="file" accept="image/*" hidden id="iu"></label>
       <button class="btn danger" id="id">${icon('trash')}Remove</button></div>
     ${PASTE_HINT}
     <button class="btn" id="ifood" title="Package size, serving and nutrition of this food">${icon('edit')}Edit food details</button>
@@ -6406,14 +6399,14 @@ async function viewNotes(main) {
   lis.forEach((li) => { li.classList.add('nitem'); li.tabIndex = 0; li.setAttribute('role', 'button'); });
   $('#notes').onclick = (e) => { const li = e.target.closest('li.nitem'); if (li && !e.target.closest('a')) noteItemSheet(li.textContent); };
   $('#notes').onkeydown = (e) => { const li = e.target.closest('li.nitem'); if (li && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); noteItemSheet(li.textContent); } };
-  // a small picture in front of each bullet (its first food), when there is one
+  // a small picture or icon in front of each bullet (its first food), when there is one
   const firsts = lis.map((li) => noteItems(li.textContent).items[0] || '');
   const names = [...new Set(firsts.filter(Boolean))];
   if (!names.length) return;
   try {
     const found = await api('/api/items/lookup', { method: 'POST', body: { names }, nocache: true });
-    const pic = Object.fromEntries(found.filter((x) => x.photo_id).map((x) => [x.name, x.photo_id]));
-    lis.forEach((li, i) => { if (pic[firsts[i]] && li.isConnected) li.insertAdjacentHTML('afterbegin', ithumb(firsts[i], pic[firsts[i]], false, 'sm')); });
+    const pic = Object.fromEntries(found.map((x) => [x.name, x.photo_id]));
+    lis.forEach((li, i) => { if (firsts[i] && (pic[firsts[i]] || FoodIcons.foodIcon(firsts[i], true)) && li.isConnected) li.insertAdjacentHTML('afterbegin', ithumb(firsts[i], pic[firsts[i]], false, 'sm')); });
     hydratePhotos($('#notes'));
   } catch { /* server without /api/items/lookup yet: plain bullets */ }
 }
@@ -6460,14 +6453,14 @@ async function noteItemSheet(text) {
   const { items, about, head } = noteItems(text);
   const s = sheet(`<h2>${esc(head || text)}</h2><div class="stack">
     ${about ? `<p class="muted" style="margin:0">${esc(about)}</p>` : ''}
-    <div class="stack" id="ni">${items.map((n, i) => `<div class="card ni" data-i="${i}"><div class="row"><span class="ithumb none" aria-hidden="true"><span>${esc(n[0])}</span></span><h3 class="grow" style="margin:0">${esc(n)}</h3></div><div class="muted">Checking your kitchen...</div></div>`).join('')}</div>
+    <div class="stack" id="ni">${items.map((n, i) => `<div class="card ni" data-i="${i}"><div class="row"><span class="ithumb none" aria-hidden="true">${foodPic(n)}</span><h3 class="grow" style="margin:0">${esc(n)}</h3></div><div class="muted">Checking your kitchen...</div></div>`).join('')}</div>
     <div class="row end"><button class="btn" data-close>Close</button></div></div>`, { wide: true });
   let info = [];
   try { info = await api('/api/items/lookup', { method: 'POST', body: { names: items }, nocache: true }); } catch { /* old server: names only */ }
   const foods = await Promise.all(items.map((n) => api('/api/foods?q=' + encodeURIComponent(n) + '&limit=5', { nocache: true }).then((r) => r.find((f) => catalogFits(n, f)) || null).catch(() => null)));
   const card = (n, i) => {
     const x = info.find((y) => y.name === n) || { kitchen: [], on_list: [] }, f = foods[i];
-    const pic = `<button type="button" class="ni-pic ${x.photo_id ? '' : 'ni-none'}" data-ipic="${esc(n)}" data-pid="${x.photo_id || ''}" title="Change picture" aria-label="Picture of ${esc(n)}">${x.photo_id ? `<img data-photo="${x.photo_id}" alt="">` : `<span>${esc(n[0])}</span>`}</button>`;
+    const pic = `<button type="button" class="ni-pic ${x.photo_id ? '' : 'ni-none'}" data-ipic="${esc(n)}" data-pid="${x.photo_id || ''}" title="Change picture" aria-label="Picture of ${esc(n)}">${x.photo_id ? `<img data-photo="${x.photo_id}" alt="">` : foodPic(n)}</button>`;
     const where = (k) => (LOCS.find(([l]) => l === k.location) || [, 'Kitchen'])[1];
     const have = x.kitchen.map((k) => { const e = expInfo(k); return `<li><span class="grow">${esc(k.name)}${k.qty ? ` <span class="muted">· ${esc(k.qty)}</span>` : ''}${k.match === 'similar' ? ' <span class="tag">similar</span>' : ''}</span><span class="muted">${where(k)}</span>${e.text ? `<span class="exp exp-${e.cls}">${e.text}</span>` : ''}</li>`; }).join('');
     const nut = f && f.kcal != null ? `${esc(f.name)}: ${Math.round(f.kcal)} kcal${f.serving ? ' per ' + esc(f.serving) : ''}${f.protein_g != null ? ` · ${Math.round(f.protein_g)} g protein` : ''}` : '';
@@ -6478,11 +6471,6 @@ async function noteItemSheet(text) {
   };
   const paint = () => { const box = $('#ni', s.el); if (!box) return; box.innerHTML = items.map((n, i) => `<div class="card ni">${card(n, i)}</div>`).join(''); hydratePhotos(box); };
   paint();
-  // no picture and never looked for one: the owner's app looks now, then shows it (else the PC looks in the background)
-  if (await isOwner()) info.forEach((x) => {
-    if (x.photo_id || x.tried) return;
-    api('/api/items/photo', { method: 'POST', body: { name: x.name }, timeout: 60000 }).then((r) => { x.photo_id = r.id; paint(); }).catch(() => { x.tried = true; });
-  });
   $('#ni', s.el).onclick = async (e) => {
     if (ipicClick(e)) return s.close(true);
     const b = e.target.closest('[data-add]'); if (!b) return;

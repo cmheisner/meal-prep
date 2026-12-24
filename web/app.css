@@ -478,9 +478,6 @@ main.has-selbar { padding-bottom: calc(var(--tabbar-h) + 90px); }
 .ithumb img { width: 100%; height: 100%; object-fit: contain; }
 .ithumb.none span { opacity: .5; text-transform: uppercase; }
 .ithumb.sm { width: 28px; height: 28px; border-radius: 7px; padding: 2px; font-size: .8rem; align-self: center; }
-.ithumb.blank { background: transparent; box-shadow: inset 0 0 0 1px var(--line); color: var(--ink-2); }
-.ithumb.blank svg { width: 15px; height: 15px; opacity: .45; }
-.ithumb.blank:hover svg { opacity: .9; }
 /* Ideas & notes: each bullet opens its foods */
 .prose li.nitem { cursor: pointer; border-radius: 8px; padding: 2px 6px; margin-left: -6px; list-style-position: outside; }
 .prose li.nitem:hover, .prose li.nitem:focus-visible { background: var(--surface-2); outline: none; }
@@ -1208,3 +1205,15 @@ ol.howto li { line-height: 1.45; }
 .price-chips .tag { margin: 2px 4px 2px 0; }
 .price-chips .tag.best { outline: 2px solid var(--nc, currentColor); font-weight: 700; }
 .price-chips .tag i { font-style: normal; font-size: .75em; text-transform: uppercase; opacity: .8; }
+
+/* icons for foods and dishes without a photo (web/foodicons.js) */
+.ficon { display: block; width: 100%; height: 100%; }
+.ithumb .ficon { padding: 2px; }
+.rcard .ph .dicon { width: 42%; max-width: 130px; aspect-ratio: 1; filter: drop-shadow(0 4px 8px rgba(0, 0, 0, .16)); transition: transform .35s; }
+.rcard:hover .ph .dicon { transform: scale(1.05); }
+.hero.dish { display: grid; place-items: center; background: linear-gradient(135deg, color-mix(in srgb, var(--cc, var(--accent)) 28%, var(--surface-2)), var(--surface-2)); }
+.hero.dish .ficon { width: auto; height: 58%; filter: drop-shadow(0 6px 12px rgba(0, 0, 0, .18)); }
+.hero.dish .hadd { position: absolute; left: 10px; bottom: 10px; display: flex; align-items: center; gap: 6px; font-size: .85rem; font-weight: 600; padding: 5px 10px; border-radius: 999px; background: var(--surface); color: var(--ink-2); }
+.hero.dish .hadd svg { width: 16px; height: 16px; }
+.ibig.iicon { height: 160px; display: grid; place-items: center; font-size: 3rem; }
+.ibig.iicon .ficon { width: 120px; height: 120px; }

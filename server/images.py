@@ -1,6 +1,6 @@
 """
-Finds a food photo for a recipe on Wikimedia Commons (free licences, no API key), and a picture of a single
-food in the pre-made AI library (data/itempics). Single foods are never looked up online.
+Finds a food photo for a recipe on Wikimedia Commons (free licences, no API key).
+Single foods aren't looked up: the app draws an icon for them (web/foodicons.js).
 
 Only words from the recipe title go out. The image is downloaded once and stored with the other photos
 on the PC (kind 'professional'), so it is backed up and never served from Commons afterwards.
@@ -14,7 +14,6 @@ import re
 import urllib.parse
 import urllib.error
 import urllib.request
-from pathlib import Path
 
 UA = "MealPrepHomeApp/1.0 (personal recipe app; image lookup)"
 API = "https://commons.wikimedia.org/w/api.php"
@@ -123,56 +122,4 @@ def find_photo(title: str, category: str = "", exclude: set[str] = frozenset()) 
                 continue
             ctype = "image/png" if blob[:4] == b"\x89PNG" else "image/jpeg"
             return {"bytes": blob, "content_type": ctype, "page": h["page"], "credit": "Photo: " + h["credit"]}
-    return None
-
-
-# ---------------------------------------------------------------- single foods ("rice", "milk")
-# Pre-made AI pictures (FLUX.1 schnell, tools/imagegen) live in ITEM_DIR (data/itempics: index.json maps a food
-# name to its .jpg). An item is matched to a name by its words (see _item_match).
-ITEM_DIR: Path | None = None
-AI_CAPTION = "AI-generated image"
-
-
-def _ai_names() -> dict[str, str]:
-    f = ITEM_DIR / "index.json" if ITEM_DIR else None
-    if not f or not f.exists():
-        return {}
-    return json.loads(f.read_text(encoding="utf-8"))
-
-
-def _item_match(words: tuple, names: list[str], words_of, loose: bool = False) -> list[str]:
-    """Food names that fit `words` (the item's words, singular, no descriptors), best first.
-    Exact match; else a name whose words are all in the item and end with the same word
-    ('white rice' -> 'Rice', never 'Rice Vinegar'); else the item ends with the name run together
-    ('canned sweet corn' -> 'Sweetcorn'). `loose` (Find another) then adds any name ending with
-    the same word ('white rice' -> 'Jasmine Rice')."""
-    if not words:
-        return []
-    joined = "".join(words)
-    exact, sub, glued, near = [], [], [], []
-    for n in names:
-        w = words_of(n)
-        if not w:
-            continue
-        if w == words:
-            exact.append((len(n.split()), n))  # 'Tomatoes' before 'Chopped Tomatoes'
-        elif w[-1] == words[-1] and set(w) <= set(words):
-            sub.append((len(w), n))
-        elif len("".join(w)) >= 4 and joined.endswith("".join(w)):
-            glued.append((len("".join(w)), n))
-        elif loose and w[-1] == words[-1]:
-            near.append((len(w), n))
-    return [n for _, n in sorted(exact)] + [n for _, n in sorted(sub, reverse=True)] + [n for _, n in sorted(glued, reverse=True)] + [n for _, n in sorted(near)]
-
-
-def find_item(words: tuple, words_of, exclude: set[str] = frozenset(), loose: bool = False) -> dict | None:
-    """A picture of a single food from the AI library: {'bytes','content_type','page','credit'} or None.
-    `page` is 'ai:<name>', never a link."""
-    index = _ai_names()
-    for n in _item_match(words, list(index), words_of, loose):
-        page = "ai:" + n
-        f = ITEM_DIR / index[n]
-        if page in exclude or not f.is_file():
-            continue
-        return {"bytes": f.read_bytes(), "content_type": "image/jpeg", "page": page, "credit": AI_CAPTION}
     return None

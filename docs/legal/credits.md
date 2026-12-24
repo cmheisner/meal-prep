@@ -7,10 +7,8 @@
 - **Wikimedia Commons**: many recipe photos. Each photo shows its author and licence (CC0, public domain,
   CC BY or CC BY-SA) under the picture, with a link to the original. CC BY-SA photos are shown unchanged.
   Licences: https://creativecommons.org/licenses/
-- **AI-generated images**: the single-food pictures and some recipe covers were made with FLUX.1 [schnell]
-  (Black Forest Labs, Apache 2.0) and are labelled "AI-generated image" under the picture.
-- **TheMealDB** (https://www.themealdb.com): the recipe and single-food pictures not replaced yet. [REMOVE THIS
-  LINE once the last one is replaced: they must all be gone before release]
+- **Fluent Emoji** (https://github.com/microsoft/fluentui-emoji) by Microsoft: the food and dish icons, some recoloured.
+  MIT License, Copyright (c) Microsoft Corporation.
 
 ## Nutrition and food data
 

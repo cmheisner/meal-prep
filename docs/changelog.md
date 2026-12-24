@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-23: Icons for every food instead of AI pictures
+
+- Every food in the grocery list, kitchen, diary, notes and recipes has a clean icon (Fluent Emoji by Microsoft, MIT), also new
+  ones you type, and also offline. Spices, jars, bottles and peppers are coloured to match the food. Things that aren't food
+  (paper towels) keep their letter.
+- Recipes without a photo show a big dish icon (a noodle bowl for Pad Thai) instead of a letter. Real photos stay.
+- A picture you upload for a food still replaces its icon. "Find a picture" is gone, there is nothing left to look up.
+- Removed: the food pictures from TheMealDB and the AI ones (534), the 62 recipe covers from either, the food picture finder,
+  table `item_tried`, and `tools/imagegen`. A backup of the pictures is in `data/backups/pre-icons-*` on the PC.
+- `web/foodicons.js` (new, in the offline shell; `sw.js` v150), `tools/foodicons_check.js` (new). Tested with it,
+  `tools/content_check.py`, `tools/isolation_check.py`, `tools/delete_check.py`, and on a copy of the real data.
+
 ## 2026-12-23: No more pictures from TheMealDB; the AI picture tools are ready to swap
 
 - Recipe photos are looked up on Wikimedia Commons only, and a picture of a single food comes only from the pre-made AI

@@ -36,7 +36,6 @@ from fastapi.staticfiles import StaticFiles
 
 from server import images, mailer, online_foods, packages, recipe_import, shelf_life, sugar, units, vision
 from server.foodwords import DESCRIPTORS, clean_item, item_key
-from server.foodwords import item_words as _item_words
 from server.foodwords import words as _words
 
 try:
@@ -50,7 +49,6 @@ ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = Path(os.environ.get("MEALPREP_DATA_DIR", ROOT / "data"))
 DB_PATH = DATA_DIR / "mealprep.db"
 PHOTO_DIR = DATA_DIR / "photos"
-images.ITEM_DIR = DATA_DIR / "itempics"  # pre-made single-food pictures (tools/imagegen)
 API_KEY = os.environ.get("API_KEY", "")
 ADMIN_PIN = os.environ.get("ADMIN_PIN", "").strip()  # approves devices for photo scanning
 # Accounts (email + password). LEGACY_AUTH keeps the old household key + per-person token working while
@@ -198,9 +196,6 @@ CREATE TABLE IF NOT EXISTS scan_devices (
 CREATE TABLE IF NOT EXISTS autophoto (
   recipe_id INTEGER PRIMARY KEY REFERENCES recipes(id) ON DELETE CASCADE, tried_at TEXT, found INTEGER
 );
--- removed (found=0 rows): 1 = the last picture was removed on purpose, 0 = none was found, NULL = from before this was
--- recorded (either). tools/imagegen/swap.py only forgets the 0 ones, so the background finder tries those again.
-CREATE TABLE IF NOT EXISTS item_tried (item_key TEXT PRIMARY KEY, tried_at TEXT, found INTEGER, seen TEXT DEFAULT '', removed INTEGER);
 -- Photo files taken off on purpose (filled by the triggers in init_db): _sweep_gone_files removes a file that was in
 -- use at the time, server/backup.py takes them off the remote copy, and photo ids aren't given out again.
 CREATE TABLE IF NOT EXISTS gone_files (filename TEXT PRIMARY KEY, photo_id INTEGER, at TEXT NOT NULL);
@@ -504,8 +499,7 @@ def init_db() -> None:
         con.execute("UPDATE photos SET shared=1 WHERE COALESCE(item_key,'')<>'' "
                     "OR id IN (SELECT cover_photo_id FROM recipes WHERE cover_photo_id IS NOT NULL)")
     _add_column(con, "photos", "profile_id", "INTEGER")
-    _add_column(con, "item_tried", "seen", "TEXT DEFAULT ''")
-    _add_column(con, "item_tried", "removed", "INTEGER")
+    con.execute("DROP TABLE IF EXISTS item_tried")  # food pictures are no longer looked up (web/foodicons.js)
     _add_column(con, "plan", "made_at", "TEXT")
     _add_column(con, "plan", "shopped", "INTEGER DEFAULT 0")
     _add_column(con, "plan", "repeat_id", "INTEGER")  # made by a plan_repeat (every day)
@@ -1909,9 +1903,6 @@ def _erase_person(con, pid: int) -> tuple[list[str], set]:
     con.execute(f"DELETE FROM photo_votes WHERE photo_id {IN_LIST}", a)
     con.execute(f"UPDATE photos SET shared=0 WHERE id {IN_LIST}", a)
     recount |= {p["recipe_id"] for p in shared}
-    for k in {p["item_key"] for p in shared if p["item_key"]}:  # everyone else's food lost its picture: look for one again
-        con.execute("DELETE FROM item_tried WHERE item_key=?1 AND NOT EXISTS (SELECT 1 FROM photos WHERE item_key=?1 "
-                    "AND (household_id IS NULL OR shared=1))", (k,))
     # Their private pictures: meal photos they took or only their diary shows, and photos they added that belong to no
     # recipe, step or food. A picture of a recipe or a food is the household's, and stays without their name.
     files, more = _erase_photos(con, _ids(
@@ -2316,7 +2307,6 @@ def get_recipe(rid: int, request: Request):
     r["calc"] = estimate_nutrition(r)
     if any(r.get(c) != r["calc"].get(k) for k, c in EST_COLS.items()):
         save_estimate(rid, r["calc"])
-    _kick_item_photos([i["item"] for i in r["ingredients"] if not i["photo_id"]])  # opened: fill its ingredients
     return r
 
 
@@ -2549,7 +2539,6 @@ def grocery_list():
         out = _with_item_photos(con, rows(con.execute(
             f"SELECT g.*, r.title AS recipe_title FROM grocery g LEFT JOIN recipes r ON r.id=g.recipe_id AND {rv} "
             "WHERE g.household_id=? ORDER BY g.checked, g.aisle, g.name COLLATE NOCASE", (*ra, gh()))))
-    _kick_item_photos()
     return out
 
 
@@ -2947,7 +2936,6 @@ def fridge_list():
         it["level"] = _level(it)
         u = use.get(item_key(it["name"])) or {}
         it["same_as"] = [u["same_a"], u["same_b"]] if u.get("g_per_tsp") else []
-    _kick_item_photos()
     return items
 
 
@@ -5093,11 +5081,6 @@ def delete_photo(pid: int):
         _uncover(con, pid)
         if p:
             _recompute_cover(con, p["recipe_id"])
-        if p and p["item_key"] and _is_shared(p) and not one(con.execute(
-                "SELECT id FROM photos WHERE item_key=? AND (household_id IS NULL OR shared=1)", (p["item_key"],))):
-            # the last one, removed on purpose: don't let the background finder put one back
-            con.execute("INSERT OR REPLACE INTO item_tried(item_key, tried_at, found, removed) VALUES(?,?,0,1)",
-                        (p["item_key"], now()))
     if p:
         _unlink_photos([p["filename"]])
     return {"ok": True}
@@ -6261,9 +6244,9 @@ if os.environ.get("AUTO_PHOTOS", "1") != "0":
 # ---------------------------------------------------------------- pictures of single foods
 # Grocery, fridge and ingredient rows show a small picture of the food ('White rice' -> rice).
 # A picture belongs to an item key (its words, singular, without words like 'fresh'), so every
-# 'white rice' row shares one. Taken from the AI library (images.find_item) in the background for grocery
-# and fridge names. A household can upload its own, which only it sees and which it sees first; the ones everyone sees
-# (found online, or uploaded by the owner) are the library keeper's to add, replace or remove.
+# 'white rice' row shares one. The app draws an icon for every food (web/foodicons.js); a picture here is one somebody
+# uploaded instead. A household can upload its own, which only it sees and which it sees first; the ones everyone sees
+# (uploaded by the owner) are the library keeper's to add or remove.
 
 def _with_item_photos(con, items: list[dict], field: str = "name") -> list[dict]:
     """Adds photo_id to each row: this household's own picture of the food, else the most-voted of those everyone
@@ -6275,63 +6258,6 @@ def _with_item_photos(con, items: list[dict], field: str = "name") -> list[dict]
     for it in items:
         it["photo_id"] = have.get(item_key(it.get(field) or ""))
     return items
-
-
-def _drop_item_photos(key: str, keep: int) -> None:
-    """'Find another' replaces the earlier found-online pictures nobody voted for. People's own stay."""
-    q = ("FROM photos WHERE item_key=? AND id<>? AND COALESCE(source_url,'')<>'' "
-         "AND id NOT IN (SELECT photo_id FROM photo_votes)")
-    with db(True) as con:
-        old = rows(con.execute(f"SELECT id, filename {q}", (key, keep)))
-        con.execute(f"DELETE {q}", (key, keep))
-    _unlink_photos([o["filename"] for o in old])
-
-
-def _no_item_photo(con, key: str) -> None:
-    """Nothing found for this food. An earlier 'nothing' keeps why (item_tried.removed): looking again doesn't turn
-    a picture removed on purpose into one that was never found."""
-    con.execute("INSERT INTO item_tried(item_key, tried_at, found, removed) VALUES(?,?,0,0) ON CONFLICT(item_key) DO UPDATE "
-                "SET tried_at=excluded.tried_at, found=0, seen='', removed=CASE WHEN found=0 THEN removed ELSE 0 END",
-                (key, now()))
-
-
-def _save_item_photo(key: str, found: dict, seen: set[str] = frozenset()) -> int:
-    name = f"{int(time.time())}_{secrets.token_hex(4)}.png"
-    (PHOTO_DIR / name).write_bytes(found["bytes"])
-    with _new_file(name), db(True) as con:
-        pid = _insert(con, "photos", {"kind": "professional", "caption": found["credit"], "filename": name,
-                                      "content_type": found["content_type"], "created_at": now(),
-                                      "source_url": found["page"], "item_key": key, "bytes": len(found["bytes"])})
-        con.execute("INSERT OR REPLACE INTO item_tried(item_key, tried_at, found, seen) VALUES(?,?,1,?)",
-                    (key, now(), "\n".join(sorted(seen | {found["page"]}))))
-    return pid
-
-
-@app.post("/api/items/photo", dependencies=auth,
-          summary="Owner: find a picture of one food in the library (name: 'White rice'); replaces earlier found ones nobody voted for")
-def find_item_photo(body: dict):
-    if not _library_keeper():
-        raise HTTPException(409, KEEPER_PICTURE)
-    name = (body.get("name") or "").strip()
-    key = item_key(name)
-    if not key:
-        raise HTTPException(400, "name required")
-    with db() as con:
-        used = {r["source_url"] for r in con.execute(
-            "SELECT source_url FROM photos WHERE item_key=? AND source_url<>''", (key,))}
-        t = one(con.execute("SELECT seen FROM item_tried WHERE item_key=?", (key,)))
-    seen = {x for x in ((t or {}).get("seen") or "").split("\n") if x} | used  # shown before: go round them all
-    found = images.find_item(tuple(key.split()), _item_words, seen, loose=bool(used))
-    if not found and len(seen - used):  # been through every one: start over
-        seen = set(used)
-        found = images.find_item(tuple(key.split()), _item_words, seen, loose=True)
-    if not found:
-        with db(True) as con:
-            _no_item_photo(con, key)
-        raise HTTPException(404, "No other picture of this food. You can upload your own.")
-    pid = _save_item_photo(key, found, seen)
-    _drop_item_photos(key, keep=pid)
-    return {"id": pid, "caption": found["credit"]}
 
 
 def _like_food(a: str, b: str) -> str:
@@ -6353,70 +6279,13 @@ def items_lookup(body: dict):
         fridge = rows(con.execute("SELECT id, name, qty, location, expires_at, note, meal FROM fridge WHERE household_id=?",
                                   (kh(),)))
         grocery = rows(con.execute("SELECT id, name, qty, note FROM grocery WHERE checked=0 AND household_id=?", (gh(),)))
-        tried = {r["item_key"] for r in con.execute("SELECT item_key FROM item_tried")}
     for it in out:
         n = it["name"]
         it["key"] = item_key(n)
-        it["tried"] = it["key"] in tried
         it["kitchen"] = [dict(f, match=m) for f in fridge if (m := _like_food(n, f["name"]))]
         it["kitchen"].sort(key=lambda f: f["match"] != "exact")
         it["on_list"] = [dict(g, match=m) for g in grocery if (m := _like_food(n, g["name"]))]
-    _kick_item_photos(names)
     return out
-
-
-_item_fill = {"running": False}
-_item_fill_lock = threading.Lock()
-_item_extra: set[str] = set()  # ingredient names of recipes that were opened
-
-
-def _autofill_items() -> None:
-    """Background: a picture for each grocery and fridge food (and ingredients of opened recipes)
-    that has none and was never tried.
-    Started by _kick_item_photos, which sets 'running' first so only one runs."""
-    try:
-        while True:
-            with db() as con:
-                names = [r["name"] for r in con.execute(
-                    "SELECT name FROM grocery WHERE COALESCE(aisle,'')<>'Household' "
-                    "UNION SELECT name FROM fridge WHERE COALESCE(aisle,'')<>'Household'")]
-                done = {r["item_key"] for r in con.execute("SELECT item_key FROM photos WHERE COALESCE(item_key,'')<>'' "
-                                                           "AND (household_id IS NULL OR shared=1)")}
-                done |= {r["item_key"] for r in con.execute("SELECT item_key FROM item_tried")}
-            with _item_fill_lock:
-                extra = set(_item_extra)
-            names += list(extra)
-            todo = [k for k in dict.fromkeys(item_key(n) for n in names) if k and k not in done]
-            if not todo:
-                with _item_fill_lock:
-                    if _item_extra - extra:  # a recipe was opened meanwhile
-                        continue
-                    _item_extra.clear()
-                    _item_fill["running"] = False
-                return
-            key = todo[0]
-            found = images.find_item(tuple(key.split()), _item_words)
-            if found:
-                _save_item_photo(key, found)
-            else:
-                with db(True) as con:
-                    _no_item_photo(con, key)
-            time.sleep(2)
-    except Exception as e:  # never take the API down over photos
-        print("item photo autofill stopped:", e, flush=True)
-    finally:
-        _item_fill["running"] = False
-
-
-def _kick_item_photos(extra: list[str] = ()) -> None:
-    if os.environ.get("AUTO_PHOTOS", "1") == "0":
-        return
-    with _item_fill_lock:
-        _item_extra.update(n for n in extra if n)
-        if _item_fill["running"]:
-            return
-        _item_fill["running"] = True
-    threading.Thread(target=_autofill_items, daemon=True).start()
 
 
 # ---------------------------------------------------------------- export (for manual backup)
