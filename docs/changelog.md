@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-24: More to do with a picture of something you made
+
+- What Identify it finds has three more buttons. **New recipe** opens the recipe form with the name and your picture filled in, and
+  offers to add it to the kitchen once it's saved. **Recipe photo** puts the picture on a recipe you have, as its main photo.
+  **To kitchen** adds it to My kitchen as a meal, in servings.
+- Recipe photo and To kitchen keep the sheet open, so one picture can do both, and be logged or planned too. Both can be undone.
+- For a recipe in the starter library it asks first, because everyone sees that picture.
+- Fixed: Cancel on a photo that was waiting (Later) left it waiting. Now it removes the photo, with Undo. Back keeps it.
+
 ## 2026-12-24: Several cooking timers at once
 
 - Start a timer on one step, move on and start more. Each shows under the progress bar with what it is for,

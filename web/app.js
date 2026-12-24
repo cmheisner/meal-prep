@@ -549,8 +549,10 @@ function sheet(html, { wide = false, cls = '', onClose = null, sticky = false, f
   const s = openLayer(scrim, { sticky, from, onClose, shot });
   scrim.addEventListener('click', (e) => {
     if (e.target.closest('[data-back]')) s.back();
-    else if (e.target.closest('[data-close]')) s.close();
-    else if (e.target === scrim) s.away();
+    else if (e.target.closest('[data-close]')) {
+      const p = e.target.closest('[data-close]').textContent.trim() === 'Cancel' && s.shot;
+      s.close(); if (p) lateCancel(p);
+    } else if (e.target === scrim) s.away();
   });
   autofocus($$(TEXT_FIELDS, s.el).find((x) => x.getClientRects().length && !x.disabled && !x.readOnly));
   return s;
@@ -2169,14 +2171,14 @@ function foodQtySheet(f, { title, verb = 'Add', withLoc = false, loc = '', from 
 // A homemade meal for My kitchen (a pot of chili frozen in containers). Each container is one
 // count, so "Ate one" on the row can take them out one at a time.
 // After cooking (made: true) it counts servings and asks "Any leftovers?"; Plan a day then puts them on the plan.
-function mealSheet({ name = '', recipe_id = null, n = 4, loc = '', made = false, intro = '', from = null }) {
+// saved(row id, name, where): the sheet it came from stays (a picture that can be used for more); without it they all close.
+function mealSheet({ name = '', recipe_id = null, n = 4, loc = '', made = false, unit = made ? 'serving' : 'container', intro = '', from = null, saved = null }) {
   loc = loc === 'freezer' ? 'freezer' : 'fridge';
-  const unit = made ? 'serving' : 'container';
   let stored = '';
   const s = sheet(`<h2>${made ? 'Any leftovers?' : 'Add a meal to my kitchen'}</h2><div class="stack">
     ${intro ? `<p class="muted" style="margin:0">${intro}</p>` : ''}
     <label class="f"><span>Meal</span><input type="text" id="ml-n" value="${esc(name)}" placeholder="e.g. Chili"></label>
-    <div class="grid2"><div class="f"><span>${made ? 'Servings saved' : 'Containers'}</span><div class="stepper"><button type="button" id="ml-m">−</button>${stepInp('ml-c', made ? 'Servings' : 'Containers')}<button type="button" id="ml-p">+</button></div></div>
+    <div class="grid2"><div class="f"><span>${made ? 'Servings saved' : unit === 'serving' ? 'Servings' : 'Containers'}</span><div class="stepper"><button type="button" id="ml-m">−</button>${stepInp('ml-c', unit === 'serving' ? 'Servings' : 'Containers')}<button type="button" id="ml-p">+</button></div></div>
       <div class="f"><span>Where</span><div class="seg" id="ml-l">${LOCS.filter(([k]) => k !== 'pantry').map(([k, l]) => `<button type="button" data-l="${k}" class="${k === loc ? 'on' : ''}">${l}</button>`).join('')}</div></div></div>
     <div class="f"><span>How is it put away?</span><div class="seg wrap" id="ml-st">${Reheat.STORED.map(([k, l]) => `<button type="button" data-st="${k}">${l}</button>`).join('')}</div><small class="muted">Used for the thaw and reheat steps.</small></div>
     <label class="f"><span>Description</span><input type="text" id="ml-d" placeholder="${made ? 'e.g. with a little sauce, no pasta' : 'e.g. 2 cups each, extra spicy'}"></label>
@@ -2194,8 +2196,8 @@ function mealSheet({ name = '', recipe_id = null, n = 4, loc = '', made = false,
     $('#ml-go', el).disabled = $('#ml-plan', el).disabled = true;
     try {
       const r = await POST('/api/fridge', { name: nm, qty: `${n} ${unit}${n === 1 ? '' : 's'}`, note: $('#ml-d', el).value.trim(), location: loc, meal: true, recipe_id, stored });
-      s.close(true); toast(`Saved ${nm}: ${n} ${unit}${n === 1 ? '' : 's'} in the ${loc}`); render();
-      if (plan) planSheet({ date: addDays(todayISO(), 1), leftoverId: r.id });
+      if (saved) { s.leave(); saved(r.id, nm, loc); } else { s.close(true); toast(`Saved ${nm}: ${n} ${unit}${n === 1 ? '' : 's'} in the ${loc}`); render(); }
+      if (plan) planSheet({ date: addDays(todayISO(), 1), leftoverId: r.id, from: saved ? from : null });
     } catch (err) { $('#ml-go', el).disabled = $('#ml-plan', el).disabled = false; fail(err); }
   };
   $('#ml-go', el).onclick = () => save(false);
@@ -4397,7 +4399,8 @@ function draftRecipe(d) {
 }
 
 // To the editor for a new recipe, with what is known already (used once): title, url (read it there), draft (read already),
-// file (a picture for the cover), paste (open the box for its text) and plan: { date } = go on to Plan it once it's saved.
+// file (a picture for the cover), paste (open the box for its text), plan: { date } = go on to Plan it once it's saved, and
+// kitchen = offer to put it in the kitchen then (something you made).
 async function newRecipe(known = {}) {
   const there = location.hash === '#/recipe/new', any = Object.values(known).some(Boolean);
   if (there && state.editing && (!any || !(await confirmSheet('Replace the recipe you are writing now?', 'Replace')))) return;
@@ -4816,7 +4819,8 @@ function recipeEditor(main, r, opts = {}) {
       shotUsed(opts.shot);
       // Made for a day (from Plan a meal): on to Plan it. Any other new one: Plan it is offered.
       const planIt = (date) => planSheet({ date, recipe: { id, title: body.title, category: body.category, good_for: body.good_for, servings: body.servings } });
-      toast('Saved', 2400, isNew && !opts.plan ? { label: 'Plan it', run: () => planIt(todayISO()) } : null);
+      if (isNew && opts.kitchen) toast('Saved', 6000, { label: 'Add to kitchen', run: () => mealSheet({ name: body.title, recipe_id: id, n: body.servings || undefined, unit: 'serving' }) });
+      else toast('Saved', 2400, isNew && !opts.plan ? { label: 'Plan it', run: () => planIt(todayISO()) } : null);
       if (opts.plan) planIt(opts.plan.date);
     } catch (err) { btn.disabled = false; fail(err); }
   };
@@ -6180,7 +6184,8 @@ const scanShow = (p) => (res, from) => {
   if (!(from && from.what === p)) whatSheet(p, from);
 };
 // A meal the scan recognised. A plain tap on Log it saves it as it was seen; Details has the portion, the meal, the date,
-// the recipe and the leftovers. It stays open afterwards, for its recipe or the plan.
+// the recipe and the leftovers. The second row is for something you made: a new recipe with this picture, the picture on a
+// recipe you have, or the food in the kitchen. It stays open after each (New recipe goes to the editor), so one picture can do several.
 function mealResult(p, m, from) {
   const pid = profileId();
   if (!pid) return toast('Add a person in Health first');
@@ -6191,16 +6196,20 @@ function mealResult(p, m, from) {
     <div class="row rname"><h2 class="grow" id="rs-n"></h2><button type="button" class="btn icon" id="rs-fix" aria-label="Fix the name" title="Fix the name">${icon('edit')}</button></div>
     <form class="row rname" id="rs-f" hidden><input type="text" class="grow" id="rs-t" aria-label="What it is" autocomplete="off"><button class="btn">OK</button></form>
     <div class="row rsub"><span class="grow" id="rs-k"></span><button type="button" class="btn sm" id="rs-more">${icon('sliders')}Details</button>${elseBtn(p, from)}</div>
-    <div class="tiles">${tile('rs-log', 'Log it', 'check', 'food')}${tile('rs-get', 'Get recipe', 'book', 'recipe')}${tile('rs-plan', 'Plan it', 'cal', 'meal')}</div>
+    <div class="tiles">${tile('rs-log', 'Log it', 'check', 'food')}${tile('rs-get', 'Get recipe', 'book', 'recipe')}${tile('rs-plan', 'Plan it', 'cal', 'meal')}${tile('rs-new', 'New recipe', 'edit', 'recipe')}${tile('rs-pic', 'Recipe photo', 'image', 'food')}${tile('rs-kit', 'To kitchen', 'fridge', 'meal')}</div>
     <div class="row end"><button type="button" class="btn" data-close>Cancel</button></div>`, { from, shot: p, sticky: !from });
   const paint = () => {
-    const on = !!p.logged, log = $('#rs-log', s.el), day = p.date && p.date !== todayISO() ? p.date : '';
+    const on = !!p.logged, day = p.date && p.date !== todayISO() ? p.date : '';
     $('#rs-n', s.el).textContent = e.name;
     $('#rs-k', s.el).textContent = [m.kcal != null && `About ${round(m.kcal)} kcal`, e.slot, day && fmtDay(day)].filter(Boolean).join(' · ');
-    log.classList.toggle('done', on); log.lastChild.textContent = on ? 'Logged' : 'Log it'; log.setAttribute('aria-pressed', on);
+    [['log', on, 'Log it', 'Logged'], ['pic', !!p.recipePic, 'Recipe photo', 'Photo added'], ['kit', !!p.kitchen, 'To kitchen', 'In kitchen']].forEach(([id, did, todo, done]) => {
+      const b = $('#rs-' + id, s.el);
+      b.classList.toggle('done', did); b.lastChild.textContent = did ? done : todo; b.setAttribute('aria-pressed', did);
+    });
     $('#rs-more', s.el).hidden = $('#rs-fix', s.el).hidden = on;
-    $('[data-close]', s.el).textContent = on ? 'Done' : 'Cancel';
-    if (on) { s.sticky = false; $('#rs-f', s.el).hidden = true; $('#rs-n', s.el).parentElement.hidden = false; }
+    $('[data-close]', s.el).textContent = shotSaved(p) ? 'Done' : 'Cancel';
+    if (shotSaved(p)) s.sticky = false;
+    if (on) { $('#rs-f', s.el).hidden = true; $('#rs-n', s.el).parentElement.hidden = false; }
   };
   p.paint = () => { if (s.open) paint(); };
   s.onBack = paint; paint(); elseWire(s, p);
@@ -6208,7 +6217,7 @@ function mealResult(p, m, from) {
   const typed = () => { // a name typed over what the scan recognised: then it isn't that recipe either
     if ($('#rs-f', s.el).hidden) return;
     const t = $('#rs-t', s.el).value.trim();
-    if (t && t !== e.name) { e.name = t; e.recipe_id = null; }
+    if (t && t !== e.name) { e.name = t; e.recipe_id = null; if (p.recipePic) p.recipePic.renamed = true; }
     name(false); paint();
   };
   $('#rs-fix', s.el).onclick = () => { name(true); $('#rs-t', s.el).value = e.name; $('#rs-t', s.el).focus(); };
@@ -6228,6 +6237,43 @@ function mealResult(p, m, from) {
     if (!s.open) return;
     if (r) planSheet({ date: day(), recipe: r, from: s }); else await which();
   }); };
+  $('#rs-new', s.el).onclick = () => { typed(); once('which', async () => {
+    const file = await shotSmall(p); if (!s.open) return;
+    s.close(); newRecipe({ title: capFirst(e.name), file, shot: p, kitchen: !p.kitchen });
+  }); };
+  $('#rs-pic', s.el).onclick = () => { typed(); if (!p.recipePic) once('which', async () => {
+    const photo = await shotSmall(p); if (!s.open) return;
+    pickRecipe({ title: 'Photo for which recipe?', q: e.name, first: e.recipe_id, photo, from: s, shot: p,
+      pick: (r, ps) => once('photo', async () => { try { if (await recipePhoto(p, r)) ps.leave(); } catch (err) { fail(err); } }) });
+  }); };
+  $('#rs-kit', s.el).onclick = () => { typed(); if (p.kitchen) return;
+    mealSheet({ name: capFirst(e.name), recipe_id: e.recipe_id || (p.recipePic && !p.recipePic.renamed ? p.recipePic.id : null), unit: 'serving', from: s, saved: (id, name, loc) => {
+      p.kitchen = id; p.paint?.(); shotUsed(p);
+      toast(`${name} is in the ${loc}`, 6000, undoBtn(async () => { await DEL(`/api/fridge/${id}`); p.kitchen = 0; p.paint?.(); shotUnused(p); }));
+      refresh();
+    } });
+  };
+}
+// The picture on a recipe you have. Your own recipe gets it as its cover; another household's only gets it among its
+// photos, seen by yours. Undo puts back the cover (and your vote) it had. False when the question was answered with no.
+async function recipePhoto(p, { id }) {
+  const r = await api(`/api/recipes/${id}`, { nocache: true });
+  if (r.mine && r.library && !(await confirmSheet(`Use it as the picture of ${r.title}? Everyone sees it.`, 'Use it'))) return false;
+  const pid = await uploadEntryPhoto(await shotSmall(p), { recipe_id: id });
+  let cover = 0;
+  if (r.mine) {
+    try { cover = (await PUT(`/api/recipes/${id}`, { cover_photo_id: pid })).cover_photo_id; } catch (e) { await DEL(`/api/photos/${pid}`).catch(() => {}); throw e; }
+  }
+  p.recipePic = { id }; p.paint?.(); shotUsed(p);
+  toast(!r.mine ? `Added to the photos of ${r.title}` : cover === pid ? `${r.title} has your picture` : 'Photo added, but another one has more votes', 6000, undoBtn(async () => {
+    await DEL(`/api/photos/${pid}`);
+    const voted = r.photos.find((x) => x.my_vote), old = r.photos.find((x) => x.id === r.cover_photo_id);
+    if (r.mine && voted) await POST(`/api/photos/${voted.id}/vote`);
+    if (r.mine && old && (await api(`/api/recipes/${id}`, { nocache: true })).cover_photo_id !== old.id) await PUT(`/api/recipes/${id}`, { cover_photo_id: old.id });
+    p.recipePic = null; p.paint?.(); shotUnused(p);
+  }));
+  refresh();
+  return true;
 }
 const mealNumbers = (m) => Object.fromEntries(['kcal', 'protein_g', 'carbs_g', 'fat_g'].map((k) => [k, m[k] == null ? null : Math.round(m[k])]));
 // The meal in the diary with its picture (private: not in the gallery), and what was left over in the kitchen. All of it or
@@ -6243,7 +6289,7 @@ async function logMeal(p, m, entry, left) {
   } catch (e) { await DEL(r ? `/api/diary/${r.id}` : `/api/photos/${ph.id}`).catch(() => {}); throw e; }
   p.logged = r.id; p.paint?.(); shotUsed(p);
   toast(`${entry.text} logged${lo ? ', leftovers in the kitchen' : ''}`, 6000, undoBtn(async () => {
-    await DEL(`/api/diary/${r.id}`); p.logged = 0; p.paint?.(); shotUsed(p, false);
+    await DEL(`/api/diary/${r.id}`); p.logged = 0; p.paint?.(); shotUnused(p);
     if (lo) await DEL(`/api/fridge/${lo.id}`);
   }));
   refresh();
@@ -6350,6 +6396,10 @@ async function lateDrop(p) {
   p.late = 0; later.list = later.list.filter((x) => x !== p); lateCount();
   await lateStore((o) => o.delete(id));
 }
+// Cancel on a waiting picture means it isn't wanted any more. Back, or a tap outside, leaves it waiting.
+function lateCancel(p) {
+  if (p.late) lateDrop(p).then(() => toast('Photo removed', 6000, { label: 'Undo', run: () => lateKeep(p).then(() => toast('Undone'), fail) }), fail);
+}
 // What was read off one that waits is kept with it too, so a reload doesn't pay for it again.
 function lateGot(p) {
   if (p.late) lateStore((o) => { const q = o.get(p.late); q.onsuccess = () => { if (q.result) o.put({ ...q.result, got: plain(p.got) }); }; }).catch(() => {});
@@ -6359,6 +6409,9 @@ function shotUsed(p, used = true) {
   if (!p) return;
   if (used && p.late) { p.wasLate = true; lateDrop(p).catch(() => {}); } else if (!used && p.wasLate) { p.wasLate = false; lateKeep(p).catch(() => {}); }
 }
+// What the result sheet saved from it. Undoing one of several leaves the picture used.
+const shotSaved = (p) => !!(p.logged || p.recipePic || p.kitchen);
+const shotUnused = (p) => { if (!shotSaved(p)) shotUsed(p, false); };
 // The menu's top row, and the list when there are several.
 function lateRow(s) {
   const n = later.list.length, box = $('#ad-wait', s.el);

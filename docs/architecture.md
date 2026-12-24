@@ -671,10 +671,12 @@ A camera button calls `pickPhoto(true)` directly in the tap, before any await, o
   logged (`p.logged`) or kept for later (`p.late`). Sheets carry it (`sheet(..., { shot })`, passed on to the ones they open), and whatever saves calls `shotUsed(p)` (Undo: `shotUsed(p, false)`), which takes it off Later.
   `readPhoto(p, kind, from, show, failed)` reads one of `READS` (auto, meal, groceries = `/api/scan`; receipt, label, list, shot = on the device): from `p.got` when it's there, joining the job when it's still running, else
   with a sheet that opens `show(result, from)` when done; Keep going drops `job.front`, so the tray has it. A scan answer also counts for `auto` and for what it turned out to be: nothing is paid for twice. Failures aren't kept.
+  `mealResult` also has New recipe (`newRecipe` with `kitchen`: the toast after saving offers `mealSheet`), Recipe photo (`recipePhoto`: upload, then the cover when the recipe is `mine`; Undo restores cover and vote)
+  and To kitchen (`mealSheet` with `saved`, which returns to the result). Done ones are kept on `p` (`logged`, `recipePic`, `kitchen`); `shotUnused(p)` gives the picture back to Later only when none is left.
   `scanShow` → `mealResult` (Log it = `logMeal`; Details = `scanMealSheet`), `scanGrocerySheet` or back to the question; `receiptShow`, `labelShow`, `listShow`, `uploadShow`; `photoOfSheet` = My photo. The picture buttons of the
   other sheets (`foodPhoto`, `foodsPhoto`, `recipeFromPhoto`, `receiptImport`) skip the question; `elseBtn`/`elseWire` = their "Something else". The scan runs only from those and from Identify it / Groceries.
 - Later: `later.list`, in IndexedDB `mealprep` / `later` (`{ who, at, type, data, got }`, 2600 px so text can still be read; `who` = profile id @ server). `lateLoad` runs from `drawNav` when the person changes and deletes anyone else's;
-  `dropCopies` and `forgetDevice` clear it. The count is `addBadge(n)`.
+  `dropCopies` and `forgetDevice` clear it. Cancel on any sheet about a waiting picture removes it (`lateCancel`, with Undo); Back keeps it. The count is `addBadge(n)`.
 - Stores: `storesSheet(d, from)` (Prices → Stores & picks) and `addStoreSheet({ store, from })` (Stores on the grocery page too; with `store` it says where that one is). `GET /api/places?q=` with no text tells if the search is on;
   404/405 = an older PC, names only. A search result is saved by `place_id`, a pasted or shared one by the `maps_url` the PC gave. Links open only through `mapsLink()` (https, Google Maps hosts).
 - My kitchen rows: `freeBar`, `freeText`, `heldLines` from `free_pct`, `free_qty`, `held_qty`, `planned`. Grocery rows name the first coming meal of their recipe (`/api/plan`).
