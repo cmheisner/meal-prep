@@ -29,7 +29,7 @@ POINTS = {("recipes", "cover_photo_id"): "photos", ("steps", "photo_id"): "photo
           ("invites", "account_id"): "accounts", ("profiles", "account_id"): "accounts"}
 # Columns that look like they name someone or point at something, but don't.
 KNOWN = {("foods", "source_id"), ("gone_files", "photo_id"), ("accounts", "email"), ("accounts", "email_verified_at"),
-         ("profiles", "share_profile")}
+         ("profiles", "share_profile"), ("stores", "place_id")}  # Google's ID
 LOOSE = {("plan", "repeat_id"), ("diary", "fridge_id")}  # may outlive what they point at (a stopped repeat, food used up)
 NO_MARK = {"item_key", "source_url", "filename", "content_type", "pass_hash", "target_mode", "age_band", "mods", "per100",
            "portions", "fridge_row", "fridge_qty", "photo_id", "sex", "phase", "good_for", "need", "serving_size", "eaten"}

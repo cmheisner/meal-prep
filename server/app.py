@@ -34,7 +34,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.security.api_key import APIKeyHeader
 from fastapi.staticfiles import StaticFiles
 
-from server import images, mailer, online_foods, packages, recipe_import, shelf_life, sugar, units, vision
+from server import images, mailer, online_foods, packages, places, recipe_import, shelf_life, sugar, units, vision
 from server.foodwords import DESCRIPTORS, clean_item, item_key
 from server.foodwords import words as _words
 
@@ -94,7 +94,8 @@ _ACCT: contextvars.ContextVar[Optional[int]] = contextvars.ContextVar("account",
 _ME: contextvars.ContextVar[Optional[int]] = contextvars.ContextVar("me", default=None)
 PROFILE_COLS = {"name", "sex", "birthdate", "height_in", "weight_lb", "goal_weight_lb",
                 "goal_rate_lb_week", "activity", "color", "target_mode", "age_band",
-                "share_diary", "share_weight", "share_profile"}
+                "share_diary", "share_weight", "share_profile", "water_on", "water_goal_oz"}
+WATER_COLS = {"water_on", "water_goal_oz"}  # only the person sees these, also when they share their details
 # What a person lets the others in their household see (backlog item 8: all off by default). Without
 # share_profile, the others see only their name and colour.
 SHARE_COLS = ("share_diary", "share_weight", "share_profile")
@@ -117,6 +118,12 @@ CREATE TABLE IF NOT EXISTS weight_log (
   id INTEGER PRIMARY KEY, profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
   date TEXT NOT NULL, weight_lb REAL NOT NULL
 );
+-- Water a person drank, one row per tap (profiles.water_on, water_goal_oz). Theirs alone.
+CREATE TABLE IF NOT EXISTS water_log (
+  id INTEGER PRIMARY KEY, profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  date TEXT NOT NULL, oz REAL NOT NULL, created_at TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_water_profile_date ON water_log(profile_id, date);
 CREATE TABLE IF NOT EXISTS recipes (
   id INTEGER PRIMARY KEY, title TEXT NOT NULL, category TEXT DEFAULT 'Mains',
   servings REAL DEFAULT 4, kcal_per_serving REAL, protein_g REAL, carbs_g REAL, fat_g REAL,
@@ -325,6 +332,21 @@ def db_quiet():
         con.close()
 
 
+@contextmanager
+def db_dry():
+    """A write that is only tried out: everything is taken back at the end, and no client hears of it."""
+    con = connect()
+    try:
+        with _lock:
+            con.execute("BEGIN IMMEDIATE")
+            try:
+                yield con
+            finally:
+                con.rollback()
+    finally:
+        con.close()
+
+
 def _add_column(con, table: str, col: str, decl: str) -> None:
     if col not in {r["name"] for r in con.execute(f"PRAGMA table_info({table})")}:
         con.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
@@ -503,6 +525,11 @@ def init_db() -> None:
     _add_column(con, "plan", "made_at", "TEXT")
     _add_column(con, "plan", "shopped", "INTEGER DEFAULT 0")
     _add_column(con, "plan", "repeat_id", "INTEGER")  # made by a plan_repeat (every day)
+    # This time's changes to the recipe (JSON like diary.mods), and the ingredients (JSON list of _need_key) the kitchen
+    # wasn't to save for it: Made it follows both.
+    _add_column(con, "plan", "mods", "TEXT DEFAULT ''")
+    _add_column(con, "plan", "skip", "TEXT DEFAULT ''")
+    _add_column(con, "plan_repeat", "mods", "TEXT DEFAULT ''")
     _add_column(con, "diary", "photo_id", "INTEGER")
     _add_column(con, "diary", "mods", "TEXT DEFAULT ''")  # skipped / swapped / extra ingredients (JSON)
     # Eaten from the kitchen (Log food → In your kitchen): which row, how much came off it (in the row's unit),
@@ -581,6 +608,13 @@ def init_db() -> None:
     _add_column(con, "profiles", "age_band", "TEXT DEFAULT ''")
     for c in ("share_diary", "share_weight", "share_profile"):  # see SHARE_COLS: off until the person turns it on
         _add_column(con, "profiles", c, "INTEGER DEFAULT 0")
+    _add_column(con, "profiles", "water_on", "INTEGER DEFAULT 0")
+    _add_column(con, "profiles", "water_goal_oz", "REAL")  # NULL = by weight (_water_goal)
+    # Where a store is on Google Maps (server/places.py), and whether other households may find it.
+    for col, decl in (("place_id", "TEXT DEFAULT ''"), ("maps_url", "TEXT DEFAULT ''"), ("address", "TEXT DEFAULT ''"),
+                      ("shared", "INTEGER DEFAULT 0")):
+        _add_column(con, "stores", col, decl)
+    con.execute("CREATE INDEX IF NOT EXISTS ix_stores_shared ON stores(shared) WHERE shared=1")
     con.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_profiles_account ON profiles(account_id) "
                 "WHERE account_id IS NOT NULL")
     _units_migrate(con)
@@ -1138,6 +1172,8 @@ def _public(p: dict, me: Optional[int]) -> dict:
     else:
         p = dict(p)
         p["stats"] = compute_stats(p)
+    if p["id"] != me:
+        p = {k: v for k, v in p.items() if k not in WATER_COLS}
     return {k: v for k, v in p.items() if k not in ("pass_hash", "account_id")} | {
         "has_password": bool(p.get("pass_hash")), "has_account": bool(p.get("account_id"))}
 
@@ -1177,7 +1213,7 @@ def who_am_i(request: Request):
 
 @app.post("/api/profiles", dependencies=auth, summary="New person: name + password; signs them in")
 def create_profile(body: dict):
-    data = _clean(body, PROFILE_COLS)
+    data = _water_fields(_clean(body, PROFILE_COLS))
     data["name"] = (data.get("name") or "").strip()
     if not data["name"]:
         raise HTTPException(400, "name required")
@@ -1302,6 +1338,26 @@ HH_LIMITS = {
     "photo-link": (200, 3600, "That's a lot of pictures at once. Try again in an hour."),
     "online": (60, 3600, "That's a lot of online searches at once. Try again in an hour."),
 }
+
+
+# Google Maps (stores), for every household alike: a search costs the owner money past Google's free monthly 10,000
+# (Autocomplete Requests), so all of them together stay under that. (times, seconds) for one person, then for everyone.
+PLACE_LIMITS = {
+    "places": (((40, 60), (150, 86400)), (300, 86400)),
+    "places-link": (((10, 60), (60, 86400)), (600, 86400)),
+    "stores-shared": (((60, 60),), None),
+}
+
+
+def _place_hit(what: str, me: int) -> None:
+    """Count one of these for this person; 429 when they, or everyone together, have had too many."""
+    mine, everyone = PLACE_LIMITS[what]
+    msg = "That's a lot of store searches. Wait a while, or type the store's name."
+    for limit, window in mine:
+        _rate_check(f"{what}-me:{me}", limit, window, msg)
+    if everyone:
+        _rate_hit(f"{what}-all", *everyone, msg)
+    _rate_add(f"{what}-me:{me}")
 
 
 def _owner_household() -> bool:
@@ -2024,7 +2080,7 @@ def _delete_account(aid: int, pass_hash: Optional[str] = None, erase_household: 
         for (k,) in con.execute("SELECT DISTINCT key FROM rate_limits").fetchall():
             kind, _, who = k.partition(":")
             if (kind in ("pw-account", "email-account", "verify-send", "verify-try") and who == str(aid)
-                    or kind.endswith("-email") and who == a["email"]
+                    or kind.endswith("-email") and who == a["email"] or pid and kind.endswith("-me") and who == str(pid)
                     or w["erases_household"] and (kind.endswith("-hh") and who == str(hid)
                                                   or kind == "legacy-login" and who.startswith(f"{hid}:"))):
                 con.execute("DELETE FROM rate_limits WHERE key=?", (k,))
@@ -2073,7 +2129,7 @@ def operator_reset_code(body: dict):
 @app.put("/api/profiles/{pid}", dependencies=auth)
 def update_profile(pid: int, body: dict, request: Request):
     _require_me(request, pid)
-    data = _clean(body, PROFILE_COLS)
+    data = _water_fields(_clean(body, PROFILE_COLS))
     if "target_mode" in data and data["target_mode"] not in ("", *TARGET_MODES):
         raise HTTPException(400, "target_mode is standard, general or own")
     if "age_band" in data and data["age_band"] not in ("", *AGE_BANDS):
@@ -2136,6 +2192,86 @@ def add_weight(pid: int, body: dict, request: Request):
         con.execute("INSERT INTO weight_log(profile_id,date,weight_lb) VALUES(?,?,?)", (pid, d, w))
         con.execute("UPDATE profiles SET weight_lb=? WHERE id=?", (w, pid))
     return {"ok": True}
+
+
+# ---------------------------------------------------------------- water
+# Off until a person turns it on (profiles.water_on). Only they can see any of it, also when they share their diary and
+# details: a goal by weight would give their weight away.
+
+WATER_GOAL_OZ = 64  # when there is no goal of their own and no weight to work one out from
+WATER_GOALS = (8, 300)
+WATER_MAX_OZ = 200  # in one go
+
+
+def _ounces(v, low: float, high: float, msg: str) -> float:
+    try:
+        n = float(v) if not isinstance(v, bool) else 0.0
+    except (TypeError, ValueError):
+        n = 0.0
+    if not low <= n <= high:  # (not a number is neither)
+        raise HTTPException(400, msg)
+    return round(n, 1)
+
+
+def _water_fields(data: dict) -> dict:
+    """The water settings in a profile's data, checked. No goal (null or '') = by weight."""
+    if "water_on" in data:
+        data["water_on"] = 1 if data["water_on"] else 0
+    if "water_goal_oz" in data:
+        g = data["water_goal_oz"]
+        data["water_goal_oz"] = None if g in (None, "") else _ounces(
+            g, *WATER_GOALS, f"Pick a daily goal from {WATER_GOALS[0]} to {WATER_GOALS[1]} oz.")
+    return data
+
+
+def _water_day(con, pid: int, day: str) -> dict:
+    p = _own(con, "profiles", pid, "person")
+    oz = con.execute("SELECT COALESCE(SUM(oz), 0) FROM water_log WHERE profile_id=? AND date=?", (pid, day)).fetchone()[0]
+    return {"on": bool(p["water_on"]), "oz": round(oz, 1), "goal_oz": p["water_goal_oz"] or compute_stats(p).get("water_oz") or WATER_GOAL_OZ}
+
+
+def _iso_day(v) -> str:
+    try:
+        return date.fromisoformat(str(v)[:10]).isoformat() if v else date.today().isoformat()
+    except ValueError:
+        raise HTTPException(400, "bad date")
+
+
+def _my_water(request: Request, pid) -> int:
+    """The signed-in person; asking for anyone else's water is refused."""
+    me = _require_me(request)
+    if pid not in (None, "", me, str(me)):
+        raise HTTPException(409, "Only they can see their water.")
+    return me
+
+
+@app.get("/api/water", dependencies=auth, summary="Your own water on a day: on (turned on?), oz so far, goal_oz")
+def water_day(request: Request, profile_id: Optional[int] = None, date: str = ""):
+    me = _my_water(request, profile_id)
+    with db() as con:
+        return _water_day(con, me, _iso_day(date))
+
+
+@app.post("/api/water", dependencies=auth, summary="Drank some: {profile_id, date, oz}; returns its id (for Undo) and the day's total")
+def water_add(body: dict, request: Request):
+    me, day = _my_water(request, body.get("profile_id")), _iso_day(body.get("date"))
+    oz = _ounces(body.get("oz"), 0.1, WATER_MAX_OZ, f"Pick an amount up to {WATER_MAX_OZ} oz.")
+    with db(True) as con:
+        wid = _insert(con, "water_log", {"profile_id": me, "date": day, "oz": oz, "created_at": now()})
+        d = _water_day(con, me, day)
+    return {"id": wid, "oz": d["oz"], "goal_oz": d["goal_oz"]}
+
+
+@app.delete("/api/water/{wid}", dependencies=auth, summary="Undo: take one of your own water entries back")
+def water_delete(wid: int, request: Request):
+    me = _require_me(request)
+    with db(True) as con:
+        w = one(con.execute("SELECT date FROM water_log WHERE id=? AND profile_id=?", (min(wid, 2 ** 63 - 1), me)))
+        if not w:
+            raise HTTPException(404, "that water isn't there")
+        con.execute("DELETE FROM water_log WHERE id=?", (wid,))
+        d = _water_day(con, me, w["date"])
+    return {"ok": True, "oz": d["oz"], "goal_oz": d["goal_oz"]}
 
 
 # ---------------------------------------------------------------- recipes
@@ -2589,7 +2725,7 @@ def _grocery_add(con, items: list[dict]) -> dict:
         dup = one(con.execute(q + " AND lower(COALESCE(variety,''))=lower(?)", (gh(), name, variety))) if variety else \
             one(con.execute(q + " ORDER BY COALESCE(variety,'')<>'', id", (gh(), name)))
         if dup:
-            old_need = dup["need"] or ""
+            old_need, old_note = dup["need"] or "", dup["note"] or ""
             # Bought in packages by meals and not changed by hand: the packages for everything they need,
             # so a second cup of rice shares the bag (an edited row only gets more added to it).
             # A row with no amount (rice typed in) takes the packages and is worked out like a meal's from now on.
@@ -2608,7 +2744,7 @@ def _grocery_add(con, items: list[dict]) -> dict:
                 con.execute("UPDATE grocery SET note=? WHERE id=?", (note, dup["id"]))
             con.execute("UPDATE grocery SET qty=?, need=? WHERE id=?", (merged_qty, new_need, dup["id"]))
             ids.append(dup["id"])
-            merged.append({"id": dup["id"], "qty": dup["qty"], "need": old_need})
+            merged.append({"id": dup["id"], "qty": dup["qty"], "need": old_need, "note": old_note})
             continue
         new_id = _insert(con, "grocery", {
             "name": name, "qty": qty, "aisle": it.get("aisle") or guess_aisle(name),
@@ -2617,7 +2753,7 @@ def _grocery_add(con, items: list[dict]) -> dict:
         })
         ids.append(new_id)
         added.append(new_id)
-    # 'added' and 'merged' (old quantities) let the app undo an add from a recipe by mistake.
+    # 'added' and 'merged' (old quantities and notes) let the app undo an add from a recipe by mistake.
     return {"ids": ids, "added": added, "merged": merged}
 
 
@@ -2634,8 +2770,13 @@ def undo_grocery(body: dict):
             con.execute("DELETE FROM grocery WHERE id=? AND household_id=?", (int(gid), gh()))
         for m in reversed(body.get("merged") or []):  # oldest quantity wins
             con.execute("UPDATE grocery SET qty=? WHERE id=? AND household_id=?", (m.get("qty") or "", int(m["id"]), gh()))
-            if "need" in m:
-                con.execute("UPDATE grocery SET need=? WHERE id=? AND household_id=?", (m.get("need") or "", int(m["id"]), gh()))
+            for c in ("need", "note"):
+                if c in m:
+                    con.execute(f"UPDATE grocery SET {c}=? WHERE id=? AND household_id=?", (m.get(c) or "", int(m["id"]), gh()))
+            if m.get("low"):  # listed for running low (_list_low): not listed for it any more
+                con.execute("UPDATE item_use SET listed='' WHERE household_id=? AND ikey=?", (kh(), str(m["low"])))
+                con.execute("DELETE FROM item_use WHERE household_id=? AND ikey=? AND same_a='' AND same_b='' "
+                            "AND g_per_tsp IS NULL AND size='' AND listed=''", (kh(), str(m["low"])))
     return {"ok": True}
 
 
@@ -2827,7 +2968,7 @@ def _forecast(con, items: list[dict]) -> None:
     for rp in reps:
         r = _full_recipe(con, rp["recipe_id"])
         factor = float(rp["servings"] or 1) / float(r["servings"] or 1)
-        for need in _needs(r, factor):
+        for need in _needs(r, factor, rp["mods"]):
             match = [it for it in stock if same_food(it["name"], need["name"])]
             if not need["term"] or not match:
                 continue
@@ -2878,29 +3019,73 @@ def _low_items(con) -> list[dict]:
     return out
 
 
-def _list_low(con, items: list[dict]) -> None:
+def _list_low(con, items: list[dict], list_it: bool = True) -> dict:
     """Running low (or used up) by an every-day meal: one full container on the grocery list, unless it's
-    already there. item_use.listed stops it coming back if someone takes it off; restocking clears it."""
+    already there. item_use.listed stops it coming back if someone takes it off; restocking clears it.
+    Returns what it did, for /api/grocery/undo. list_it=False only sets that mark: the person said not to buy it."""
+    out: dict = {"ids": [], "added": [], "merged": []}
     for it in items:
         u = _use_of(con, it["name"])
         if u and u["listed"]:
             continue
-        if not one(con.execute("SELECT id FROM grocery WHERE household_id=? AND checked=0 AND lower(name)=lower(?)",
-                               (gh(), it["name"]))):
+        if list_it and not one(con.execute("SELECT id FROM grocery WHERE household_id=? AND checked=0 AND lower(name)=lower(?)",
+                                           (gh(), it["name"]))):
             qty = _one(it.get("full") or (u["size"] if u else "") or "")
-            _grocery_add(con, [{"name": it["name"], "qty": qty, "aisle": it.get("aisle") or "", "note": "running low"}])
+            res = _grocery_add(con, [{"name": it["name"], "qty": qty, "aisle": it.get("aisle") or "", "note": "running low"}])
+            for k in out:
+                out[k] += res[k]
         _set_use(con, it["name"], listed=date.today().isoformat())
+        out["merged"].append({"id": 0, "low": item_key(it["name"])})
+    return out
 
 
 def _list_used_up(con, gone: list[dict]) -> None:
     """Kitchen rows a meal just used up: list the ones an every-day meal needs, when none of it is left."""
     if not gone or not one(con.execute("SELECT 1 FROM plan_repeat WHERE household_id=?", (hh(),))):
         return
-    daily = [clean_item(i["item"]) for rp in con.execute("SELECT recipe_id FROM plan_repeat WHERE household_id=?", (hh(),))
-             for i in _full_recipe(con, rp[0])["ingredients"] if not i.get("is_alt")]
+    daily = [clean_item(i["item"]) for rp in con.execute("SELECT recipe_id, mods FROM plan_repeat WHERE household_id=?", (hh(),))
+             for i in _apply_mods(_full_recipe(con, rp[0]), rp[1])["ingredients"] if not i.get("is_alt")]
     left = rows(con.execute("SELECT name FROM fridge WHERE household_id=? AND meal=0", (kh(),)))
     _list_low(con, [g for g in gone if any(same_food(g["name"], n) for n in daily)
                     and not any(same_food(g["name"], x["name"]) for x in left)])
+
+
+def _fmt_own(t: dict, amt: float) -> str:
+    """An amount of a row in the row's own unit ('5.33 fl oz'); one too small to read in it as _fmt_left says it ('2 tsp')."""
+    u = t.get("inner") or t
+    if _near8(amt / t["f"]) or amt / u["f"] < 0.1:
+        return _fmt_left(t, amt)
+    q = f"{amt / u['f']:.2f}".rstrip("0").rstrip(".")
+    return units.join(q, units.unit_for(u["word"], q))
+
+
+def _free(it: dict, holds: list[str]) -> dict:
+    """How much of a kitchen row is set aside for meals still to be made (`holds`: their plan_use amounts) and how much is
+    free, in the row's own unit, counted as _take does. held_qty + free_qty = qty. free_pct = the free part of what is
+    there now, 0-100. An amount that can't be compared (a hold of 'some of it', cups of a row in lb, a row without an
+    amount) gives free_pct None and no free_qty."""
+    have, held = _terms(it["qty"]), [_term(p) for q in holds for p in (q or "").split(" + ")]
+    if not holds:
+        return {"held_qty": "", "free_qty": it["qty"] or "", "free_pct": 100 if have else None}
+    if not have or None in held or {t["key"] for t in held} - {t["key"] for t in have}:
+        said = ""
+        for q in holds:
+            said = merge_qty(said, q or "")
+        return {"held_qty": said, "free_qty": "", "free_pct": None}
+    left = {}
+    for t in held:
+        left[t["key"]] = left.get(t["key"], 0.0) + t["amt"]
+    used, free, total, rest = [], [], 0.0, 0.0
+    for t in have:
+        n = min(t["amt"], left.get(t["key"], 0.0))
+        left[t["key"]] = left.get(t["key"], 0.0) - n
+        f = 0.0 if _tiny(t, t["amt"] - n) else t["amt"] - n
+        used += [_fmt_own(t, t["amt"] - f)] if n > 0 else []
+        free += [_fmt_own(t, f)] if f else []
+        total, rest = total + t["amt"], rest + f
+    same = len({t["key"] for t in have}) == 1 and total > 0
+    return {"held_qty": " + ".join(used), "free_qty": " + ".join(free) or _fmt_term(have[0].get("inner") or have[0], 0.0),
+            "free_pct": round(100 * rest / total) if same else None}
 
 
 def _level(it: dict) -> Optional[float]:
@@ -2920,16 +3105,20 @@ def fridge_list():
             "SELECT * FROM fridge WHERE household_id=? ORDER BY expires_at IS NULL, expires_at, name COLLATE NOCASE",
             (kh(),))))
         uses = rows(con.execute(  # a shared kitchen shows every household's set-asides
-            "SELECT u.fridge_id, u.qty, p.date, p.slot, p.leftover, r.title FROM plan_use u JOIN plan p ON p.id=u.plan_id "
+            "SELECT u.fridge_id, u.qty, p.date, p.slot, p.leftover, p.made_at, r.title FROM plan_use u JOIN plan p ON p.id=u.plan_id "
             "LEFT JOIN recipes r ON r.id=p.recipe_id WHERE u.fridge_id IN (SELECT id FROM fridge WHERE household_id=?) "
             "ORDER BY p.date", (kh(),)))
         use = {r["ikey"]: r for r in rows(con.execute("SELECT * FROM item_use WHERE household_id=?", (kh(),)))}
         _forecast(con, items)
-    by = {}
+    by, holds = {}, {}
     for u in uses:
-        by.setdefault(u.pop("fridge_id"), []).append(u)
+        fid = u.pop("fridge_id")
+        if not u.pop("made_at"):  # a meal already made holds nothing
+            holds.setdefault(fid, []).append(u["qty"])
+        by.setdefault(fid, []).append(u)
     for it in items:
         it["planned"] = by.get(it["id"], [])  # meals this is set aside for
+        it.update(_free(it, holds.get(it["id"], [])))
         # days it keeps once opened (None = opening doesn't change it), for the app's Opened control
         it["opened_days"] = None if it["meal"] else shelf_life.opened_days(
             _info(it["name"], it["aisle"], 0, it["package"] or ""), it["package"] or "", it["name"])
@@ -3605,27 +3794,87 @@ class _Packer:
         return _fmt_term(o["term"], o["term"]["f"] * n)
 
 
-def _shop(con, rid: int, servings: Optional[float], plan_id: Optional[int] = None, mods=None) -> dict:
-    """Choose a meal: set aside what the fridge has (for a planned meal) and list the rest to buy."""
+def _need_key(need: dict) -> str:
+    """The ingredient itself, whatever the amount: what the Plan it sheet's ticks go by (`skip`)."""
+    return item_key(need["name"]) or need["name"].lower()
+
+
+def _skips(skip) -> set:
+    """POST /api/plan's `skip`: ingredient keys; 'have:<key>' or 'buy:<key>' is only that side of one the kitchen has a
+    part of. Any other shape is no skip."""
+    return {x.strip().lower() for x in skip if isinstance(x, str)} if isinstance(skip, (list, tuple, set)) else set()
+
+
+def _held_why(con, need: dict, plan_id: Optional[int]) -> str:
+    """'Your 2 are saved for Thu Egg fried rice': why something the kitchen has still has to be bought. '' when that isn't
+    because of other meals."""
+    total, held, unit, meals = {}, {}, {}, {}
+    rv, ra = _rvis()
+    for it in _stock_for(con, need["name"], plan_id):
+        for t in _terms(it["qty"]):
+            total[t["key"]] = total.get(t["key"], 0.0) + t["amt"]
+            unit.setdefault(t["key"], t)
+        for t in it["held"]:
+            held[t["key"]] = held.get(t["key"], 0.0) + t["amt"]
+        for m in rows(con.execute(
+                f"SELECT p.id, p.date, r.title FROM plan_use u JOIN plan p ON p.id=u.plan_id LEFT JOIN recipes r ON r.id=p.recipe_id AND {rv} "
+                "WHERE u.fridge_id=? AND p.made_at IS NULL AND u.plan_id<>? AND u.qty<>'' ORDER BY p.date, p.id", (*ra, it["id"], plan_id or 0))):
+            meals[m["id"]] = m
+    key = next((k for k in unit if held.get(k)), None)
+    if key is None or not meals:
+        return ""
+    names = []
+    for m in sorted(meals.values(), key=lambda m: (m["date"], m["id"])):
+        try:
+            d = date.fromisoformat(m["date"][:10])
+            day = f"{d:%a}" if 0 <= (d - date.today()).days < 7 else f"{d:%b} {d.day}"
+        except ValueError:
+            day = ""
+        names.append(f"{day} {m['title']}".strip() if m["title"] else f"a meal on {day}" if day else "another meal")
+    who = " and ".join(names) if len(names) < 3 else f"{names[0]} and {len(names) - 1} other meals"
+    has, n = _fmt_left(unit[key], total[key]), min(held[key], total[key])
+    said = has if _tiny(unit[key], total[key] - n) else f"{_fmt_left(unit[key], n)} of your {has}"
+    m = _NUM.match(said)
+    return f"{'Your ' if said == has else ''}{said} {'are' if m and _num(m.group(1)) > 1 else 'is'} saved for {who}"
+
+
+def _shop(con, rid: int, servings: Optional[float], plan_id: Optional[int] = None, mods=None, skip=(),
+          lines: Optional[dict] = None) -> dict:
+    """Choose a meal: set aside what the fridge has (for a planned meal) and list the rest to buy, except what the person
+    unticked (`skip`, see _skips). lines = {'have': {}, 'buy': {}} is filled in with what it did per ingredient."""
     r = _full_recipe(con, rid)
     factor = float(servings or r["servings"] or 1) / float(r["servings"] or 1)
-    buy, from_fridge = [], []
+    buy, from_fridge, skip, left = [], [], _skips(skip), []
     for need in _needs(r, factor, mods):
+        key, t = _need_key(need), need["term"]
         picks, missing = _take(con, need)  # counts this meal's own set-asides too (same item twice)
+        if picks and lines is not None:
+            line = lines["have"].setdefault(key, {"key": key, "item": need["name"], "qty": ""})
+            line["qty"] = merge_qty(line["qty"], _fmt_term(t, t["amt"] - missing) if t else "")
+        if picks and skip & {key, f"have:{key}"}:
+            picks = []
+            if missing <= 0 or skip & {key, f"buy:{key}"}:  # (else the part that is bought gets used)
+                left.append(key)
         if picks:
             from_fridge.append(need["name"])
         if plan_id:
-            for it, t, amt in picks:
-                _insert(con, "plan_use", {"plan_id": plan_id, "fridge_id": it["id"], "qty": _fmt_term(t, amt) if t else ""})
-        if missing > 0:
-            t = need["term"]
+            for it, pt, amt in picks:
+                _insert(con, "plan_use", {"plan_id": plan_id, "fridge_id": it["id"], "qty": _fmt_term(pt, amt) if pt else ""})
+        if missing > 0 and not skip & {key, f"buy:{key}"}:
             exact = _fmt_term(t, missing) if t else ""
             # bought in store packages where the size is known ('1 × 2 lb bag'), else this exact amount
             buy.append({"name": _buy_name(need), "recipe_id": rid, "variety": need["variety"], "qty": exact,
                         "need": exact, "row": need["row"]})
+            if lines is not None:
+                line = lines["buy"].setdefault(key, {"key": key, "item": buy[-1]["name"], "qty": "", "list_qty": "",
+                                                     "why": _held_why(con, need, plan_id)})
+                line["qty"] = merge_qty(line["qty"], exact)
+                buy[-1]["line"] = line
     res = _grocery_add(con, buy)
+    for it in buy if lines is not None else ():
+        it["line"]["list_qty"] = merge_qty(it["line"]["list_qty"], it["link_qty"])
     if plan_id:
-        con.execute("UPDATE plan SET shopped=1 WHERE id=?", (plan_id,))
+        con.execute("UPDATE plan SET shopped=1, skip=? WHERE id=?", (json.dumps(sorted(set(left))) if left else "", plan_id))
         # Remember what this meal put on the list, so taking it off the plan can take it back (_unshop).
         added = set(res["added"])
         for it, gid in zip(buy, res["ids"]):  # one id per item, in order (every name here is non-empty)
@@ -3711,12 +3960,17 @@ def _deduct(con, cur: dict, t: dict, amt: float) -> bool:
 
 def _consume(con, rid: int, servings: Optional[float], plan_id: Optional[int] = None, mods=None) -> dict:
     """Made it: take what the meal used out of the fridge (skipped items stay, swapped ones are used instead).
-    Returns the old rows so it can be undone."""
+    A planned meal follows the changes it was planned with unless others are given (the recipe page sends {} when nothing was
+    changed there), and leaves alone what it was told not to save from the kitchen (plan.skip). Returns the old rows so it can be undone."""
     r = _full_recipe(con, rid)
     factor = float(servings or r["servings"] or 1) / float(r["servings"] or 1)
+    p = one(con.execute("SELECT mods, skip FROM plan WHERE id=?", (plan_id,))) if plan_id else None
+    mods, skip = (p["mods"] if p and not _parse_mods(mods) else mods), _skips(parseJSON(p["skip"])) if p and p["skip"] else set()
     before: dict[int, dict] = {}
     used, gone = [], []  # gone = rows it used up
     for need in _needs(r, factor, mods):
+        if _need_key(need) in skip:
+            continue
         picks, _ = _take(con, need, plan_id)
         for it, t, amt in picks:
             cur = one(con.execute("SELECT * FROM fridge WHERE id=? AND household_id=?", (it["id"], kh())))
@@ -4044,10 +4298,10 @@ def _repeats_due(con) -> bool:
         (hh(), horizon, hh(), date.today().isoformat())).fetchone()) or bool(_low_items(con))
 
 
-def _run_repeats(con) -> None:
+def _run_repeats(con) -> dict:
     """Every-day meals: add plan rows up to REPEAT_DAYS ahead (not shopped: the week's 'Add to grocery list'
     and the kitchen's run-out date cover that), and mark past days made, taking what they used out of the
-    kitchen. A day someone took off the plan isn't added back."""
+    kitchen. A day someone took off the plan isn't added back. Returns what went on the grocery list (_list_low)."""
     today = date.today()
     horizon = today + timedelta(days=REPEAT_DAYS - 1)
     for rp in rows(con.execute("SELECT * FROM plan_repeat WHERE household_id=?", (hh(),))):
@@ -4055,14 +4309,14 @@ def _run_repeats(con) -> None:
                 if rp["filled_to"] else today)
         while d <= horizon:
             _insert(con, "plan", {"date": d.isoformat(), "slot": rp["slot"], "recipe_id": rp["recipe_id"],
-                                  "servings": rp["servings"], "repeat_id": rp["id"]})
+                                  "servings": rp["servings"], "repeat_id": rp["id"], "mods": rp["mods"] or ""})
             d += timedelta(days=1)
         if d > horizon:  # never move back (a start more than REPEAT_DAYS away would add its first day twice)
             con.execute("UPDATE plan_repeat SET filled_to=? WHERE id=?", ((d - timedelta(days=1)).isoformat(), rp["id"]))
     for p in rows(con.execute("SELECT * FROM plan WHERE household_id=? AND repeat_id IS NOT NULL AND made_at IS NULL "
                               "AND date<? AND recipe_id IS NOT NULL ORDER BY date, id", (hh(), today.isoformat()))):
         _consume(con, p["recipe_id"], p["servings"], p["id"])
-    _list_low(con, _low_items(con))
+    return _list_low(con, _low_items(con))
 
 
 def _repeats_tick() -> None:
@@ -4093,31 +4347,80 @@ def get_plan(start: str, end: str):
         return out
 
 
-@app.post("/api/plan", dependencies=auth, summary="Plan a meal; unless shop=false, set fridge stock aside and list the rest")
+@app.post("/api/plan", dependencies=auth,
+          summary="Plan a meal; unless shop=false, set fridge stock aside and list the rest (skip: ingredients to leave out of both)")
 def add_plan(body: dict):
     with db(True) as con:
-        data = _clean(body, {"date", "slot", "recipe_id", "servings", "note"})
-        if data.get("recipe_id"):
-            _seen_recipe(con, data["recipe_id"])
-        if body.get("leftover_id"):
-            return _plan_leftover(con, data, int(body["leftover_id"]))
-        if body.get("repeat") == "daily":  # every day from this date; only the first day is shopped for
-            if not data.get("recipe_id") or not data.get("date"):
-                raise HTTPException(400, "a repeating meal needs a recipe and a date")
-            date.fromisoformat(data["date"])
-            data["repeat_id"] = _insert(con, "plan_repeat", {
-                "recipe_id": int(data["recipe_id"]), "slot": data.get("slot") or "Breakfast",
-                "servings": data.get("servings") or 1, "start": data["date"], "filled_to": data["date"],
-                "created_at": now(), "household_id": hh()})
-        if body.get("have"):  # being cooked from what's in: the week's shopping must not list it later
-            data["shopped"] = 1
-        pid = _insert(con, "plan", data)
-        res = {"id": pid, "repeat_id": data.get("repeat_id")}
-        if data.get("recipe_id") and body.get("shop", True):
-            res["shop"] = _shop(con, int(data["recipe_id"]), data.get("servings"), pid)
-        if data.get("repeat_id"):
+        return _plan_meal(con, body)
+
+
+@app.post("/api/plan/preview", dependencies=auth,
+          summary="What POST /api/plan would set aside from the kitchen (have) and put on the grocery list (buy). Saves nothing")
+def plan_preview(body: dict):
+    """have: {key, item, qty}, qty = what the meal takes from the kitchen, in the recipe's unit. buy: {key, item, qty, why,
+    list_qty}, qty = what the meal is short of, list_qty = what goes on the list for it ('1 × 2 lb bag'), why = the meals
+    that hold what the kitchen has. An ingredient the kitchen has a part of is in both, with one key. low = food an
+    every-day meal (repeat: 'daily') would put on the list for running out soon."""
+    if not body.get("recipe_id"):
+        raise HTTPException(400, "Which recipe?")
+    lines: dict = {"have": {}, "buy": {}}
+    with db_dry() as con:
+        body = {**body, "date": body.get("date") or date.today().isoformat(), "shop": True, "leftover_id": None, "skip": None}
+        res = _plan_meal(con, body, lines)
+        low = [one(con.execute("SELECT name AS item, qty FROM grocery WHERE id=?", (i,))) for i in res.get("low", [])]
+    return {"have": list(lines["have"].values()), "buy": list(lines["buy"].values()), "low": low}
+
+
+def _plan_data(body: dict) -> dict:
+    """The plan row in a POST /api/plan body; 400 when a value can't be one."""
+    data = _clean(body, {"date", "slot", "recipe_id", "servings", "note"})
+    try:
+        rid, n = data.get("recipe_id"), data.get("servings")
+        ok = (rid is None or 0 < int(rid) < 2 ** 63) and (n is None or n == "" or 0 <= float(n) < 1e6)
+    except (TypeError, ValueError, OverflowError):
+        ok = False
+    if not ok or not isinstance(data.get("date"), str) or any(not isinstance(data.get(k), (str, type(None))) for k in ("slot", "note")):
+        raise HTTPException(400, "That meal can't be planned: check the day, the recipe and the servings.")
+    return data
+
+
+def _plan_meal(con, body: dict, lines: Optional[dict] = None) -> dict:
+    data = _plan_data(body)
+    if data.get("recipe_id"):
+        _seen_recipe(con, data["recipe_id"])
+    if body.get("leftover_id"):
+        return _plan_leftover(con, data, int(body["leftover_id"]))
+    if data.get("recipe_id"):
+        data["mods"] = _mods_json(body.get("mods"))
+    if body.get("repeat") == "daily":  # every day from this date; only the first day is shopped for
+        if not data.get("recipe_id") or not data.get("date"):
+            raise HTTPException(400, "a repeating meal needs a recipe and a date")
+        date.fromisoformat(data["date"])
+        if _repeats_due(con):  # what the other ones have waiting isn't this meal's (or its Undo's)
             _run_repeats(con)
-        return res
+        data["repeat_id"] = _insert(con, "plan_repeat", {
+            "recipe_id": int(data["recipe_id"]), "slot": data.get("slot") or "Breakfast",
+            "servings": data.get("servings") or 1, "start": data["date"], "filled_to": data["date"],
+            "created_at": now(), "household_id": hh(), "mods": data["mods"]})
+    if body.get("have"):  # being cooked from what's in: the week's shopping must not list it later
+        data["shopped"] = 1
+    pid = _insert(con, "plan", data)
+    res = {"id": pid, "repeat_id": data.get("repeat_id")}
+    if data.get("recipe_id") and body.get("shop", True):
+        res["shop"] = _shop(con, int(data["recipe_id"]), data.get("servings"), pid, data["mods"], body.get("skip"), lines)
+    if data.get("repeat_id"):
+        done = []
+        if "shop" in res and _skips(body.get("skip")):  # left out by the person: not listed for running low either
+            out = {x.partition(":")[2] if x.startswith(("have:", "buy:")) else x for x in _skips(body.get("skip"))}
+            done.append(_list_low(con, [it for it in _low_items(con) if any(same_food(it["name"], k) for k in out)], False))
+        done.append(_run_repeats(con))
+        if "shop" in res:  # with the shopping, so its Undo takes these off too
+            for low in done:
+                for k in ("ids", "added", "merged"):
+                    res["shop"][k] += low[k]
+            if lines is not None:
+                res["low"] = done[-1]["added"]
+    return res
 
 
 def _plan_leftover(con, data: dict, fid: int) -> dict:
@@ -4165,7 +4468,7 @@ def shop_plan(body: dict):
         for p in rows(con.execute("SELECT * FROM plan WHERE household_id=? AND date BETWEEN ? AND ? AND shopped=0 "
                                   "AND leftover=0 AND made_at IS NULL AND recipe_id IS NOT NULL ORDER BY date, id",
                                   (hh(), body["start"], body["end"]))):
-            res = _shop(con, p["recipe_id"], p["servings"], p["id"])
+            res = _shop(con, p["recipe_id"], p["servings"], p["id"], p["mods"])
             for k in ("ids", "added", "merged", "from_fridge"):
                 out[k] += res[k]
             out["meals"] += 1
@@ -4189,9 +4492,12 @@ def plan_made(pid: int, body: dict | None = None):
 @app.put("/api/plan/{pid}", dependencies=auth)
 def update_plan(pid: int, body: dict):
     with db(True) as con:
+        data = _clean(body, {"date", "slot", "recipe_id", "servings", "note"})
         if body.get("recipe_id"):
             _seen_recipe(con, body["recipe_id"])
-        _update(con, "plan", pid, _clean(body, {"date", "slot", "recipe_id", "servings", "note"}))
+            if _own(con, "plan", pid, "plan")["recipe_id"] != int(body["recipe_id"]):  # the changes were to the other recipe
+                data.update(mods="", skip="")
+        _update(con, "plan", pid, data)
         if body.get("have"):
             _update(con, "plan", pid, {"shopped": 1})
     return {"ok": True}
@@ -5597,7 +5903,9 @@ def fridge_preview(body: dict):
 # Prices are compared for packaged goods; fresh food (quality differs from store to store) only shows
 # its prices unless the household picks otherwise. A household can pick a store per aisle or per item.
 NO_COMPARE = {"Produce", "Meat & Seafood", "Bakery & Bread"}
-PRICE_KEYED = {"price_alias": "from_key, to_key", "stores": "name, created_at", "price_pref": "key, value",
+# (stores.shared isn't here: a store that joins or leaves another household's list is offered to others only when somebody
+# there turns that on again)
+PRICE_KEYED = {"price_alias": "from_key, to_key", "stores": "name, created_at, place_id, maps_url, address", "price_pref": "key, value",
                "receipt_names": "rkey, name"}
 
 
@@ -5605,6 +5913,9 @@ def _prices_move(con, src: int, dst: int) -> None:
     con.execute("UPDATE prices SET household_id=? WHERE household_id=?", (dst, src))
     for t, cols in PRICE_KEYED.items():
         con.execute(f"INSERT OR IGNORE INTO {t}(household_id, {cols}) SELECT ?, {cols} FROM {t} WHERE household_id=?", (dst, src))
+        if t == "stores":  # both had it, and only the other one knew where it is
+            for s in rows(con.execute("SELECT * FROM stores WHERE household_id=?", (src,))):
+                _keep_place(con, dst, s["name"], s)
         con.execute(f"DELETE FROM {t} WHERE household_id=?", (src,))
 
 
@@ -5751,7 +6062,8 @@ def prices_list():
     with db() as con:
         groups, prefs = _price_groups(con, gh())
         stores = rows(con.execute(
-            "SELECT s.name, COUNT(p.id) AS n, MAX(p.bought) AS last FROM stores s LEFT JOIN prices p "
+            "SELECT s.name, COUNT(p.id) AS n, MAX(p.bought) AS last, s.place_id, s.maps_url, s.address, s.shared "
+            "FROM stores s LEFT JOIN prices p "
             "ON p.household_id=s.household_id AND p.store=s.name WHERE s.household_id=? GROUP BY s.name ORDER BY s.name COLLATE NOCASE", (gh(),)))
     return {"groups": groups, "stores": stores, "prefs": prefs, "aisles": [a for a in dict.fromkeys(a for a, _ in AISLES)],
             "no_compare": sorted(NO_COMPARE)}
@@ -5865,9 +6177,96 @@ def prices_delete(pid: int):
     return {"ok": True}
 
 
-@app.post("/api/prices/stores", dependencies=auth, summary="Add a store, or rename one (old -> name), or remove one (remove: true, with its prices)")
+# ---- where a store is (Google Maps)
+# A household can tie a store to its place on Google Maps, by a search (GET /api/places, needs the owner's GOOGLE_MAPS_KEY)
+# or a pasted link (POST /api/places/link, needs nothing). What is kept: the place ID, the name the person confirmed, a link
+# this server builds itself (places.link, so nobody can hand others some other address), and the street address only when
+# it was in the pasted link: Google's terms don't let an app keep the ones its search answers with.
+MAX_SHARED_STORES = 50  # per household
+
+
+def _store_place(body: dict, name: str) -> Optional[dict]:
+    """The place in a POST /api/prices/stores body: its columns, or None when the body doesn't say (an older app, or only
+    another change). {} = taken off the map."""
+    if "place_id" not in body and "maps_url" not in body:
+        return None
+    pid, url = str(body.get("place_id") or "").strip(), str(body.get("maps_url") or "").strip()
+    if url:
+        try:
+            p = places.read(url)
+        except places.NotAPlace as e:
+            raise HTTPException(400, str(e))
+        if p["place_id"] or not pid:
+            return {k: p[k] for k in ("place_id", "maps_url", "address")}
+    if not pid:
+        return {}
+    if not places.PLACE_ID.fullmatch(pid):
+        raise HTTPException(400, "That isn't a place on Google Maps.")
+    return {"place_id": pid, "maps_url": places.link(name, "", pid), "address": ""}
+
+
+def _keep_place(con, hid: int, name: str, was: Optional[dict]) -> bool:
+    """Two stores became one: it takes over where the other one (`was`) is, if it didn't know that itself."""
+    return bool(was and was["maps_url"] and con.execute(
+        "UPDATE stores SET place_id=?, maps_url=?, address=? WHERE household_id=? AND name=? AND maps_url=''",
+        (was["place_id"], was["maps_url"], was["address"], hid, name)).rowcount)
+
+
+@app.get("/api/places", dependencies=auth,
+         summary="Find a store on Google Maps by name or street. on=false: no search here (no key), paste a link instead")
+def places_search(request: Request, q: str = ""):
+    me, q = _require_me(request), re.sub(r"\s+", " ", q).strip()[:120]
+    if not places.key():
+        return {"on": False, "results": []}
+    if len(q) < 3:
+        return {"on": True, "results": []}
+    _place_hit("places", me)
+    try:
+        return {"on": True, "results": places.search(q)}
+    except places.Unreachable as e:  # its text is a status or the kind of error, never the key or the answer
+        print(f"[{now()}] Google Maps search failed: {e}", flush=True)
+        raise HTTPException(424, "Google Maps search isn't working right now. Paste a Maps link, or type the store's name.")
+
+
+@app.post("/api/places/link", dependencies=auth, summary="Read a pasted Google Maps link: {url} -> name, address, maps_url, place_id")
+def places_link(body: dict, request: Request):
+    me = _require_me(request)
+    if not isinstance(body.get("url"), str) or not body["url"].strip():
+        raise HTTPException(400, "Paste a Google Maps link.")
+    _place_hit("places-link", me)
+    try:
+        return places.resolve(body["url"])
+    except places.NotAPlace as e:
+        raise HTTPException(400, str(e))
+    except places.Unreachable:
+        raise HTTPException(424, places.NO_ANSWER)
+
+
+@app.get("/api/stores/shared", dependencies=auth,
+         summary="Stores other households let others find (never whose they are), without the places you have")
+def stores_shared(request: Request, q: str = ""):
+    _place_hit("stores-shared", _require_me(request))
+    words, sql, args = q.split()[:8], "", []
+    for w in words:
+        sql += " AND (s.name LIKE ? ESCAPE '\\' OR s.address LIKE ? ESCAPE '\\')"
+        args += ["%" + re.sub(r"([\\%_])", r"\\\1", w[:60]) + "%"] * 2
+    with db() as con:
+        found = rows(con.execute(
+            "SELECT s.name, s.address, s.maps_url, s.place_id FROM stores s WHERE s.shared=1 AND s.place_id<>'' AND s.household_id<>? "
+            f"AND s.place_id NOT IN (SELECT place_id FROM stores WHERE household_id=?){sql} "
+            "ORDER BY s.name COLLATE NOCASE, s.address='', s.place_id", (gh(), gh(), *args)))
+    out: dict = {}
+    for f in found:  # one place shared by several households shows once
+        out.setdefault(f["place_id"], f)
+    return list(out.values())[:30]
+
+
+@app.post("/api/prices/stores", dependencies=auth,
+          summary="Add a store, or rename one (old -> name), or remove one (remove: true, with its prices). place_id / maps_url: "
+                  "where it is on Google Maps ('' = nowhere); shared: may other households find it")
 def prices_stores(body: dict):
     name, old = _store_name(body.get("name")), _store_name(body.get("old"))
+    place = None if body.get("remove") else _store_place(body, name)
     with db(True) as con:
         if body.get("remove"):
             con.execute("DELETE FROM stores WHERE household_id=? AND name=?", (gh(), name))
@@ -5877,11 +6276,29 @@ def prices_stores(body: dict):
         if not name:
             raise HTTPException(400, "name")
         if old and old != name:
+            was = one(con.execute("SELECT * FROM stores WHERE household_id=? AND name=?", (gh(), old)))
             con.execute("UPDATE OR IGNORE stores SET name=? WHERE household_id=? AND name=?", (name, gh(), old))
+            if _keep_place(con, gh(), name, was):
+                con.execute("UPDATE stores SET shared=? WHERE household_id=? AND name=?", (was["shared"], gh(), name))
             con.execute("DELETE FROM stores WHERE household_id=? AND name=?", (gh(), old))
             con.execute("UPDATE prices SET store=? WHERE household_id=? AND store=?", (name, gh(), old))
             con.execute("UPDATE price_pref SET value=? WHERE household_id=? AND value=?", ("store:" + name, gh(), "store:" + old))
         con.execute("INSERT OR IGNORE INTO stores(household_id, name, created_at) VALUES(?,?,?)", (gh(), name, now()))
+        cur = one(con.execute("SELECT * FROM stores WHERE household_id=? AND name=?", (gh(), name)))
+        if place is not None:
+            if place and place["place_id"] == cur["place_id"] and not place["address"] and cur["address"]:
+                place = {k: cur[k] for k in place}  # the same place again, found by a search: keep the pasted link's address
+            place = {"place_id": "", "maps_url": "", "address": "", **place}
+            cur.update(place, shared=cur["shared"] if place["place_id"] else 0)
+        if "shared" in body:
+            cur["shared"] = 1 if body["shared"] else 0
+            if cur["shared"] and not cur["place_id"]:
+                raise HTTPException(400, "Find the store on Google Maps first, then others can find it too.")
+            if cur["shared"] and con.execute("SELECT COUNT(*) FROM stores WHERE household_id=? AND shared=1 AND name<>?",
+                                             (gh(), name)).fetchone()[0] >= MAX_SHARED_STORES:
+                raise HTTPException(409, f"You can share up to {MAX_SHARED_STORES} stores.")
+        con.execute("UPDATE stores SET place_id=?, maps_url=?, address=?, shared=? WHERE household_id=? AND name=?",
+                    (cur["place_id"], cur["maps_url"], cur["address"], cur["shared"], gh(), name))
     return {"ok": True}
 
 
@@ -6302,6 +6719,7 @@ def export_all(request: Request):
     queries = {
         "profiles": ("SELECT * FROM profiles WHERE household_id=?", (h,)),
         "weight_log": (f"SELECT * FROM weight_log WHERE profile_id IN ({wpeople})", ()),
+        "water_log": ("SELECT * FROM water_log WHERE profile_id=?", (me or -1,)),  # your own only, whoever shares what
         "recipes": ("SELECT * FROM recipes WHERE household_id=?", (h,)),
         "ingredients": (f"SELECT * FROM ingredients WHERE recipe_id IN ({mine_r})", (h,)),
         "steps": (f"SELECT * FROM steps WHERE recipe_id IN ({mine_r})", (h,)),
@@ -6315,6 +6733,7 @@ def export_all(request: Request):
         "fridge": ("SELECT * FROM fridge WHERE household_id=?", (kh(),)),
         "plan_use": ("SELECT * FROM plan_use WHERE plan_id IN (SELECT id FROM plan WHERE household_id=?)", (h,)),
         "grocery_plan": ("SELECT * FROM grocery_plan WHERE plan_id IN (SELECT id FROM plan WHERE household_id=?)", (h,)),
+        "stores": ("SELECT name, place_id, maps_url, address, shared, created_at FROM stores WHERE household_id=?", (gh(),)),
         "item_pref": ("SELECT vkey, variety FROM item_pref WHERE household_id=?", (gh(),)),
         "item_use": ("SELECT ikey, name, same_a, same_b, g_per_tsp, size FROM item_use WHERE household_id=?", (kh(),)),
         "favorites": ("SELECT recipe_id FROM recipe_fav WHERE household_id=?", (rh(),)),

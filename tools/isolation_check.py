@@ -243,7 +243,10 @@ def main():
     ids["pid"] = r and r.get("id")
     make(f"/api/profiles/{apid}/weights", {"date": "2026-01-05", "weight_lb": 123.4})
     call("PUT", f"/api/profiles/{apid}", {"goal_weight_lb": 111.1}, tok=A)
-    make("/api/prices/stores", {"name": M + " Mart"})
+    make("/api/prices/stores", {"name": M + " Mart", "maps_url": f"https://www.google.com/maps/place/{M}+Mart,+1+{M}+St"})  # not shared
+    call("PUT", f"/api/profiles/{apid}", {"water_on": 1, "water_goal_oz": 122.2}, tok=A)
+    r = make("/api/water", {"date": "2026-01-05", "oz": 33.3})
+    ids["wid"] = r and r.get("id")
     make("/api/prices/receipt", {"store": M + " Mart", "date": "2026-01-05", "items": [{"name": M + " bread", "price": 3.21}]})
     r = make("/api/household/invites", {})
     ids["iid"] = r and r.get("id")
@@ -254,7 +257,8 @@ def main():
         out = {}
         for p in ("/api/grocery", "/api/fridge", "/api/notes", "/api/plan?start=2026-01-01&end=2026-01-10",
                   f"/api/diary?start=2026-01-05&end=2026-01-05&profile_id={apid}", f"/api/profiles/{apid}/weights", "/api/profiles",
-                  "/api/prices/stores", "/api/household/invites", f"/api/recipes/{ids['rid']}"):
+                  "/api/prices/stores", "/api/prices", "/api/household/invites", f"/api/recipes/{ids['rid']}",
+                  f"/api/water?profile_id={apid}&date=2026-01-05"):
             s, out[p] = call("GET", p, tok=A)
             if s != 200:
                 sys.exit(f"setup: A can't read its own {p} ({s})")
@@ -270,7 +274,8 @@ def main():
     fill = {"rid": ids["rid"], "did": ids["did"], "fid": ids["fid"], "gid": ids["gid"], "nid": ids["nid"], "iid": ids["iid"]}
     query = {"/api/diary": f"?start=2026-01-05&end=2026-01-05&profile_id={apid}", "/api/plan": "?start=2026-01-01&end=2026-01-10",
              "/api/prices/item": "?key=" + urllib.parse.quote(M.lower() + " bread"), "/api/foods": "?q=" + M,
-             "/api/foods/match": "?item=" + M, "/api/items/photos": "?name=" + M + "%20fig"}
+             "/api/foods/match": "?item=" + M, "/api/items/photos": "?name=" + M + "%20fig",
+             "/api/water": f"?profile_id={apid}&date=2026-01-05", "/api/stores/shared": "?q=" + M, "/api/places": "?q=" + M}
     paths = js(call("GET", "/openapi.json")[1])["paths"]
     for path, ops in sorted(paths.items()):
         if "get" not in ops or not path.startswith("/api/") or path.startswith("/api/auth/"):
@@ -282,7 +287,8 @@ def main():
             continue
         s, body = call("GET", p + query.get(p, ""), tok=B)
         low = body.lower()
-        hit = M.lower() in low or ("123.4" in body and "weight" in p) or ("111.1" in body and "profile" in p)
+        hit = M.lower() in low or ("123.4" in body and "weight" in p) or ("111.1" in body and "profile" in p) \
+            or "122.2" in body or ("33.3" in body and "water" in p)
         if hit:
             i = max(low.find(M.lower()), 0)
             line = f"GET {p} ({s}): ...{body[max(i - 50, 0):i + 50]}..."
@@ -299,9 +305,12 @@ def main():
               ("PUT", f"/api/profiles/{apid}", {"name": "B"}), ("POST", f"/api/profiles/{apid}/weights", {"date": "2026-01-04", "weight_lb": 999}),
               ("DELETE", f"/api/profiles/{apid}", None), ("DELETE", f"/api/household/invites/{ids['iid']}", None),
               ("PUT", f"/api/recipes/{ids['rid']}", {"title": "B was here"}), ("DELETE", f"/api/recipes/{ids['rid']}", None),
-              ("POST", "/api/prices/stores", {"name": M + " Mart", "remove": True})]
+              ("POST", "/api/prices/stores", {"name": M + " Mart", "remove": True}),
+              ("POST", "/api/prices/stores", {"old": M + " Mart", "name": M + " Mart", "shared": 1}),
+              ("POST", "/api/water", {"profile_id": apid, "date": "2026-01-05", "oz": 8}), ("DELETE", f"/api/water/{ids['wid']}", None)]
     for m, p, b in [("POST", f"/api/recipes/{ids['rid']}/copy", {}), ("POST", f"/api/recipes/{ids['rid']}/shop", {}),
                     ("POST", "/api/plan", {"date": "2026-01-07", "slot": "Lunch", "recipe_id": ids["rid"]}),
+                    ("POST", "/api/plan/preview", {"date": "2026-01-07", "slot": "Lunch", "recipe_id": ids["rid"]}),
                     ("GET", f"/api/recipes/{ids['rid']}/swaps", None)]:
         s, r = call(m, p, b, tok=B)
         if s < 400:

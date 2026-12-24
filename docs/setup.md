@@ -93,6 +93,21 @@ An ordinary Gmail account is enough. People see its address as the sender, so yo
 If a message can't be sent later, the reason is in `data\mail.log`, without the code or the whole address. Gmail allows about 500
 messages a day, plenty here.
 
+## 2d. Finding stores on Google Maps (optional)
+
+Without this, a store can still be tied to its place by pasting a link: in Google Maps, open the store, tap Share, copy the link.
+With a key the app can also search for it by name.
+
+1. At https://console.cloud.google.com make a project and turn on billing for it. Google asks for a card, but the first 10,000
+   searches a month are free, and the app stops at 300 a day for everyone together, so it stays under that.
+2. APIs & Services → Library → **Places API (New)** → Enable.
+3. APIs & Services → Credentials → Create credentials → API key. Open the key and, under API restrictions, choose Restrict key and
+   tick only **Places API (New)**, so it is no use for anything else.
+4. In `.env` on the PC: `GOOGLE_MAPS_KEY=<the key>`, then restart MealPrepAPI.
+
+The key stays on the PC: the app never sees it. To be sure of the cost, also set a budget alert under Billing → Budgets & alerts.
+To turn the search off again, empty the line and restart.
+
 ## 3. Phones and other computers
 
 1. On a device that's already connected: Settings → **Invite someone** → **Share invite link**

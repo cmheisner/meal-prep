@@ -36,7 +36,7 @@ def scratch_env(folder: Path, **more) -> dict:
            "PYTHONUNBUFFERED": "1"}
     for k in ("ANTHROPIC_API_KEY", "GITHUB_TOKEN", "GIST_ID", "SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "SMTP_FROM",
               "SMTP_PORT", "SMTP_TLS", "RCLONE_REMOTE", "LEGACY_AUTH", "REQUIRE_EMAIL_VERIFY", "SIGNUP", "KEEP_BACKUPS",
-              "ALLOWED_ORIGINS", "DEFAULT_PROFILES", "PHOTO_CAP_MB"):
+              "ALLOWED_ORIGINS", "DEFAULT_PROFILES", "PHOTO_CAP_MB", "GOOGLE_MAPS_KEY", "FDC_API_KEY"):
         env[k] = ""
     env["DEFAULT_PROFILES"] = "Olive:female"
     del env["ALLOWED_ORIGINS"]
@@ -44,11 +44,12 @@ def scratch_env(folder: Path, **more) -> dict:
 
 
 class Scratch:
-    def __init__(self, folder, port: int = 8771, **env):
+    def __init__(self, folder, port: int = 8771, app: str = "server.app:app", **env):
+        """app: what uvicorn runs, for a check that puts something in the place of a part of the server."""
         if int(port) == 8770:
             sys.exit("8770 is the live server's port.")
         self.folder, self.port, self.env = Path(folder).resolve(), int(port), scratch_env(Path(folder), **env)
-        self.base, self.proc = f"http://127.0.0.1:{self.port}", None
+        self.base, self.proc, self.app = f"http://127.0.0.1:{self.port}", None, app
 
     def start(self):
         self.folder.mkdir(parents=True, exist_ok=True)
@@ -58,7 +59,7 @@ class Scratch:
         except OSError:
             pass
         self.log = open(self.folder / "server.out", "a", encoding="utf-8")
-        self.proc = subprocess.Popen([sys.executable, "-m", "uvicorn", "server.app:app", "--port", str(self.port)], cwd=ROOT,
+        self.proc = subprocess.Popen([sys.executable, "-m", "uvicorn", self.app, "--port", str(self.port)], cwd=ROOT,
                                      env=self.env, stdout=self.log, stderr=subprocess.STDOUT, **QUIET)
         for _ in range(100):
             try:
