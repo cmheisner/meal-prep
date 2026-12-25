@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-25: A shorter Food diary
+
+- **Use soon** and **On the menu** are off the Food diary. My kitchen and Plan have them.
+- **Last 30 days** moved to **Health**.
+
 ## 2026-12-25: More seafood in the starter library
 
 - Added 20 crab, lobster, shellfish and fish recipes through `POST /api/recipes` (data only, no code change).

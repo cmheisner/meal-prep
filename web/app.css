@@ -420,7 +420,6 @@ details.card > summary { cursor: pointer; font-weight: 600; }
 .catpill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--cc, var(--c-other)); }
 .chip .cdot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--cc); margin-right: 6px; vertical-align: 1px; }
 .pitem[class*=cat-] { border-left: 4px solid var(--cc); }
-.list li.pitem { background: transparent; border-radius: 0; padding-left: 10px; margin: 0; font-size: 1rem; }
 .hero { margin: 0 0 12px; position: relative; }
 .hero[class*=cat-] { box-shadow: 0 0 0 3px color-mix(in srgb, var(--cc) 30%, transparent); }
 .hero figcaption { position: absolute; right: 8px; bottom: 8px; font-size: .7rem; background: rgba(0,0,0,.5); padding: 2px 8px; border-radius: 6px; max-width: 80%; }
@@ -469,7 +468,7 @@ h2 svg, .section-title svg { width: 20px; height: 20px; flex: none; }
 /* Fridge select mode */
 .list li.fitem.sel { cursor: pointer; user-select: none; }
 .list li.fitem.picked { background: var(--surface-2); }
-/* Food rows (kitchen, Use soon, grocery): swipe left = remove (red, bin on the right), swipe right = move it
+/* Food rows (kitchen, grocery): swipe left = remove (red, bin on the right), swipe right = move it
    along (green, its icon on the left). The face is see-through until it moves, so the card shows. */
 .list li.swipe { position: relative; overflow: hidden; padding: 0 !important; touch-action: pan-y; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .list li.swipe:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -1209,9 +1208,6 @@ p svg, .muted svg { width: 1em; height: 1em; vertical-align: -.12em; }
 .reheat h3 { margin: 6px 0 0; font-size: .8rem; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
 ol.howto { margin: 0; padding-left: 1.3em; display: grid; gap: 6px; }
 ol.howto li { line-height: 1.45; }
-.thawnote { display: flex; align-items: center; gap: 8px; margin-top: 10px; padding: 10px 12px; border-radius: 12px;
-  background: color-mix(in srgb, #4a90c2 12%, var(--surface)); font-size: .9rem; }
-.thawnote > svg { width: 18px; height: 18px; flex: none; color: #4a90c2; }
 
 /* Background readers (photo / receipt / label reading): a small tray above the tab bar, left of the toast and button. */
 .bgtray { position: fixed; left: 12px; right: 12px; bottom: calc(var(--tabbar-h) + var(--plus-up) + var(--float-up, 0px) + 70px + env(safe-area-inset-bottom)); z-index: 58; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; pointer-events: none; }

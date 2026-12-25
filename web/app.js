@@ -1627,7 +1627,7 @@ function dragRow(li, onDrop) {
     if (touch) timer = setTimeout(lift, 350);
   });
 }
-// One set of gestures for every food row (My kitchen, Use soon, Grocery), so they all work the same:
+// One set of gestures for every food row (My kitchen, Grocery), so they all work the same:
 //   swipe left = remove, swipe right = move it along (grocery: got it; kitchen: add to the grocery list),
 //   tap = the item's actions, double tap = edit, press and hold = select several (My kitchen).
 // o = { left: fn, right: fn, rightKeep: bool (the row stays, e.g. "buy again"), tap: fn, dbl: fn, skip: () => bool }.
@@ -1702,18 +1702,6 @@ function actionSheet(title, sub, acts) {
   const list = acts.filter(Boolean);
   s.el.addEventListener('click', (e) => { const b = e.target.closest('[data-act]'); if (!b) return; const a = list[Number(b.dataset.act)]; if (!a.next) s.close(); a.run(s); });
   return s;
-}
-// Swiped-away Use soon rows, holding their place with an Undo for a few seconds. Kept outside the view
-// so the live refresh doesn't drop them.
-const TOSS_UNDO_MS = 5000;
-const tossed = new Map(); // fridge id -> { it, at (its row), r (batch result), timer }
-function forgetToss(id) {
-  const t = tossed.get(id); if (!t) return;
-  clearTimeout(t.timer); tossed.delete(id);
-  tossed.forEach((o) => { if (o.at > t.at) o.at -= 1; });
-  const li = $(`[data-tossed="${id}"]`); if (!li) return;
-  const ul = li.parentElement; li.remove();
-  if (!ul.children.length) ul.closest('.card').remove();
 }
 function bindDiary(root, canEdit) {
   hydratePhotos(root);
@@ -2518,8 +2506,8 @@ function labelCheck(r, { labelFile, entryId, date = '', name = '', shot: p = nul
   $('#lm-go', el).onclick = (ev) => save(ev, true);
   if ($('#lm-food', el)) $('#lm-food', el).onclick = (ev) => save(ev, false);
 }
-// Cooking it now, not eating yet: nothing is logged or taken from the kitchen. The meal goes on today's menu
-// (so Made it and Log it are waiting there) without shopping for it, and cook mode opens.
+// Cooking it now, not eating yet: nothing is logged or taken from the kitchen. The meal goes on today's plan
+// (so Made it is waiting there) without shopping for it, and cook mode opens.
 const todaysPlan = () => api(`/api/plan?start=${todayISO()}&end=${todayISO()}`, { nocache: true }).catch(() => []);
 const toCook = (plan, rid) => plan.find((x) => x.recipe_id === rid && !x.made_at && !x.leftover);
 const cookSlotOf = (rid) => (state.cookSlot[rid]?.day === todayISO() ? state.cookSlot[rid].slot : undefined);
@@ -2678,7 +2666,7 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
         const count = () => (cooks() ? batch : sv);
         body.innerHTML = `<div class="stack"><h3 style="margin:0">${esc(r.title)}</h3>
           <div class="seg" id="l-how"><button type="button" data-h="eat">Already made</button><button type="button" data-h="cook">Cooking it</button></div>
-          <p class="muted" id="l-cooknote" style="margin:0">Goes on today’s menu<span id="l-opens"> and opens the steps</span>. When it’s ready, tap <b>Log it</b> to add it to your diary.</p>
+          <p class="muted" id="l-cooknote" style="margin:0">Goes on today’s plan<span id="l-opens"> and opens the steps</span>. When it’s ready, tap <b>Log it</b> to add it to your diary.</p>
           <div class="banner" id="l-sugg" style="margin:0" hidden></div>
           <div class="modserv"><div class="grow"><b id="l-svl"></b><div class="sub muted" id="l-what"></div></div><div class="stepper"><button id="m" aria-label="Less">−</button>${stepInp('sv', 'Servings eaten')}<button id="p" aria-label="More">+</button></div></div>
           ${r.ingredients && r.ingredients.length ? `<details class="mods" id="l-mods" ${modsEmpty(mods) ? '' : 'open'}><summary><span class="grow"><b>Change ingredients</b><span class="sub" id="l-msum">${esc(modsSummary(mods))}</span></span>${icon('down')}</summary><div id="l-mbox"></div>${usualBox(r)}</details>` : ''}</div>`;
@@ -2879,7 +2867,7 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
     const lists = async () => {
       if (all && (cooking || kitList) && (!quick || usual)) return;
       const [rs, plan, kits, diary] = await Promise.all([all || GET('/api/recipes').catch(() => []),
-        cooking && !all ? todaysPlan() : [], // cooking: what's on today's menu and not made yet comes first
+        cooking && !all ? todaysPlan() : [], // cooking: what's on today's plan and not made yet comes first
         cooking ? null : kitList || api('/api/fridge', { nocache: true }).then((xs) => xs.filter((x) => !x.meal)).catch(() => []), // what's in the kitchen can be logged too, and comes off it
         quick ? usual || usualFoods(pid, slot).catch(() => []) : null]);
       if (!all) { if (cooking) menu = new Set(plan.filter((x) => !x.made_at && !x.leftover).map((x) => x.recipe_id)); all = [...rs].sort((a, b) => menu.has(b.id) - menu.has(a.id)); }
@@ -2909,7 +2897,7 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
       const hits = v === 'foods' ? [] : all.filter((r) => titleHas(r.title, typed));
       // Searching everything: a few recipes, so the foods below aren't buried
       const few = hits.slice(0, v === 'all' && typed ? 6 : 40);
-      const recipes = few.map((r) => `<li data-r="${r.id}" style="cursor:pointer"><div class="grow">${esc(r.title)}<div class="sub">${menu.has(r.id) ? 'On today’s menu · ' : ''}Recipe · ${esc(r.category)}${r.kcal_per_serving ? ' · ' + round(r.kcal_per_serving) + ' kcal/serving' : ''}</div></div>${GO}</li>`).join('')
+      const recipes = few.map((r) => `<li data-r="${r.id}" style="cursor:pointer"><div class="grow">${esc(r.title)}<div class="sub">${menu.has(r.id) ? 'On today’s plan · ' : ''}Recipe · ${esc(r.category)}${r.kcal_per_serving ? ' · ' + round(r.kcal_per_serving) + ' kcal/serving' : ''}</div></div>${GO}</li>`).join('')
         + (v === 'all' && hits.length > few.length && typed ? row('data-show="recipes"', `All ${hits.length} recipes`, 'With this in the name') : '');
       const foodRows = foods.map((f) => foodRow(f, `data-f="${f.id}"`)).join('')
         + (v === 'all' && foods.length >= 15 ? row('data-show="foods"', 'More foods', 'Show the longer list') : '');
@@ -5774,7 +5762,7 @@ async function mealUsed(it, all = false) {
     render();
   } catch (err) { fail(err); }
 }
-// The kitchen actions, shared by My kitchen and Use soon rows.
+// The kitchen actions, for My kitchen rows.
 const fridgeSub = (it) => { const x = expInfo(it); return [it.qty && esc(it.qty), x.text && `<span class="exp exp-${x.cls}">${x.text}</span>`].filter(Boolean).join(' · '); };
 async function fridgeRemove(it) {
   try { const r = await POST('/api/fridge/batch', { ids: [it.id], action: 'delete' }); toast(`Removed ${it.name}`, 6000, undoRows(r)); } catch (err) { fail(err); }
@@ -7150,7 +7138,7 @@ async function reheatSheet({ title, recipe_id, src, servings, date, note, from }
 
 // ------------------------------------------------------------------ DIARY (the home page)
 // Food diary and the old Today page in one. The day is in the route (#/diary/2026-12-10) so a link can
-// open any day; plain #/diary is always today, which also shows what to use up and a few ideas.
+// open any day; plain #/diary is always today, which also shows a few ideas.
 function greeting() { const h = new Date().getHours(); return h < 5 ? 'Up late' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'; }
 function dayWords(day) {
   const d = daysUntil(day);
@@ -7162,61 +7150,32 @@ async function viewDiary(main, [routeDay] = []) {
   const isToday = day === today;
   const pid = viewedId(), other = viewingOther();
   const p = viewedProfile();
-  const from = addDays(day, -29);
   if (other && p && !p.share_diary) {
     main.innerHTML = topbar('Food diary') + profileChips() + `<div class="card" style="margin-top:12px"><p class="muted" style="margin:0">${esc(p.name)} keeps their food diary to themselves. They can share it in Settings → Privacy.</p></div>`;
     bindProfileChips(main);
     return;
   }
-  const [entries, hist, plan2, fridge, ideas, water] = await Promise.all([
+  const [entries, ideas, water] = await Promise.all([
     pid ? GET(`/api/diary?profile_id=${pid}&start=${day}`) : [],
-    pid ? GET(`/api/diary?profile_id=${pid}&start=${from}&end=${day}`) : [],
-    GET(`/api/plan?start=${day}&end=${isToday ? addDays(day, 1) : day}`).catch(() => []),
-    isToday ? GET('/api/fridge').catch(() => []) : [],
     isToday ? GET('/api/ideas?limit=-1').catch(() => []) : [],
     !other && hasWater() ? GET(`/api/water?profile_id=${pid}&date=${day}`).catch(() => null) : null,
   ]);
   if (isToday) loadIdeas(ideas, 4);
-  const plan = plan2.filter((x) => x.date === day);
-  const thawNext = plan2.filter((x) => x.date !== day && frozenLo(x));
-  const useSoon = fridge.filter((i) => expInfo(i).cls !== 'ok' && !tossed.has(i.id));
-  if (isToday) [...tossed.values()].sort((x, y) => x.at - y.at).forEach((t) => useSoon.splice(t.at, 0, t.it));
-  useSoon.splice(6);
   const recipes = entries.some((e) => e.recipe_id) ? await GET('/api/recipes').catch(() => []) : [];
   const pics = Object.fromEntries(recipes.map((r) => [r.id, r.cover_photo_id || r.first_photo_id]));
   const target = p && p.stats && p.stats.target_kcal;
-  const byDay = {}; hist.forEach((e) => (byDay[e.date] = (byDay[e.date] || 0) + (+e.kcal || 0)));
-  const logged = (x) => (x.recipe_id ? entries.some((e) => e.recipe_id === x.recipe_id && e.slot === x.slot)
-    : !!x.note && entries.some((e) => !e.recipe_id && e.slot === x.slot && (e.text || '').toLowerCase().startsWith((x.note || '').toLowerCase())));
   const who = nameInTitle();
   const wave = '<span aria-hidden="true">👋</span>';
   const title = who ? `${greeting()}, <span class="nowrap">${who} ${wave}</span>` : `${greeting()} ${wave}`;
   const sub = !isToday ? dayWords(day) : other ? `looking at ${esc(p.name)}'s day` : '';
-  // What's planned for the day: Made it takes it out of the kitchen; Log it puts a serving in the diary.
-  const menu = plan.map((x) => `<li class="pitem ${catClass(x.category)} ${x.made_at ? 'made' : ''}"><div class="grow">${x.recipe_id ? `<a href="#/recipe/${x.recipe_id}">${esc(x.recipe_title)}</a>` : esc(x.note || '')}
-      <div class="sub">${SLOT_EMOJI[x.slot] || ''} ${esc(x.slot)}${loTag(x)} · ${fmtNum(x.servings)} serving${x.servings == 1 ? '' : 's'}${x.kcal_per_serving ? ` · ${round(x.kcal_per_serving)} kcal each` : ''}${frozenLo(x) ? ' · still frozen' : ''}</div></div>
-      ${x.leftover && !x.made_at ? `<button class="btn sm" data-reheat="${x.id}" title="How to thaw and reheat it">${icon('flame')}<span class="wide-only">Reheat</span></button>` : ''}
-      ${x.made_at ? `<span class="tag green">${icon('check')}${x.leftover ? 'eaten' : 'cooked'}</span>` : x.leftover ? `<button class="btn sm" data-made="${x.id}" title="Take it out of the leftovers">${icon('check')}<span class="wide-only">Ate it</span></button>` : `<button class="btn sm" data-made="${x.id}" title="Take what it used out of the kitchen">${icon('check')}<span class="wide-only">Made it</span></button>`}
-      ${other || !(x.recipe_id || x.note) ? '' : logged(x) ? '<span class="tag">logged</span>' : `<button class="btn sm" data-logplan="${x.id}">${icon('plus')}Log it</button>`}
-      ${other || x.made_at || logged(x) ? '' : `<button class="btn sm icon ghost" title="Didn't have it: take it off this day's plan" aria-label="Take it off this day's plan" data-skipplan="${x.id}">${icon('x')}</button>`}</li>`).join('');
   main.innerHTML = topbar(title) + `<div class="row daynav"><span>${fmtDay(day, { weekday: 'long' })}</span>
       <span class="daypick"><button class="btn icon" id="dp" aria-label="Previous day">${icon('left')}</button><input type="date" id="dd" value="${day}" aria-label="Day"><button class="btn icon" id="dn" aria-label="Next day">${icon('right')}</button></span>
       ${sub ? `<span>${sub}</span>` : ''}${isToday ? '' : '<button class="btn sm" id="dt">Back to today</button>'}</div>
     ${viewingBanner()}
-    <div class="cols">
+    <div class="${ideas.length ? 'cols' : 'stack'}">
       <div class="stack">${calorieCard(p, entries, { cheer: isToday && !other })}${water && water.on ? waterCard(water) : ''}${diaryDay(entries, p, isToday, !other, pics)}</div>
-      <div class="stack">
-        ${plan.length || isToday ? `<div class="card"><div class="section-title" style="margin-top:0"><h2><span aria-hidden="true">🍽️</span> On the menu</h2><a class="btn sm" href="#/plan">Plan</a></div>
-          ${plan.length ? `<ul class="list">${menu}</ul>` : `<p class="muted">Nothing planned yet. Pick an idea below or open the planner.</p>`}
-          ${thawNext.map((x) => `<div class="thawnote">${icon('snow')}<span class="grow">Tomorrow's ${esc(x.slot.toLowerCase())}, <b>${esc(x.recipe_title || x.note)}</b>, is in the freezer. Move it to the fridge tonight to thaw.</span><button class="btn sm" data-thaw="${x.id}">Move it</button><button class="btn sm ghost" data-reheat="${x.id}">How</button></div>`).join('')}</div>` : ''}
-        ${useSoon.length ? `<div class="card"><div class="section-title" style="margin-top:0"><h2><span aria-hidden="true">⏳</span> Use soon</h2><a class="btn sm" href="#/fridge">My kitchen</a></div>
-          <ul class="list">${useSoon.map((i) => { if (tossed.has(i.id)) return `<li class="fitem" data-tossed="${i.id}"><span class="grow muted">Removed ${esc(i.name)}</span><button class="btn sm" data-untoss="${i.id}">Undo</button></li>`; const x = expInfo(i); return `<li class="fitem swipe exp-${x.cls}" data-toss="${i.id}" tabindex="0">${swipeBg('cart', 'Buy again')}<div class="swipe-in"><span class="grow">${esc(i.name)}</span><span class="exp exp-${x.cls}">${x.text}</span>${DOTS}</div></li>`; }).join('')}</ul>
-          <p class="muted hint" style="margin:10px 0 0">Tap for options. Swipe left to remove, right to buy again.</p></div>` : ''}
-        ${isToday && ideas.length ? `<div class="card" id="ideabox"><div class="section-title" style="margin-top:0"><h2><span aria-hidden="true">✨</span> Ideas</h2>${ideaArrows()}</div>
-          <div style="margin-bottom:10px">${newChip()}</div>${noIdeas()}<div class="rgrid" id="ideas">${ideaCards()}</div></div>` : ''}
-        <div class="card"><h2><span aria-hidden="true">📅</span> Last 30 days</h2>${historyChart(byDay, from, day, target)}
-          <ul class="list" style="margin-top:8px">${Object.keys(byDay).sort().reverse().slice(0, 14).map((d) => `<li data-day="${d}" style="cursor:pointer"><span class="grow">${fmtDay(d)}</span><b>${round(byDay[d]).toLocaleString()}</b><span class="muted">kcal</span></li>`).join('') || '<li class="muted">Nothing yet. Your days will show up here.</li>'}</ul></div>
-      </div>
+      ${ideas.length ? `<div><div class="card" id="ideabox"><div class="section-title" style="margin-top:0"><h2><span aria-hidden="true">✨</span> Ideas</h2>${ideaArrows()}</div>
+        <div style="margin-bottom:10px">${newChip()}</div>${noIdeas()}<div class="rgrid" id="ideas">${ideaCards()}</div></div></div>` : ''}
     </div>`;
   bindProfileChips(main); bindDiary(main, !other);
   const go = (d) => { location.hash = d === todayISO() ? '#/diary' : '#/diary/' + d; };
@@ -7225,44 +7184,7 @@ async function viewDiary(main, [routeDay] = []) {
   if ($('#dt')) $('#dt').onclick = () => go(todayISO());
   if ($('#w-8', main)) { $('#w-8', main).onclick = () => drink(day, 8); $('#w-more', main).onclick = () => waterSheet({ date: day }); }
   $$('[data-logslot]', main).forEach((b) => b.onclick = () => logSheet({ date: day, slot: b.dataset.logslot }));
-  $$('[data-day]', main).forEach((li) => li.onclick = () => go(li.dataset.day));
   bindIdeas();
-  $$('[data-toss]', main).forEach((li) => { const it = useSoon.find((i) => String(i.id) === li.dataset.toss); itemGestures(li, {
-    right: () => fridgeBuyAgain(it), rightKeep: true, tap: () => fridgeActions(it), dbl: () => fridgeEdit(it), left: async () => {
-    const at = [...li.parentElement.children].indexOf(li);
-    try {
-      const r = await POST('/api/fridge/batch', { ids: [it.id], action: 'delete' });
-      tossed.set(it.id, { it, at, r, timer: setTimeout(() => forgetToss(it.id), TOSS_UNDO_MS) });
-    } catch (err) { fail(err); }
-    render(); // also puts the row back if it failed
-  } }); });
-  $$('[data-untoss]', main).forEach((b) => b.onclick = async () => {
-    const id = Number(b.dataset.untoss), t = tossed.get(id); if (!t) return;
-    clearTimeout(t.timer); b.disabled = true; // don't let it expire mid-restore
-    try {
-      await POST('/api/fridge/batch', { action: 'restore', rows: t.r.before, uses: t.r.uses });
-      tossed.delete(id);
-    } catch (err) { fail(err); t.timer = setTimeout(() => forgetToss(id), TOSS_UNDO_MS); }
-    render();
-  });
-  const pById = (id) => plan2.find((y) => String(y.id) === id);
-  $$('[data-made]', main).forEach((b) => b.onclick = () => madePlan(pById(b.dataset.made)));
-  $$('[data-reheat]', main).forEach((b) => b.onclick = () => reheatPlan(pById(b.dataset.reheat)));
-  $$('[data-thaw]', main).forEach((b) => b.onclick = () => { const x = pById(b.dataset.thaw); if (x && x.source) fridgeMove({ ...x.source, meal: 1 }, 'fridge'); });
-  // Didn't eat it: take it off that day's plan (same as removing it on the Plan page).
-  $$('[data-skipplan]', main).forEach((b) => b.onclick = async () => {
-    unplanMeal(plan.find((y) => String(y.id) === b.dataset.skipplan), true);
-  });
-  $$('[data-logplan]', main).forEach((b) => b.onclick = async () => {
-    const x = plan.find((y) => String(y.id) === b.dataset.logplan);
-    try {
-      if (x.recipe_id) return logSheet({ date: day, slot: x.slot, recipe: await GET(`/api/recipes/${x.recipe_id}`) });
-      // A meal with no recipe (ready-made, a gift): its food-list entry if one has the name, else typed in.
-      const fs = await api('/api/foods?q=' + encodeURIComponent(x.note) + '&limit=10', { nocache: true }).catch(() => []);
-      const f = fs.find((y) => y.name.toLowerCase() === x.note.toLowerCase());
-      logSheet({ date: day, slot: x.slot, food: f, custom: f ? undefined : { text: x.note } });
-    } catch (e) { fail(e); }
-  });
 }
 function historyChart(byDay, from, to, target) {
   const days = []; for (let d = from; d <= to; d = addDays(d, 1)) days.push(d);
@@ -7325,7 +7247,8 @@ async function viewHealth(main) {
             <div class="row" style="flex-wrap:nowrap"><input type="number" id="w-in" step="0.1" inputmode="decimal" name="w" placeholder="lb, e.g. 160.4" style="flex:1;min-width:0"><button class="btn primary" id="w-btn">Log today's weight</button></div>
             <small class="muted">${todayW ? `Already logged ${todayW.weight_lb} lb today. ` : ''}Weighed on another day? <input type="date" name="date" value="${todayISO()}" max="${todayISO()}" aria-label="Day you weighed yourself" style="width:auto;padding:2px 6px;font-size:.85rem"></small></form>`}</div>
     </div>
-    <div class="card" id="timeline" style="margin-top:16px"><p class="muted">Loading your timeline...</p></div>`;
+    <div class="card" id="timeline" style="margin-top:16px"><p class="muted">Loading your timeline...</p></div>
+    ${other && !p.share_diary ? '' : '<div class="card" id="last30" style="margin-top:16px" hidden></div>'}`;
   bindProfileChips(main);
   if ($('#edit-me')) $('#edit-me').onclick = () => detailsSheet(p, other);
   bindTargets(main, p, other);
@@ -7342,6 +7265,20 @@ async function viewHealth(main) {
     };
   }
   timeline($('#timeline'), p, weights);
+  last30($('#last30'), p);
+}
+// Calories per day for the last 30 days; a day opens its diary.
+async function last30(box, p) {
+  if (!box) return;
+  const today = todayISO(), from = addDays(today, -29);
+  let hist;
+  try { hist = await GET(`/api/diary?profile_id=${p.id}&start=${from}&end=${today}`); } catch { return; } // offline
+  if (!box.isConnected) return;
+  const byDay = {}; hist.forEach((e) => (byDay[e.date] = (byDay[e.date] || 0) + (+e.kcal || 0)));
+  box.innerHTML = `<h2><span aria-hidden="true">📅</span> Last 30 days</h2>${historyChart(byDay, from, today, p.stats && p.stats.target_kcal)}
+    <ul class="list" style="margin-top:8px">${Object.keys(byDay).sort().reverse().slice(0, 14).map((d) => `<li data-day="${d}" style="cursor:pointer"><span class="grow">${fmtDay(d)}</span><b>${round(byDay[d]).toLocaleString()}</b><span class="muted">kcal</span>${GO}</li>`).join('') || '<li class="muted">Nothing yet. Your days will show up here.</li>'}</ul>`;
+  box.hidden = false;
+  $$('[data-day]', box).forEach((li) => li.onclick = () => { location.hash = li.dataset.day === todayISO() ? '#/diary' : '#/diary/' + li.dataset.day; });
 }
 // Daily targets (backlog item 8): the person picks how they're worked out, and only "My own numbers" needs exact
 // details. stats.mode is the server's answer (an unset choice is "own" once height and weight are in, else "standard").

@@ -167,7 +167,7 @@ edit sheet shows Sealed / Opened only for foods it affects; `made/undo` restores
 `move`, `grocery`, `delete` [+ `grocery`]) and returns the old rows plus their `plan_use` rows;
 `action=restore` puts them back (the app's Undo). The Fridge tab's select mode (`fsel`) uses it.
 Diary rows: tapping the picture (`.dpic`, a button when it shows one) opens `photoViewer` (full screen, a layer like the sheets, see Web; pinch, double tap, swipe down); the rest of the row opens the edit sheet. On an own entry the viewer saves a new or turned (`turnImage`) picture as a new `kind='meal'` photo and PUTs it as the entry's `photo_id`; `photo_id: null` removes it. `update_diary` deletes the old meal photo when it is replaced or removed.
-Food rows (kitchen, Use soon, grocery) share `itemGestures` in `web/app.js`: swipe left = remove, swipe right =
+Food rows (kitchen, grocery) share `itemGestures` in `web/app.js`: swipe left = remove, swipe right =
 move along (`rightKeep` when the row stays), tap = `actionSheet`, double tap = edit; per-row buttons are gone.
 Plan page meals (`.pitem.swipe`) use it too: right = Made it / Ate it, no double tap.
 
@@ -207,15 +207,13 @@ left, else the row goes; same undo shape as `_consume`. GET plan adds `source` (
 `recipes.reheat`. `fridge.stored` (vacuum/container/bag/wrap, `STORED`) says how a meal was put away. The app: plan
 sheet Cook it / Leftovers, `leftoversSheet` (mealSheet in servings after Made it), `reheatSheet` with steps from
 `web/reheat.js` (`Reheat.guide`: keyword kinds × freezer × stored; `Reheat.sides`: starches often cooked fresh; Node
-test `require('./web/reheat.js').guide({name, location, stored})`), and the diary's thaw reminder for tomorrow's
-frozen leftovers. `madeRecipe` skips leftover plan rows.
+test `require('./web/reheat.js').guide({name, location, stored})`). `madeRecipe` skips leftover plan rows.
 Ready-made meals (delivery boxes, food from family) are kitchen meal rows with `kind` = `READY_KIND` ('Ready-made
 meal'): `POST /api/fridge` with `meal` + `ready` sets it, and with `expires_at` sets a hand-set use-by; `_fridge_edit`
 keeps the kind while the row stays a meal. GET plan's `source` carries `kind`. App: `readySheet` (several at once; kcal
 typed in → `POST /api/foods/label` typed, brand = the company), `scheduleSheet` (one line per sitting, min(left,
 people) each; soonest use-by first onto free dinners, else a free lunch on or before the use-by), the Plan page's
-Ready to eat card (meal rows with some not planned). The diary menu's Log it on a plan row with no recipe opens
-`logSheet({ food })` for a food-list entry with that exact name, else the typed-in step pre-filled.
+Ready to eat card (meal rows with some not planned).
 Every-day meals: `plan_repeat` (AUTOINCREMENT so a stopped one's id is never reused by `plan.repeat_id`).
 `_repeats_tick` (in GET plan and GET fridge; writes only when due) adds plan rows to `REPEAT_DAYS` ahead from
 `filled_to` (a removed day stays removed; these rows aren't shopped) and runs `_consume` on past unmade ones.
@@ -560,8 +558,6 @@ item picture (`POST /api/items/lookup`). Tap opens `editMealSheet` (recipe) or `
 another meal card (touch: 350 ms hold first; the live refresh waits while `state.dragging`).
 `entrySheet` has Log food's Measure / How many (`entryAmount`): the amount isn't stored, `readAmount` takes it from
 the text ("Name (2 × 1 cup)", or a count: "Name (3)"), and the measures come from the food of that exact name.
-The Use soon card's rows swipe away (`swipeRow`): `fridge/batch` `delete`, with `restore` as Undo on a placeholder row
-kept in `tossed` for `TOSS_UNDO_MS`, so live refreshes don't drop it.
 
 Recipe ideas: `GET /api/ideas` ranks every recipe on each call. It loads the kitchen once (`_stock_for(con, None)`)
 and runs `_take` without a plan per ingredient, so names, amounts and set-asides count exactly as in `_shop`
@@ -635,7 +631,7 @@ The app promises that deleted things leave the backups after about 30 days, so n
 
 ## Web (`web/`)
 
-Single `app.js` (plus `receipt.js`, `varieties.js`, `recipeparse.js`, `reheat.js`), hash routes (`#/diary` = home: the Food diary, which took over the old Today page; `#/diary/2026-12-10` for another day; old `#/today` links redirect; `#/recipes`, `#/recipe/12`, `#/recipe/12/edit`,
+Single `app.js` (plus `receipt.js`, `varieties.js`, `recipeparse.js`, `reheat.js`), hash routes (`#/diary` = home: the Food diary, which took over the old Today page; `#/diary/2026-12-10` for another day; the 30-day calorie chart is on Health (`last30`); old `#/today` links redirect; `#/recipes`, `#/recipe/12`, `#/recipe/12/edit`,
 `#/grocery`, `#/plan`, `#/health`, `#/photos`, `#/notes`, `#/settings`).
 Settings in `localStorage` (`mp.*`). Invite links (`#setup=<base64url {gist,key,base}>`, made in
 Settings → Invite someone) store the connection and open `#/join`, where the person creates or
