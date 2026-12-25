@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-24: One Filters button on Recipes
+
+- The category pills, the line under them (count, sort, chosen filters) and **Clear all** are gone.
+- **Filters** now holds everything, including **Category** and Starred. Its number shows how many filters are on, and
+  **Reset** clears them.
+- In that sheet, Sort by, Category and Good for are drop-downs.
+
 ## 2026-12-24: Ready-made meals are easy to find again
 
 - **Ready-made meal** (Factor, CookUnity, food from family) is now in the **+** menu, and under **What is it?** after you Snap a

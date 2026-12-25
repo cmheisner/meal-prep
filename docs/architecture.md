@@ -569,7 +569,7 @@ chip, memory only), which shows only `times` 0, mains first. The Plan a meal lis
 The Plan page's **Suggested meals** card (`viewPlan`) is the same ranking, mains only, without what's already in
 the shown week. **Fill empty dinners** follows `state.tryNew` and asks again for each day and takes the first main below tier 4.
 
-Recipe list sorting/filters are in the browser (`RSORTS`, `RFILTERS`, `filterRecipes`, saved in `mp.recipeSort`/`mp.recipeGood`/`mp.recipeFilt`). Sort, Good for and the quick filters are set in the Filters & sort sheet, which edits a copy and saves it only on Show. Pick for me (`#rpick`) picks from what's shown. A search that finds nothing offers to add it (`addRecipeSheet`, name filled in). A card's
+Recipe list sorting/filters are in the browser (`RSORTS`, `RFILTERS`, `filterRecipes`, saved in `mp.recipeSort`/`mp.recipeGood`/`mp.recipeFilt`). Sort, category, Good for and the quick filters are all set in the Filters & sort sheet (the Filters button is the only control above the cards; its badge counts what's on), which edits a copy and saves it only on Show. Pick for me (`#rpick`) picks from what's shown. A search that finds nothing offers to add it (`addRecipeSheet`, name filled in). A card's
 star (`[data-fav]`) is handled by one document-level capture listener so it never opens the card. Cook mode
 (`cookMode`) is a sheet, so the 5 s refresh doesn't reset it; `state.cookStep` and `state.ingGot` (ticked
 ingredients) live in memory per recipe. `stepIngredients` matches a step's words to ingredient names, and

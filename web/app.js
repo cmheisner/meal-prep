@@ -3117,8 +3117,8 @@ function filterRecipes(xs, { cat, meal, fs }) {
   for (const [k, , , test] of RFILTERS) if (fs.includes(k)) xs = xs.filter(test);
   return xs;
 }
-// Recipes list: search, one swipeable chip row (Filters, then the categories), a summary line with the active
-// filters, and a floating Pick for me. Sort, Good for and the quick filters live in the Filters & sort sheet.
+// Recipes list: search, the Filters button and a floating Pick for me. Sort, category, Good for and the quick
+// filters all live in the Filters & sort sheet.
 async function viewRecipes(main) {
   const q = S.get('recipeQ', '');
   let cat = S.get('recipeCat', '');
@@ -3131,24 +3131,16 @@ async function viewRecipes(main) {
   const plural = (n) => `${n} recipe${n === 1 ? '' : 's'}`;
   main.innerHTML = topbar('Recipes') + `
     <div class="rtools"><label class="searchbox">${icon('search')}<input type="search" id="rq" placeholder="Search recipes or ingredients" value="${esc(q)}"><button type="button" class="sclear" id="rqx" aria-label="Clear search" ${q ? '' : 'hidden'}>${icon('x')}</button></label></div>
-    <div class="chips rchips" id="cats"><button type="button" class="chip fchip" id="rfilt" aria-label="Filters and sort">${icon('sliders')}Filters<b class="fbadge" id="rfn" hidden></b></button><span class="chipsep" aria-hidden="true"></span>
-      <button type="button" class="chip" data-c="">All <b>${list.length}</b></button><button type="button" class="chip" data-c="★">${icon('star')}Starred</button>
-      ${catNames.map((c) => `<button type="button" class="chip ${catClass(c)}" data-c="${esc(c)}"><i class="cdot"></i>${esc(c)} <b>${(cats.find((x) => x.category === c) || {}).n || 0}</b></button>`).join('')}</div>
-    <div class="rsum" id="rsum"></div>
+    <div class="chips rchips"><button type="button" class="chip fchip" id="rfilt" aria-label="Filters and sort">${icon('sliders')}Filters<b class="fbadge" id="rfn" hidden></b></button></div>
     <div class="rgrid" id="grid"></div>
     <button type="button" class="pickfab" id="rpick" hidden>${icon('dice')}Pick for me</button>`;
   // base = the recipes the search found (all of them with no search); paint() filters and sorts it.
   let base = list, shown = [], seq = 0;
   const typed = () => $('#rq').value.trim();
   const paint = () => {
-    const o = opts(), n = (o.meal ? 1 : 0) + o.fs.length, qq = typed();
+    const o = opts(), n = (o.cat ? 1 : 0) + (o.meal ? 1 : 0) + o.fs.length, qq = typed();
     $('#rfilt').classList.toggle('dark', n > 0); $('#rfn').textContent = n || ''; $('#rfn').hidden = !n;
-    $$('#cats [data-c]').forEach((x) => x.classList.toggle('on', x.dataset.c === o.cat));
     shown = sortRecipes(filterRecipes(base, o), o.sort);
-    const act = [...(o.meal ? [['good', o.meal]] : []), ...RFILTERS.filter(([k]) => o.fs.includes(k)).map(([k, , l]) => [k, l])];
-    $('#rsum').innerHTML = list.length ? `<span><b>${plural(shown.length)}</b> · ${(RSORTS.find(([k]) => k === o.sort) || RSORTS[0])[1]}</span>`
-      + act.map(([k, l]) => `<button type="button" class="rsx" data-x="${k}" aria-label="Remove filter ${esc(l)}">${esc(l)}${icon('x')}</button>`).join('')
-      + (n ? '<button type="button" class="linkbtn" data-clear>Clear all</button>' : '') : '';
     $('#grid').innerHTML = shown.map(recipeCard).join('') || (!list.length
       ? `<div class="empty rempty">${icon('book')}<h2>Your cookbook is empty</h2><p>Paste a link to any recipe page and it fills itself in.</p><button type="button" class="btn primary" data-addq>${icon('plus')}Add recipe</button></div>`
       : qq && !base.length // the search found nothing at all: offer to add it
@@ -3165,18 +3157,7 @@ async function viewRecipes(main) {
   };
   const clearAll = () => { S.set('recipeGood', ''); S.set('recipeFilt', []); S.set('recipeCat', ''); paint(); };
   const addFromSearch = () => addRecipeSheet({ title: capFirst(typed()) });
-  $('#cats').onclick = (e) => {
-    if (e.target.closest('#rfilt')) return filtersSheet();
-    const b = e.target.closest('[data-c]'); if (!b) return;
-    S.set('recipeCat', b.dataset.c); paint();
-  };
-  $('#rsum').onclick = (e) => {
-    if (e.target.closest('[data-clear]')) return clearAll();
-    const b = e.target.closest('[data-x]'); if (!b) return;
-    if (b.dataset.x === 'good') S.set('recipeGood', '');
-    else S.set('recipeFilt', (S.get('recipeFilt', []) || []).filter((k) => k !== b.dataset.x));
-    paint();
-  };
+  $('#rfilt').onclick = () => filtersSheet();
   $('#grid').onclick = (e) => {
     if (e.target.closest('[data-clear]')) clearAll();
     else if (e.target.closest('[data-addq]')) addFromSearch();
@@ -3186,29 +3167,34 @@ async function viewRecipes(main) {
 
   // Filters & sort: works on a copy, so Cancel (or tapping outside, or Escape) leaves everything as it was.
   const filtersSheet = () => {
-    const o = opts(), d = { sort: o.sort, meal: o.meal, fs: [...o.fs] };
+    const o = opts(), d = { sort: o.sort, cat: o.cat, meal: o.meal, fs: [...o.fs] };
     const s = sheet(`<div class="shead"><h2>Filters &amp; sort</h2><button type="button" class="linkbtn" id="freset">Reset</button></div>
-      <h3 class="flabel">Sort by</h3><div class="chips wrap" id="fsort"></div>
-      <h3 class="flabel">Good for</h3><div class="chips wrap" id="fgood"></div>
+      <label class="f"><span>Sort by</span><select id="fsort"></select></label>
+      <label class="f"><span>Category</span><select id="fcat"></select></label>
+      <label class="f"><span>Good for</span><select id="fgood"></select></label>
       <h3 class="flabel">Only show</h3><div class="fonly" id="fonly"></div>
       <div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary" id="fshow"></button></div>`, { cls: 'fsheet' });
     const chip = (on, attr, inner, cls = '') => `<button type="button" class="chip ${cls} ${on ? 'on' : ''}" ${attr} aria-pressed="${on}">${inner}</button>`;
+    const fill = (id, list_, cur) => { $(id, s.el).innerHTML = list_.map(([k, l]) => `<option value="${esc(k)}" ${k === cur ? 'selected' : ''}>${esc(l)}</option>`).join(''); };
     const mark = () => {
-      $('#fsort', s.el).innerHTML = RSORTS.map(([k, l]) => chip(d.sort === k, `data-s="${k}"`, l)).join('');
-      $('#fgood', s.el).innerHTML = GOOD_FOR.map((m) => chip(d.meal === m, `data-g="${m}"`, `<i class="cdot"></i>${m}`, catClass(m))).join('');
+      fill('#fsort', RSORTS, d.sort);
+      fill('#fcat', [['', `All (${list.length})`], ['★', 'Starred'], ...catNames.map((c) => [c, `${c} (${(cats.find((x) => x.category === c) || {}).n || 0})`])], d.cat);
+      fill('#fgood', [['', 'Any meal'], ...GOOD_FOR.map((m) => [m, m])], d.meal);
       $('#fonly', s.el).innerHTML = RFILTERS.map(([k, ic, l]) => chip(d.fs.includes(k), `data-f="${k}"`, `${icon(ic)}${l}`)).join('');
-      const n = filterRecipes(base, { cat: S.get('recipeCat', ''), meal: d.meal, fs: d.fs }).length;
+      const n = filterRecipes(base, d).length;
       $('#fshow', s.el).textContent = n ? `Show ${plural(n)}` : 'No matches';
     };
     s.el.onclick = (e) => {
       const b = e.target.closest('button'); if (!b) return;
-      if (b.dataset.s) d.sort = b.dataset.s;
-      else if (b.dataset.g) d.meal = d.meal === b.dataset.g ? '' : b.dataset.g; // one meal at a time; tap again to clear
-      else if (b.dataset.f) d.fs = d.fs.includes(b.dataset.f) ? d.fs.filter((k) => k !== b.dataset.f) : [...d.fs, b.dataset.f];
-      else if (b.id === 'freset') Object.assign(d, { sort: 'new', meal: '', fs: [] });
-      else if (b.id === 'fshow') { S.set('recipeSort', d.sort); S.set('recipeGood', d.meal); S.set('recipeFilt', d.fs); s.close(); paint(); return; }
+      if (b.dataset.f) d.fs = d.fs.includes(b.dataset.f) ? d.fs.filter((k) => k !== b.dataset.f) : [...d.fs, b.dataset.f];
+      else if (b.id === 'freset') Object.assign(d, { sort: 'new', cat: '', meal: '', fs: [] });
+      else if (b.id === 'fshow') { S.set('recipeSort', d.sort); S.set('recipeCat', d.cat); S.set('recipeGood', d.meal); S.set('recipeFilt', d.fs); s.close(); paint(); return; }
       else return;
       mark();
+    };
+    s.el.onchange = (e) => {
+      const k = { fsort: 'sort', fcat: 'cat', fgood: 'meal' }[e.target.id];
+      if (k) { d[k] = e.target.value; mark(); }
     };
     mark();
   };

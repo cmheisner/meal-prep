@@ -781,19 +781,12 @@ details.card[open] > summary::after { transform: rotate(-135deg); }
 .chips.filt .chip.on { background: linear-gradient(135deg, var(--accent-2), var(--accent)); color: var(--accent-ink); border-color: transparent; }
 .rchips { margin: 0 -16px; padding: 0 16px 4px; }
 .rchips .chip { flex: none; }
-.chipsep { flex: none; width: 1px; margin: 6px 2px; background: var(--line); }
 .chip.fchip { display: inline-flex; align-items: center; gap: 6px; }
 .chip.fchip svg { margin: 0; }
 .chip.fchip.dark { background: var(--ink); color: var(--bg); border-color: var(--ink); box-shadow: none; }
 .chip.fchip .fbadge { opacity: 1; margin: 0; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 999px; display: inline-grid; place-items: center;
   background: var(--accent); color: var(--accent-ink); font-size: .75rem; font-weight: 700; }
 .chip.fchip .fbadge[hidden] { display: none; }
-.rsum { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 24px; margin: 8px 2px 0; font-size: .85rem; color: var(--ink-2); }
-.rsum b { color: var(--ink); }
-.rsum .linkbtn { margin-left: auto; }
-.rsx { display: inline-flex; align-items: center; gap: 4px; border: 0; border-radius: 999px; padding: 3px 8px 3px 10px; cursor: pointer; font: inherit;
-  font-size: .78rem; font-weight: 700; background: var(--accent-soft); color: var(--ink); }
-.rsx svg { width: 12px; height: 12px; }
 #grid { margin-top: 10px; margin-bottom: 72px; }
 .pickfab { position: fixed; right: 16px; bottom: calc(var(--tabbar-h) + var(--plus-up) + env(safe-area-inset-bottom) + 8px); z-index: 15; display: flex; align-items: center; gap: 8px;
   height: 52px; padding: 0 20px 0 16px; border: 0; border-radius: 999px; background: var(--ink); color: var(--bg); font: inherit; font-weight: 700; font-size: .95rem;
@@ -805,6 +798,9 @@ details.card[open] > summary::after { transform: rotate(-135deg); }
 .shead h2 { margin: 0; flex: 1; }
 .flabel { margin: 16px 0 8px; font: 700 .78rem var(--font); letter-spacing: .04em; text-transform: uppercase; color: var(--ink-2); }
 .fsheet .chips.wrap { margin-top: 0; }
+.fsheet .f { margin-top: 10px; }
+.fsheet select { border: 1.5px solid var(--edge); background-color: var(--surface-2); color: var(--ink); }
+#fshow { white-space: nowrap; }
 .fonly { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .fonly .chip { text-align: left; overflow: hidden; text-overflow: ellipsis; }
 .picksheet .shead h2 { flex: none; }
@@ -1308,10 +1304,9 @@ button.check::after { content: ""; position: absolute; inset: -9px; } /* a bigge
 @media (max-width: 379px) { .topbar:has(> .btn ~ .btn) > .btn:not(.primary) svg { display: none; } }
 
 /* small ones inside other things */
-.sclear, .tchip button, .rsx, .handle { border: 1.5px solid var(--edge); background: var(--surface-2); color: var(--ink); }
+.sclear, .tchip button, .handle { border: 1.5px solid var(--edge); background: var(--surface-2); color: var(--ink); }
 .searchbox .sclear { width: 32px; height: 32px; border: 1.5px solid var(--edge); background: var(--surface-2); color: var(--ink); right: 6px; }
 .handle { opacity: 1; }
-.rsx { min-height: 32px; padding: 3px 10px 3px 12px; }
 button.mamtbtn { min-height: 32px; padding: 2px 11px; border: 1.5px solid var(--edge); background: var(--surface-2); color: var(--ink); }
 button.mamtbtn.changed { color: var(--accent); }
 .mact { gap: 6px; padding: 0; background: none; }
