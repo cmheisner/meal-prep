@@ -5253,15 +5253,22 @@ MAX_CLIP = 60 * 1024 * 1024
 
 
 @app.get("/api/photos", dependencies=auth)
-def list_photos(kind: str = "", recipe_id: Optional[int] = None):
-    # item, step and diary-meal pictures aren't gallery photos
+def list_photos(request: Request, kind: str = "", recipe_id: Optional[int] = None):
+    # Every picture this household added: recipes, foods and steps (not clips). Diary pictures are only listed for
+    # the signed-in person who took them or whose diary has them. Found online: only a recipe's, not others' covers.
     rv, ra = _rvis()
+    me = _me(request) or -1
     sql = (f"SELECT p.*, r.title AS recipe_title FROM photos p LEFT JOIN recipes r ON r.id=p.recipe_id AND {rv} "
-           "WHERE COALESCE(p.item_key,'')='' AND p.kind NOT IN ('step','meal') "
-           "AND (p.household_id=? OR (p.household_id IS NULL AND r.id IS NOT NULL))")
-    # own ones, and those found online for a recipe this household may see; not others' covers
-    args: list = [*ra, hh()]
-    if kind:
+           "WHERE p.content_type LIKE 'image/%' AND ("
+           "(p.household_id=? AND (p.kind<>'meal' OR p.profile_id=? "
+           "OR p.id IN (SELECT photo_id FROM diary WHERE profile_id=? AND photo_id IS NOT NULL)) "
+           "AND (p.kind<>'step' OR COALESCE(p.source_url,'')='')) "
+           "OR (p.household_id IS NULL AND r.id IS NOT NULL AND p.kind NOT IN ('step','meal') "
+           "AND COALESCE(p.item_key,'')=''))")
+    args: list = [*ra, hh(), me, me]
+    if kind == "personal":  # diary and step pictures are the household's own too
+        sql += " AND p.kind IN ('personal','meal','step')"
+    elif kind:
         sql += " AND p.kind=?"
         args.append(kind)
     if recipe_id:
@@ -5349,6 +5356,9 @@ def update_photo(pid: int, body: dict):
         p = _changeable_photo(con, pid)
         if not p:
             raise HTTPException(404, "photo not found")
+        if p["kind"] in ("meal", "step") or p["item_key"]:  # what these are for doesn't change here: only the caption
+            data.pop("kind", None)
+            data.pop("recipe_id", None)
         if data.get("recipe_id") and not one(con.execute(f"SELECT id FROM recipes r WHERE id=? AND {_rvis()[0]}",
                                                          (data["recipe_id"], *_rvis()[1]))):
             data["recipe_id"] = None
@@ -5385,6 +5395,8 @@ def delete_photo(pid: int):
         p = _changeable_photo(con, pid)
         con.execute("DELETE FROM photos WHERE id=?", (pid,))
         _uncover(con, pid)
+        con.execute("UPDATE diary SET photo_id=NULL WHERE photo_id=?", (pid,))
+        con.execute("UPDATE steps SET photo_id=NULL WHERE photo_id=?", (pid,))
         if p:
             _recompute_cover(con, p["recipe_id"])
     if p:

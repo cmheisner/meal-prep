@@ -1815,7 +1815,7 @@ function photoViewer(e, photoId, canEdit) {
       let f = file || await (await fetch(img.src)).blob();
       if (turn % 4) f = await turnImage(f, turn % 4);
       const fd = new FormData();
-      fd.append('file', await shrinkImage(f), 'meal.jpg'); fd.append('kind', 'meal'); fd.append('caption', name); // private: not in the gallery
+      fd.append('file', await shrinkImage(f), 'meal.jpg'); fd.append('kind', 'meal'); fd.append('caption', name); // private: in Photos for this person only
       const id = (await api('/api/photos', { method: 'POST', body: fd, timeout: 60000 })).id;
       await PUT(`/api/diary/${e.id}`, { photo_id: id });
       if (own) photoCache.delete(photoId);
@@ -1912,7 +1912,7 @@ function entryPhotoPick(s) {
     get picked() { return !!file; },
     async upload(caption) {
       const fd = new FormData();
-      fd.append('file', await shrinkImage(file), 'meal.jpg'); fd.append('kind', 'meal'); fd.append('caption', caption); // private: not in the gallery
+      fd.append('file', await shrinkImage(file), 'meal.jpg'); fd.append('kind', 'meal'); fd.append('caption', caption); // private: in Photos for this person only
       return (await api('/api/photos', { method: 'POST', body: fd, timeout: 60000 })).id;
     },
   };
@@ -7563,28 +7563,30 @@ async function viewPhotos(main) {
   const photos = await GET('/api/photos' + (kind ? '?kind=' + kind : ''));
   main.innerHTML = topbar('Photos', `<label class="btn primary">${icon('upload')}<span>Upload</span><input type="file" accept="image/*" multiple hidden id="up"></label>`) + `
     <div class="seg" id="pk" style="margin-bottom:12px">${[['', 'All'], ['personal', 'Personal'], ['professional', 'Professional']].map(([k, l]) => `<button data-k="${k}" class="${k === kind ? 'on' : ''}">${l}</button>`).join('')}</div>
-    <div class="pgrid">${photos.map((p) => `<figure data-ph="${p.id}"><img data-photo="${p.id}" alt="${esc(p.caption)}" loading="lazy">${p.recipe_title || p.caption ? `<figcaption>${esc(p.recipe_title || p.caption)}</figcaption>` : ''}</figure>`).join('') || '<div class="empty">No photos yet. Upload your own food photos or professional shots.</div>'}</div>`;
+    <div class="pgrid">${photos.map((p) => `<figure data-ph="${p.id}"><img data-photo="${p.id}" alt="${esc(p.caption)}" loading="lazy">${p.recipe_title || p.caption || p.item_key ? `<figcaption>${esc(p.recipe_title || p.caption || p.item_key)}</figcaption>` : ''}</figure>`).join('') || '<div class="empty">No photos yet. Upload your own food photos or professional shots.</div>'}</div>`;
   $('#pk').onclick = (e) => { const b = e.target.closest('[data-k]'); if (b) { S.set('photoKind', b.dataset.k); render(); } };
   $('#up').onchange = (e) => uploadPhotos(e.target.files, { kind: kind || 'personal' });
   $$('[data-ph]').forEach((f) => f.onclick = () => photoLightbox(photos.find((p) => p.id === Number(f.dataset.ph))));
 }
 async function photoLightbox(p) {
   const recipes = await GET('/api/recipes');
+  // A diary, step or food picture stays what it is: only its caption can change.
+  const fixed = p.kind === 'meal' || p.kind === 'step' || !!p.item_key;
   const s = sheet(`<div class="stack"><img data-photo="${p.id}" alt="${esc(p.caption)}" style="border-radius:10px;max-height:60vh;object-fit:contain;margin:auto">
     <label class="f"><span>Caption</span><input type="text" id="pc" value="${esc(p.caption)}"></label>
-    <div class="grid2"><label class="f"><span>Type</span><select id="pk2"><option value="personal" ${p.kind === 'personal' ? 'selected' : ''}>Personal</option><option value="professional" ${p.kind === 'professional' ? 'selected' : ''}>Professional</option></select></label>
+    <div class="grid2" ${fixed ? 'hidden' : ''}><label class="f"><span>Type</span><select id="pk2"><option value="personal" ${p.kind === 'personal' ? 'selected' : ''}>Personal</option><option value="professional" ${p.kind === 'professional' ? 'selected' : ''}>Professional</option></select></label>
     <label class="f"><span>Recipe</span><select id="pr"><option value="">None</option>${recipes.map((r) => `<option value="${r.id}" ${r.id === p.recipe_id ? 'selected' : ''}>${esc(r.title)}</option>`).join('')}</select></label></div>
     <div class="row" id="prl"><button class="btn sm" id="pgo">${icon('book')}View recipe</button><button class="btn sm" id="ped">${icon('edit')}Edit recipe</button></div>
-    <div class="row"><button class="btn danger" id="pd">${icon('trash')}Delete</button>${p.recipe_id ? `<button class="btn" id="cov">Use as recipe cover</button>` : ''}<span class="spacer"></span><button class="btn" data-close>Close</button><button class="btn primary" id="ps">Save</button></div></div>`, { wide: true });
+    <div class="row"><button class="btn danger" id="pd">${icon('trash')}Delete</button>${p.recipe_id && !fixed ? `<button class="btn" id="cov">Use as recipe cover</button>` : ''}<span class="spacer"></span><button class="btn" data-close>Close</button><button class="btn primary" id="ps">Save</button></div></div>`, { wide: true });
   hydratePhotos(s.el);
   // View/edit links follow the Recipe dropdown, so a just-picked recipe can be opened too.
   const rsel = $('#pr', s.el), rlinks = $('#prl', s.el);
-  const syncLinks = () => { rlinks.style.display = rsel.value ? '' : 'none'; };
+  const syncLinks = () => { rlinks.style.display = rsel.value && !fixed ? '' : 'none'; };
   rsel.onchange = syncLinks; syncLinks();
   const go = (suffix) => { const id = rsel.value; if (!id) return; s.close(); location.hash = `#/recipe/${id}${suffix}`; };
   $('#pgo', s.el).onclick = () => go('');
   $('#ped', s.el).onclick = () => go('/edit');
-  $('#ps', s.el).onclick = async () => { try { await PUT(`/api/photos/${p.id}`, { caption: $('#pc', s.el).value, kind: $('#pk2', s.el).value, recipe_id: $('#pr', s.el).value ? Number($('#pr', s.el).value) : null }); s.close(); render(); } catch (e) { fail(e); } };
+  $('#ps', s.el).onclick = async () => { try { await PUT(`/api/photos/${p.id}`, { caption: $('#pc', s.el).value, ...(fixed ? {} : { kind: $('#pk2', s.el).value, recipe_id: $('#pr', s.el).value ? Number($('#pr', s.el).value) : null }) }); s.close(); render(); } catch (e) { fail(e); } };
   $('#pd', s.el).onclick = async () => { try { await DEL(`/api/photos/${p.id}`); photoCache.delete(p.id); s.close(); render(); } catch (e) { fail(e); } };
   if ($('#cov', s.el)) $('#cov', s.el).onclick = async () => { try { await PUT(`/api/recipes/${p.recipe_id}`, { cover_photo_id: p.id }); toast('Cover set'); s.close(); render(); } catch (e) { fail(e); } };
 }

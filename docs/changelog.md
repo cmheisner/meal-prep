@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-24: Photos shows every picture you added
+
+- Pictures from your diary, of single foods and of recipe steps are now in **Photos** (under All and Personal).
+- Diary pictures are only listed for you, not the rest of your household.
+- On those pictures you can change the caption or delete them.
+
 ## 2026-12-24: Snap, Receipt and Ready meals are only in the + menu
 
 - My kitchen no longer has those three buttons at the top. **+** has all of them; **Receipt** is new on its first screen.

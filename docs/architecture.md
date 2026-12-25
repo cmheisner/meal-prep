@@ -37,9 +37,11 @@ changes, `/copy` makes an editable copy. Photos: `household_id` NULL = found onl
 it (`profile_id` = who). `_pvis()` is the SQL for "may see", used by every route that lists, serves or takes a photo id
 (`_seen_photo`): its household's own; food pictures that are found online or shared; and what belongs to a recipe the
 request may see: its cover, its steps' pictures, its found-online or shared photos. So a private recipe's pictures are as
-private as the recipe, and `steps[].photo_id` / `cover_photo_id` only take a photo the household sees itself. The gallery lists
-its own and those found online for recipes it may see. `kind='meal'` = a diary photo (private, not in the gallery,
-deleted with the entry). See Item pictures and Photo votes. Household admin
+private as the recipe, and `steps[].photo_id` / `cover_photo_id` only take a photo the household sees itself. The gallery (`GET /api/photos`)
+lists every picture the household added (recipe, food and step pictures, no clips) and those found online for recipes it may
+see. `kind='meal'` = a diary photo (private: listed only for the person who took it or whose diary has it; deleted with the
+entry). `?kind=personal` includes meal and step pictures. On meal, step and food pictures only the caption can be changed,
+and deleting one clears the diary row or step that showed it. See Item pictures and Photo votes. Household admin
 endpoints need household 1 plus `ADMIN_PIN`, except `POST /api/households/start`: any valid key, no PIN, makes a
 household (nothing shared) with its first person and returns its key (max 10 a day). `viewJoin` offers it to a new
 user as "Start my own": preselected after an ordinary invite (`mp.invite`), "Join" preselected for a household's own
@@ -436,8 +438,8 @@ another icon, add its words above the line that catches it, then run `node tools
 
 Item pictures (a single food: rice, milk): a photo with `item_key` set, the item's words singular
 with `DESCRIPTORS` removed (`item_key()`), so "White rice" rows share one picture and "fresh basil"
-= "basil". GET grocery, fridge and recipe add `photo_id` to each row; `/api/photos` leaves item
-pictures out. Without one the app shows the food's icon (above). An uploaded food picture is
+= "basil". GET grocery, fridge and recipe add `photo_id` to each row; `/api/photos` lists the
+household's own. Without one the app shows the food's icon (above). An uploaded food picture is
 its household's own (`shared` 0): only it sees it, and before any other. The owner's uploads are shared. The pictures
 everyone sees are the owner's (`_library_keeper`) to edit or delete, and only the
 owner starts `POST /api/photos/autofill`; others get 409, and the app hides those buttons (`isOwner()`,
@@ -578,7 +580,7 @@ timers (`timers`, one interval) are module-level, so several run at once and out
 stays in cook mode's list until OK; a toast is only used when cook mode isn't the top sheet. A page reload drops them.
 
 Step media: `steps.photo_id` (a picture or an uploaded clip, `photos.kind='step'` with no `recipe_id`, so it is
-never a cover, a list thumbnail or a gallery photo) and `steps.video_url` (YouTube/Vimeo become an embed with the
+never a cover or a list thumbnail) and `steps.video_url` (YouTube/Vimeo become an embed with the
 link's start/end; any other link is a `<video>`, and `#t=20,35` plays and loops that part). `recipes.video_url` is
 the whole recipe's video, offered in cook mode on steps with none of their own. GET one recipe joins the step's
 `media_type`. Steps are deleted and reinserted on every save, so the editor's step rows carry `data-pid`/`data-vurl`
