@@ -1872,8 +1872,9 @@ async function turnImage(blob, quarters) {
 }
 // The Meal picker and the meal photo, shared by the two diary edit sheets.
 const slotPick = (e) => `<label class="f"><span>Meal</span><select id="de-slot">${SLOTS.map((x) => `<option ${x === (e.slot || 'Snack') ? 'selected' : ''}>${x}</option>`).join('')}</select></label>`;
-const entryPhoto = (e) => `<div class="stack" id="de-pic">${e.photo_id ? `<img class="bigphoto" data-photo="${e.photo_id}" alt="">` : ''}
-  <label class="btn sm" style="align-self:flex-start">${icon('camera')}<span id="de-piclbl">${e.photo_id ? 'Change photo' : 'Add a photo'}</span><input type="file" accept="image/*" hidden></label>${PASTE_HINT}</div>`;
+// The picture itself is what you tap to change it (no Change photo button); without one there is Add a photo.
+const PIC_TAP = `<span class="go hchg" aria-hidden="true">${icon('camera')}</span>`;
+const entryPhoto = (e) => `<div class="stack" id="de-pic"><label class="${e.photo_id ? 'epic' : 'btn sm'}" title="${e.photo_id ? 'Change photo' : 'Add a photo'}">${e.photo_id ? `<img class="bigphoto" data-photo="${e.photo_id}" alt="Change photo">${PIC_TAP}` : `${icon('camera')}<span>Add a photo</span>`}<input type="file" accept="image/*" hidden></label>${PASTE_HINT}</div>`;
 // The picked (or pasted) picture is only previewed; save() uploads it, so Cancel leaves nothing behind.
 function entryPhotoPick(s) {
   let file = null;
@@ -1882,8 +1883,8 @@ function entryPhotoPick(s) {
     file = f;
     const img = new Image(), url = URL.createObjectURL(f);
     img.className = 'bigphoto'; img.alt = 'Your picture'; img.onload = () => URL.revokeObjectURL(url); img.src = url;
-    const old = $('img', box); if (old) old.replaceWith(img); else box.prepend(img);
-    $('#de-piclbl', s.el).textContent = 'Change photo';
+    const tap = $('label', box), inp = $('input', tap);
+    tap.className = 'epic'; tap.title = 'Change photo'; tap.innerHTML = PIC_TAP; tap.prepend(img); tap.append(inp);
     $('#em-share', s.el)?.remove(); // it would share the picture being replaced
   };
   $('input', box).onchange = (ev) => { const f = ev.target.files[0]; if (f) pick(f); ev.target.value = ''; };
@@ -1965,10 +1966,9 @@ function entrySheet(e) {
   if (!bg.jobs.some((j) => j.entryId === e.id)) {
     $('#de-note', s.el).closest('label').insertAdjacentHTML('afterend', `<button type="button" class="btn sm" id="de-rl" style="align-self:flex-start">${icon('camera')}${pendText(e.id) ? 'Read the label again' : 'Read its label'}</button>`);
     $('#de-rl', s.el).onclick = async () => {
-      const f = await pickPhoto(true); if (!f) return;
+      const f = await pickPhoto(false); if (!f) return;
       s.close();
-      const img = e.photo_id ? await api(`/api/photos/${e.photo_id}/file`, { blob: true }).catch(() => null) : null;
-      labelRead({ front: img || new Blob([], { type: 'image/jpeg' }), labelFile: f, entryId: e.id, name: e.text });
+      labelRead({ labelFile: f, entryId: e.id, name: justFood(e.text), note: e.note });
     };
   }
   $('#de-save', s.el).onclick = async (ev) => {
@@ -2415,25 +2415,27 @@ async function labelQuick(front, labelFile, { date, slot, from }) {
       const { id } = await POST('/api/diary', { profile_id: pid, date: day, slot: meal, text: name, photo_id });
       s.close(); shotUsed(s.shot);
       pendSet(id, { name });
-      labelRead({ front: pic, labelFile, entryId: id, name });
+      labelRead({ labelFile, entryId: id, name });
       render();
     } catch (e) { btn.disabled = false; fail(e); }
   };
 }
 // Read a label photo for a logged entry in the background; Check it opens labelCheck.
 function labelRead(ctx) {
-  bgRead({ kind: 'label', title: `${ctx.name} label`, entryId: ctx.entryId, run: (p) => Label.readLabel(ctx.labelFile, p),
+  bgRead({ kind: 'label', title: `${ctx.name} label`, entryId: ctx.entryId, run: (p) => Label.readLabel(ctx.labelFile, p, (up) => { ctx.labelFile = up; }),
     review: (r) => labelCheck(r, ctx), onFail: (e) => fail(e) });
 }
 // The check sheet: what was read, fixable, with How many servings. Save puts the food on the food list and the
 // numbers on the entry that was logged.
 // From Snap (shot: the picture of the label itself) nothing is logged yet: Log it does that, Save food only keeps the food.
-const labelShow = (p) => (r, from) => labelCheck(r, { shot: p, from });
-function labelCheck(r, { front, labelFile, entryId, name = '', shot: p = null, from = null }) {
-  const shot = p ? shotUrl(p) : URL.createObjectURL(front);
+// With use (the label of something the scan found: p.of is that picture) nothing is logged either: the food goes on the food
+// list and use(food, numbers for the servings, amount) gets the rest. more = { name, use, note }.
+const labelShow = (p, more = {}) => (r, from) => labelCheck(r, { shot: p, from, ...more });
+function labelCheck(r, { labelFile, entryId, name = '', shot: p = null, from = null, use = null, note = '' }) {
+  const shot = p ? shotUrl(p) : URL.createObjectURL(labelFile);
   const nf = ([k, l, u]) => `<label class="f"><span>${l}${u ? ' ' + u : ''}</span><input type="number" inputmode="decimal" step="any" min="0" data-k="${k}" value="${r[k] ?? ''}"></label>`;
   const s = sheet(`<h2>Food from a label</h2>
-    <img class="bigphoto" src="${shot}" alt="Your picture" style="margin-bottom:8px;max-height:150px;object-fit:cover">
+    <img class="bigphoto" src="${shot}" alt="The label" style="margin-bottom:8px;max-height:340px;object-fit:contain">
     <p class="muted" style="margin-top:0">${r.found >= 5 ? 'Check the numbers against the label: the reader can misread one.' : r.found ? 'Read some of it. Fill in the empty boxes from the label and check the rest: a curved or shiny label is hard to read. “Retake label” with a closer, straighter photo may get more.' : 'Couldn’t read a Nutrition Facts panel there. Type the numbers in from the label, or “Retake label” with a closer, straighter photo of just the panel.'}</p>
     <div class="stack">
       <div class="grid2"><label class="f"><span>Food</span><input type="text" id="lm-n" value="${esc(name)}"></label>
@@ -2442,15 +2444,15 @@ function labelCheck(r, { front, labelFile, entryId, name = '', shot: p = null, f
         <label class="f"><span>Serving weight g</span><input type="number" inputmode="decimal" step="any" min="0" id="lm-g" placeholder="55" value="${r.serving_g ?? ''}"></label></div>
       <b>Per serving</b>
       <div class="grid2 g4">${LABEL_FIELDS.map(nf).join('')}</div>
-      <label class="f"><span>Servings you had</span><input type="number" inputmode="decimal" step="0.25" min="0.25" id="lm-sv" value="1"></label>
-      ${p ? `<div class="grid2"><label class="f"><span>Meal</span><select id="lm-slot">${SLOTS.map((x) => `<option ${x === (p.slot || timeSlot()) ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
+      <label class="f"><span>Servings you had</span><input type="number" inputmode="decimal" step="0.25" min="0.25" id="lm-sv" value="1">${note ? `<small class="muted">In your picture: ${esc(note)}</small>` : ''}</label>
+      ${p && !use ? `<div class="grid2"><label class="f"><span>Meal</span><select id="lm-slot">${SLOTS.map((x) => `<option ${x === (p.slot || timeSlot()) ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
         <label class="f"><span>Date</span><input type="date" id="lm-date" value="${p.date || todayISO()}"></label></div>` : ''}
-      <small class="muted">Saved to the food list so you can find it again; your diary entry gets the numbers for the servings you had.</small>
+      <small class="muted">Saved to the food list so you can find it again; ${use ? 'your meal' : 'your diary entry'} gets the numbers for the servings you had.</small>
       ${r.text ? `<details><summary class="muted">What the reader saw</summary><pre style="white-space:pre-wrap;font-size:12px">${esc(r.text)}</pre></details>` : ''}
-      <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn" id="lm-again">${icon('camera')}Retake label</button>${p ? `<button type="button" class="btn sm" id="lm-food">${icon('fork')}Save food</button>` : ''}<button type="button" class="btn primary" id="lm-go">${p ? 'Log it' : 'Save'}</button></div></div>`,
-  { from, shot: p, onClose: () => p || URL.revokeObjectURL(shot) });
+      <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn" id="lm-again">${icon('camera')}Retake label</button>${p && !use ? `<button type="button" class="btn sm" id="lm-food">${icon('fork')}Save food</button>` : ''}<button type="button" class="btn primary" id="lm-go">${use ? 'Use these' : p ? 'Log it' : 'Save'}</button></div></div>`,
+  { from, shot: p && (p.of || p), onClose: () => p || URL.revokeObjectURL(shot) });
   const el = s.el, v = (id) => $('#' + id, el).value.trim();
-  $('#lm-again', el).onclick = () => pickPhoto(true).then(async (f) => { if (f && p) { await shotSwap(p, f); s.leave(); readPhoto(p, 'label', from, labelShow(p)); } else if (f) { s.close(); labelRead({ front, labelFile: f, entryId, name: v('lm-n') || name }); } });
+  $('#lm-again', el).onclick = () => pickPhoto(false).then(async (f) => { if (f && p) { await shotSwap(p, f); s.leave(); readPhoto(p, 'label', from, labelShow(p, { name: v('lm-n') || name, use, note }), use && (() => {})); } else if (f) { s.close(); labelRead({ labelFile: f, entryId, name: v('lm-n') || name, note }); } });
   const save = async (ev, log) => {
     const food = v('lm-n');
     if (!food) { toast('Give the food a name'); $('#lm-n', el).focus(); return; }
@@ -2458,11 +2460,12 @@ function labelCheck(r, { front, labelFile, entryId, name = '', shot: p = null, f
     $$('[data-k]', el).forEach((i) => { body[i.dataset.k] = i.value === '' ? null : Number(i.value); });
     if (body.kcal == null) { toast('Type the calories'); return; }
     const amt = Math.max(0.25, Number(v('lm-sv')) || 1);
-    const put = { text: food + (amt === 1 ? '' : amountSuffix(amt, body.serving || '1 serving')) };
+    const amount = amt === 1 ? '' : amountSuffix(amt, body.serving || '1 serving'), put = { text: food + amount };
     for (const k of ENTRY_KEYS) put[k] = body[k] == null ? null : Math.round(body[k] * amt * 10) / 10;
     const btn = ev.currentTarget; btn.disabled = true;
     try {
       await POST('/api/foods/label', body);
+      if (use) { use(food, put, amount); return s.leave(); }
       if (p) {
         const e = log && await POST('/api/diary', { profile_id: profileId(), date: $('#lm-date', el).value || todayISO(), slot: $('#lm-slot', el).value, ...put });
         s.close(); shotUsed(p);
@@ -2474,7 +2477,7 @@ function labelCheck(r, { front, labelFile, entryId, name = '', shot: p = null, f
     pendDel(entryId); s.close(); toast(`Added ${food} to your diary`); render();
   };
   $('#lm-go', el).onclick = (ev) => save(ev, true);
-  if (p) $('#lm-food', el).onclick = (ev) => save(ev, false);
+  if ($('#lm-food', el)) $('#lm-food', el).onclick = (ev) => save(ev, false);
 }
 // Cooking it now, not eating yet: nothing is logged or taken from the kitchen. The meal goes on today's menu
 // (so Made it and Log it are waiting there) without shopping for it, and cook mode opens.
@@ -2523,7 +2526,7 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
     <div class="row"><span class="m-kc grow" id="l-kc"></span><button class="btn sm" id="l-other" hidden></button>${custom && pic ? `<button type="button" class="btn sm" id="l-lab" title="Take a picture of its Nutrition Facts, and the numbers fill in">${icon('camera')}Its label</button>` : ''}${elseBtn(p, from)}
       ${quick ? `<button type="button" class="btn sm qx" id="l-up">${icon('image')}Upload</button><button type="button" class="btn sm qx" id="l-type">${icon('edit')}Type it in</button>${date === todayISO() ? `<button type="button" class="btn sm qx" id="l-make">${icon('chef')}Make it now</button>` : ''}` : ''}<button class="btn" data-close>Cancel</button><button class="btn primary" id="l-go" hidden>Log it</button></div>`, { from, shot: p, onClose: () => shot && URL.revokeObjectURL(shot) });
   elseWire(s, p);
-  if ($('#l-lab', s.el)) $('#l-lab', s.el).onclick = () => pickPhoto(true).then((label) => { if (label) labelQuick(pic, label, { date: $('#l-date', s.el).value, slot: $('#l-slot', s.el).value, from: s }); });
+  if ($('#l-lab', s.el)) $('#l-lab', s.el).onclick = () => pickPhoto(false).then((label) => { if (label) labelQuick(pic, label, { date: $('#l-date', s.el).value, slot: $('#l-slot', s.el).value, from: s }); });
   // One search over everything ('search'), then what was picked: 'recipe', 'food' or 'custom' (typed in).
   let step = custom ? 'custom' : recipe ? 'recipe' : food0 ? 'food' : kit0 ? 'kitchen' : 'search', chosen = recipe || null, food = food0 || null, resuggest = null, cook = !!cooking;
   let q = '', kind = 'all', group = '', filters = false, online = null, typedName = custom?.text || '', seq = 0;
@@ -4413,7 +4416,7 @@ function addRecipeSheet({ title = '', from = null } = {}) {
     <div class="tiles">${tile('ar-link', 'Link', 'link', 'food')}${tile('ar-cam', 'Picture', 'camera', 'recipe')}${tile('ar-write', 'Write it', 'edit')}</div>
     <div class="row end"><button type="button" class="btn" data-close>Cancel</button></div>`, { from });
   $('#ar-link', s.el).onclick = () => linkSheet({ title, from: s });
-  $('#ar-cam', s.el).onclick = () => pickPhoto(true).then((file) => { if (file) recipeFromPhoto(file, { title, from: s }); });
+  $('#ar-cam', s.el).onclick = () => pickPhoto(false).then((file) => { if (file) recipeFromPhoto(file, { title, from: s }); });
   $('#ar-write', s.el).onclick = () => { s.close(); newRecipe({ title }); };
 }
 // A recipe page's address: the PC reads the page, then the editor opens with it to check over and save.
@@ -4504,7 +4507,7 @@ function pickRecipe({ title = 'Plan a meal', q = '', first = null, photo = null,
     const r = all.find((x) => x.id === Number(b.dataset.r));
     if (pick) pick(r, s); else planSheet({ date, recipe: r, from: s });
   };
-  if ($('[data-cam]', s.el)) $('[data-cam]', s.el).onclick = () => pickPhoto(true).then((file) => { if (file) recipeFromPhoto(file, { date, from: s }); });
+  if ($('[data-cam]', s.el)) $('[data-cam]', s.el).onclick = () => pickPhoto(false).then((file) => { if (file) recipeFromPhoto(file, { date, from: s }); });
   $('#pr-link', s.el).onclick = () => linkSheet({ title: box.value.trim(), file: photo, plan, from: s });
   $('#pr-write', s.el).onclick = () => { const t = capFirst(box.value.trim()); s.close(); newRecipe({ title: t, file: photo, plan, shot: photo && s.shot }); };
   if ($('#pr-ready', s.el)) $('#pr-ready', s.el).onclick = () => planReady({ date, from: s });
@@ -4565,7 +4568,7 @@ function recipeEditor(main, r, opts = {}) {
       ${opts.imported ? `<div class="banner imp-done">${r._image ? `<img src="${esc(r._image)}" alt="" referrerpolicy="no-referrer">` : icon('spark')}<div class="grow"><b>Imported${r._site ? ' from ' + esc(r._site) : ''}.</b> Check it over, then Save.${r._image && !r._file ? '<span class="ph-note"> The photo comes too.</span>' : ''}</div></div>` : ''}
       ${importCard}
       <div class="card stack">
-        <div class="ed-head"><label class="ed-photo" title="${coverSrc ? 'Change photo' : 'Add a photo'}">${coverSrc}<span class="ed-photo-l">${icon('image')}<small>${coverSrc ? 'Change' : 'Add photo'}</small></span><input type="file" id="ed-file" accept="image/*" hidden></label>
+        <div class="ed-head"><label class="ed-photo" title="${coverSrc ? 'Change photo' : 'Add a photo'}">${coverSrc}<span class="ed-photo-l">${icon('camera')}<small>${coverSrc ? '' : 'Add photo'}</small></span><input type="file" id="ed-file" accept="image/*" hidden></label>
         <input type="text" name="title" class="title-in" required placeholder="Recipe name" value="${esc(r.title)}" aria-label="Title"></div>
         <div class="grid3">
           <label class="f"><span>Category</span>${pickOrType(cats, r.category, { name: 'category', placeholder: 'New category' })}</label>
@@ -4610,7 +4613,7 @@ function recipeEditor(main, r, opts = {}) {
     const box = $('.ed-photo', form);
     $('img', box)?.remove();
     box.insertAdjacentHTML('afterbegin', `<img src="${URL.createObjectURL(file)}" alt="">`);
-    $('small', box).textContent = 'Change'; box.title = 'Change photo';
+    $('small', box).textContent = ''; box.title = 'Change photo';
     $('.imp-done .ph-note')?.remove();
   };
 
@@ -4937,7 +4940,7 @@ function groceriesSheet(from) {
     foot: `<button type="button" class="btn sm qx" id="q-list">${icon('copy')}Add a list</button>`,
     food: (f, s) => foodQtySheet(f, { title: 'Add to the grocery list', from: s }, async (x) => { listed(await POST('/api/grocery', { name: x.name, qty: x.qty, note: x.note }), `${x.name} on the list`); refresh(); }),
     // With the photo scan on it sees food or a written list; without it, a list is read on the device.
-    cam: (s) => pickPhoto(true).then((file) => { if (!file) return; if (canScan()) return foodsPhoto(file, s, 'buy'); const p = newShot(file); readPhoto(p, 'list', s, listShow(p)); }) });
+    cam: (s) => pickPhoto(false).then((file) => { if (!file) return; if (canScan()) return foodsPhoto(file, s, 'buy'); const p = newShot(file); readPhoto(p, 'list', s, listShow(p)); }) });
   $('#q-list', s.el).onclick = () => listSheet('', s);
 }
 const sameFoodKey = (n) => foodWords(n).sort().join(' ') || squash(n);
@@ -4970,7 +4973,7 @@ function kitchenSheet(from) {
       { name: `“${capFirst(t)}” as a meal`, sub: 'Something you cooked', pic: `<span class="ithumb qpic" aria-hidden="true">${icon('fork')}</span>`, go: true, run: (s) => mealSheet({ name: capFirst(t), from: s }) }] });
   $('#q-rec', s.el).onclick = () => receiptImport(s);
   $('#q-ready', s.el).onclick = () => readySheet({ from: s });
-  if (scan) $('#q-cam', s.el).onclick = () => pickPhoto(true).then((file) => { if (file) foodsPhoto(file, s, 'have'); });
+  if (scan) $('#q-cam', s.el).onclick = () => pickPhoto(false).then((file) => { if (file) foodsPhoto(file, s, 'have'); });
 }
 async function viewGrocery(main) {
   // The planned meals too, to say what an item is for (the list still shows without them).
@@ -5585,7 +5588,7 @@ async function viewFridge(main) {
   foodSuggest($('#f-name'), (f) => foodQtySheet(f, { title: 'Add to my kitchen', withLoc: true, loc: $('#f-loc').value }, async (x) => {
     await POST('/api/fridge', x); fq = ''; toast(`Added ${x.name}`); render();
   }), { onMeal: (m) => { $('#f-name').value = fq = ''; mealSheet({ ...m, loc: $('#f-loc').value }); } });
-  if ($('#snap')) $('#snap').onclick = () => pickPhoto(true).then((file) => { if (file) foodsPhoto(file, null, 'have'); });
+  if ($('#snap')) $('#snap').onclick = () => pickPhoto(false).then((file) => { if (file) foodsPhoto(file, null, 'have'); });
   if ($('#receipt')) $('#receipt').onclick = () => receiptImport();
   if ($('#readyadd')) $('#readyadd').onclick = () => readySheet({ loc: $('#f-loc').value });
   $('#floc').onclick = (e) => { const b = e.target.closest('[data-l]'); if (b) { S.set('fridgeLoc', b.dataset.l); render(); } };
@@ -6073,7 +6076,7 @@ const READS = {
   meal: { title: 'Meal photo', say: 'Looking at your photo', light: true, run: readScan('meal') },
   groceries: { title: 'Grocery photo', say: 'Looking at your photo', light: true, run: readScan('groceries') },
   receipt: { title: 'Receipt', say: 'Reading the receipt', run: (p, tick) => readReceipt(p.file, tick) },
-  label: { title: 'Label', say: 'Reading the label', run: (p, tick) => Label.readLabel(p.file, tick) },
+  label: { title: 'Label', say: 'Reading the label', run: (p, tick) => { const file = p.file; return Label.readLabel(file, tick, (up) => { if (p.file === file) Object.assign(p, { file: up, small: null, url: '' }); }); } },
   list: { title: 'List', say: 'Reading the list', run: (p, tick) => Receipt.readList(p.file, tick) },
   shot: { title: 'Picture', say: 'Reading your picture', run: async (p, tick, got) => {
     const r = await Label.readShot(p.file, tick);
@@ -6090,7 +6093,7 @@ function readPhoto(p, kind, from, show, failed = null) {
   const R = READS[kind], got = p.got, jobs = p.jobs;
   let job = jobs[kind], over = false;
   const s = sheet(`<h2 class="row"><span class="spinner"></span><span>${R.say}</span></h2>${shotImg(p)}<p class="muted" id="rd-p" style="margin:10px 0 0">&nbsp;</p>
-    <div class="row end"><button type="button" class="btn" data-close>Cancel</button>${from && from.sticky ? '' : '<button type="button" class="btn primary" id="rd-go">Keep going</button>'}</div>`, { from, shot: p, onClose: () => {
+    <div class="row end"><button type="button" class="btn" data-close>Cancel</button>${p.of || (from && from.sticky) ? '' : '<button type="button" class="btn primary" id="rd-go">Keep going</button>'}</div>`, { from, shot: p.of || p, onClose: () => {
     if (over) return;
     bg.jobs = bg.jobs.filter((j) => j !== job); bgPaint();
     if (job.status === 'queued') delete jobs[kind];
@@ -6195,18 +6198,18 @@ function mealResult(p, m, from) {
   const s = sheet(`${shotImg(p)}
     <div class="row rname"><h2 class="grow" id="rs-n"></h2><button type="button" class="btn icon" id="rs-fix" aria-label="Fix the name" title="Fix the name">${icon('edit')}</button></div>
     <form class="row rname" id="rs-f" hidden><input type="text" class="grow" id="rs-t" aria-label="What it is" autocomplete="off"><button class="btn">OK</button></form>
-    <div class="row rsub"><span class="grow" id="rs-k"></span><button type="button" class="btn sm" id="rs-more">${icon('sliders')}Details</button>${elseBtn(p, from)}</div>
+    <div class="row rsub"><span class="grow" id="rs-k"></span><button type="button" class="btn sm" id="rs-more">${icon('sliders')}Details</button><button type="button" class="btn sm" id="rs-lab" title="Take a picture of the Nutrition Facts on the back, for the real numbers">${icon('camera')}Nutrition label</button>${elseBtn(p, from)}</div>
     <div class="tiles">${tile('rs-log', 'Log it', 'check', 'food')}${tile('rs-get', 'Get recipe', 'book', 'recipe')}${tile('rs-plan', 'Plan it', 'cal', 'meal')}${tile('rs-new', 'New recipe', 'edit', 'recipe')}${tile('rs-pic', 'Recipe photo', 'image', 'food')}${tile('rs-kit', 'To kitchen', 'fridge', 'meal')}</div>
     <div class="row end"><button type="button" class="btn" data-close>Cancel</button></div>`, { from, shot: p, sticky: !from });
   const paint = () => {
     const on = !!p.logged, day = p.date && p.date !== todayISO() ? p.date : '';
     $('#rs-n', s.el).textContent = e.name;
-    $('#rs-k', s.el).textContent = [m.kcal != null && `About ${round(m.kcal)} kcal`, e.slot, day && fmtDay(day)].filter(Boolean).join(' · ');
+    $('#rs-k', s.el).textContent = [m.kcal != null && `${m.label ? '' : 'About '}${round(m.kcal)} kcal${m.label ? ' from the label' : ''}`, e.slot, day && fmtDay(day)].filter(Boolean).join(' · ');
     [['log', on, 'Log it', 'Logged'], ['pic', !!p.recipePic, 'Recipe photo', 'Photo added'], ['kit', !!p.kitchen, 'To kitchen', 'In kitchen']].forEach(([id, did, todo, done]) => {
       const b = $('#rs-' + id, s.el);
       b.classList.toggle('done', did); b.lastChild.textContent = did ? done : todo; b.setAttribute('aria-pressed', did);
     });
-    $('#rs-more', s.el).hidden = $('#rs-fix', s.el).hidden = on;
+    $('#rs-more', s.el).hidden = $('#rs-lab', s.el).hidden = $('#rs-fix', s.el).hidden = on;
     $('[data-close]', s.el).textContent = shotSaved(p) ? 'Done' : 'Cancel';
     if (shotSaved(p)) s.sticky = false;
     if (on) { $('#rs-f', s.el).hidden = true; $('#rs-n', s.el).parentElement.hidden = false; }
@@ -6223,9 +6226,10 @@ function mealResult(p, m, from) {
   $('#rs-fix', s.el).onclick = () => { name(true); $('#rs-t', s.el).value = e.name; $('#rs-t', s.el).focus(); };
   $('#rs-f', s.el).onsubmit = (ev) => { ev.preventDefault(); typed(); };
   $('#rs-more', s.el).onclick = () => { typed(); scanMealSheet(p, m, e, s); };
+  $('#rs-lab', s.el).onclick = () => { typed(); labelOf(p, m, e, s); };
   $('#rs-log', s.el).onclick = () => { typed(); if (!p.logged) once('log', async () => {
     if (known) await known;
-    try { await logMeal(p, m, { date: p.date || todayISO(), slot: e.slot, text: e.name, recipe_id: e.recipe_id, servings: (e.recipe_id && m.servings) || 1, ...mealNumbers(m) }); } catch (err) { fail(err); }
+    try { await logMeal(p, m, { date: p.date || todayISO(), slot: e.slot, text: e.name + (m.amt || ''), recipe_id: e.recipe_id, servings: (e.recipe_id && m.servings) || 1, ...mealNumbers(m) }); } catch (err) { fail(err); }
   }); };
   const day = () => (p.date > todayISO() ? p.date : todayISO());
   const which = async () => pickRecipe({ title: 'Which one?', q: e.name, first: e.recipe_id, photo: await shotSmall(p), date: day(), from: s, shot: p });
@@ -6254,6 +6258,24 @@ function mealResult(p, m, from) {
     } });
   };
 }
+// The food's name without how much of it: "Pepperoni flatbread, about a quarter of the pizza".
+const justFood = (t) => t.replace(/,?\s+(about|around|roughly|approximately)\s.*$/i, '');
+// The back of the package of what the scan found: a second picture, read on this device. Its numbers take the place of the
+// estimate; the front stays the meal's picture. m is changed itself, so Log it, Details and a picture kept for later have them.
+function labelOf(p, m, e, s, done = null) {
+  pickPhoto(false).then((file) => {
+    if (!file || !s.open) return;
+    const use = (food, n, amt) => {
+      Object.assign(m, { label: true, amt, description: food, recipe_id: null, recipe_title: '', servings: 1, portion_note: '' });
+      for (const k of ENTRY_KEYS) m[k] = n[k];
+      if (p.recipePic && food !== e.name) p.recipePic.renamed = true;
+      e.name = food; e.recipe_id = null; lateGot(p);
+      if (done) done();
+    };
+    const name = justFood(e.name), b = newShot(file, { of: p });
+    readPhoto(b, 'label', s, labelShow(b, { name, use, note: m.portion_note || e.name.slice(name.length).replace(/^,?\s+/, '') }), () => {});
+  });
+}
 // The picture on a recipe you have. Your own recipe gets it as its cover; another household's only gets it among its
 // photos, seen by yours. Undo puts back the cover (and your vote) it had. False when the question was answered with no.
 async function recipePhoto(p, { id }) {
@@ -6275,7 +6297,9 @@ async function recipePhoto(p, { id }) {
   refresh();
   return true;
 }
-const mealNumbers = (m) => Object.fromEntries(['kcal', 'protein_g', 'carbs_g', 'fat_g'].map((k) => [k, m[k] == null ? null : Math.round(m[k])]));
+// The scan never knows the sugars, a label does.
+const mealSugars = (m) => Object.fromEntries(['sugar_g', 'added_sugar_g'].filter((k) => m[k] != null).map((k) => [k, m[k]]));
+const mealNumbers = (m) => ({ ...Object.fromEntries(['kcal', 'protein_g', 'carbs_g', 'fat_g'].map((k) => [k, m[k] == null ? null : Math.round(m[k])])), ...mealSugars(m) });
 // The meal in the diary with its picture (private: not in the gallery), and what was left over in the kitchen. All of it or
 // nothing; Undo takes all of it back.
 async function logMeal(p, m, entry, left) {
@@ -6627,12 +6651,13 @@ function eatOffer(items, { date, slot }, blob) {
 }
 // Details of a meal the scan recognised (mealResult's e: its name, recipe and meal so far): how much, when, the recipe link and
 // the leftovers. Log it goes back to the result.
+const FROM_LABEL = 'From the label, for the servings you had.';
 function scanMealSheet(p, m, e, from) {
   const num = (id, label, v, exact) => `<label class="f"><span>${label}</span><input type="number" step="any" min="0" id="${id}" value="${v == null ? '' : exact ? v : round(v)}"></label>`;
   const link = !!e.recipe_id;
   const s = sheet(`<h2>Log this meal for ${esc(currentProfile().name)}</h2>
     <div class="stack" style="margin-top:10px">
-      <label class="f"><span>What it is</span><input type="text" id="sm-t" value="${esc(link ? m.description || e.name : e.name)}"></label>
+      <label class="f"><span>What it is</span><input type="text" id="sm-t" value="${esc(link ? m.description || e.name : e.name + (m.amt || ''))}"></label>
       ${m.recipe_id ? `<p style="margin:0">Looks like <a href="#/recipe/${m.recipe_id}">${esc(m.recipe_title)}</a>. <label style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="sm-r" ${link ? 'checked' : ''}> link it</label></p>` : ''}
       ${m.portion_note ? `<p class="muted" style="margin:0;font-size:.85rem">${esc(m.portion_note)}</p>` : ''}
       <div class="grid2"><label class="f"><span>Meal</span><select id="sm-slot">${SLOTS.map((x) => `<option ${x === e.slot ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
@@ -6640,7 +6665,8 @@ function scanMealSheet(p, m, e, from) {
       <div class="grid2">${m.recipe_id ? num('sm-s', 'Servings', m.servings, true) : ''}${num('sm-k', 'Calories', m.kcal)}</div>
       <div class="grid2">${num('sm-p', 'Protein g', m.protein_g)}${num('sm-c', 'Carbs g', m.carbs_g)}</div>
       <div class="grid2">${num('sm-f', 'Fat g', m.fat_g)}<span></span></div>
-      <small class="muted">Amounts are estimates from the photo. Adjust if you know better.</small>
+      <button type="button" class="btn sm" id="sm-lab" style="align-self:flex-start">${icon('camera')}Nutrition label</button>
+      <small class="muted" id="sm-h">${m.label ? FROM_LABEL : 'Amounts are estimates from the photo. Adjust if you know better.'}</small>
       <label class="row" style="gap:8px"><input type="checkbox" id="sm-lo"> Save leftovers to the kitchen</label>
       <div class="grid2 hide" id="sm-lob"><label class="f"><span>Leftovers</span><input type="text" id="sm-lon" value="Leftovers: ${esc(e.name)}"></label><div class="f"><span>How much</span>${amtField('', { id: 'sm-loq' })}</div></div>
       <div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary" id="sm-save">${icon('check')}Log it</button></div>
@@ -6651,15 +6677,25 @@ function scanMealSheet(p, m, e, from) {
     const n = +ev.target.value || 0;
     [['sm-k', 'k'], ['sm-p', 'p'], ['sm-c', 'c'], ['sm-f', 'f']].forEach(([id, k]) => { if (per[k] != null) $('#' + id, s.el).value = round(per[k] * n); });
   };
+  $('#sm-lab', s.el).onclick = () => {
+    const t = $('#sm-t', s.el).value.trim();
+    labelOf(p, m, t && !m.amt ? Object.assign(e, { name: t }) : e, s, () => {
+      const set = (id, v) => { const i = $('#' + id, s.el); i.defaultValue = i.value = v ?? ''; };
+      set('sm-t', e.name + (m.amt || ''));
+      [['sm-k', 'kcal'], ['sm-p', 'protein_g'], ['sm-c', 'carbs_g'], ['sm-f', 'fat_g']].forEach(([id, k]) => set(id, m[k] == null ? '' : round(m[k])));
+      $('#sm-r', s.el)?.closest('p').remove(); $('#sm-s', s.el)?.closest('label').remove(); // it's the package now, not the recipe
+      $('#sm-h', s.el).textContent = FROM_LABEL;
+    });
+  };
   $('#sm-lo', s.el).onchange = (ev) => $('#sm-lob', s.el).classList.toggle('hide', !ev.target.checked);
   $('#sm-save', s.el).onclick = () => once('log', async () => {
     const val = (id) => { const v = $('#' + id, s.el)?.value; return v === '' || v == null ? null : +v; };
     const text = $('#sm-t', s.el).value.trim() || m.description, linked = m.recipe_id && $('#sm-r', s.el)?.checked;
     const date = $('#sm-d', s.el).value || todayISO(), slot = $('#sm-slot', s.el).value;
     try {
-      await logMeal(p, m, { date, slot, text, recipe_id: linked ? m.recipe_id : null, servings: linked ? (val('sm-s') ?? 1) : 1, kcal: val('sm-k'), protein_g: val('sm-p'), carbs_g: val('sm-c'), fat_g: val('sm-f') },
+      await logMeal(p, m, { date, slot, text, recipe_id: linked ? m.recipe_id : null, servings: linked ? (val('sm-s') ?? 1) : 1, kcal: val('sm-k'), protein_g: val('sm-p'), carbs_g: val('sm-c'), fat_g: val('sm-f'), ...($('#sm-c', s.el).value === $('#sm-c', s.el).defaultValue ? mealSugars(m) : {}) },
         $('#sm-lo', s.el).checked ? { name: $('#sm-lon', s.el).value.trim() || 'Leftovers: ' + text, qty: amtValue($('#sm-loq', s.el)) } : null);
-      Object.assign(e, { slot, recipe_id: linked ? m.recipe_id : null, name: linked ? m.recipe_title || text : text }); p.date = date;
+      Object.assign(e, { slot, recipe_id: linked ? m.recipe_id : null, name: linked ? m.recipe_title || text : text }); m.amt = ''; p.date = date; // the amount is in the name now
       s.leave();
     } catch (err) { fail(err); }
   });

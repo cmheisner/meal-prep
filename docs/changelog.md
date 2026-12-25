@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-24: Snap the nutrition label too
+
+- What Identify it finds has a **Nutrition label** button: take a picture of the back of the package and its numbers replace the
+  estimate. Check them, say how many servings you had, tap Use these, then Log it (or anything else there) as before.
+- The front stays the meal's picture. The label is read on the phone, without AI, and the food is kept on the food list.
+- **Details** has the same button, and fills in its boxes from the label.
+- A label photographed sideways is now turned upright and read (it used to read nothing). Checking the numbers shows the whole label.
+- Buttons that opened the camera straight away now ask: take a photo, or choose one from your phone. Snap and Food keep their two buttons.
+- No more **Change photo** button on a diary entry: tap the picture. The recipe form's picture shows a camera sign in place of "Change".
+
 ## 2026-12-24: More to do with a picture of something you made
 
 - What Identify it finds has three more buttons. **New recipe** opens the recipe form with the name and your picture filled in, and

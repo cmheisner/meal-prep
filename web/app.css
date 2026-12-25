@@ -676,7 +676,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent-2); 
 .ed-photo img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .ed-photo-l { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; color: var(--ink-2); font-size: .72rem; }
 .ed-photo img ~ .ed-photo-l { position: absolute; inset: auto 0 0 0; padding: 3px 0; flex-direction: row; justify-content: center; color: #fff; background: rgba(0,0,0,.5); }
-.ed-photo img ~ .ed-photo-l svg { display: none; }
+.ed-photo img ~ .ed-photo-l small { display: none; }
 .ed-photo:hover, .ed-photo:focus-within { border-color: var(--accent); }
 .pot { display: block; min-width: 0; }
 .pot > select, .pot > input { width: 100%; }
@@ -1297,6 +1297,7 @@ button.check::after { content: ""; position: absolute; inset: -9px; } /* a bigge
 .nitem .go { display: inline-grid; vertical-align: middle; width: 24px; height: 24px; margin-left: 8px; }
 .week .pitem .go { width: 24px; height: 24px; }
 .hero#hero { cursor: pointer; }
+.epic { position: relative; display: block; overflow: hidden; border: 1.5px solid var(--edge); border-radius: 12px; cursor: pointer; } .epic:hover, .epic:focus-within { border-color: var(--accent); }
 .go.hchg { position: absolute; left: 10px; top: 10px; width: 40px; height: 40px; background: var(--surface); }
 
 /* a page title with several buttons: the title has the first line to itself on a phone, the buttons share the next */

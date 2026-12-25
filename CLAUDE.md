@@ -22,5 +22,8 @@
   Leave `from` out for a question on top (Remove? PIN? Rename): its Cancel only means no.
 - Whatever can be tapped looks like a button: filled, with a visible edge (`.btn`, `.chip`, `.linkbtn`). A row
   that opens something ends in a round button (`GO`, `DOTS`, `PLUS`). Plain underlined text is only for links.
+- A picture is changed by tapping it (small camera badge in its corner). Never a "Change photo" button.
+- Taking a picture always offers both: the camera and a photo already on the phone (`pickPhoto(false)` asks; or two
+  buttons side by side, as Snap has).
 - The star is for recipes someone starred; the heart is a vote for a picture. New things to add go in the + menu.
 - Few, plain words on screen.

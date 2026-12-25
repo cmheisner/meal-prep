@@ -312,7 +312,7 @@ reads the photo on the device, `parseLabel` takes serving size/grams, servings, 
 in a sheet; `POST /api/foods/label` stores a `source='label'` food (`source_id` = name|brand, so a rescan updates
 it) with `per100` and `portions` from the serving grams, so `_grams`/the estimate weigh it like a USDA food and
 search ranks it first. With `restaurant: true` it is a restaurant dish instead (`source='restaurant'`, brand = cuisine):
-ranked with USDA foods and skipped by `_match_foods`, so it is never an ingredient's match. Hard photos (found < 5 key numbers): `readLabel` re-reads at ten widths through `Receipt.readPasses` and `mergeLabels` combines them. Node test: `require('./web/label.js').parseLabel(text)` / `mergeLabels([texts])`.
+ranked with USDA foods and skipped by `_match_foods`, so it is never an ingredient's match. Hard photos (found < 5 key numbers): `readLabel` re-reads at ten widths through `Receipt.readPasses` and `mergeLabels` combines them. A sideways photo (few label words read) is tried in the other three directions (`upright`) and `onTurn` gets it turned. With 3+ key numbers read, the line-by-line passes go first and the rest are skipped when they fill the gaps. Node test: `require('./web/label.js').parseLabel(text)` / `mergeLabels([texts])`.
 
 Photo scanning (`server/vision.py`): `POST /api/scan` sends the photo (shrunk to 1568 px JPEG in the
 browser) plus the recipe titles and today's plan to Claude Haiku 5.5 with a JSON-schema output
@@ -673,6 +673,8 @@ A camera button calls `pickPhoto(true)` directly in the tap, before any await, o
   with a sheet that opens `show(result, from)` when done; Keep going drops `job.front`, so the tray has it. A scan answer also counts for `auto` and for what it turned out to be: nothing is paid for twice. Failures aren't kept.
   `mealResult` also has New recipe (`newRecipe` with `kitchen`: the toast after saving offers `mealSheet`), Recipe photo (`recipePhoto`: upload, then the cover when the recipe is `mine`; Undo restores cover and vote)
   and To kitchen (`mealSheet` with `saved`, which returns to the result). Done ones are kept on `p` (`logged`, `recipePic`, `kitchen`); `shotUnused(p)` gives the picture back to Later only when none is left.
+  Its Nutrition label button takes a second picture, `newShot(file, { of: p })` (`of`: no Keep going, and Cancel is about `p`), read with `READS.label`; `labelCheck` with `use` saves the food and hands back the
+  numbers × servings (`labelOf`, also on Details), which replace the scan's on `m` (`m.label`, `m.amt` = the amount added to the diary text).
   `scanShow` → `mealResult` (Log it = `logMeal`; Details = `scanMealSheet`), `scanGrocerySheet` or back to the question; `receiptShow`, `labelShow`, `listShow`, `uploadShow`; `photoOfSheet` = My photo. The picture buttons of the
   other sheets (`foodPhoto`, `foodsPhoto`, `recipeFromPhoto`, `receiptImport`) skip the question; `elseBtn`/`elseWire` = their "Something else". The scan runs only from those and from Identify it / Groceries.
 - Later: `later.list`, in IndexedDB `mealprep` / `later` (`{ who, at, type, data, got }`, 2600 px so text can still be read; `who` = profile id @ server). `lateLoad` runs from `drawNav` when the person changes and deletes anyone else's;

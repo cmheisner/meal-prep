@@ -120,7 +120,7 @@
       const count = (v) => vals.filter((x) => x === v).length;
       out[k] = vals.length ? vals.reduce((best, v) => (count(v) > count(best) ? v : best)) : parsed[0][k];
     }
-    if (out.serving && !(/\d/.test(out.serving) && /[a-z]{3,}/i.test(out.serving))) out.serving = ''; // "1 te (5m)": noise
+    if (out.serving && (/[^\w\s\/.,()&'%½¼¾⅓⅔-]/.test(out.serving) || !(/\d/.test(out.serving) && /[a-z]{3,}/i.test(out.serving)))) out.serving = ''; // "1 te (5m)", "1/3 fatpy ra »": noise
     if (out.carbs_g != null) { if (out.sugar_g > out.carbs_g) out.sugar_g = null; if (out.fiber_g > out.carbs_g) out.fiber_g = null; }
     if (out.added_sugar_g != null && !(out.added_sugar_g <= (out.sugar_g ?? Infinity))) out.added_sugar_g = null;
     if (out.fat_g != null && out.sat_fat_g > out.fat_g) out.sat_fat_g = null;
@@ -133,12 +133,39 @@
   const EXTRA_PASSES = [1000, 1150, 1300, 1450, 1600, 1750, 1900].map((width) => ({ invert: true, psm: 11, width }))
     .concat([{ invert: true, psm: 6, width: 1300 }, { invert: true, psm: 6, width: 1650 }, { invert: true, psm: 6, width: 2000 }]);
 
-  async function readLabel(file, onProgress) {
-    const text = await root.Receipt.readText(file, (p) => onProgress && onProgress(p * 0.4));
+  // A phone held flat over a package often saves the label sideways, which reads as crumbs. The label's own words tell which
+  // way is up: plenty of them upright, none the other ways.
+  const labelWords = (text) => (String(text).match(/serving|calorie|total|sodium|protein|carbohyd|cholest|sugar|fiber|daily|value/gi) || []).length;
+  async function turned(file, quarters) {
+    const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }), c = document.createElement('canvas'), side = quarters % 2;
+    c.width = side ? bmp.height : bmp.width; c.height = side ? bmp.width : bmp.height;
+    const g = c.getContext('2d');
+    g.translate(c.width / 2, c.height / 2); g.rotate(quarters * Math.PI / 2); g.drawImage(bmp, -bmp.width / 2, -bmp.height / 2);
+    return new File([await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.92))], 'label.jpg', { type: 'image/jpeg' });
+  }
+  async function upright(file) {
+    for (const q of [1, 3, 2]) {
+      const f = await turned(file, q), [text] = await root.Receipt.readPasses(f, null, [{ invert: false, psm: 6, width: 1000 }]);
+      if (labelWords(text) >= 4) return f;
+    }
+    return null;
+  }
+
+  // onTurn(file): the photo was sideways, and this is it upright.
+  async function readLabel(file, onProgress, onTurn) {
+    let text = await root.Receipt.readText(file, (p) => onProgress && onProgress(p * 0.4));
+    if (labelWords(text) < 4) {
+      const up = await upright(file).catch(() => null);
+      if (up) { file = up; if (onTurn) onTurn(up); text = await root.Receipt.readText(up, (p) => onProgress && onProgress(0.2 + p * 0.2)); }
+    }
     const first = parseLabel(text);
     if (first.found >= 5) return { text, ...first }; // a clear label: one reading is enough
-    const more = await root.Receipt.readPasses(file, (p) => onProgress && onProgress(0.4 + p * 0.6), EXTRA_PASSES);
-    return mergeLabels([text, ...more]);
+    // Mostly read already: the line-by-line passes often fill the gaps, and the others (most of the wait) aren't needed.
+    const lines = EXTRA_PASSES.filter((x) => x.psm === 6), rest = EXTRA_PASSES.filter((x) => x.psm !== 6), near = first.found >= 3;
+    const byLine = await root.Receipt.readPasses(file, (p) => onProgress && onProgress(0.4 + p * 0.3), lines);
+    const soon = mergeLabels([text, ...byLine]);
+    if (near && soon.found >= 5) return soon;
+    return mergeLabels([text, ...await root.Receipt.readPasses(file, (p) => onProgress && onProgress(0.7 + p * 0.3), rest), ...byLine]);
   }
 
   const api = { parseLabel, mergeLabels, readLabel, parseShot, readShot };
