@@ -2864,8 +2864,8 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
   const search = async () => {
     seq++;
     const when = quick && !nutri ? [slotFixed && slot, date !== todayISO() && fmtDay(date)].filter(Boolean).join(', ') : '';
-    body.innerHTML = `${when ? `<p class="muted lwhen">For ${esc(slotFixed ? when.charAt(0).toLowerCase() + when.slice(1) : when)}</p>` : ''}<div class="row" style="gap:8px;flex-wrap:nowrap">${searchBox('q', cooking ? 'Search recipes' : 'Search or type', q, quick && !nutri)}
-        ${cooking ? '' : `<button type="button" class="btn icon" id="l-filt" aria-label="Filters" title="Filters">${icon('filter')}</button>`}</div>
+    body.innerHTML = `${when ? `<p class="muted lwhen">For ${esc(slotFixed ? when.charAt(0).toLowerCase() + when.slice(1) : when)}</p>` : ''}<div class="row" style="gap:8px;flex-wrap:nowrap">${searchBox('q', cooking ? 'Search recipes' : 'Search or type', q, quick && !nutri)}</div>
+      ${cooking ? '' : `<div style="margin-top:8px">${filterButton('l-filt')}</div>`}
       <div class="stack" id="l-filters" style="margin-top:8px" ${filters ? '' : 'hidden'}>
         <div class="chips filt" id="l-kind"><span class="muted chips-l">Show</span>${[['all', 'Everything'], ['recipes', 'Recipes'], ['foods', 'Foods']].map(([k, l]) => `<button type="button" class="chip" data-k="${k}">${l}</button>`).join('')}</div>
         <select id="fg" aria-label="Browse restaurant meals and snacks" hidden></select></div>
@@ -2891,7 +2891,7 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
     const marks = () => {
       if (cooking) return;
       $$('#l-kind .chip', body).forEach((b) => { const on = b.dataset.k === view(); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
-      $('#l-filt', body).classList.toggle('primary', view() !== 'all');
+      filterBadge($('#l-filt', body), view() !== 'all' ? 1 : 0);
       $('#l-filt', body).setAttribute('aria-expanded', filters);
     };
     const paint = () => {
@@ -3118,6 +3118,35 @@ function filterRecipes(xs, { cat, meal, fs }) {
   for (const [k, , , test] of RFILTERS) if (fs.includes(k)) xs = xs.filter(test);
   return xs;
 }
+// The Filters button and its sheet, the same on every page that filters. The badge counts what is on.
+const filterButton = (id = 'rfilt') => `<div class="chips rchips"><button type="button" class="chip fchip" id="${id}" aria-label="Filters and sort">${icon('sliders')}Filters<b class="fbadge" hidden></b></button></div>`;
+function filterBadge(btn, n) {
+  const b = $('.fbadge', btn);
+  btn.classList.toggle('dark', n > 0); b.textContent = n || ''; b.hidden = !n;
+}
+const filterChip = (on, key, inner) => `<button type="button" class="chip ${on ? 'on' : ''}" data-f="${key}" aria-pressed="${on}">${inner}</button>`;
+const filterOptions = (list, cur) => list.map(([k, l]) => `<option value="${esc(k)}" ${k === cur ? 'selected' : ''}>${esc(l)}</option>`).join('');
+// Works on a copy of `now`, so Cancel (or tapping outside, or Escape) leaves everything as it was. Selects with
+// data-k set that key, data-f chips toggle in d.fs, Reset goes back to `blank`, and draw() refreshes the fields
+// and returns the main button's words.
+function filterSheet({ fields, now, blank, draw, apply }) {
+  const d = structuredClone(now);
+  const s = sheet(`<div class="shead"><h2>Filters &amp; sort</h2><button type="button" class="linkbtn" id="freset">Reset</button></div>
+    ${fields}
+    <div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary" id="fshow"></button></div>`, { cls: 'fsheet' });
+  const mark = () => { $('#fshow', s.el).textContent = draw(d, s.el); };
+  s.el.onclick = (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.f) d.fs = d.fs.includes(b.dataset.f) ? d.fs.filter((k) => k !== b.dataset.f) : [...d.fs, b.dataset.f];
+    else if (b.id === 'freset') Object.assign(d, structuredClone(blank));
+    else if (b.id === 'fshow') { s.close(); apply(d); return; }
+    else return;
+    mark();
+  };
+  s.el.onchange = (e) => { const k = e.target.dataset.k; if (k) { d[k] = e.target.value; mark(); } };
+  mark();
+}
+const showCount = (n, word) => (n ? `Show ${n} ${word}${n === 1 ? '' : 's'}` : 'No matches');
 // Recipes list: search, the Filters button and a floating Pick for me. Sort, category, Good for and the quick
 // filters all live in the Filters & sort sheet.
 async function viewRecipes(main) {
@@ -3129,10 +3158,9 @@ async function viewRecipes(main) {
   state.catNames = catNames;
   state.allTags = [...new Set(list.flatMap((r) => (r.tags || '').split(',').map((t) => t.trim().toLowerCase()).filter(Boolean)))];
   const opts = () => ({ cat: S.get('recipeCat', ''), meal: S.get('recipeGood', ''), fs: S.get('recipeFilt', []) || [], sort: S.get('recipeSort', 'new') });
-  const plural = (n) => `${n} recipe${n === 1 ? '' : 's'}`;
   main.innerHTML = topbar('Recipes') + `
     <div class="rtools"><label class="searchbox">${icon('search')}<input type="search" id="rq" placeholder="Search recipes or ingredients" value="${esc(q)}"><button type="button" class="sclear" id="rqx" aria-label="Clear search" ${q ? '' : 'hidden'}>${icon('x')}</button></label></div>
-    <div class="chips rchips"><button type="button" class="chip fchip" id="rfilt" aria-label="Filters and sort">${icon('sliders')}Filters<b class="fbadge" id="rfn" hidden></b></button></div>
+    ${filterButton()}
     <div class="rgrid" id="grid"></div>
     <button type="button" class="pickfab" id="rpick" hidden>${icon('dice')}Pick for me</button>`;
   // base = the recipes the search found (all of them with no search); paint() filters and sorts it.
@@ -3140,7 +3168,7 @@ async function viewRecipes(main) {
   const typed = () => $('#rq').value.trim();
   const paint = () => {
     const o = opts(), n = (o.cat ? 1 : 0) + (o.meal ? 1 : 0) + o.fs.length, qq = typed();
-    $('#rfilt').classList.toggle('dark', n > 0); $('#rfn').textContent = n || ''; $('#rfn').hidden = !n;
+    filterBadge($('#rfilt'), n);
     shown = sortRecipes(filterRecipes(base, o), o.sort);
     $('#grid').innerHTML = shown.map(recipeCard).join('') || (!list.length
       ? `<div class="empty rempty">${icon('book')}<h2>Your cookbook is empty</h2><p>Paste a link to any recipe page and it fills itself in.</p><button type="button" class="btn primary" data-addq>${icon('plus')}Add recipe</button></div>`
@@ -3166,39 +3194,21 @@ async function viewRecipes(main) {
   let t; $('#rq').oninput = (e) => { S.set('recipeQ', e.target.value); $('#rqx').hidden = !e.target.value; clearTimeout(t); t = setTimeout(draw, 250); };
   $('#rqx').onclick = () => { $('#rq').value = ''; S.set('recipeQ', ''); $('#rqx').hidden = true; $('#rq').focus(); clearTimeout(t); draw(); };
 
-  // Filters & sort: works on a copy, so Cancel (or tapping outside, or Escape) leaves everything as it was.
-  const filtersSheet = () => {
-    const o = opts(), d = { sort: o.sort, cat: o.cat, meal: o.meal, fs: [...o.fs] };
-    const s = sheet(`<div class="shead"><h2>Filters &amp; sort</h2><button type="button" class="linkbtn" id="freset">Reset</button></div>
-      <label class="f"><span>Sort by</span><select id="fsort"></select></label>
-      <label class="f"><span>Category</span><select id="fcat"></select></label>
-      <label class="f"><span>Good for</span><select id="fgood"></select></label>
-      <h3 class="flabel">Only show</h3><div class="fonly" id="fonly"></div>
-      <div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary" id="fshow"></button></div>`, { cls: 'fsheet' });
-    const chip = (on, attr, inner, cls = '') => `<button type="button" class="chip ${cls} ${on ? 'on' : ''}" ${attr} aria-pressed="${on}">${inner}</button>`;
-    const fill = (id, list_, cur) => { $(id, s.el).innerHTML = list_.map(([k, l]) => `<option value="${esc(k)}" ${k === cur ? 'selected' : ''}>${esc(l)}</option>`).join(''); };
-    const mark = () => {
-      fill('#fsort', RSORTS, d.sort);
-      fill('#fcat', [['', `All (${list.length})`], ['★', 'Starred'], ...catNames.map((c) => [c, `${c} (${(cats.find((x) => x.category === c) || {}).n || 0})`])], d.cat);
-      fill('#fgood', [['', 'Any meal'], ...GOOD_FOR.map((m) => [m, m])], d.meal);
-      $('#fonly', s.el).innerHTML = RFILTERS.map(([k, ic, l]) => chip(d.fs.includes(k), `data-f="${k}"`, `${icon(ic)}${l}`)).join('');
-      const n = filterRecipes(base, d).length;
-      $('#fshow', s.el).textContent = n ? `Show ${plural(n)}` : 'No matches';
-    };
-    s.el.onclick = (e) => {
-      const b = e.target.closest('button'); if (!b) return;
-      if (b.dataset.f) d.fs = d.fs.includes(b.dataset.f) ? d.fs.filter((k) => k !== b.dataset.f) : [...d.fs, b.dataset.f];
-      else if (b.id === 'freset') Object.assign(d, { sort: 'new', cat: '', meal: '', fs: [] });
-      else if (b.id === 'fshow') { S.set('recipeSort', d.sort); S.set('recipeCat', d.cat); S.set('recipeGood', d.meal); S.set('recipeFilt', d.fs); s.close(); paint(); return; }
-      else return;
-      mark();
-    };
-    s.el.onchange = (e) => {
-      const k = { fsort: 'sort', fcat: 'cat', fgood: 'meal' }[e.target.id];
-      if (k) { d[k] = e.target.value; mark(); }
-    };
-    mark();
-  };
+  const filtersSheet = () => filterSheet({
+    fields: `<label class="f"><span>Sort by</span><select id="fsort" data-k="sort"></select></label>
+      <label class="f"><span>Category</span><select id="fcat" data-k="cat"></select></label>
+      <label class="f"><span>Good for</span><select id="fgood" data-k="meal"></select></label>
+      <h3 class="flabel">Only show</h3><div class="fonly" id="fonly"></div>`,
+    now: opts(), blank: { sort: 'new', cat: '', meal: '', fs: [] },
+    draw: (d, el) => {
+      $('#fsort', el).innerHTML = filterOptions(RSORTS, d.sort);
+      $('#fcat', el).innerHTML = filterOptions([['', `All (${list.length})`], ['★', 'Starred'], ...catNames.map((c) => [c, `${c} (${(cats.find((x) => x.category === c) || {}).n || 0})`])], d.cat);
+      $('#fgood', el).innerHTML = filterOptions([['', 'Any meal'], ...GOOD_FOR.map((m) => [m, m])], d.meal);
+      $('#fonly', el).innerHTML = RFILTERS.map(([k, ic, l]) => filterChip(d.fs.includes(k), k, `${icon(ic)}${l}`)).join('');
+      return showCount(filterRecipes(base, d).length, 'recipe');
+    },
+    apply: (d) => { S.set('recipeSort', d.sort); S.set('recipeCat', d.cat); S.set('recipeGood', d.meal); S.set('recipeFilt', d.fs); paint(); },
+  });
 
   // Pick for me: a random recipe from what's shown. Another skips the one on screen.
   $('#rpick').onclick = () => {
@@ -5008,8 +5018,8 @@ async function viewGrocery(main) {
   const li = (i) => `<li class="swipe" data-row="${i.id}" tabindex="0">${swipeBg('fridge', i.checked || !cart ? 'Got it' : 'In cart')}<div class="swipe-in">${chk(i)}
     ${ithumb(i.name, i.photo_id)}<div class="grow"><div>${esc(capFirst(i.name))}${kinds[i.id].show ? ` <span class="tag kind" title="${kinds[i.id].isUsual ? 'Your usual kind' : 'Kind'}">${esc(kinds[i.id].show)}${kinds[i.id].isUsual ? ' ★' : ''}</span>` : ''}${i.qty ? ` <span class="muted">· ${esc(shortQty(i.qty))}</span>` : ''}</div>${i.recipe_title || i.note || i.need ? `<div class="sub">${esc([mealFor(i), i.need && `meals need ${shortQty(i.need)}`, i.note].filter(Boolean).join(' · '))}</div>` : ''}${!i.checked ? priceHint(pg[i.id], byStore) : ''}</div>
     ${DOTS}</div></li>`;
-  main.innerHTML = topbar('Grocery list', `${Object.keys(pg).length ? `<button class="btn sm ${byStore ? 'primary' : ''}" id="bystore" title="Group the list by where to buy each item" aria-pressed="${byStore}">${icon('tag')}<span>By store</span></button>` : ''}<button class="btn sm" id="gstores" title="Add a store, and see yours on the map">${icon('pin')}<span>Stores</span></button><button class="btn sm" id="pasteg" title="Add many items at once: type, paste, or read a screenshot of a list">${icon('plus')}<span>Add a list</span></button>`) + `
-    <div class="row" style="gap:8px;margin-bottom:8px;flex-wrap:wrap"><span class="muted">When I tick an item:</span><div class="seg" id="gtick" role="group" aria-label="When I tick an item">${[['kitchen', 'Move it to my kitchen'], ['cart', 'Put it in my cart']].map(([k, l]) => `<button data-tk="${k}" class="${(cart ? 'cart' : 'kitchen') === k ? 'on' : ''}" aria-pressed="${(cart ? 'cart' : 'kitchen') === k}">${l}</button>`).join('')}</div></div>
+  main.innerHTML = topbar('Grocery list', `<button class="btn sm" id="gstores" title="Add a store, and see yours on the map">${icon('pin')}<span>Stores</span></button><button class="btn sm" id="pasteg" title="Add many items at once: type, paste, or read a screenshot of a list">${icon('plus')}<span>Add a list</span></button>`) + `
+    ${filterButton()}
     ${open.length ? `<p class="muted hint">${cart ? 'Tick an item (or swipe it right) as it goes in your cart. After you shop, scan the receipt and what you bought goes to your <a href="#/fridge">kitchen</a> once.' : 'Tick an item (or swipe it right) once you have it and it moves to your <a href="#/fridge">kitchen</a>.'} Swipe left to remove. Tap for options, double tap to edit.</p>` : ''}
     <div class="card">${open.length ? sections.map(([h, list]) => `<div class="aisle">${esc(h)}</div><ul class="list">${list.map(li).join('')}</ul>`).join('') : '<div class="empty">List is empty. Add with the + button, or from a recipe or the meal plan.</div>'}</div>
     ${done.length ? `<div class="section-title"><h2>In the cart (${done.length})</h2><div class="row" style="gap:6px"><button class="btn sm primary" id="cartrc" title="Add what you bought from the receipt; the items it covers leave the list">${icon('cart')}Scan receipt</button><button class="btn sm" id="stockall" title="Move these to the kitchen without a receipt">${icon('fridge')}Move to kitchen</button></div></div>
@@ -5058,12 +5068,26 @@ async function viewGrocery(main) {
     const c = e.target.closest('[data-chk]');
     if (c) tick(Number(c.dataset.chk));
   };
-  $('#gtick').onclick = (e) => {
-    const b = e.target.closest('[data-tk]'); if (!b || (b.dataset.tk === 'cart') === cart) return;
-    S.set('gTick', b.dataset.tk);
-    toast(b.dataset.tk === 'cart' ? 'Ticks now put items in your cart. Scan the receipt to add them to your kitchen.' : 'Ticks now move items to your kitchen', 4000);
-    render();
-  };
+  // By store counts on the badge; what a tick does is a setting, so it doesn't.
+  filterBadge($('#rfilt'), byStore ? 1 : 0);
+  $('#rfilt').onclick = () => filterSheet({
+    fields: `<label class="f"><span>When I tick an item</span><select id="gtick" data-k="tick">${filterOptions([['kitchen', 'Move it to my kitchen'], ['cart', 'Put it in my cart']], cart ? 'cart' : 'kitchen')}</select></label>
+      ${Object.keys(pg).length ? '<h3 class="flabel">Sort</h3><div class="fonly" id="fonly"></div>' : ''}`,
+    now: { tick: cart ? 'cart' : 'kitchen', fs: byStore ? ['store'] : [] }, blank: { tick: 'kitchen', fs: [] },
+    draw: (d, el) => {
+      $('#gtick', el).value = d.tick;
+      if ($('#fonly', el)) $('#fonly', el).innerHTML = filterChip(d.fs.includes('store'), 'store', `${icon('tag')}By store`);
+      return 'Show list';
+    },
+    apply: (d) => {
+      if (Object.keys(pg).length) S.set('gByStore', d.fs.includes('store'));
+      if ((d.tick === 'cart') !== cart) {
+        S.set('gTick', d.tick);
+        toast(d.tick === 'cart' ? 'Ticks now put items in your cart. Scan the receipt to add them to your kitchen.' : 'Ticks now move items to your kitchen', 4000);
+      }
+      render();
+    },
+  });
   if ($('#cartrc')) $('#cartrc').onclick = () => receiptImport();
   $$('li[data-row]', main).forEach((row) => {
     const it = items.find((i) => i.id === Number(row.dataset.row));
@@ -5073,7 +5097,6 @@ async function viewGrocery(main) {
   if ($('#clearall')) $('#clearall').onclick = async () => { if (await confirmSheet('Clear the whole grocery list?', 'Clear')) { try { await POST('/api/grocery/clear', { all: true }); render(); } catch (e) { fail(e); } } };
   $('#gstores').onclick = () => addStoreSheet();
   $('#pasteg').onclick = () => listSheet();
-  if ($('#bystore')) $('#bystore').onclick = () => { S.set('gByStore', !byStore); render(); };
   if ($('#copy')) $('#copy').onclick = async () => {
     const txt = order.filter((a) => byAisle[a]).map((a) => `${a}\n` + byAisle[a].map((i) => `- ${i.name}${kinds[i.id].show ? ', ' + kinds[i.id].show : ''}${i.qty ? ' (' + i.qty + ')' : ''}`).join('\n')).join('\n\n');
     try { await navigator.clipboard.writeText(txt); toast('Copied'); } catch { toast('Copy not allowed here'); }
@@ -5611,15 +5634,16 @@ async function viewFridge(main) {
     ${fsel ? '' : `<form id="fadd" class="row" style="margin-bottom:12px;flex-wrap:nowrap"><input type="text" id="f-name" placeholder="Search or add something (leftovers, a gift...)" autocomplete="off" style="flex:3" value="${esc(fq)}">
       <select id="f-loc" style="flex:1;min-width:96px;width:auto"><option value="">Auto</option>${LOCS.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select>
       <button class="btn primary icon" aria-label="Add">${icon('plus')}</button></form>
+      ${filterButton()}
       <p class="muted hint">Typing filters the list below. Cooked a batch? Type the recipe (or any dish) and pick it to add it as a meal.</p>`}
     ${fsel || !items.length ? '' : GESTURE_HINT('Buy again')}
-    <div class="chips" id="floc" style="margin-bottom:12px"><button class="chip ${!where ? 'on' : ''}" data-l="">All (${items.length})</button>${LOCS.map(([k, l]) => `<button class="chip ${where === k ? 'on' : ''}" data-l="${k}">${l} (${items.filter((i) => i.location === k).length})</button>`).join('')}</div>
     ${alerts ? `<div class="banner">${icon('fridge')}<span>${alerts} item${alerts === 1 ? '' : 's'} expired or close to it. They're at the top.</span></div>` : ''}
     ${fsel ? `<p class="muted hint">Tap items to pick them, then choose what to do below.</p>` : ''}
     ${fsel && fq.trim() ? `<p class="muted hint">Showing items matching “${esc(fq.trim())}”. <button class="btn sm ghost" id="fqclear">Show all</button></p>` : ''}
     <div class="card empty" id="fnone" ${shown.length || !all.length ? 'hidden' : ''}>Nothing here matches “<b>${esc(fq.trim())}</b>”. Press + to add it.</div>
     ${all.length ? LOCS.filter(([k]) => all.some((i) => i.location === k)).map(([k, l, ic]) => `<div data-fsec="${k}" ${shown.some((i) => i.location === k) ? '' : 'hidden'}>${secHead(k, l, ic)}
       <div class="card"><ul class="list">${all.filter((i) => i.location === k).map((i) => fmatch(i) ? row(i) : row(i).replace('<li ', '<li hidden ')).join('')}</ul></div></div>`).join('')
+      : items.length ? `<div class="card empty"><h2>Nothing matches</h2><p>Try fewer filters.</p><button type="button" class="btn" id="fclear">Clear all filters</button></div>`
       : `<div class="card empty">Nothing here yet. Tick items on the <a href="#/grocery">grocery list</a> once you buy them, or tap the + button, and they show up here with a use-by date.</div>`}
     <p class="muted" style="font-size:.8rem;margin-top:14px">Use-by dates are typical home-storage times, worked out automatically. Trust your nose and the package too.</p>
     ${fsel ? `<div class="selbar" role="toolbar" aria-label="Selected items"><div class="selbar-in">
@@ -5634,6 +5658,7 @@ async function viewFridge(main) {
   fridgeHold(main);
   $('#fselect')?.addEventListener('click', () => { fsel = fsel ? null : new Set(); render(); });
   $('#fqclear')?.addEventListener('click', () => { fq = ''; render(); });
+  $('#fclear')?.addEventListener('click', () => { S.set('fridgeLoc', ''); render(); });
   if (fsel) { main.onclick = (e) => fridgeSelectClick(e, items, shown); return; }
   $('#fadd').onsubmit = async (e) => {
     e.preventDefault();
@@ -5645,7 +5670,19 @@ async function viewFridge(main) {
   foodSuggest($('#f-name'), (f) => foodQtySheet(f, { title: 'Add to my kitchen', withLoc: true, loc: $('#f-loc').value }, async (x) => {
     await POST('/api/fridge', x); fq = ''; toast(`Added ${x.name}`); render();
   }), { onMeal: (m) => { $('#f-name').value = fq = ''; mealSheet({ ...m, loc: $('#f-loc').value }); } });
-  $('#floc').onclick = (e) => { const b = e.target.closest('[data-l]'); if (b) { S.set('fridgeLoc', b.dataset.l); render(); } };
+  filterBadge($('#rfilt'), where ? 1 : 0);
+  $('#rfilt').onclick = () => {
+    const found = items.filter((i) => fmatch(i)), inLoc = (l) => (l ? found.filter((i) => i.location === l) : found).length;
+    filterSheet({
+      fields: '<label class="f"><span>Where</span><select id="fwhere" data-k="where"></select></label>',
+      now: { where }, blank: { where: '' },
+      draw: (d, el) => {
+        $('#fwhere', el).innerHTML = filterOptions([['', 'All'], ...LOCS].map(([k, l]) => [k, `${l} (${inLoc(k)})`]), d.where);
+        return showCount(inLoc(d.where), 'item');
+      },
+      apply: (d) => { S.set('fridgeLoc', d.where); render(); },
+    });
+  };
   main.onclick = async (e) => {
     if (fskip) { fskip = false; return; } // released a press-and-hold before select mode drew
     if (ipicClick(e)) return;
@@ -7549,11 +7586,24 @@ async function timeline(box, p, weights) {
 // ------------------------------------------------------------------ PHOTOS
 async function viewPhotos(main) {
   const kind = S.get('photoKind', '');
-  const photos = await GET('/api/photos' + (kind ? '?kind=' + kind : ''));
+  const all = await GET('/api/photos');
+  // Personal takes in diary and step pictures too (the same as the server's ?kind=personal).
+  const ofKind = (k) => (!k ? all : all.filter((p) => (k === 'personal' ? ['personal', 'meal', 'step'].includes(p.kind) : p.kind === k)));
+  const photos = ofKind(kind);
   main.innerHTML = topbar('Photos', `<button type="button" class="btn primary" id="up">${icon('upload')}<span>Upload</span></button>`) + `
-    <div class="seg" id="pk" style="margin-bottom:12px">${[['', 'All'], ['personal', 'Personal'], ['professional', 'Professional']].map(([k, l]) => `<button data-k="${k}" class="${k === kind ? 'on' : ''}">${l}</button>`).join('')}</div>
-    <div class="pgrid">${photos.map((p) => `<figure data-ph="${p.id}"><img data-photo="${p.id}" alt="${esc(p.caption)}" loading="lazy">${p.recipe_title || p.caption || p.item_key ? `<figcaption>${esc(p.recipe_title || p.caption || p.item_key)}</figcaption>` : ''}</figure>`).join('') || '<div class="empty">No photos yet. Upload one of a recipe, food or meal.</div>'}</div>`;
-  $('#pk').onclick = (e) => { const b = e.target.closest('[data-k]'); if (b) { S.set('photoKind', b.dataset.k); render(); } };
+    ${filterButton()}
+    <div class="pgrid">${photos.map((p) => `<figure data-ph="${p.id}"><img data-photo="${p.id}" alt="${esc(p.caption)}" loading="lazy">${p.recipe_title || p.caption || p.item_key ? `<figcaption>${esc(p.recipe_title || p.caption || p.item_key)}</figcaption>` : ''}</figure>`).join('') || (all.length ? '<div class="empty"><h2>Nothing matches</h2><p>Try fewer filters.</p><button type="button" class="btn" id="pclear">Clear all filters</button></div>' : '<div class="empty">No photos yet. Upload one of a recipe, food or meal.</div>')}</div>`;
+  filterBadge($('#rfilt'), kind ? 1 : 0);
+  $('#rfilt').onclick = () => filterSheet({
+    fields: '<label class="f"><span>Type</span><select id="fkind" data-k="kind"></select></label>',
+    now: { kind }, blank: { kind: '' },
+    draw: (d, el) => {
+      $('#fkind', el).innerHTML = filterOptions([['', 'All'], ['personal', 'Personal'], ['professional', 'Professional']].map(([k, l]) => [k, `${l} (${ofKind(k).length})`]), d.kind);
+      return showCount(ofKind(d.kind).length, 'photo');
+    },
+    apply: (d) => { S.set('photoKind', d.kind); render(); },
+  });
+  $('#pclear')?.addEventListener('click', () => { S.set('photoKind', ''); render(); });
   // every picture is of something, so Upload asks what (the same "Photo of" as after Snap)
   $('#up').onclick = () => pickPhoto(false).then((file) => { if (file) photoOfSheet(newShot(file)); });
   $$('[data-ph]').forEach((f) => f.onclick = () => photoLightbox(photos.find((p) => p.id === Number(f.dataset.ph))));

@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-25: The same Filters button everywhere
+
+- **Kitchen** and **Photos**: the row of choices is now a **Filters** button, as on Recipes.
+- **Grocery**: **By store** and "When I tick an item" are behind **Filters** too.
+- The food search's filter icon is the same button.
+
 ## 2026-12-24: Every picture has to be of something
 
 - **Upload** in Photos asks what the picture is of (a meal, recipe or food).

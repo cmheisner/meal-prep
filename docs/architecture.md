@@ -272,7 +272,7 @@ chooser (measure × how many) with the full nutrition table. `source='restaurant
 everyday snacks: `food_group` "Restaurant · <Cuisine>" / "Snack · <Kind>") never match an ingredient; the Food
 list's picker browses them by group (`GET /api/foods/groups`, `GET /api/foods?group=`).
 Log food (`logSheet`) is one search (`step` 'search') over recipes (title, in the browser) and `/api/foods` (both also match with spaces and punctuation ignored: `titleHas`, the squashed-name pass in `foods()`), with
-rows for Search online, typing it in (`custom`) and a new recipe; the filter button holds Show (Everything /
+rows for Search online, typing it in (`custom`) and a new recipe; the Filters button holds Show (Everything /
 Recipes / Foods) and the restaurant / snack groups. A typed-in entry with calories is also posted to
 `POST /api/foods/label` with `typed: true` (`source='typed'`, one '1 serving', never an ingredient's match) unless
 its Save to the food list box is unticked. Meal and date (`#l-when`) show only once something is picked.
@@ -573,6 +573,8 @@ advances it, on the diary and Ideas & notes); tier 4 is hidden unless `state.try
 chip, memory only), which shows only `times` 0, mains first. The Plan a meal list (`pickRecipe`) shows everything, or only `times` 0; typing a search ignores the chip.
 The Plan page's **Suggested meals** card (`viewPlan`) is the same ranking, mains only, without what's already in
 the shown week. **Fill empty dinners** follows `state.tryNew` and asks again for each day and takes the first main below tier 4.
+
+Pages that filter share one button and sheet (`filterButton`, `filterBadge`, `filterSheet`): Recipes, Kitchen (Where, `mp.fridgeLoc`), Grocery (By store `mp.gByStore`, and what a tick does `mp.gTick`, which the badge doesn't count) and Photos (Type, `mp.photoKind`, filtered in the browser; "personal" repeats the server's rule). The food search's Filters button only opens its inline panel.
 
 Recipe list sorting/filters are in the browser (`RSORTS`, `RFILTERS`, `filterRecipes`, saved in `mp.recipeSort`/`mp.recipeGood`/`mp.recipeFilt`). Sort, category, Good for and the quick filters are all set in the Filters & sort sheet (the Filters button is the only control above the cards; its badge counts what's on), which edits a copy and saves it only on Show. Pick for me (`#rpick`) picks from what's shown. A search that finds nothing offers to add it (`addRecipeSheet`, name filled in). A card's
 star (`[data-fav]`) is handled by one document-level capture listener so it never opens the card. Cook mode
