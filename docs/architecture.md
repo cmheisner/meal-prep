@@ -41,7 +41,10 @@ private as the recipe, and `steps[].photo_id` / `cover_photo_id` only take a pho
 lists every picture the household added (recipe, food and step pictures, no clips) and those found online for recipes it may
 see. `kind='meal'` = a diary photo (private: listed only for the person who took it or whose diary has it; deleted with the
 entry). `?kind=personal` includes meal and step pictures. On meal, step and food pictures only the caption can be changed,
-and deleting one clears the diary row or step that showed it. See Item pictures and Photo votes. Household admin
+and deleting one clears the diary row or step that showed it.
+Every picture is for something: `POST /api/photos` wants a visible recipe or an item (meal and step pictures are linked when
+saved), `PUT` moves one between recipes but never to none, and `_sweep_unlinked` (at start, then daily) deletes what
+nothing links to after a day, except household 1's and ones found online. See Item pictures and Photo votes. Household admin
 endpoints need household 1 plus `ADMIN_PIN`, except `POST /api/households/start`: any valid key, no PIN, makes a
 household (nothing shared) with its first person and returns its key (max 10 a day). `viewJoin` offers it to a new
 user as "Start my own": preselected after an ordinary invite (`mp.invite`), "Join" preselected for a household's own
@@ -132,7 +135,7 @@ Deleting an account ("deleting an account" in `app.py`): `GET /api/auth/delete` 
 - *Nobody else can*: the household goes too (`_erase_household`), with its people without the app, recipes and photos, also shared and library ones.
   Nothing moves to household 1. Rows it kept on the owner's shared kitchen or grocery list are household 1's and stay, except what
   its unmade planned meals had put on the list. Other households keep their rows: a planned meal or diary entry keeps the
-  recipe's name as text, copies stay without its photos, photos they had put on its recipes go back to their own gallery.
+  recipe's name as text, copies stay without its photos, photos they had put on its recipes go back to their own gallery (and `_sweep_unlinked` then takes them).
 - Never (409): household 1's last person who can sign in, and an email in `OPERATOR_EMAILS`.
 - Tables are found by column (`profile_id`, `household_id`, `account_id`: `_tables_with`), so a new one is covered by
   itself. A new column that points at a person, photo, recipe or food under another name must be handled there and added to
@@ -458,7 +461,7 @@ cover spot), `GET /api/items/photos?name=`. GET one recipe adds `votes`, `my_vot
 photo. App: `recipeVotes`/`wireVotes` (the "Photos from everyone" strip under the hero), `photoVoteSheet`,
 `itemPics` (Item picture and ingredient sheets), `castVote`. A removed household's shared photos stay (as household 1's).
 The recipe's owner (its `rgroup`) can take another household's photo off it: `POST /api/recipes/{rid}/photos/{pid}/remove`
-detaches it (recipe_id NULL, shared 0, its votes and cover spot gone), so it is back in the sharer's own gallery and
+detaches it (recipe_id NULL, shared 0, its votes and cover spot gone), so it is back in the sharer's own gallery (where `_sweep_unlinked` takes it) and
 never deleted by someone else; own and found-online photos still go through `DELETE` (`removeRecipePhoto` in the app).
 
 Note bullets (Ideas & notes): `noteItems` in `web/app.js` turns a bullet into food names (the part

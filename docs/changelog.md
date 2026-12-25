@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-24: Every picture has to be of something
+
+- **Upload** in Photos asks what the picture is of (a meal, recipe or food).
+- The server refuses a picture that isn't for a recipe, food, diary entry or recipe step.
+- A picture can be moved to another recipe, not to **None**.
+- Pictures nothing uses any more are deleted after a day (not in the owner's household).
+
 ## 2026-12-24: Photos shows every picture you added
 
 - Pictures from your diary, of single foods and of recipe steps are now in **Photos** (under All and Personal).

@@ -3900,7 +3900,7 @@ function photoVoteSheet(p, onChange, r = null) {
     try { await DEL(`/api/photos/${p.id}`); photoCache.delete(p.id); done('Photo deleted'); } catch (e) { fail(e); }
   };
   if ($('#pv-rm', s.el)) $('#pv-rm', s.el).onclick = async () => {
-    if (!(await confirmSheet(`Take this photo off ${r.title}${p.votes ? ` (its ${voteN(p.votes)} go too)` : ''}?${p.household_id != null ? ' It stays in the photos of whoever shared it.' : ''}`, 'Remove'))) return;
+    if (!(await confirmSheet(`Take this photo off ${r.title}${p.votes ? ` (its ${voteN(p.votes)} go too)` : ''}?`, 'Remove'))) return;
     try { await removeRecipePhoto(r, p); done('Photo removed from the recipe'); } catch (e) { fail(e); }
   };
 }
@@ -4149,17 +4149,6 @@ async function undoGrocery(res) {
   try { await POST('/api/grocery/undo', { added: res.added || [], merged: res.merged || [] }); toast('Removed them again'); if (location.hash.startsWith('#/grocery')) render(); } catch (e) { fail(e); }
 }
 
-async function uploadPhotos(files, { recipe_id = null, kind = 'personal', caption = '' } = {}) {
-  let n = 0;
-  for (const file of files) {
-    const fd = new FormData();
-    fd.append('file', await shrinkImage(file));
-    fd.append('kind', kind); fd.append('caption', caption);
-    if (recipe_id) fd.append('recipe_id', recipe_id);
-    try { await api('/api/photos', { method: 'POST', body: fd, timeout: 60000 }); n++; } catch (e) { fail(e); }
-  }
-  if (n) { toast(`Uploaded ${n} photo${n > 1 ? 's' : ''}`); render(); }
-}
 // Phone photos are huge; resize to 2000px JPEG before sending through the tunnel.
 async function shrinkImage(file) {
   if (!/^image\/(jpeg|png|webp)$/.test(file.type) || file.size < 1.5e6) return file;
@@ -7561,11 +7550,12 @@ async function timeline(box, p, weights) {
 async function viewPhotos(main) {
   const kind = S.get('photoKind', '');
   const photos = await GET('/api/photos' + (kind ? '?kind=' + kind : ''));
-  main.innerHTML = topbar('Photos', `<label class="btn primary">${icon('upload')}<span>Upload</span><input type="file" accept="image/*" multiple hidden id="up"></label>`) + `
+  main.innerHTML = topbar('Photos', `<button type="button" class="btn primary" id="up">${icon('upload')}<span>Upload</span></button>`) + `
     <div class="seg" id="pk" style="margin-bottom:12px">${[['', 'All'], ['personal', 'Personal'], ['professional', 'Professional']].map(([k, l]) => `<button data-k="${k}" class="${k === kind ? 'on' : ''}">${l}</button>`).join('')}</div>
-    <div class="pgrid">${photos.map((p) => `<figure data-ph="${p.id}"><img data-photo="${p.id}" alt="${esc(p.caption)}" loading="lazy">${p.recipe_title || p.caption || p.item_key ? `<figcaption>${esc(p.recipe_title || p.caption || p.item_key)}</figcaption>` : ''}</figure>`).join('') || '<div class="empty">No photos yet. Upload your own food photos or professional shots.</div>'}</div>`;
+    <div class="pgrid">${photos.map((p) => `<figure data-ph="${p.id}"><img data-photo="${p.id}" alt="${esc(p.caption)}" loading="lazy">${p.recipe_title || p.caption || p.item_key ? `<figcaption>${esc(p.recipe_title || p.caption || p.item_key)}</figcaption>` : ''}</figure>`).join('') || '<div class="empty">No photos yet. Upload one of a recipe, food or meal.</div>'}</div>`;
   $('#pk').onclick = (e) => { const b = e.target.closest('[data-k]'); if (b) { S.set('photoKind', b.dataset.k); render(); } };
-  $('#up').onchange = (e) => uploadPhotos(e.target.files, { kind: kind || 'personal' });
+  // every picture is of something, so Upload asks what (the same "Photo of" as after Snap)
+  $('#up').onclick = () => pickPhoto(false).then((file) => { if (file) photoOfSheet(newShot(file)); });
   $$('[data-ph]').forEach((f) => f.onclick = () => photoLightbox(photos.find((p) => p.id === Number(f.dataset.ph))));
 }
 async function photoLightbox(p) {
@@ -7575,7 +7565,7 @@ async function photoLightbox(p) {
   const s = sheet(`<div class="stack"><img data-photo="${p.id}" alt="${esc(p.caption)}" style="border-radius:10px;max-height:60vh;object-fit:contain;margin:auto">
     <label class="f"><span>Caption</span><input type="text" id="pc" value="${esc(p.caption)}"></label>
     <div class="grid2" ${fixed ? 'hidden' : ''}><label class="f"><span>Type</span><select id="pk2"><option value="personal" ${p.kind === 'personal' ? 'selected' : ''}>Personal</option><option value="professional" ${p.kind === 'professional' ? 'selected' : ''}>Professional</option></select></label>
-    <label class="f"><span>Recipe</span><select id="pr"><option value="">None</option>${recipes.map((r) => `<option value="${r.id}" ${r.id === p.recipe_id ? 'selected' : ''}>${esc(r.title)}</option>`).join('')}</select></label></div>
+    <label class="f"><span>Recipe</span><select id="pr">${recipes.some((r) => r.id === p.recipe_id) ? '' : '<option value="">None</option>'}${recipes.map((r) => `<option value="${r.id}" ${r.id === p.recipe_id ? 'selected' : ''}>${esc(r.title)}</option>`).join('')}</select></label></div>
     <div class="row" id="prl"><button class="btn sm" id="pgo">${icon('book')}View recipe</button><button class="btn sm" id="ped">${icon('edit')}Edit recipe</button></div>
     <div class="row"><button class="btn danger" id="pd">${icon('trash')}Delete</button>${p.recipe_id && !fixed ? `<button class="btn" id="cov">Use as recipe cover</button>` : ''}<span class="spacer"></span><button class="btn" data-close>Close</button><button class="btn primary" id="ps">Save</button></div></div>`, { wide: true });
   hydratePhotos(s.el);

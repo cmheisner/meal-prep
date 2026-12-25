@@ -2332,6 +2332,32 @@ _sweep_gone_files()
 mailer.prune(DATA_DIR)
 
 
+def _sweep_unlinked() -> None:
+    """Storage is for pictures of something: delete those no recipe, food, step or diary entry uses, a day after they
+    were added. Not the owner's household's (1), and not ones found online."""
+    with db(True) as con:
+        ids = [r[0] for r in con.execute(
+            "SELECT id FROM photos WHERE household_id<>1 AND created_at < ? AND COALESCE(item_key,'')='' "
+            "AND NOT EXISTS (SELECT 1 FROM recipes r WHERE r.id=photos.recipe_id OR r.cover_photo_id=photos.id) "
+            "AND NOT EXISTS (SELECT 1 FROM steps s WHERE s.photo_id=photos.id) "
+            "AND NOT EXISTS (SELECT 1 FROM diary d WHERE d.photo_id=photos.id)",
+            ((datetime.now() - timedelta(days=1)).isoformat(timespec="seconds"),))]
+        files = _erase_photos(con, ids)[0] if ids else []
+    _unlink_photos(files)
+
+
+def _daily_tidy() -> None:
+    while True:
+        try:
+            _sweep_unlinked()
+        except Exception as e:  # tried again tomorrow
+            print(f"photo tidy failed: {e}", flush=True)
+        time.sleep(86400)
+
+
+threading.Thread(target=_daily_tidy, daemon=True).start()
+
+
 @contextmanager
 def _new_file(name: str):
     """Around saving the row of a photo file just written: without the row (its recipe or account was deleted
@@ -5292,6 +5318,14 @@ async def upload_photo(request: Request, file: UploadFile = File(...), kind: str
     size = file.size or 0  # the form is already in a temporary file (BodyLimit bounds that), so nothing is read to know it
     if size > (MAX_CLIP if clip else MAX_PHOTO):
         raise HTTPException(413, "clip too large (60 MB max: keep it under a minute)" if clip else "photo too large (15 MB max)")
+    # Every picture is for something: a recipe, a food, a diary entry or a recipe step (those two are linked when the
+    # entry or recipe is saved; _sweep_unlinked takes the ones that never are).
+    key = item_key(item) if item.strip() and kind not in ("meal", "step") else ""
+    if kind not in ("meal", "step") and not key:
+        with db() as con:
+            if not (recipe_id and one(con.execute(f"SELECT id FROM recipes r WHERE id=? AND {_rvis()[0]}",
+                                                  (recipe_id, *_rvis()[1])))):
+                raise HTTPException(400, "Say what the picture is of: a recipe or a food.")
     _hh_hit("upload")
     with db() as con:
         _photo_room(con, size)
@@ -5299,7 +5333,6 @@ async def upload_photo(request: Request, file: UploadFile = File(...), kind: str
     with open(PHOTO_DIR / name, "wb") as out:
         while chunk := await file.read(1024 * 1024):
             out.write(chunk)
-    key = item_key(item) if item.strip() else ""
     if kind == "meal":  # a diary meal photo: private to the household, never on a recipe
         recipe_id, shared = None, False
     # a food's picture is this household's own, except the owner's: those are everyone's
@@ -5359,16 +5392,14 @@ def update_photo(pid: int, body: dict):
         if p["kind"] in ("meal", "step") or p["item_key"]:  # what these are for doesn't change here: only the caption
             data.pop("kind", None)
             data.pop("recipe_id", None)
-        if data.get("recipe_id") and not one(con.execute(f"SELECT id FROM recipes r WHERE id=? AND {_rvis()[0]}",
-                                                         (data["recipe_id"], *_rvis()[1]))):
-            data["recipe_id"] = None
+        # it can move to another recipe, never to none: no picture is left without something it is for
+        if "recipe_id" in data and not (data["recipe_id"] and one(con.execute(
+                f"SELECT id FROM recipes r WHERE id=? AND {_rvis()[0]}", (data["recipe_id"], *_rvis()[1])))):
+            data.pop("recipe_id")
         old = p["recipe_id"]
         if p["household_id"] is None and "recipe_id" in data and data["recipe_id"] != old:
-            # one found online belongs to its recipe: it moves between our recipes, or becomes ours when taken off
-            if data["recipe_id"]:
-                _own_recipe(con, data["recipe_id"])
-            else:
-                data["household_id"] = hh()
+            # one found online belongs to its recipe: it only moves between our own recipes
+            _own_recipe(con, data["recipe_id"])
         _update(con, "photos", pid, data)
         if "recipe_id" in data and data["recipe_id"] != old:  # votes were for a picture of the other recipe
             con.execute("DELETE FROM photo_votes WHERE photo_id=?", (pid,))
