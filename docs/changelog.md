@@ -3,6 +3,7 @@
 ## 2026-12-24: No add box on the grocery list
 
 - Removed the "Add an item" row. Use **+** → Groceries.
+- The **Add** button is now **Add a list**. **Copy** moved to the bottom, as **Copy list**.
 
 ## 2026-12-24: Meal plan opens on this week
 

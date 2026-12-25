@@ -1478,7 +1478,7 @@ h2.whath { margin: 12px 0 10px; }
 .stplace { width: 100%; gap: 8px 12px; } .stplace .switch { gap: 8px; font-size: .92rem; }
 .stpin { display: grid; place-items: center; width: 40px; height: 40px; flex: none; border-radius: 14px; background: var(--surface-2); color: var(--accent); }
 .strow2.on .stpin { background: var(--accent); color: var(--accent-ink); } .strow2 > svg { width: 22px; height: 22px; flex: none; color: var(--accent); }
-@media (max-width: 699px) { .topbar .btn:is(#bystore, #gstores, #pasteg, #copy) { flex: 1 1 40%; } }
+@media (max-width: 699px) { .topbar .btn:is(#bystore, #gstores, #pasteg) { flex: 1 1 40%; } }
 .stfoot[hidden] { display: none; }
 .stfoot { margin-top: 10px; flex-wrap: nowrap; } .stfoot .grow { flex: 1; font-size: .85rem; }
 #st-paste { margin-top: 12px; } #st-paste > .btn { width: 100%; justify-content: center; } #st-f { flex-wrap: nowrap; margin-top: 10px; } #st-f .grow { flex: 1; min-width: 0; }
