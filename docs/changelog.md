@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-25: More seafood in the starter library
+
+- Added 20 crab, lobster, shellfish and fish recipes through `POST /api/recipes` (data only, no code change).
+
 ## 2026-12-25: The same Filters button everywhere
 
 - **Kitchen** and **Photos**: the row of choices is now a **Filters** button, as on Recipes.
