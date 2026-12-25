@@ -2,7 +2,8 @@
 
 ## 2026-12-25: A shorter Food diary
 
-- **Use soon** and **On the menu** are off the Food diary. My kitchen and Plan have them.
+- **Use soon** and **On the menu** are off the Food diary. See My kitchen and Plan.
+- With them went **Log it** on a planned meal and the "in the freezer, move it tonight" reminder.
 - **Last 30 days** moved to **Health**.
 
 ## 2026-12-25: More seafood in the starter library
