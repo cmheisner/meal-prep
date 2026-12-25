@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-24: No Log food or Add recipe button at the top
+
+- Removed it from the top of the diary. Add food with a meal's **Add** button, or the **+** button.
+- Recipes: removed **Add recipe** from the top. Use **+** → Recipe. A search that finds nothing still offers to add it.
+
 ## 2026-12-24: Tap a message to go to its page
 
 - After saving something, tap the message at the bottom to open where it went: the grocery list, My kitchen, that day in the

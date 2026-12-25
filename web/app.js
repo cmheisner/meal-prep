@@ -2514,7 +2514,7 @@ async function startCooking(r, servings, mods, slot) {
   state.startCook = r.id;
   if (location.hash === `#/recipe/${r.id}`) render(); else location.hash = `#/recipe/${r.id}`;
 }
-// With only a day (and a meal), it's the Food sheet: + > Food, Log food and a meal's Add. What the person often has comes
+// With only a day (and a meal), it's the Food sheet: + > Food and a meal's Add. What the person often has comes
 // first (one tap logs it), then the search, the camera, a picture from the gallery, typing it in, and Make it now.
 // custom = { kcal, protein_g, carbs_g, fat_g, photo } from a picture: opens on Custom, filled in.
 // photo = { file }: a picture to keep with whatever gets logged (custom.photo does the same, on Custom).
@@ -3109,7 +3109,7 @@ async function viewRecipes(main) {
   state.allTags = [...new Set(list.flatMap((r) => (r.tags || '').split(',').map((t) => t.trim().toLowerCase()).filter(Boolean)))];
   const opts = () => ({ cat: S.get('recipeCat', ''), meal: S.get('recipeGood', ''), fs: S.get('recipeFilt', []) || [], sort: S.get('recipeSort', 'new') });
   const plural = (n) => `${n} recipe${n === 1 ? '' : 's'}`;
-  main.innerHTML = topbar('Recipes', `<button type="button" class="btn primary" id="radd">${icon('plus')}<span>Add recipe</span></button>`) + `
+  main.innerHTML = topbar('Recipes') + `
     <div class="rtools"><label class="searchbox">${icon('search')}<input type="search" id="rq" placeholder="Search recipes or ingredients" value="${esc(q)}"><button type="button" class="sclear" id="rqx" aria-label="Clear search" ${q ? '' : 'hidden'}>${icon('x')}</button></label></div>
     <div class="chips rchips" id="cats"><button type="button" class="chip fchip" id="rfilt" aria-label="Filters and sort">${icon('sliders')}Filters<b class="fbadge" id="rfn" hidden></b></button><span class="chipsep" aria-hidden="true"></span>
       <button type="button" class="chip" data-c="">All <b>${list.length}</b></button><button type="button" class="chip" data-c="★">${icon('star')}Starred</button>
@@ -3145,7 +3145,6 @@ async function viewRecipes(main) {
   };
   const clearAll = () => { S.set('recipeGood', ''); S.set('recipeFilt', []); S.set('recipeCat', ''); paint(); };
   const addFromSearch = () => addRecipeSheet({ title: capFirst(typed()) });
-  $('#radd').onclick = addFromSearch;
   $('#cats').onclick = (e) => {
     if (e.target.closest('#rfilt')) return filtersSheet();
     const b = e.target.closest('[data-c]'); if (!b) return;
@@ -4428,7 +4427,7 @@ async function newRecipe(known = {}) {
   state.newRecipe = known;
   if (there) render(); else location.hash = '#/recipe/new';
 }
-// + > Recipe, and Add recipe on the Recipes page (with the name typed in its search): from a link, a picture or written.
+// + > Recipe, and Add on an empty Recipes list or search (with the name typed): from a link, a picture or written.
 function addRecipeSheet({ title = '', from = null } = {}) {
   const s = sheet(`<h2>Add recipe</h2>${title ? `<p class="muted lwhen">${esc(title)}</p>` : ''}
     <div class="tiles">${tile('ar-link', 'Link', 'link', 'food')}${tile('ar-cam', 'Picture', 'camera', 'recipe')}${tile('ar-write', 'Write it', 'edit')}</div>
@@ -7127,7 +7126,7 @@ async function viewDiary(main, [routeDay] = []) {
       ${other || x.made_at || logged(x) ? '' : `<button class="btn sm icon ghost" title="Didn't have it: take it off this day's plan" aria-label="Take it off this day's plan" data-skipplan="${x.id}">${icon('x')}</button>`}</li>`).join('');
   main.innerHTML = topbar(title) + `<div class="row daynav"><span>${fmtDay(day, { weekday: 'long' })}</span>
       <span class="daypick"><button class="btn icon" id="dp" aria-label="Previous day">${icon('left')}</button><input type="date" id="dd" value="${day}" aria-label="Day"><button class="btn icon" id="dn" aria-label="Next day">${icon('right')}</button></span>
-      ${sub ? `<span>${sub}</span>` : ''}${isToday ? '' : '<button class="btn sm" id="dt">Back to today</button>'}${other ? '' : `<button class="btn primary" id="log">${icon('plus')}Log food</button>`}</div>
+      ${sub ? `<span>${sub}</span>` : ''}${isToday ? '' : '<button class="btn sm" id="dt">Back to today</button>'}</div>
     ${viewingBanner()}
     <div class="cols">
       <div class="stack">${calorieCard(p, entries, { cheer: isToday && !other })}${water && water.on ? waterCard(water) : ''}${diaryDay(entries, p, isToday, !other, pics)}</div>
@@ -7150,7 +7149,6 @@ async function viewDiary(main, [routeDay] = []) {
   $('#dd').onchange = (e) => e.target.value && go(e.target.value);
   if ($('#dt')) $('#dt').onclick = () => go(todayISO());
   if ($('#w-8', main)) { $('#w-8', main).onclick = () => drink(day, 8); $('#w-more', main).onclick = () => waterSheet({ date: day }); }
-  if ($('#log')) $('#log').onclick = () => logSheet({ date: day });
   $$('[data-logslot]', main).forEach((b) => b.onclick = () => logSheet({ date: day, slot: b.dataset.logslot }));
   $$('[data-day]', main).forEach((li) => li.onclick = () => go(li.dataset.day));
   bindIdeas();

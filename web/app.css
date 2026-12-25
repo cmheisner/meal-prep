@@ -1097,7 +1097,6 @@ b, strong { font-weight: 800; }
 .daynav { margin: -6px 0 16px; color: var(--ink-2); font-size: 1.02rem; column-gap: 10px; }
 .daypick { display: inline-flex; align-items: center; gap: 6px; }
 .nowrap { white-space: nowrap; }
-#log { margin-left: auto; }
 .namepick { position: relative; display: inline-flex; align-items: center; gap: 4px; color: var(--accent); }
 .namepick svg { width: .7em; height: .7em; }
 .namepick select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font-size: 1rem; }
@@ -1163,7 +1162,6 @@ button.calrow:hover, button.calrow.sel { background: color-mix(in srgb, currentC
   .daypick { gap: 4px; }
   .daypick .btn.icon { width: 34px; height: 34px; min-width: 0; min-height: 0; padding: 0; }
   .daynav .daypick input[type=date] { width: 138px; padding-inline: 10px; }
-  #log { margin: 4px max(0px, calc(50% - 80px)) 0; width: 160px; justify-content: center; }
   .kcal-row { flex-wrap: nowrap; gap: 14px; }
   .kcal-macros { min-width: 0; }
   .kcal-row .ring { width: 112px; height: 112px; }
