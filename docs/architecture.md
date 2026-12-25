@@ -657,7 +657,7 @@ which stays in the DOM, hidden (`.scrim.under`), so ids in sheets are looked up 
 All of it is `openLayer` (the `layers` stack; only `topLayer()` reacts to Escape, a tap outside and the phone's Back) and `syncHistory`: one history entry per open step, evened out just after something opens or closes, because
 `history.back()` answers late and a sheet often closes on the way to another page. Nothing else may push or pop history entries for a sheet.
 What the + opens: rows are `qrow` (PLUS = one tap does it, GO = the next step), the search box `searchBox`. Whatever saves with one tap runs in `once(kind, run)` (a second tap within 0.6 s
-does nothing; don't nest one kind), says so in a `toast` with `undoBtn(run)`, and draws the page with `refresh()` (never over a form being filled in).
+does nothing; don't nest one kind), says so in a `toast` with `undoBtn(run)` and, as its 4th argument, the page it went to (`'#/grocery'`, `diaryPage(day)`, or a function; `goPage` closes the sheets, except one with unsaved work), and draws the page with `refresh()` (never over a form being filled in).
 A camera button calls `pickPhoto(true)` directly in the tap, before any await, or the browser refuses.
 - Water: `waterSheet({ date, from })`, `waterCard(w)` in `viewDiary` (own diary, `water_on`), a row in Settings. `hasWater()` = the PC sends `water_on` at all.
 - Recipe: `addRecipeSheet({ title, from })` → `linkSheet` (reads the page in the sheet, so a failure keeps the link), `recipeFromPhoto(file, { title, date, from })` (the scan where it's on for the

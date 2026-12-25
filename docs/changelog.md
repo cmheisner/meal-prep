@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-24: Tap a message to go to its page
+
+- After saving something, tap the message at the bottom to open where it went: the grocery list, My kitchen, that day in the
+  diary, that week's plan, or the recipe. An arrow shows when it can be tapped; Undo works as before.
+- It replaces the View button on "Planned for ...".
+
 ## 2026-12-24: Snap the nutrition label too
 
 - What Identify it finds has a **Nutrition label** button: take a picture of the back of the package and its numbers replace the

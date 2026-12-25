@@ -1448,6 +1448,9 @@ button.calrow { border: 1.5px solid var(--edge); }
 div.held { display: flex; align-items: flex-start; gap: 5px; font-size: .88rem; line-height: 1.35; color: var(--warm-btn); }
 div.held svg { flex: none; width: 14px; height: 14px; margin-top: 2px; }
 
+.toast-go { pointer-events: auto; flex: 1; min-width: 0; min-height: 44px; display: flex; align-items: center; gap: 10px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.toast-go > span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; } .toast-go .go { width: 32px; height: 32px; }
+.toast-go:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 12px; }
 @media (max-width: 399px) { .toast { gap: 8px; } .toast-act { padding: 0 10px; } }
 
 /* Snap: the photos button beside it, "What is it?", what was found, and the photos that wait */

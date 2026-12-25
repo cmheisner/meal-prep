@@ -325,11 +325,17 @@ function scaleQty(q, f) {
 
 // ------------------------------------------------------------------ UI primitives
 // action: { label, run }, or a list of them (View and Undo).
-function toast(msg, ms = 2400, action = null) {
+// to: the page it is about ('#/grocery', or a function that goes there): a tap on the message opens it. Not offered when
+// that page is what you are looking at.
+function toast(msg, ms = 2400, action = null, to = null) {
   $$('.toast').forEach((x) => x.remove());
   const t = document.createElement('div');
   t.className = 'toast'; t.setAttribute('role', 'status');
-  t.innerHTML = `<span>${esc(msg)}</span>`;
+  if (to && (to !== location.hash || layers.length)) {
+    t.innerHTML = `<button type="button" class="toast-go"><span>${esc(msg)}</span>${GO}</button>`;
+    t.firstChild.onclick = () => { t.remove(); goPage(to); };
+    ms = Math.max(ms, 6000);
+  } else t.innerHTML = `<span>${esc(msg)}</span>`;
   for (const a of action ? [action].flat() : []) {
     const b = document.createElement('button');
     b.className = 'toast-act'; b.textContent = a.label;
@@ -340,6 +346,17 @@ function toast(msg, ms = 2400, action = null) {
   document.body.appendChild(t);
   setTimeout(() => t.remove(), ms);
 }
+// To a page from a message, out of whatever sheet is open. One holding unsaved work stays, and says so.
+function goPage(to) {
+  if (layers.some((l) => l.sticky)) return topLayer().away(true);
+  const was = location.hash;
+  if (to.startsWith?.('#/diary')) viewPid = null; // it was logged for this device's own person
+  if (typeof to === 'function') to(); else location.hash = to;
+  if (location.hash !== was) return; // the sheets close with the page they belong to
+  [...layers].reverse().forEach((l) => l.close());
+  render(); window.scrollTo(0, 0);
+}
+const diaryPage = (day) => (!day || day === todayISO() ? '#/diary' : `#/diary/${day}`);
 function fail(e) { console.error(e); toast(e.message || String(e), 3500); }
 // Undo for a toast: run() puts it back on the server, then the page shows it.
 const undoBtn = (run) => ({ label: 'Undo', run: async () => { try { await run(); toast('Undone'); refresh(); } catch (e) { fail(e); } } });
@@ -1404,7 +1421,7 @@ const drink = (date, oz, s) => once('water', async () => {
   try {
     const r = await POST('/api/water', { profile_id: profileId(), date, oz });
     if (s) s.close();
-    toast(`${ozText(oz)} oz added`, 6000, undoBtn(() => DEL(`/api/water/${r.id}`)));
+    toast(`${ozText(oz)} oz added`, 6000, undoBtn(() => DEL(`/api/water/${r.id}`)), diaryPage(date));
     refresh();
   } catch (e) { fail(e); }
 });
@@ -1968,7 +1985,7 @@ function entrySheet(e) {
     $('#de-rl', s.el).onclick = async () => {
       const f = await pickPhoto(false); if (!f) return;
       s.close();
-      labelRead({ labelFile: f, entryId: e.id, name: justFood(e.text), note: e.note });
+      labelRead({ labelFile: f, entryId: e.id, date: e.date, name: justFood(e.text), note: e.note });
     };
   }
   $('#de-save', s.el).onclick = async (ev) => {
@@ -2196,7 +2213,7 @@ function mealSheet({ name = '', recipe_id = null, n = 4, loc = '', made = false,
     $('#ml-go', el).disabled = $('#ml-plan', el).disabled = true;
     try {
       const r = await POST('/api/fridge', { name: nm, qty: `${n} ${unit}${n === 1 ? '' : 's'}`, note: $('#ml-d', el).value.trim(), location: loc, meal: true, recipe_id, stored });
-      if (saved) { s.leave(); saved(r.id, nm, loc); } else { s.close(true); toast(`Saved ${nm}: ${n} ${unit}${n === 1 ? '' : 's'} in the ${loc}`); render(); }
+      if (saved) { s.leave(); saved(r.id, nm, loc); } else { s.close(true); toast(`Saved ${nm}: ${n} ${unit}${n === 1 ? '' : 's'} in the ${loc}`, 2400, null, '#/fridge'); render(); }
       if (plan) planSheet({ date: addDays(todayISO(), 1), leftoverId: r.id, from: saved ? from : null });
     } catch (err) { $('#ml-go', el).disabled = $('#ml-plan', el).disabled = false; fail(err); }
   };
@@ -2269,7 +2286,7 @@ function readySheet({ loc = 'fridge', date = '', from: parent = null } = {}) {
         ids.push(r.id);
       }
       s.close(true);
-      toast(meals.length === 1 ? `Added ${meals[0].name} to the ${loc}` : `Added ${meals.length} meals to the ${loc}`);
+      toast(meals.length === 1 ? `Added ${meals[0].name} to the ${loc}` : `Added ${meals.length} meals to the ${loc}`, 2400, null, '#/fridge');
       render();
       if (plan) scheduleSheet({ ids, start: date });
     } catch (err) {
@@ -2331,7 +2348,7 @@ async function scheduleSheet({ ids = null, start = '' } = {}) {
     try {
       for (const x of picks) made.push((await POST('/api/plan', { date: x.d, slot: x.sl, leftover_id: x.it.id, servings: x.n })).id);
       s.close(true);
-      toast(`Planned ${made.length} meal${made.length === 1 ? '' : 's'}`, 6000, { label: 'Undo', run: async () => { try { for (const id of made) await DEL(`/api/plan/${id}`); render(); } catch (e) { fail(e); } } });
+      toast(`Planned ${made.length} meal${made.length === 1 ? '' : 's'}`, 6000, { label: 'Undo', run: async () => { try { for (const id of made) await DEL(`/api/plan/${id}`); render(); } catch (e) { fail(e); } } }, () => showPlan(picks[0].d));
       render();
     } catch (err) { $('#sc-go', s.el).disabled = false; if (made.length) { s.close(true); render(); } fail(err); }
   };
@@ -2415,7 +2432,7 @@ async function labelQuick(front, labelFile, { date, slot, from }) {
       const { id } = await POST('/api/diary', { profile_id: pid, date: day, slot: meal, text: name, photo_id });
       s.close(); shotUsed(s.shot);
       pendSet(id, { name });
-      labelRead({ labelFile, entryId: id, name });
+      labelRead({ labelFile, entryId: id, date: day, name });
       render();
     } catch (e) { btn.disabled = false; fail(e); }
   };
@@ -2431,7 +2448,7 @@ function labelRead(ctx) {
 // With use (the label of something the scan found: p.of is that picture) nothing is logged either: the food goes on the food
 // list and use(food, numbers for the servings, amount) gets the rest. more = { name, use, note }.
 const labelShow = (p, more = {}) => (r, from) => labelCheck(r, { shot: p, from, ...more });
-function labelCheck(r, { labelFile, entryId, name = '', shot: p = null, from = null, use = null, note = '' }) {
+function labelCheck(r, { labelFile, entryId, date = '', name = '', shot: p = null, from = null, use = null, note = '' }) {
   const shot = p ? shotUrl(p) : URL.createObjectURL(labelFile);
   const nf = ([k, l, u]) => `<label class="f"><span>${l}${u ? ' ' + u : ''}</span><input type="number" inputmode="decimal" step="any" min="0" data-k="${k}" value="${r[k] ?? ''}"></label>`;
   const s = sheet(`<h2>Food from a label</h2>
@@ -2452,7 +2469,7 @@ function labelCheck(r, { labelFile, entryId, name = '', shot: p = null, from = n
       <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn" id="lm-again">${icon('camera')}Retake label</button>${p && !use ? `<button type="button" class="btn sm" id="lm-food">${icon('fork')}Save food</button>` : ''}<button type="button" class="btn primary" id="lm-go">${use ? 'Use these' : p ? 'Log it' : 'Save'}</button></div></div>`,
   { from, shot: p && (p.of || p), onClose: () => p || URL.revokeObjectURL(shot) });
   const el = s.el, v = (id) => $('#' + id, el).value.trim();
-  $('#lm-again', el).onclick = () => pickPhoto(false).then(async (f) => { if (f && p) { await shotSwap(p, f); s.leave(); readPhoto(p, 'label', from, labelShow(p, { name: v('lm-n') || name, use, note }), use && (() => {})); } else if (f) { s.close(); labelRead({ labelFile: f, entryId, name: v('lm-n') || name, note }); } });
+  $('#lm-again', el).onclick = () => pickPhoto(false).then(async (f) => { if (f && p) { await shotSwap(p, f); s.leave(); readPhoto(p, 'label', from, labelShow(p, { name: v('lm-n') || name, use, note }), use && (() => {})); } else if (f) { s.close(); labelRead({ labelFile: f, entryId, date, name: v('lm-n') || name, note }); } });
   const save = async (ev, log) => {
     const food = v('lm-n');
     if (!food) { toast('Give the food a name'); $('#lm-n', el).focus(); return; }
@@ -2467,14 +2484,15 @@ function labelCheck(r, { labelFile, entryId, name = '', shot: p = null, from = n
       await POST('/api/foods/label', body);
       if (use) { use(food, put, amount); return s.leave(); }
       if (p) {
-        const e = log && await POST('/api/diary', { profile_id: profileId(), date: $('#lm-date', el).value || todayISO(), slot: $('#lm-slot', el).value, ...put });
+        const day = $('#lm-date', el).value || todayISO();
+        const e = log && await POST('/api/diary', { profile_id: profileId(), date: day, slot: $('#lm-slot', el).value, ...put });
         s.close(); shotUsed(p);
-        toast(e ? `${food} logged` : `${food} is on the food list`, e ? 6000 : 3500, e ? undoBtn(async () => { await DEL(`/api/diary/${e.id}`); shotUsed(p, false); }) : null);
+        toast(e ? `${food} logged` : `${food} is on the food list`, e ? 6000 : 3500, e ? undoBtn(async () => { await DEL(`/api/diary/${e.id}`); shotUsed(p, false); }) : null, e ? diaryPage(day) : null);
         return refresh();
       }
       await PUT(`/api/diary/${entryId}`, put);
     } catch (e) { btn.disabled = false; return fail(e); }
-    pendDel(entryId); s.close(); toast(`Added ${food} to your diary`); render();
+    pendDel(entryId); s.close(); toast(`Added ${food} to your diary`, 2400, null, diaryPage(date)); render();
   };
   $('#lm-go', el).onclick = (ev) => save(ev, true);
   if ($('#lm-food', el)) $('#lm-food', el).onclick = (ev) => save(ev, false);
@@ -2579,8 +2597,8 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
       const k = r.kitchen; // eaten from the kitchen: Undo deletes the entry, which puts it back
       if (k) toast(k.gone ? `Logged. That was the last of the ${k.name}` : `Logged. ${k.left} left in your kitchen`, 6000, { label: 'Undo', run: async () => {
         try { await DEL(`/api/diary/${r.id}`); shotUsed(s.shot, false); toast('Undone: back in your kitchen'); refresh(); } catch (e) { fail(e); }
-      } });
-      else toast(`${name || payload.text || (chosen && chosen.title) || 'Food'} logged`, 6000, undoBtn(async () => { await DEL(`/api/diary/${r.id}`); shotUsed(s.shot, false); }));
+      } }, diaryPage($('#l-date', s.el).value));
+      else toast(`${name || payload.text || (chosen && chosen.title) || 'Food'} logged`, 6000, undoBtn(async () => { await DEL(`/api/diary/${r.id}`); shotUsed(s.shot, false); }), diaryPage($('#l-date', s.el).value));
       refresh();
     } catch (e) { fail(e); }
   };
@@ -4050,7 +4068,7 @@ const shortQty = (q) => String(q || '').replace(/(\d|[¼½¾⅓⅔]) each\b/g, '
 async function addRecipeToGrocery(r, servings, mods) {
   try {
     const res = await POST(`/api/recipes/${r.id}/shop`, { servings, mods });
-    toast(cap(shopText(res)), 6000, res.ids.length ? { label: 'Undo', run: () => undoGrocery(res) } : null);
+    toast(cap(shopText(res)), 6000, res.ids.length ? { label: 'Undo', run: () => undoGrocery(res) } : null, '#/grocery');
     return res;
   } catch (e) { fail(e); }
 }
@@ -4058,10 +4076,10 @@ async function addRecipeToGrocery(r, servings, mods) {
 function madeToast(res) {
   if (res.already) return toast('Already marked as made');
   const undo = res.undo ? { label: 'Undo', run: async () => { try { await POST('/api/made/undo', { undo: res.undo }); toast('Put back'); render(); } catch (e) { fail(e); } } } : null;
-  if (res.leftover) return toast(res.left ? `Ate it. ${res.left} left` : res.used.length ? 'Ate it. That was the last of it' : 'Ate it', 6000, undo);
+  if (res.leftover) return toast(res.left ? `Ate it. ${res.left} left` : res.used.length ? 'Ate it. That was the last of it' : 'Ate it', 6000, undo, '#/fridge');
   const n = res.used.length;
   toast(n ? `Made it. Took ${n} item${n === 1 ? '' : 's'} out of the kitchen` : 'Made it. Nothing to take out of the kitchen', 6000,
-    res.undo ? { label: 'Undo', run: async () => { try { await POST('/api/made/undo', { undo: res.undo }); toast('Put back'); render(); } catch (e) { fail(e); } } } : null);
+    res.undo ? { label: 'Undo', run: async () => { try { await POST('/api/made/undo', { undo: res.undo }); toast('Put back'); render(); } catch (e) { fail(e); } } } : null, '#/fridge');
 }
 async function madePlan(x) {
   try {
@@ -4848,7 +4866,7 @@ function kindInfo(name, variety, prefs = {}) {
 // p: the picture it came from, if any.
 function listed(res, text, p) {
   shotUsed(p);
-  toast(text, 6000, undoBtn(async () => { await POST('/api/grocery/undo', { added: res.added || [], merged: res.merged || [] }); shotUsed(p, false); }));
+  toast(text, 6000, undoBtn(async () => { await POST('/api/grocery/undo', { added: res.added || [], merged: res.merged || [] }); shotUsed(p, false); }), '#/grocery');
 }
 // Bought: off the list and into the kitchen, said, with Undo (the row back as it was, ticked or not).
 async function stockItem(id, variety) {
@@ -4856,7 +4874,7 @@ async function stockItem(id, variety) {
   toast(res.fridge_id ? `${name} put away` : `${name} ticked off`, 6000, undoBtn(async () => {
     if (res.fridge_id) await DEL(`/api/fridge/${res.fridge_id}`);
     await POST('/api/grocery/restore', { rows: [res.grocery] });
-  }));
+  }), res.fridge_id ? '#/fridge' : null);
 }
 // Several items at once: one a line, the amount after a comma. s = the sheet they were typed in.
 async function addPasted(text, s) {
@@ -4966,8 +4984,8 @@ function kitchenSheet(from) {
       return [...list].sort((a, b) => b.checked - a.checked).map((i) => ({ name: i.name, pid: i.photo_id, sub: [i.checked ? 'In your cart' : 'On your list', shortQty(i.qty)].filter(Boolean).join(' · '),
         run: async (s) => { await stockItem(i.id, kindInfo(i.name, i.variety, prefs).kind); s.close(); refresh(); } }));
     },
-    add: async (name, s) => { const r = await POST('/api/fridge', { name }); s.close(); toast(`${name} put away`, 6000, undoBtn(() => DEL(`/api/fridge/${r.id}`))); refresh(); },
-    food: (f, s) => foodQtySheet(f, { title: 'Put in my kitchen', withLoc: true, from: s }, async (x) => { const r = await POST('/api/fridge', x); toast(`${x.name} put away`, 6000, undoBtn(() => DEL(`/api/fridge/${r.id}`))); refresh(); }),
+    add: async (name, s) => { const r = await POST('/api/fridge', { name }); s.close(); toast(`${name} put away`, 6000, undoBtn(() => DEL(`/api/fridge/${r.id}`)), '#/fridge'); refresh(); },
+    food: (f, s) => foodQtySheet(f, { title: 'Put in my kitchen', withLoc: true, from: s }, async (x) => { const r = await POST('/api/fridge', x); toast(`${x.name} put away`, 6000, undoBtn(() => DEL(`/api/fridge/${r.id}`)), '#/fridge'); refresh(); }),
     // A dish they cooked: one of their recipes, or just its name.
     more: async (t) => [...recipeMatches(t, await GET('/api/recipes'), true).slice(0, 3).map((r) => ({ name: r.title, sub: 'A meal you cooked', pic: recipePic(r), go: true, run: (s) => mealSheet({ name: r.title, recipe_id: r.id, from: s }) })),
       { name: `“${capFirst(t)}” as a meal`, sub: 'Something you cooked', pic: `<span class="ithumb qpic" aria-hidden="true">${icon('fork')}</span>`, go: true, run: (s) => mealSheet({ name: capFirst(t), from: s }) }] });
@@ -6253,7 +6271,7 @@ function mealResult(p, m, from) {
   $('#rs-kit', s.el).onclick = () => { typed(); if (p.kitchen) return;
     mealSheet({ name: capFirst(e.name), recipe_id: e.recipe_id || (p.recipePic && !p.recipePic.renamed ? p.recipePic.id : null), unit: 'serving', from: s, saved: (id, name, loc) => {
       p.kitchen = id; p.paint?.(); shotUsed(p);
-      toast(`${name} is in the ${loc}`, 6000, undoBtn(async () => { await DEL(`/api/fridge/${id}`); p.kitchen = 0; p.paint?.(); shotUnused(p); }));
+      toast(`${name} is in the ${loc}`, 6000, undoBtn(async () => { await DEL(`/api/fridge/${id}`); p.kitchen = 0; p.paint?.(); shotUnused(p); }), '#/fridge');
       refresh();
     } });
   };
@@ -6293,7 +6311,7 @@ async function recipePhoto(p, { id }) {
     if (r.mine && voted) await POST(`/api/photos/${voted.id}/vote`);
     if (r.mine && old && (await api(`/api/recipes/${id}`, { nocache: true })).cover_photo_id !== old.id) await PUT(`/api/recipes/${id}`, { cover_photo_id: old.id });
     p.recipePic = null; p.paint?.(); shotUnused(p);
-  }));
+  }), `#/recipe/${id}`);
   refresh();
   return true;
 }
@@ -6315,7 +6333,7 @@ async function logMeal(p, m, entry, left) {
   toast(`${entry.text} logged${lo ? ', leftovers in the kitchen' : ''}`, 6000, undoBtn(async () => {
     await DEL(`/api/diary/${r.id}`); p.logged = 0; p.paint?.(); shotUnused(p);
     if (lo) await DEL(`/api/fridge/${lo.id}`);
-  }));
+  }), diaryPage(entry.date));
   refresh();
 }
 // My photo: the picture for a recipe (this household's), a food (this household's; everyone's when the owner uploads it) or
@@ -6330,7 +6348,7 @@ function photoOfSheet(p, from) {
   const put = async (text, up, undo) => {
     const id = await uploadEntryPhoto(await shotSmall(p), up);
     s.close(); shotUsed(p);
-    toast(text, 6000, undoBtn(async () => { await (undo ? undo(id) : DEL(`/api/photos/${id}`)); shotUsed(p, false); }));
+    toast(text, 6000, undoBtn(async () => { await (undo ? undo(id) : DEL(`/api/photos/${id}`)); shotUsed(p, false); }), up.recipe_id ? `#/recipe/${up.recipe_id}` : null);
     refresh();
   };
   const ofMeal = (e) => async () => {
@@ -6339,7 +6357,7 @@ function photoOfSheet(p, from) {
     try { await PUT(`/api/diary/${e.id}`, { photo_id: id }); } catch (err) { await DEL(`/api/photos/${id}`).catch(() => {}); throw err; }
     s.close(); shotUsed(p);
     // the picture it had is gone from the PC, so that can't be undone
-    toast('Picture added', e.photo_id ? 2400 : 6000, e.photo_id ? null : undoBtn(async () => { await PUT(`/api/diary/${e.id}`, { photo_id: null }); shotUsed(p, false); }));
+    toast('Picture added', e.photo_id ? 2400 : 6000, e.photo_id ? null : undoBtn(async () => { await PUT(`/api/diary/${e.id}`, { photo_id: null }); shotUsed(p, false); }), diaryPage(e.date));
     refresh();
   };
   const ofFood = (name) => async () => {
@@ -6620,7 +6638,7 @@ function scanGrocerySheet(items, blob, opts) {
         said = pr.saved ? `Saved ${pr.saved} price${pr.saved === 1 ? '' : 's'} at ${pr.store}` : pr.skipped ? 'Those prices were already saved' : '';
       }
       const covered = $$('.sc-cart', s.el).filter((c) => c.checked).map((c) => Number(c.closest('li').dataset.g));
-      if (!chosen.length && !covered.length) { s.close(); shotUsed(p); toast(said || 'Nothing saved'); return render(); }
+      if (!chosen.length && !covered.length) { s.close(); shotUsed(p); toast(said || 'Nothing saved', 2400, null, said ? '#/prices' : null); return render(); }
       const r = await POST('/api/fridge/bulk', { items: chosen, date: opts.receipt ? $('#sc-date', s.el).value : '', ...(covered.length ? { cart: covered } : {}) });
       s.close(); shotUsed(p);
       const cleared = r.cleared || [];
@@ -6630,7 +6648,7 @@ function scanGrocerySheet(items, blob, opts) {
         if (cleared.length) await POST('/api/grocery/restore', { rows: cleared });
         shotUsed(p, false);
         toast(cleared.length ? 'Undone: back in your cart' : 'Removed from the kitchen'); render();
-      } catch (e) { fail(e); } } });
+      } catch (e) { fail(e); } } }, r.ids.length ? '#/fridge' : '#/grocery');
       render();
       // A picture taken from the food diary: it's in the kitchen now, and some of it may be what's being eaten.
       if (opts.diary && !opts.receipt && r.ids.length) eatOffer(r.ids.map((id, i) => ({ id, ...chosen[i] })), opts, p ? await shotSmall(p) : blob);
@@ -6802,7 +6820,7 @@ async function viewPlan(main) {
     try {
       const res = await POST('/api/plan/shop', { start, end });
       if (!res.meals) return toast('Already done: planning a meal adds what it needs');
-      toast(`${res.meals} meal${res.meals === 1 ? '' : 's'}: ${shopText(res)}`, 6000, res.ids.length ? { label: 'Undo', run: () => undoGrocery(res) } : null);
+      toast(`${res.meals} meal${res.meals === 1 ? '' : 's'}: ${shopText(res)}`, 6000, res.ids.length ? { label: 'Undo', run: () => undoGrocery(res) } : null, '#/grocery');
     } catch (e) { fail(e); }
   };
   $('#fill').onclick = async () => {
@@ -6828,7 +6846,7 @@ async function viewPlan(main) {
       const res = await POST('/api/plan', { date: d, slot: 'Dinner', recipe_id: r.id, servings: 2 });
       if (res.shop) for (const k in all) all[k].push(...res.shop[k]);
     }
-    toast(`Planned ${empty.length} dinners: ${shopText(all)}`, 6000, all.ids.length ? { label: 'Undo list', run: () => undoGrocery(all) } : null); render();
+    toast(`Planned ${empty.length} dinners: ${shopText(all)}`, 6000, all.ids.length ? { label: 'Undo list', run: () => undoGrocery(all) } : null, all.ids.length ? '#/grocery' : null); render();
   };
 }
 // Dinner is what gets planned most, so it's the default for anything that suits it or doesn't say.
@@ -6938,7 +6956,7 @@ function planRecipe({ date, recipe: r, mods, from }) {
       const saved = shop ? shop.from_fridge.length : 0, buy = shop ? shop.ids.length : 0;
       // Undo takes the meal off the plan (which frees its kitchen stock) and its items off the grocery list.
       toast([`Planned ${rep ? 'every day' : 'for ' + dayName(day)}`, saved && `${saved} saved`, buy && `${buy} to buy`].filter(Boolean).join(', '), 7000,
-        [{ label: 'View', run: () => showPlan(day) }, undoBtn(async () => { await DEL(`/api/plan/${res.id}${rep ? '?stop=true' : ''}`); if (shop) await POST('/api/grocery/undo', { added: shop.added || [], merged: shop.merged || [] }); shotUsed(s.shot, false); })]);
+        [undoBtn(async () => { await DEL(`/api/plan/${res.id}${rep ? '?stop=true' : ''}`); if (shop) await POST('/api/grocery/undo', { added: shop.added || [], merged: shop.merged || [] }); shotUsed(s.shot, false); })], () => showPlan(day));
       refresh();
     } catch (e) { fail(e); } finally { go.disabled = false; }
   });
@@ -6990,7 +7008,7 @@ function planReady({ date, recipe, leftoverId, from }) {
     once('plan', async () => { try {
       const res = await POST('/api/plan', { date: d, slot: $('#p-s', s.el).value, leftover_id: it.id, servings: n });
       s.close();
-      toast(`Planned ${res.take || 'leftovers'} of ${it.name} for ${dayName(d)}${n < asked && nTyped ? " (all that's left)" : ''}`, 7000, [{ label: 'View', run: () => showPlan(d) }, undoBtn(() => DEL(`/api/plan/${res.id}`))]);
+      toast(`Planned ${res.take || 'leftovers'} of ${it.name} for ${dayName(d)}${n < asked && nTyped ? " (all that's left)" : ''}`, 7000, [undoBtn(() => DEL(`/api/plan/${res.id}`))], () => showPlan(d));
       refresh();
     } catch (err) { fail(err); } });
   };
@@ -7619,7 +7637,7 @@ async function noteItemSheet(text) {
     if (ipicClick(e, s)) return;
     const b = e.target.closest('[data-add]'); if (!b) return;
     const i = Number(b.dataset.add), n = items[i], f = foods[i];
-    const add = async (x) => { await POST('/api/grocery', { name: x.name, qty: x.qty, note: x.note }); toast(`Added ${x.name}`); const y = info.find((z) => z.name === n); if (y) y.on_list = [...y.on_list, { name: x.name, qty: x.qty }]; paint(); };
+    const add = async (x) => { await POST('/api/grocery', { name: x.name, qty: x.qty, note: x.note }); toast(`Added ${x.name}`, 2400, null, '#/grocery'); const y = info.find((z) => z.name === n); if (y) y.on_list = [...y.on_list, { name: x.name, qty: x.qty }]; paint(); };
     // added: back to the note, whose other foods may be wanted too
     if (f) { const q = foodQtySheet({ ...f, name: n, source: 'note' }, { title: 'Add to the grocery list', from: s }, (x) => add(x).then(() => q.leave())); }
     else try { await add({ name: n, qty: '' }); } catch (err) { fail(err); }
