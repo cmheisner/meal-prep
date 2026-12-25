@@ -314,6 +314,13 @@ it) with `per100` and `portions` from the serving grams, so `_grams`/the estimat
 search ranks it first. With `restaurant: true` it is a restaurant dish instead (`source='restaurant'`, brand = cuisine):
 ranked with USDA foods and skipped by `_match_foods`, so it is never an ingredient's match. Hard photos (found < 5 key numbers): `readLabel` re-reads at ten widths through `Receipt.readPasses` and `mergeLabels` combines them. A sideways photo (few label words read) is tried in the other three directions (`upright`) and `onTurn` gets it turned. With 3+ key numbers read, the line-by-line passes go first and the rest are skipped when they fill the gaps. Node test: `require('./web/label.js').parseLabel(text)` / `mergeLabels([texts])`.
 
+Nutrition on a grocery item (`nutriField` + `nutriWire` in `groceryEdit`, hidden in the Household aisle): the same reader (`READS.label`) or typed in, saved
+with the sheet as a `typed` food under the item's name (so `_eat_food` and Log food find it, and it's never an ingredient's match). Only the household's own
+food of exactly that name is filled in or changed; a renamed item saves its numbers under the new name.
+
+Ready-made meals (`readySheet`): from the + menu, Kitchen, Plan, and `whatSheet` (`shot`: the picture becomes the first meal's, `uploadEntryPhoto` with
+`item`). Each row's Read the label uses `READS.label`.
+
 Photo scanning (`server/vision.py`): `POST /api/scan` sends the photo (shrunk to 1568 px JPEG in the
 browser) plus the recipe titles and today's plan to Claude Haiku 5.5 with a JSON-schema output
 format. The answer is `groceries` (items with qty and where they're stored) or `meal` (description,

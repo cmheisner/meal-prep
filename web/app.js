@@ -723,7 +723,7 @@ function addBadge(n = state.addCount || 0) {
 const tile = (id, label, ic, cls = '') => `<button type="button" class="tile ${cls}" id="${id}">${icon(ic)}${label}</button>`;
 function addMenu() {
   const today = todayISO();
-  const s = sheet(`<h2 class="sr">Add</h2><div id="ad-wait"></div><div class="tiles"><div class="snaprow">${tile('ad-snap', 'Snap', 'camera', 'snap')}<button type="button" class="tile" id="ad-gal" aria-label="Choose from your photos">${icon('image')}Photos</button></div>${tile('ad-food', 'Food', 'fork', 'food')}${tile('ad-water', 'Water', 'drop', 'water')}${tile('ad-recipe', 'Recipe', 'book', 'recipe')}${tile('ad-plan', 'Plan a meal', 'cal', 'meal')}${tile('ad-groc', 'Groceries', 'cart')}${tile('ad-kit', 'Kitchen', 'fridge')}</div>
+  const s = sheet(`<h2 class="sr">Add</h2><div id="ad-wait"></div><div class="tiles"><div class="snaprow">${tile('ad-snap', 'Snap', 'camera', 'snap')}<button type="button" class="tile" id="ad-gal" aria-label="Choose from your photos">${icon('image')}Photos</button></div>${tile('ad-food', 'Food', 'fork', 'food')}${tile('ad-water', 'Water', 'drop', 'water')}${tile('ad-recipe', 'Recipe', 'book', 'recipe')}${tile('ad-plan', 'Plan a meal', 'cal', 'meal')}${tile('ad-groc', 'Groceries', 'cart')}${tile('ad-kit', 'Kitchen', 'fridge')}${tile('ad-ready', 'Ready-made meal', 'box', 'wide')}</div>
     <div class="row end"><button type="button" class="btn" data-close>Cancel</button></div>`);
   const on = (id, run) => { $('#ad-' + id, s.el).onclick = run; };
   on('snap', () => snapNow(s));
@@ -735,6 +735,7 @@ function addMenu() {
   on('plan', () => planSheet({ date: today, from: s }));
   on('groc', () => groceriesSheet(s));
   on('kit', () => kitchenSheet(s));
+  on('ready', () => readySheet({ from: s }));
 }
 // The rows of the + sheets: a picture, a name, a line under it, and what a tap does: PLUS = done at once, GO = the
 // next step. sub is HTML, name is not.
@@ -2224,28 +2225,31 @@ function mealSheet({ name = '', recipe_id = null, n = 4, loc = '', made = false,
 }
 // Ready-made meals: a delivery box (Factor, CookUnity...) or food from family. Nothing to cook or buy: each is a
 // kitchen meal row (fridge.kind READY_KIND), planned like leftovers. Calories typed in go to the food list
-// (typed, brand = the company), so Log it on the menu and next week's box find them.
+// (typed, brand = the company), so Log it on the menu and next week's box find them. shot: a picture of the (first)
+// meal, from Snap, which becomes its picture.
 const READY_KIND = 'Ready-made meal';
 const isReady = (it) => !!it && it.kind === READY_KIND;
 const READY_COS = ['Factor', 'CookUnity', 'Trifecta', 'Snap Kitchen', 'Freshly', 'Home Chef', 'HelloFresh'];
-function readySheet({ loc = 'fridge', date = '', from: parent = null } = {}) {
+function readySheet({ loc = 'fridge', date = '', from: parent = null, shot: p = null } = {}) {
   loc = loc === 'freezer' ? 'freezer' : 'fridge';
   let from = S.get('readyFrom', 'delivery');
   const nutIn = (k, l) => `<input type="number" inputmode="decimal" min="0" data-k="${k}" placeholder="${l}" aria-label="${l}">`;
   const rowHtml = () => `<div class="rdrow" data-row><div class="row" style="gap:6px;flex-wrap:nowrap"><input type="text" class="rd-n" placeholder="Meal, e.g. Chicken pesto pasta" aria-label="Meal" style="flex:1;min-width:0">
       <input type="number" class="rd-q" min="1" step="1" value="1" aria-label="How many" title="How many" style="width:58px;flex:none"><button type="button" class="btn icon ghost rd-del" aria-label="Remove this meal">${icon('x')}</button></div>
-    <div class="rdnut">${nutIn('kcal', 'kcal')}${nutIn('protein_g', 'Protein g')}${nutIn('carbs_g', 'Carbs g')}${nutIn('fat_g', 'Fat g')}</div></div>`;
+    <div class="rdnut">${nutIn('kcal', 'kcal')}${nutIn('protein_g', 'Protein g')}${nutIn('carbs_g', 'Carbs g')}${nutIn('fat_g', 'Fat g')}</div><button type="button" class="btn sm rd-lab" style="align-self:flex-start">${icon('camera')}Read the label</button></div>`;
   const s = sheet(`<h2>Add ready-made meals</h2><div class="stack">
-    <p class="muted" style="margin:0">Meals you don't cook: a delivery box or food from family. They wait in My kitchen until you plan a day for them. Nothing goes on the grocery list.</p>
+    ${p ? `<img class="bigphoto" src="${shotUrl(p)}" alt="Your picture" style="max-height:150px;object-fit:cover">
+      <label class="usualchk" style="margin:0"><input type="checkbox" id="rd-tie" checked><span id="rd-tiel">Use it as the meal’s picture</span></label>` : ''}
+    <div class="f"><span>Meal <small class="muted">· how many · nutrition for one (optional)</small></span><div class="stack" id="rd-list" style="gap:10px">${rowHtml()}</div>
+      <button type="button" class="btn sm" id="rd-more" style="align-self:flex-start">${icon('plus')}Another meal</button></div>
     <div class="f"><span>Where are they from?</span><div class="seg" id="rd-f"><button type="button" data-f="delivery">Meal delivery</button><button type="button" data-f="family">Family or friends</button></div></div>
     <label class="f" id="rd-cw"><span>Company</span><input type="text" id="rd-c" list="rd-cl" value="${esc(S.get('readyCo', ''))}" placeholder="e.g. Factor, CookUnity"><datalist id="rd-cl">${READY_COS.map((c) => `<option value="${c}">`).join('')}</datalist></label>
     <div class="grid2"><div class="f"><span>Where</span><div class="seg" id="rd-l">${LOCS.filter(([k]) => k !== 'pantry').map(([k, l]) => `<button type="button" data-l="${k}" class="${k === loc ? 'on' : ''}">${l}</button>`).join('')}</div></div>
       <label class="f"><span>Use by <small class="muted">(optional)</small></span><input type="date" id="rd-x"></label></div>
-    <div class="f"><span>Meals <small class="muted">· how many · nutrition for one (optional)</small></span><div class="stack" id="rd-list" style="gap:10px">${rowHtml()}</div>
-      <button type="button" class="btn sm ghost" id="rd-more" style="align-self:flex-start">${icon('plus')}Another meal</button></div>
     <small class="muted" id="rd-hint"></small>
     <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn" id="rd-plan">${icon('cal')}Add &amp; plan days</button><button type="button" class="btn primary" id="rd-go">Add</button></div></div>`, { from: parent });
   const el = s.el;
+  if (p) isOwner().then((o) => { $('#rd-tiel', el).textContent = `Use it as the meal’s picture (${o ? 'everyone sees it' : 'only your household sees it'})`; });
   const paintFrom = () => {
     $$('#rd-f [data-f]', el).forEach((b) => b.classList.toggle('on', b.dataset.f === from));
     $('#rd-cw', el).hidden = from !== 'delivery';
@@ -2261,7 +2265,17 @@ function readySheet({ loc = 'fridge', date = '', from: parent = null } = {}) {
       $('.rd-n', r).value = ['typed', 'label', 'restaurant', 'online'].includes(f.source) ? f.name : shortFood(f);
       if (['typed', 'label', 'restaurant', 'online'].includes(f.source)) $$('[data-k]', r).forEach((i) => { i.value = f[i.dataset.k] ?? ''; });
     });
-    $('.rd-del', r).onclick = () => { if ($$('[data-row]', el).length > 1) r.remove(); else { $$('input', r).forEach((i) => { i.value = i.classList.contains('rd-q') ? 1 : ''; }); } };
+    $('.rd-lab', r).onclick = () => pickPhoto(false).then((file) => {
+      if (!file || !s.open) return;
+      readPhoto(newShot(file, { of: p || {} }), 'label', s, (x) => {
+        if (!s.open) return;
+        if (!x.found) return toast('Couldn’t read that label. Type the numbers in, or try a closer, straighter photo.', 5000);
+        r.label = Object.fromEntries(ENTRY_KEYS.map((k) => [k, x[k] ?? null]));
+        $$('[data-k]', r).forEach((i) => { i.value = x[i.dataset.k] ?? ''; });
+        toast('Check the numbers against the label', 4000);
+      }, () => {});
+    });
+    $('.rd-del', r).onclick = () => { r.label = null; if ($$('[data-row]', el).length > 1) r.remove(); else { $$('input', r).forEach((i) => { i.value = i.classList.contains('rd-q') ? 1 : ''; }); } };
   };
   const more = () => { $('#rd-list', el).insertAdjacentHTML('beforeend', rowHtml()); const r = $$('[data-row]', el).pop(); wire(r); $('.rd-n', r).focus(); };
   wire($('[data-row]', el));
@@ -2272,7 +2286,7 @@ function readySheet({ loc = 'fridge', date = '', from: parent = null } = {}) {
   const save = async (plan) => {
     const num = (i) => (i.value === '' ? null : Number(i.value));
     const meals = $$('[data-row]', el).map((r) => ({ name: $('.rd-n', r).value.trim(), n: Math.max(1, Math.round(Number($('.rd-q', r).value) || 1)),
-      nut: Object.fromEntries($$('[data-k]', r).map((i) => [i.dataset.k, num(i)])) })).filter((m) => m.name);
+      nut: { ...r.label, ...Object.fromEntries($$('[data-k]', r).map((i) => [i.dataset.k, num(i)])) } })).filter((m) => m.name);
     if (!meals.length) return toast('Type the name of a meal');
     const co = from === 'delivery' ? $('#rd-c', el).value.trim() : '';
     const note = from === 'delivery' ? (co ? `From ${co}` : 'Meal delivery') : 'From family or friends';
@@ -2285,8 +2299,14 @@ function readySheet({ loc = 'fridge', date = '', from: parent = null } = {}) {
         const r = await POST('/api/fridge', { name: m.name, qty: `${m.n} container${m.n === 1 ? '' : 's'}`, note, location: loc, meal: true, ready: true, expires_at: $('#rd-x', el).value || undefined });
         ids.push(r.id);
       }
+      let picErr = null;
+      if (p) {
+        if ($('#rd-tie', el).checked) await shotSmall(p).then((pic) => uploadEntryPhoto(pic, { item: meals[0].name, caption: meals[0].name })).catch((e) => { picErr = e; });
+        if (!picErr) shotUsed(p);
+      }
       s.close(true);
       toast(meals.length === 1 ? `Added ${meals[0].name} to the ${loc}` : `Added ${meals.length} meals to the ${loc}`, 2400, null, '#/fridge');
+      if (picErr) toast(`Added, but the picture couldn’t be saved: ${picErr.message}`, 6000);
       render();
       if (plan) scheduleSheet({ ids, start: date });
     } catch (err) {
@@ -5388,6 +5408,68 @@ async function groceryStoreSheet(it, p, from) {
     try { if (await saveFoodStore(it.name, p, v)) toast(v.startsWith('store:') ? `${it.name}: ${v.slice(6)}` : 'Saved'); s.close(); render(); } catch (e) { console.error(e); toast(e.message || String(e), 8000); }
   };
 }
+// The nutrition of something bought as it is (a frozen pizza), on its edit sheet: typed in, or read off its label on this
+// device. Kept on the food list under the item's name (source 'typed': never a recipe ingredient's match), which is where
+// eating it from the kitchen and Log food find it. Only the household's own saved food of exactly that name is filled in
+// or changed, never the shared list's "Eggs".
+const nutriField = () => `<details class="mods" id="nu"><summary><span class="grow"><b>Nutrition</b> <span class="muted" id="nu-k"></span></span>${icon('down')}</summary>
+    <div class="stack" style="margin-top:8px"><button type="button" class="btn" id="nu-cam" style="align-self:flex-start">${icon('camera')}Read the label</button>
+      <img class="bigphoto" id="nu-pic" alt="The label" style="max-height:340px;object-fit:contain" hidden>
+      <p class="muted" id="nu-say" style="margin:0" hidden></p>
+      <div class="grid2"><div class="f"><span>Serving size</span><span id="nu-sv"></span></div>
+        <label class="f"><span>Serving weight g</span><input type="number" inputmode="decimal" step="any" min="0" id="nu-g"></label></div>
+      <b>Per serving</b>
+      <div class="grid2 g4">${LABEL_FIELDS.map(([k, l, u]) => `<label class="f"><span>${l}${u ? ' ' + u : ''}</span><input type="number" inputmode="decimal" step="any" min="0" data-nk="${k}"></label>`).join('')}</div></div></details>`;
+// Returns { ready(name), save(name) }: ready says if it can be saved (false: it said why), save writes only what changed.
+function nutriWire(s, name0) {
+  const el = s.el, boxes = $$('[data-nk]', el), g = $('#nu-g', el), key = (n) => n.trim().toLowerCase();
+  const serving = (v) => { $('#nu-sv', el).innerHTML = amtField(v, { id: 'nu-s' }); };
+  const values = () => ({ serving: amtValue($('#nu-s', el)), serving_g: g.value.trim() || null, ...Object.fromEntries(boxes.map((i) => [i.dataset.nk, i.value === '' ? null : Number(i.value)])) });
+  const shown = () => JSON.stringify(values()), filled = () => Object.values(values()).some((v) => v != null && v !== '');
+  const put = (f) => {
+    serving((f.serving || '').replace(/\s*\([\d.]+ g\)\s*$/, ''));
+    g.value = f.serving_g ?? '';
+    boxes.forEach((i) => { i.value = f[i.dataset.nk] ?? ''; });
+  };
+  const kcal = () => { const v = values().kcal; $('#nu-k', el).textContent = v == null ? '' : `${round(v)} calories a serving`; };
+  const find = async (n) => (await api('/api/foods?q=' + encodeURIComponent(n) + '&limit=100', { nocache: true }))
+    .find((f) => key(f.name) === key(n) && f.household_id != null && ['typed', 'label', 'online'].includes(f.source)) || null;
+  serving('');
+  let was = shown(), touched = false;
+  $('#nu', el).addEventListener('input', () => { touched = true; kcal(); });
+  $('#nu', el).addEventListener('change', () => { touched = true; });
+  // Typing or a label read before the answer is here wins over what was saved.
+  const looked = find(name0).then((f) => { if (!f || touched || !s.open) return; put(f); was = shown(); kcal(); }).catch(() => {});
+  $('#nu-cam', el).onclick = () => pickPhoto(false).then((file) => {
+    if (!file || !s.open) return;
+    const p = newShot(file, { of: {} }); // of: it's only for these boxes, so no Keep going
+    const say = (r) => {
+      if (!s.open) return;
+      $('#nu-pic', el).src = shotUrl(p); $('#nu-pic', el).hidden = $('#nu-say', el).hidden = false;
+      $('#nu-say', el).textContent = r?.found >= 5 ? 'Check the numbers against the label.' : r?.found ? 'Read some of it. Fill in the rest and check the numbers.'
+        : 'Couldn’t read that one. Type the numbers in, or try a closer, straighter photo.';
+      if (r?.found) { touched = true; put(r); kcal(); }
+      $('#nu-pic', el).scrollIntoView({ block: 'start' });
+    };
+    readPhoto(p, 'label', s, say, () => say(null));
+  });
+  return {
+    ready() {
+      if (!filled() || shown() === was || values().kcal != null) return true;
+      $('#nu', el).open = true; toast('Type the calories'); $('[data-nk="kcal"]', el).focus();
+      return false;
+    },
+    async save(name) {
+      await looked;
+      if (shown() === was && (key(name) === key(name0) || values().kcal == null)) return;
+      const cur = await find(name);
+      if (!cur && !filled()) return;
+      const body = { name, ...values() };
+      if (cur) await PUT(`/api/foods/${cur.id}`, { ...body, package: cur.package || '' });
+      else await POST('/api/foods/label', { ...body, typed: true });
+    },
+  };
+}
 function groceryEdit(it, prefs = {}, price = null, from = null) {
   const s = sheet(`<h2>Edit item</h2><div class="stack">
     <label class="f"><span>Item</span><input type="text" id="e-n" value="${esc(it.name)}"></label>
@@ -5398,6 +5480,7 @@ function groceryEdit(it, prefs = {}, price = null, from = null) {
     <label class="f"><span>Aisle</span><select id="e-a">${[...new Set([...AISLES, it.aisle])].map((a) => `<option ${a === it.aisle ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></label></div>
     <label class="f"><span>Description</span><input type="text" id="e-no" value="${esc(it.note)}" placeholder="e.g. Prego three cheese"></label>
     ${it.checked ? '' : '<div id="e-st"></div>'}
+    ${nutriField()}
     <div class="row"><button class="btn danger" id="e-d">${icon('trash')}Remove</button><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="e-s">Save</button></div></div>`, { from });
   // Kind: "My usual (…)" / "Any kind" saves no kind on the row, so changing the usual one later follows.
   const sel = $('#e-k', s.el), other = $('#e-ko', s.el), box = $('#e-u', s.el);
@@ -5423,17 +5506,21 @@ function groceryEdit(it, prefs = {}, price = null, from = null) {
   other.oninput = syncUsual;
   let nt; $('#e-n', s.el).addEventListener('input', () => { clearTimeout(nt); nt = setTimeout(() => fillKinds(chosen()), 250); });
   fillKinds();
+  const nutri = nutriWire(s, it.name), aisle = $('#e-a', s.el), isFoodAisle = () => aisle.value !== 'Household';
+  (aisle.onchange = () => { $('#nu', s.el).hidden = !isFoodAisle(); })();
   let store = () => price?.own || '';
   if ($('#e-st', s.el)) storeNames().then((names) => { $('#e-st', s.el).innerHTML = storeField(price, names); store = storeFieldWire(s.el); });
   $('#e-s', s.el).onclick = async () => {
     const variety = $('#e-kind', s.el).hidden ? '' : chosen(), st = store();
     if (st == null) return $('#gs-n', s.el).focus();
+    if (isFoodAisle() && !nutri.ready()) return;
     try {
       const name = $('#e-n', s.el).value.trim();
       await PUT(`/api/grocery/${it.id}`, { name, qty: amtValue($('#e-q', s.el)), aisle: $('#e-a', s.el).value, note: $('#e-no', s.el).value.trim(), variety });
       // Renamed: the store moves to the new name only when one is chosen (the old food keeps its own).
       if (name === it.name || !name) await saveFoodStore(it.name, price, st);
       else if (st) await saveFoodStore(name, null, st);
+      if (isFoodAisle()) await nutri.save(name || it.name);
       if (k?.v && variety && box.checked !== (variety === k.usual)) await PUT('/api/varieties/prefs', { key: k.v.group.key, variety: box.checked ? variety : '' });
       s.close(); render();
     } catch (e) { fail(e); }
@@ -6138,7 +6225,7 @@ function whatSheet(p, from = null) {
       ${none ? '<p class="muted" style="margin:-6px 0 10px">No food found in it.</p>' : ''}
       ${scan && !none ? big('wh-id', 'Identify it', 'spark') : big('wh-log', 'Log it', 'fork')}
       ${scan && (none ? tried.length < 2 : p.failed) ? `<div class="row whmore">${none ? `<button type="button" class="btn sm" id="wh-re">${icon('spark')}It’s a meal: look again</button>` : `<button type="button" class="btn sm" id="wh-log">${icon('edit')}Type it in</button>`}</div>` : ''}
-      <div class="tiles">${tile('wh-rec', 'Receipt', 'receipt', 'recipe')}${tile('wh-lab', 'Food label', 'tag', 'meal')}${scan ? tile('wh-groc', 'Groceries', 'cart') : ''}${tile('wh-list', 'Shopping list', 'list', 'water')}${tile('wh-pic', 'My photo', 'image', 'food')}${tile('wh-late', 'Later', 'clock')}</div>`;
+      <div class="tiles">${tile('wh-rec', 'Receipt', 'receipt', 'recipe')}${tile('wh-lab', 'Food label', 'tag', 'meal')}${scan ? tile('wh-groc', 'Groceries', 'cart') : ''}${tile('wh-list', 'Shopping list', 'list', 'water')}${tile('wh-pic', 'My photo', 'image', 'food')}${tile('wh-late', 'Later', 'clock')}${tile('wh-ready', 'Ready-made meal', 'box', 'wide')}</div>`;
     const on = (id, run) => { const b = $('#wh-' + id, s.el); if (b) b.onclick = run; };
     const look = (kind) => async () => { if (await scanNotice() && s.open) readPhoto(p, kind, s, scanShow(p)); };
     on('id', look('auto')); on('groc', look('groceries'));
@@ -6148,6 +6235,7 @@ function whatSheet(p, from = null) {
     on('lab', () => readPhoto(p, 'label', s, labelShow(p)));
     on('list', () => readPhoto(p, 'list', s, listShow(p)));
     on('pic', () => photoOfSheet(p, s));
+    on('ready', () => readySheet({ from: s, shot: p }));
     on('late', () => once('later', async () => {
       if (p.late) { s.close(); return toast('Still waiting under the +'); }
       try { await lateKeep(p); } catch (e) { console.error(e); return toast('This device can’t keep photos right now', 3500); }

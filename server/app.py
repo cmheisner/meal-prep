@@ -6364,6 +6364,12 @@ def _label_package(text) -> str:
     return (units.join(q, u) if q and u in ("oz", "fl oz", "lb", "g", "kg", "ml", "l") else "")[:60]
 
 
+def _label_serving(text) -> str:
+    """A label's serving size: '2/3 Cups' -> '2/3 cup', and what is counted stays when it's no unit: '1/5 pizza'."""
+    q, extra = units.norm_text(str(text or "").strip())
+    return (f"{q} {extra[0]}" if extra and re.fullmatch(r"[\d\s./]+", q) else q)[:60]
+
+
 def _num_or_none(v) -> Optional[float]:
     try:
         x = float(v)
@@ -6386,7 +6392,7 @@ def add_label_food(body: dict):
     if not name:
         raise HTTPException(400, "The food needs a name.")
     brand = str(body.get("brand") or "").strip()[:60]
-    serving = units.norm_text(str(body.get("serving") or "").strip())[0][:60]
+    serving = _label_serving(body.get("serving"))
     g = _num_or_none(body.get("serving_g")) or None
     nut = {k: _num_or_none(body.get(k)) for k in LABEL_KEYS}
     row = {
@@ -6443,7 +6449,7 @@ def edit_food(fid: int, body: dict):
         name = str(body.get("name") or f["name"]).strip()[:120]
         if not name:
             raise HTTPException(400, "The food needs a name.")
-        serving = units.norm_text(str(body.get("serving") or "").strip())[0][:60]
+        serving = _label_serving(body.get("serving"))
         g = _num_or_none(body.get("serving_g")) or None
         nut = {k: _num_or_none(body.get(k)) for k in LABEL_KEYS}
         per100 = parseJSON(f.get("per100"))

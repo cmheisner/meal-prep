@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-24: Ready-made meals are easy to find again
+
+- **Ready-made meal** (Factor, CookUnity, food from family) is now in the **+** menu, and under **What is it?** after you Snap a
+  picture. The picture becomes the meal's picture.
+- The meal's name comes first, and **Read the label** fills in its numbers.
+
+## 2026-12-24: Nutrition on a grocery item
+
+- Edit details on a grocery item has **Nutrition**: type in the numbers from the package, or tap **Read the label** and use a
+  photo you took or have saved. Check them, then Save.
+- They stay with that item's name, so they're there next time you buy it, and when you log it from your kitchen.
+- Label photos are read on your phone, without AI.
+- A serving like "1/5 pizza" keeps its word (it was saved as "1/5").
+
 ## 2026-12-24: No add box on the grocery list
 
 - Removed the "Add an item" row. Use **+** → Groceries.
