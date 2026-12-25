@@ -5259,10 +5259,10 @@ def list_photos(request: Request, kind: str = "", recipe_id: Optional[int] = Non
     rv, ra = _rvis()
     me = _me(request) or -1
     sql = (f"SELECT p.*, r.title AS recipe_title FROM photos p LEFT JOIN recipes r ON r.id=p.recipe_id AND {rv} "
-           "WHERE p.content_type LIKE 'image/%' AND ("
+           "WHERE ("
            "(p.household_id=? AND (p.kind<>'meal' OR p.profile_id=? "
            "OR p.id IN (SELECT photo_id FROM diary WHERE profile_id=? AND photo_id IS NOT NULL)) "
-           "AND (p.kind<>'step' OR COALESCE(p.source_url,'')='')) "
+           "AND (p.kind<>'step' OR (p.content_type LIKE 'image/%' AND COALESCE(p.source_url,'')=''))) "
            "OR (p.household_id IS NULL AND r.id IS NOT NULL AND p.kind NOT IN ('step','meal') "
            "AND COALESCE(p.item_key,'')=''))")
     args: list = [*ra, hh(), me, me]
