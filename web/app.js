@@ -5073,7 +5073,7 @@ async function viewGrocery(main) {
   $('#rfilt').onclick = () => filterSheet({
     fields: `<label class="f"><span>When I tick an item</span><select id="gtick" data-k="tick">${filterOptions([['kitchen', 'Move it to my kitchen'], ['cart', 'Put it in my cart']], cart ? 'cart' : 'kitchen')}</select></label>
       ${Object.keys(pg).length ? '<h3 class="flabel">Sort</h3><div class="fonly" id="fonly"></div>' : ''}`,
-    now: { tick: cart ? 'cart' : 'kitchen', fs: byStore ? ['store'] : [] }, blank: { tick: 'kitchen', fs: [] },
+    now: { tick: cart ? 'cart' : 'kitchen', fs: byStore ? ['store'] : [] }, blank: { tick: cart ? 'cart' : 'kitchen', fs: [] }, // Reset leaves the tick setting as saved
     draw: (d, el) => {
       $('#gtick', el).value = d.tick;
       if ($('#fonly', el)) $('#fonly', el).innerHTML = filterChip(d.fs.includes('store'), 'store', `${icon('tag')}By store`);
