@@ -6748,7 +6748,7 @@ function weekSheet(start, go) {
 // Why a meal is suggested on the Plan page, in the order the server ranks them.
 const whySuggested = (r) => [!r.times && (state.tryNew || r.tier === 4) ? 'new' : ['', '', 'have some', 'usual'][r.tier], haveText(r)].filter(Boolean).join(' · ').replace(/^./, (c) => c.toUpperCase());
 async function viewPlan(main) {
-  const start = S.get('planWeek') && S.get('planWeek') <= addDays(todayISO(), 366) ? S.get('planWeek') : weekStart(todayISO());
+  const start = state.planWeek || weekStart(todayISO()); // in memory only: opening the app shows this week
   const end = addDays(start, 6);
   const [plan, ideas, kitchen] = await Promise.all([GET(`/api/plan?start=${start}&end=${end}`), GET('/api/ideas?limit=-1').catch(() => []), GET('/api/fridge').catch(() => [])]);
   const days = [...Array(7)].map((_, i) => addDays(start, i));
@@ -6781,7 +6781,7 @@ async function viewPlan(main) {
         ${xs.map((x) => `<div class="pitem swipe ${catClass(x.category)} ${x.made_at ? 'made' : ''}" data-pid="${x.id}" tabindex="0">${swipeBg('check', x.leftover ? 'Ate it' : 'Made it')}<div class="swipe-in"><div class="grow"><span class="ptitle">${esc(x.recipe_title || x.note)}</span><div class="muted" style="font-size:.75rem">${esc(x.slot)}${loTag(x)} · ${x.kcal_per_serving ? round(x.kcal_per_serving) + ' kcal' : 'no kcal set'}${x.repeat_id ? ' · every day' : ''}${frozenLo(x) ? ' · in the freezer' : ''}${x.made_at ? (x.leftover ? ' · eaten' : ' · made') : ''}</div></div>${DOTS}</div></div>`).join('')}
         <button class="btn sm ghost" data-addplan="${d}">${icon('plus')}Add</button></div>`;
     }).join('')}</div>`;
-  const go = (iso) => { S.set('planWeek', iso); render(); };
+  const go = (iso) => { state.planWeek = iso === weekStart(todayISO()) ? null : iso; render(); };
   $('#pw').onclick = () => go(addDays(start, -7)); $('#nw').onclick = () => go(addDays(start, 7)); $('#tw').onclick = () => weekSheet(start, go);
   $$('[data-addplan]').forEach((b) => b.onclick = () => planSheet({ date: b.dataset.addplan }));
   // A suggestion goes on the first day still without a dinner; the sheet lets the day be changed.
@@ -6875,7 +6875,7 @@ function dayPicker(box, date, pick) {
 }
 const dayName = (d) => (d === todayISO() ? 'today' : d > todayISO() && d < addDays(todayISO(), 7) ? fmtDay(d, { weekday: 'short' }) : fmtDay(d, { month: 'short', day: 'numeric' }));
 // To the week a day is in, on the Plan page.
-function showPlan(day) { S.set('planWeek', weekStart(day)); if (location.hash === '#/plan') render(); else location.hash = '#/plan'; }
+function showPlan(day) { const w = weekStart(day); state.planWeek = w === weekStart(todayISO()) ? null : w; if (location.hash === '#/plan') render(); else location.hash = '#/plan'; }
 // Plan it: the day, what is saved for it from the kitchen and what goes on the grocery list (/api/plan/preview works
 // that out without saving; a row that's unticked is sent as skip). Servings, the meal and Every day are behind one
 // button. A PC server from before the preview plans it as it always did, without the two lists.

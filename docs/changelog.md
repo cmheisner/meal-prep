@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-24: Meal plan opens on this week
+
+- Opening the app shows this week in Plan, not the week you last looked at. Another week stays up until the app is closed.
+
 ## 2026-12-24: No Log food or Add recipe button at the top
 
 - Removed it from the top of the diary. Add food with a meal's **Add** button, or the **+** button.
