@@ -213,7 +213,9 @@ meal'): `POST /api/fridge` with `meal` + `ready` sets it, and with `expires_at` 
 keeps the kind while the row stays a meal. GET plan's `source` carries `kind`. App: `readySheet` (several at once; kcal
 typed in → `POST /api/foods/label` typed, brand = the company), `scheduleSheet` (one line per sitting, min(left,
 people) each; soonest use-by first onto free dinners, else a free lunch on or before the use-by), the Plan page's
-Ready to eat card (meal rows with some not planned).
+Ready to eat card (meal rows with some not planned). Plan's tap menu has Log it (`logPlanned`; a plan row with no
+recipe opens `logSheet({ food })` for a food-list entry with that exact name, else the typed-in step pre-filled), and
+the current week shows a thaw reminder for tomorrow's frozen leftovers.
 Every-day meals: `plan_repeat` (AUTOINCREMENT so a stopped one's id is never reused by `plan.repeat_id`).
 `_repeats_tick` (in GET plan and GET fridge; writes only when due) adds plan rows to `REPEAT_DAYS` ahead from
 `filled_to` (a removed day stays removed; these rows aren't shopped) and runs `_consume` on past unmade ones.

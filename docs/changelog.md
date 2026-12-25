@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-25: Log it and the thaw reminder on Plan
+
+- Tap a planned meal (today or earlier) to **Log it**; a logged one says so.
+- Plan says when tomorrow's meal is still in the freezer, with **Move it** and **How**.
+
 ## 2026-12-25: A shorter Food diary
 
 - **Use soon** and **On the menu** are off the Food diary. See My kitchen and Plan.
