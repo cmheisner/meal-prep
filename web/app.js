@@ -7163,7 +7163,6 @@ async function viewDiary(main, [routeDay] = []) {
   if (isToday) loadIdeas(ideas, 4);
   const recipes = entries.some((e) => e.recipe_id) ? await GET('/api/recipes').catch(() => []) : [];
   const pics = Object.fromEntries(recipes.map((r) => [r.id, r.cover_photo_id || r.first_photo_id]));
-  const target = p && p.stats && p.stats.target_kcal;
   const who = nameInTitle();
   const wave = '<span aria-hidden="true">👋</span>';
   const title = who ? `${greeting()}, <span class="nowrap">${who} ${wave}</span>` : `${greeting()} ${wave}`;
