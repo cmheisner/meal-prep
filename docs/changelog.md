@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-24: Snap, Receipt and Ready meals are only in the + menu
+
+- My kitchen no longer has those three buttons at the top. **+** has all of them; **Receipt** is new on its first screen.
+- **+** → Kitchen no longer repeats Receipt and Ready-made meal. Its picture button is now the camera in the search box, as in
+  Groceries.
+
 ## 2026-12-24: One Filters button on Recipes
 
 - The category pills, the line under them (count, sort, chosen filters) and **Clear all** are gone.

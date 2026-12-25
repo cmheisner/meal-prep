@@ -723,7 +723,7 @@ function addBadge(n = state.addCount || 0) {
 const tile = (id, label, ic, cls = '') => `<button type="button" class="tile ${cls}" id="${id}">${icon(ic)}${label}</button>`;
 function addMenu() {
   const today = todayISO();
-  const s = sheet(`<h2 class="sr">Add</h2><div id="ad-wait"></div><div class="tiles"><div class="snaprow">${tile('ad-snap', 'Snap', 'camera', 'snap')}<button type="button" class="tile" id="ad-gal" aria-label="Choose from your photos">${icon('image')}Photos</button></div>${tile('ad-food', 'Food', 'fork', 'food')}${tile('ad-water', 'Water', 'drop', 'water')}${tile('ad-recipe', 'Recipe', 'book', 'recipe')}${tile('ad-plan', 'Plan a meal', 'cal', 'meal')}${tile('ad-groc', 'Groceries', 'cart')}${tile('ad-kit', 'Kitchen', 'fridge')}${tile('ad-ready', 'Ready-made meal', 'box', 'wide')}</div>
+  const s = sheet(`<h2 class="sr">Add</h2><div id="ad-wait"></div><div class="tiles"><div class="snaprow">${tile('ad-snap', 'Snap', 'camera', 'snap')}<button type="button" class="tile" id="ad-gal" aria-label="Choose from your photos">${icon('image')}Photos</button></div>${tile('ad-food', 'Food', 'fork', 'food')}${tile('ad-water', 'Water', 'drop', 'water')}${tile('ad-recipe', 'Recipe', 'book', 'recipe')}${tile('ad-plan', 'Plan a meal', 'cal', 'meal')}${tile('ad-groc', 'Groceries', 'cart')}${tile('ad-kit', 'Kitchen', 'fridge')}${tile('ad-rec', 'Receipt', 'receipt', 'recipe')}${tile('ad-ready', 'Ready-made meal', 'box', 'span2')}</div>
     <div class="row end"><button type="button" class="btn" data-close>Cancel</button></div>`);
   const on = (id, run) => { $('#ad-' + id, s.el).onclick = run; };
   on('snap', () => snapNow(s));
@@ -735,6 +735,7 @@ function addMenu() {
   on('plan', () => planSheet({ date: today, from: s }));
   on('groc', () => groceriesSheet(s));
   on('kit', () => kitchenSheet(s));
+  on('rec', () => receiptImport(s));
   on('ready', () => readySheet({ from: s }));
 }
 // The rows of the + sheets: a picture, a name, a line under it, and what a tap does: PLUS = done at once, GO = the
@@ -1184,7 +1185,7 @@ function viewSettings(main) {
       <div class="row"><button class="btn primary" id="share">${icon('upload')}Share invite link</button><button class="btn" id="copy-inv">${icon('copy')}Copy</button></div></div>
     <div class="card stack" id="hh-card" hidden><h2>Other households</h2><p class="muted">A family that doesn't live with you gets its own household, with its own people, plan, notes, photos and diaries. You choose whether it shares your kitchen, grocery list and recipes, and you can invite its people or move yours there. New people can also start their own from any invite link. Everyone sees every recipe. Sharing recipes lets both households edit each other's and keep one set of stars. Needs the owner PIN.</p>
       <div class="row"><button class="btn primary" id="hh-add">${icon('plus')}Add a household</button><button class="btn" id="hh-man">Manage households</button></div></div>
-    <div class="card stack"><h2>Photo scanning</h2><p class="muted">Snap (My kitchen) and Snap a meal use the owner's Claude account, so they only appear on devices the owner turns on.</p>
+    <div class="card stack"><h2>Photo scanning</h2><p class="muted">Snap (in the + menu) uses the owner's Claude account, so finding what's in a picture only works on devices the owner turns on.</p>
       <p style="margin:0" id="scan-st">${canScan() ? 'On for this device.' : 'Off for this device.'}</p>
       <div class="row">${canScan() ? '<button class="btn" id="scan-off">Turn off here</button>' : '<button class="btn primary" id="scan-on">Turn on for this device</button>'}<button class="btn" id="scan-what">What a scan sends</button><button class="btn" id="scan-man">Manage devices</button></div></div>
     <div class="card stack"><h2>Look</h2><div class="seg" id="theme">${[['auto', 'Match my device'], ['light', 'Light'], ['dark', 'Dark']].map(([k, l]) => `<button data-th="${k}" class="${S.get('theme', 'auto') === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
@@ -4978,12 +4979,11 @@ async function buyAgain(put) {
   [...pr.groups].sort((a, b) => b.n - a.n).forEach((g) => add(g.name, g.n > 1 ? `Bought ${g.n} times` : 'Bought before', { aisle: g.aisle }));
   return out;
 }
-// + > Kitchen: a receipt, a picture, or what's on the grocery list (one tap = bought).
+// + > Kitchen: what's on the grocery list (one tap = bought), or a picture of the food. Receipt and Ready-made meal are in the + menu itself.
 function kitchenSheet(from) {
   const scan = canScan();
-  const s = quickSheet({ title: 'Put in my kitchen', from, none: 'Type what you have.',
-    top: `<div class="tiles two">${tile('q-rec', 'Receipt', 'receipt', 'recipe')}${scan ? tile('q-cam', 'Picture', 'camera', 'food') : tile('q-ready', 'Ready-made meal', 'box', 'meal')}</div>`,
-    foot: scan ? `<button type="button" class="btn sm qx" id="q-ready">${icon('box')}Ready-made meal</button>` : '',
+  quickSheet({ title: 'Put in my kitchen', from, none: 'Type what you have.',
+    cam: scan ? (s) => pickPhoto(false).then((file) => { if (file) foodsPhoto(file, s, 'have'); }) : null,
     suggest: async () => {
       const [list, prefs] = await Promise.all([GET('/api/grocery'), GET('/api/varieties/prefs').catch(() => ({}))]);
       return [...list].sort((a, b) => b.checked - a.checked).map((i) => ({ name: i.name, pid: i.photo_id, sub: [i.checked ? 'In your cart' : 'On your list', shortQty(i.qty)].filter(Boolean).join(' · '),
@@ -4994,9 +4994,6 @@ function kitchenSheet(from) {
     // A dish they cooked: one of their recipes, or just its name.
     more: async (t) => [...recipeMatches(t, await GET('/api/recipes'), true).slice(0, 3).map((r) => ({ name: r.title, sub: 'A meal you cooked', pic: recipePic(r), go: true, run: (s) => mealSheet({ name: r.title, recipe_id: r.id, from: s }) })),
       { name: `“${capFirst(t)}” as a meal`, sub: 'Something you cooked', pic: `<span class="ithumb qpic" aria-hidden="true">${icon('fork')}</span>`, go: true, run: (s) => mealSheet({ name: capFirst(t), from: s }) }] });
-  $('#q-rec', s.el).onclick = () => receiptImport(s);
-  $('#q-ready', s.el).onclick = () => readySheet({ from: s });
-  if (scan) $('#q-cam', s.el).onclick = () => pickPhoto(false).then((file) => { if (file) foodsPhoto(file, s, 'have'); });
 }
 async function viewGrocery(main) {
   // The planned meals too, to say what an item is for (the list still shows without them).
@@ -5137,7 +5134,7 @@ function priceHint(p, byStore) {
 async function viewPrices(main) {
   const d = await GET('/api/prices');
   main.innerHTML = topbar('Prices', `<button class="btn sm" id="pr-set">${icon('sliders')}<span>Stores &amp; picks</span></button>`) + `
-    <p class="muted hint">Saved from your receipts (My kitchen → Receipt) and shared with your household. Packaged food is compared across stores; fresh food (produce, meat, bread) only shows its prices unless you pick a store for it in Stores &amp; picks.</p>
+    <p class="muted hint">Saved from your receipts (+ → Receipt) and shared with your household. Packaged food is compared across stores; fresh food (produce, meat, bread) only shows its prices unless you pick a store for it in Stores &amp; picks.</p>
     ${d.groups.length ? `<input type="search" id="pr-q" placeholder="Search items or stores" value="${esc(S.get('priceQ', ''))}" style="margin-bottom:12px">` : ''}
     <div id="pr-list"></div>`;
   const row = (g) => {
@@ -5151,7 +5148,7 @@ async function viewPrices(main) {
     const list = d.groups.filter((g) => !q || g.name.toLowerCase().includes(q) || g.latest.some((x) => x.store.toLowerCase().includes(q)));
     const by = {};
     list.forEach((g) => (by[g.aisle] = by[g.aisle] || []).push(g));
-    $('#pr-list').innerHTML = !d.groups.length ? `<div class="card"><div class="empty">No prices yet. Read a receipt (My kitchen → Receipt) and keep "Save the prices" ticked.</div></div>`
+    $('#pr-list').innerHTML = !d.groups.length ? `<div class="card"><div class="empty">No prices yet. Read a receipt (+ → Receipt) and keep "Save the prices" ticked.</div></div>`
       : !list.length ? '<div class="card"><div class="empty">Nothing matches.</div></div>'
         : `<div class="card">${[...AISLES, ...Object.keys(by).filter((a) => !AISLES.includes(a))].filter((a) => by[a]).map((a) => `<div class="aisle">${esc(a)}</div><ul class="list">${by[a].map(row).join('')}</ul>`).join('')}</div>`;
   };
@@ -5616,10 +5613,7 @@ async function viewFridge(main) {
       ${ftype(it)}${DOTS}</div></li>`;
   };
   const nSel = fsel ? fsel.size : 0;
-  const right = (fsel ? `<button class="btn primary" id="fselect" title="Leave select mode">Done</button>` : '')
-    + (fsel ? '' : `<button class="btn" id="readyadd" title="Meals you don't cook: a delivery box (Factor, CookUnity...) or food from family">${icon('box')}<span>Ready meals</span></button>`)
-    + (fsel ? '' : `<button class="btn" id="receipt"title="Add what you bought from a photo or screenshot of the receipt">${icon('cart')}<span>Receipt</span></button>`)
-    + (canScan() && !fsel ? `<button class="btn primary" id="snap" title="Take a photo of groceries to add them">${icon('camera')}<span>Snap</span></button>` : '');
+  const right = (fsel ? `<button class="btn primary" id="fselect" title="Leave select mode">Done</button>` : '');
   const secHead = (k, l, ic) => {
     const ids = shown.filter((i) => i.location === k).map((i) => i.id), all = fsel && ids.every((id) => fsel.has(id));
     return `<div class="section-title"><h2 class="row" style="gap:8px">${icon(ic)}${l}</h2>${fsel ? `<button class="btn sm ghost" data-pickall="${k}">${all ? 'Clear' : 'Select all'}</button>` : ''}</div>`;
@@ -5637,7 +5631,7 @@ async function viewFridge(main) {
     <div class="card empty" id="fnone" ${shown.length || !all.length ? 'hidden' : ''}>Nothing here matches “<b>${esc(fq.trim())}</b>”. Press + to add it.</div>
     ${all.length ? LOCS.filter(([k]) => all.some((i) => i.location === k)).map(([k, l, ic]) => `<div data-fsec="${k}" ${shown.some((i) => i.location === k) ? '' : 'hidden'}>${secHead(k, l, ic)}
       <div class="card"><ul class="list">${all.filter((i) => i.location === k).map((i) => fmatch(i) ? row(i) : row(i).replace('<li ', '<li hidden ')).join('')}</ul></div></div>`).join('')
-      : `<div class="card empty">Nothing here yet. Tick items on the <a href="#/grocery">grocery list</a> once you buy them and they show up here with a use-by date.</div>`}
+      : `<div class="card empty">Nothing here yet. Tick items on the <a href="#/grocery">grocery list</a> once you buy them, or tap the + button, and they show up here with a use-by date.</div>`}
     <p class="muted" style="font-size:.8rem;margin-top:14px">Use-by dates are typical home-storage times, worked out automatically. Trust your nose and the package too.</p>
     ${fsel ? `<div class="selbar" role="toolbar" aria-label="Selected items"><div class="selbar-in">
       <span class="selcount">${nSel} selected</span>
@@ -5662,9 +5656,6 @@ async function viewFridge(main) {
   foodSuggest($('#f-name'), (f) => foodQtySheet(f, { title: 'Add to my kitchen', withLoc: true, loc: $('#f-loc').value }, async (x) => {
     await POST('/api/fridge', x); fq = ''; toast(`Added ${x.name}`); render();
   }), { onMeal: (m) => { $('#f-name').value = fq = ''; mealSheet({ ...m, loc: $('#f-loc').value }); } });
-  if ($('#snap')) $('#snap').onclick = () => pickPhoto(false).then((file) => { if (file) foodsPhoto(file, null, 'have'); });
-  if ($('#receipt')) $('#receipt').onclick = () => receiptImport();
-  if ($('#readyadd')) $('#readyadd').onclick = () => readySheet({ loc: $('#f-loc').value });
   $('#floc').onclick = (e) => { const b = e.target.closest('[data-l]'); if (b) { S.set('fridgeLoc', b.dataset.l); render(); } };
   main.onclick = async (e) => {
     if (fskip) { fskip = false; return; } // released a press-and-hold before select mode drew

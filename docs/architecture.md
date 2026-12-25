@@ -318,7 +318,7 @@ Nutrition on a grocery item (`nutriField` + `nutriWire` in `groceryEdit`, hidden
 with the sheet as a `typed` food under the item's name (so `_eat_food` and Log food find it, and it's never an ingredient's match). Only the household's own
 food of exactly that name is filled in or changed; a renamed item saves its numbers under the new name.
 
-Ready-made meals (`readySheet`): from the + menu, Kitchen, Plan, and `whatSheet` (`shot`: the picture becomes the first meal's, `uploadEntryPhoto` with
+Ready-made meals (`readySheet`): from the + menu, Plan, and `whatSheet` (`shot`: the picture becomes the first meal's, `uploadEntryPhoto` with
 `item`). Each row's Read the label uses `READS.label`.
 
 Photo scanning (`server/vision.py`): `POST /api/scan` sends the photo (shrunk to 1568 px JPEG in the
@@ -337,7 +337,7 @@ Scanning is opt-in per device: `scan_devices` holds a label, the SHA-256 of a ra
 which the app reads as a wrong API key), and the app then forgets the token and hides the buttons.
 An invite link can carry a `scan` token. PIN guesses: 1 s delay, lockout after 5 wrong in 10 min. `SCAN_MODEL` in `.env` overrides the model.
 
-Receipt import (`web/receipt.js`, My kitchen → Receipt): no AI. Tesseract.js (loaded from jsDelivr on
+Receipt import (`web/receipt.js`, + → Receipt): no AI. Tesseract.js (loaded from jsDelivr on
 first use, pinned 7.0.0) reads a photo or screenshot on the device after `binarize` (adaptive threshold,
 so shadows and the table behind the paper turn white; dark mode is told by stroke polarity, not average
 brightness, since paper on a dark table is dark on average), page mode 4. A sideways photo reads as nothing:
@@ -654,7 +654,7 @@ shows when the PC is off. On a network failure the app re-reads the Gist (GitHub
 raw URL, which caches for minutes) and retries once. Photos are fetched with the key and shown as
 blob URLs. Ingredient quantities scale by parsing numbers/fractions in the qty text.
 
-Bottom bar (`TABS`: Diary, Recipes, Plan, the round +, Grocery, Kitchen, More) under 900 px, sidebar above with Add on top (each page has its own colour, `.nav-<route>` sets `--nc`). The + and Add open `addMenu()`; `addBadge(n)` puts a count on them.
+Bottom bar (`TABS`: Diary, Recipes, Plan, the round +, Grocery, Kitchen, More) under 900 px, sidebar above with Add on top (each page has its own colour, `.nav-<route>` sets `--nc`). The + and Add open `addMenu()`, the one place for Snap, Receipt and Ready-made meal (My kitchen has no buttons of its own for them); `addBadge(n)` puts a count on them.
 The + stands `--plus-up` above the bar, so what floats at the bottom (toast, `.selbar`, `.savebar`, `.pickfab`, `.bgtray`) keeps clear of it with that and `--float-up`.
 Sheets: `sheet(html, { from, sticky, wide, cls, onClose })` returns `s`. `sheetBar` makes its bottom bar out of the last button row in the html (`.foot`, or a `.row` with a `[data-close]` in it): `[data-close]` right, the last
 direct `.btn.primary` in the middle, Back left when there is something to go back to, the rest in a row above. The bar's size and place depend only on the screen (`--sheet-gap`, `.sheet-bar`). `from: s2` = the next step after `s2`,

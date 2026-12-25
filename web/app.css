@@ -1462,6 +1462,7 @@ h2.whath { margin: 12px 0 10px; }
   box-shadow: 0 3px 0 color-mix(in srgb, var(--accent) 72%, #000); }
 .tile.big svg { color: inherit; }
 .whmore { margin-bottom: 12px; }
+.tile.span2 { grid-column: span 2; }
 .tile.wide { grid-column: 1 / -1; height: 60px; flex-direction: row; gap: 12px; }
 .tile.done { border-color: transparent; background: var(--ok-btn); color: var(--accent-ink); } .tile.done svg { color: inherit; }
 .rname, .rsub { flex-wrap: nowrap; gap: 8px; margin-top: 14px; } .rname[hidden] { display: none; }

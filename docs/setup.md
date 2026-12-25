@@ -47,7 +47,7 @@ that already exist. The "my dimensions" tab is skipped.
 
 ## 2b. Photo scanning (optional)
 
-Fridge → **Snap** and **Snap a meal** (Today, Diary) send the photo to Claude to see what's in it.
+**+** → **Snap** → **Identify it** or **Groceries** sends the photo to Claude to see what's in it.
 Get an API key at https://platform.claude.com → API keys (set a monthly spend limit there if you
 like; it's about a tenth of a cent per photo with Claude Haiku 5.5). Then on the PC:
 
@@ -65,7 +65,7 @@ Scanning is **off on every device** until you turn it on, so nobody else spends 
 - Settings → Photo scanning → **Manage devices** (PIN) lists each device with its photo count and
   last use; **Turn off** stops it straight away.
 
-The Snap buttons only show on devices that are turned on.
+Those two choices only show on devices that are turned on.
 
 ## 2c. Email (password resets and confirming an address)
 
