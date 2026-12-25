@@ -294,7 +294,7 @@ posts it to `POST /api/foods/label` with `online: true` (`source='online'`: foun
 ingredient's match, so it can't change recipe estimates). `GET /api/foods` also unjumbles a word found
 nowhere ('begal' → bagel). Upstream failures are 424. Answers are cached in
 memory.
-The add fields (Grocery, My kitchen, recipe ingredients) use `foodSuggest` in `web/app.js`: a dropdown
+The add fields (My kitchen, recipe ingredients) use `foodSuggest` in `web/app.js`: a dropdown
 of catalog matches under the field. Picking one in Grocery/My kitchen opens `foodQtySheet` (name made
 plain by `shortFood`, size from the package/measures, how many, and where for the kitchen);
 in the recipe editor's rows it only fills the name. The editor's quick-add box searches only the food part

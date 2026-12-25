@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-24: No add box on the grocery list
+
+- Removed the "Add an item" row. Use **+** → Groceries.
+
 ## 2026-12-24: Meal plan opens on this week
 
 - Opening the app shows this week in Plan, not the week you last looked at. Another week stays up until the app is closed.

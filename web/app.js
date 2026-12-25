@@ -5017,21 +5017,12 @@ async function viewGrocery(main) {
     ${ithumb(i.name, i.photo_id)}<div class="grow"><div>${esc(capFirst(i.name))}${kinds[i.id].show ? ` <span class="tag kind" title="${kinds[i.id].isUsual ? 'Your usual kind' : 'Kind'}">${esc(kinds[i.id].show)}${kinds[i.id].isUsual ? ' ★' : ''}</span>` : ''}${i.qty ? ` <span class="muted">· ${esc(shortQty(i.qty))}</span>` : ''}</div>${i.recipe_title || i.note || i.need ? `<div class="sub">${esc([mealFor(i), i.need && `meals need ${shortQty(i.need)}`, i.note].filter(Boolean).join(' · '))}</div>` : ''}${!i.checked ? priceHint(pg[i.id], byStore) : ''}</div>
     ${DOTS}</div></li>`;
   main.innerHTML = topbar('Grocery list', `${Object.keys(pg).length ? `<button class="btn sm ${byStore ? 'primary' : ''}" id="bystore" title="Group the list by where to buy each item" aria-pressed="${byStore}">${icon('tag')}<span>By store</span></button>` : ''}<button class="btn sm" id="gstores" title="Add a store, and see yours on the map">${icon('pin')}<span>Stores</span></button><button class="btn sm" id="pasteg" title="Add many items at once: type, paste, or read a screenshot of a list">${icon('plus')}<span>Add</span></button><button class="btn sm" id="copy" title="Copy as text">${icon('copy')}<span>Copy</span></button>`) + `
-    <form id="add" class="row" style="margin-bottom:12px;flex-wrap:nowrap"><input type="text" id="g-name" placeholder="Add an item" autocomplete="off" style="flex:3">${amtField('', { id: 'g-qty', cls: 'inl' })}<button class="btn primary icon" aria-label="Add">${icon('plus')}</button></form>
     <div class="row" style="gap:8px;margin-bottom:8px;flex-wrap:wrap"><span class="muted">When I tick an item:</span><div class="seg" id="gtick" role="group" aria-label="When I tick an item">${[['kitchen', 'Move it to my kitchen'], ['cart', 'Put it in my cart']].map(([k, l]) => `<button data-tk="${k}" class="${(cart ? 'cart' : 'kitchen') === k ? 'on' : ''}" aria-pressed="${(cart ? 'cart' : 'kitchen') === k}">${l}</button>`).join('')}</div></div>
     ${open.length ? `<p class="muted hint">${cart ? 'Tick an item (or swipe it right) as it goes in your cart. After you shop, scan the receipt and what you bought goes to your <a href="#/fridge">kitchen</a> once.' : 'Tick an item (or swipe it right) once you have it and it moves to your <a href="#/fridge">kitchen</a>.'} Swipe left to remove. Tap for options, double tap to edit.</p>` : ''}
-    <div class="card">${open.length ? sections.map(([h, list]) => `<div class="aisle">${esc(h)}</div><ul class="list">${list.map(li).join('')}</ul>`).join('') : '<div class="empty">List is empty. Add items above or from a recipe or the meal plan.</div>'}</div>
+    <div class="card">${open.length ? sections.map(([h, list]) => `<div class="aisle">${esc(h)}</div><ul class="list">${list.map(li).join('')}</ul>`).join('') : '<div class="empty">List is empty. Add with the + button, or from a recipe or the meal plan.</div>'}</div>
     ${done.length ? `<div class="section-title"><h2>In the cart (${done.length})</h2><div class="row" style="gap:6px"><button class="btn sm primary" id="cartrc" title="Add what you bought from the receipt; the items it covers leave the list">${icon('cart')}Scan receipt</button><button class="btn sm" id="stockall" title="Move these to the kitchen without a receipt">${icon('fridge')}Move to kitchen</button></div></div>
       <p class="muted hint">Scan the receipt to add these to your kitchen with what you actually bought, or move them without one. Tap a tick to put an item back on the list.</p><div class="card"><ul class="list">${done.map(li).join('')}</ul></div>` : ''}
     ${items.length ? `<div class="row end" style="margin-top:14px"><button class="btn sm ghost danger" id="clearall">Clear whole list</button></div>` : ''}`;
-  $('#add').onsubmit = async (e) => {
-    e.preventDefault();
-    const name = $('#g-name').value.trim(); if (!name) return;
-    try { await POST('/api/grocery', { name, qty: amtValue($('#g-qty')) }); await render(); $('#g-name').focus(); } catch (err) { fail(err); }
-  };
-  foodSuggest($('#g-name'), (f) => foodQtySheet(f, { title: 'Add to the grocery list' }, async (x) => {
-    await POST('/api/grocery', { name: x.name, qty: x.qty }); toast(`Added ${x.name}`); render();
-  }));
   // Got it: into the kitchen (with Undo). In cart: ticked, stays on the list (with Undo). Remove: off the list (with Undo).
   const setCart = async (id, on) => {
     const it = items.find((i) => i.id === id);
@@ -5088,13 +5079,6 @@ async function viewGrocery(main) {
   });
   if ($('#stockall')) $('#stockall').onclick = async () => { try { for (const i of done) await POST(`/api/grocery/${i.id}/to-fridge`, { variety: kinds[i.id].kind }); toast(`Moved ${done.length} to the kitchen`); render(); } catch (e) { fail(e); } };
   if ($('#clearall')) $('#clearall').onclick = async () => { if (await confirmSheet('Clear the whole grocery list?', 'Clear')) { try { await POST('/api/grocery/clear', { all: true }); render(); } catch (e) { fail(e); } } };
-  // Pasting several lines into the one-line Add box adds them as separate items (the box would join them).
-  $('#g-name').addEventListener('paste', (e) => {
-    const t = (e.clipboardData || window.clipboardData)?.getData('text') || '';
-    if (t.split('\n').filter((l) => l.trim()).length < 2) return;
-    e.preventDefault();
-    addPasted(t);
-  });
   $('#gstores').onclick = () => addStoreSheet();
   $('#pasteg').onclick = () => listSheet();
   if ($('#bystore')) $('#bystore').onclick = () => { S.set('gByStore', !byStore); render(); };
