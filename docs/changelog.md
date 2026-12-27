@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-27: Backlog
+
+- Backlog: added item 9, short and simple cooking instructions for every recipe. No app changes.
+
 ## 2026-12-25: Log it and the thaw reminder on Plan
 
 - Tap a planned meal (today or earlier) to **Log it**; a logged one says so.

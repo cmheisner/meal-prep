@@ -262,3 +262,20 @@ Decided (2026-12-17): this is a rule for every feature, not a one-off. Build it 
 - Legal background: HIPAA doesn't cover a consumer app like this, but the FTC Health Breach Notification Rule
   does (breach notices), and laws like Washington's My Health My Data Act require opt-in consent for health
   data. Opt-in by default meets both.
+
+## 9. Short, simple cooking instructions
+
+> We need to simplify the cooking instructions for all meals before committing them to our cooking list. For example
+> see attached, it's entirely too much text.
+
+- Every recipe's steps get simplified: the ones already saved, and new ones before they're saved to the list
+  (imports included).
+- Seen on a phone in cook mode (a sandwich recipe, 6 steps): step 1 is about 90 words and step 4 about 100, so the
+  text fills the screen and pushes the timer button and **You'll need** to the bottom or off it.
+- Aim: short plain steps, one action or a few per step, readable at a glance. Keep what matters for cooking
+  (temperatures, times, amounts, doneness cues, so timers still work) and drop the explaining.
+- Same screen: an ingredient line reads "(not thick cut, SEE NOTES)". Drop leftovers like that from ingredients too.
+- To decide: a length limit per step, how existing recipes get rewritten (they live only in the PC's database;
+  an on-PC script first, paid AI only as a last resort), whether someone checks each one
+  before it's saved, and whether the original wording is kept.
+- Goes with item 5 (starter library text in our own words): rewrite once for both.
