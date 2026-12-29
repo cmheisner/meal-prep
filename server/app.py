@@ -2579,7 +2579,7 @@ AISLES = [
     # Checked in order; '_' joins a phrase so 'black_pepper' wins before Produce's 'pepper'.
     ("Household", "paper_towel towels toilet_paper tissue napkin foil plastic_wrap parchment trash_bag zip sandwich_bag "
                   "detergent dish_soap soap sponge bleach cleaner shampoo conditioner toothpaste deodorant batteries "
-                  "light_bulb dryer_sheet"),
+                  "light_bulb dryer_sheet cat_food dog_food pet_food cat_litter"),
     ("Pantry & Spices", "black_pepper ground_pepper peppercorn cayenne paprika chili_powder garlic_powder onion_powder "
                         "ground_ginger dried_ginger ground_cinnamon maple_syrup sweet_corn canned_corn pretzel "
                         "cereal granola pancake flapjack cracker freeze-dried freeze_dried"),

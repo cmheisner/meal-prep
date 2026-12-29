@@ -9,7 +9,8 @@
 - On four real receipts (71 lines), 68 prices came out right, up from 28. A 5 that looks like a 6 or 8 can still be misread.
 - More shorthand is spelled out (EVOO, SPGSCE, SMKHS CHRY BACN, SAN GR SPG...). "0G" and "CG" read as organic.
 - A receipt now takes longer to read: about 10 to 16 seconds on the PC, longer on a phone. It still runs in the background.
-- New check `tools/receipt_check.js`. Cache v170, no server change.
+- Pet food and cat litter count as Household, so they stay out of the kitchen.
+- New check `tools/receipt_check.js`. Cache v170. Server change: pull and restart `MealPrepAPI`.
 
 ## 2026-12-29: A short description on recipes and foods
 

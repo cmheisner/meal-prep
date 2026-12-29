@@ -86,11 +86,15 @@
     + 'chocolate coffee tea juice water soda sparkling seltzer frozen pizza ice waffles fries vegetables large white brown '
     + 'wheat whole grain organic fresh sliced shredded diced crushed chopped boneless thick thin cut lean extra natural '
     + 'unsalted salted plain vanilla strawberry original classic family pack value espresso berry mixed flapjack '
-    + 'pancake mix flavor extract navel sticks buttermilk dried dark flat flatbread multigrain pink himalayan nature back sockeye smoked '
-    + 'sourdough potato chocolate covered cherries cherry bears gummy tart berries mini medley melons yellow red gala hass brioche '
-    + 'venison stick maple cider half gallon fire veggies san fran donut truffle goat salami sponge blue maya hive baker street '
-    + 'bun cream cookie tomato honey tea wild siete taco pate jalapeno bell dog apple low skipjack chana garbanzo circle').split(' ');
-  const VSET = new Set(VOCAB);
+    + 'pancake mix flavor extract navel sticks buttermilk dried dark flat flatbread multigrain pink himalayan nature back sockeye '
+    + 'sourdough jalapeno garbanzo brioche venison skipjack').split(' ');
+  // Known as they are, but never what another word is corrected to: too short or too close to other groceries
+  // ("Mint" is not a misread "mini", nor "Mayo" "maya").
+  const ASIS = ('smoked potato chocolate covered cherries cherry bears gummy tart tarts berries mini medley melon melons yellow red gala hass '
+    + 'stick maple cider half gallon fire veggies san fran donut donuts truffle truffles goat salami sponge blue maya hive baker street '
+    + 'bun cream cookie tomato honey tea path wild siete taco tacos pate bell dog apple low chana circle mint hash five date dates '
+    + 'curry gum lime plate plates paste mild').split(' ');
+  const VSET = new Set([...VOCAB, ...ASIS]);
   const KNOWN = new Set(Object.values(ABBR).join(' ').split(' ')); // what shorthand turns into
   // Misread shorthand one letter off ("CHAC" -> CHOC): same length and first letter, one key only.
   const AKEYS = Object.keys(ABBR).filter((k) => /^[A-Z]{4,}$/.test(k));
@@ -189,7 +193,7 @@
       if (/^\d/.test(w) && !/%$/.test(w)) return []; // stray numbers / item codes
       if (/\d/.test(key) && /Z$/.test(key)) return []; // a misread size ("B50Z")
       const lk = key.toLowerCase();
-      const ak = /^[A-Z]{4,}$/.test(key) && !VOCAB.some((v) => Math.abs(v.length - lk.length) <= 1 && dist(lk, v) <= 1) ? abbrNear(key) : null;
+      const ak = /^[A-Z]{4,}$/.test(key) && !VSET.has(lk) && !VOCAB.some((v) => Math.abs(v.length - lk.length) <= 1 && dist(lk, v) <= 1) ? abbrNear(key) : null;
       if (ak !== null) return ak ? [ak] : [];
       const lw = key.toLowerCase().replace(/[^a-z%&'-]/g, '').replace(/^[^a-z0-9]+/, '');
       const last = i === toks.length - 1;

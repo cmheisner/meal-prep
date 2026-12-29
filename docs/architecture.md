@@ -369,7 +369,7 @@ each text (`parseLines`), pairs their lines up in order and votes per field (`co
 reading of one price when that makes the total. `adds` (shown in the review sheet) = prices + tax/round-up = the printed total; it never
 fills a price in from the total, as that would hide other misreads. `parseReceipt` takes the lines
 between the date/time line and the totals, skips payment/savings/tax lines, cuts the item code and
-price off each name, expands shorthand (`ABBR`: GNT, BNLS, CHKN...) and repairs words against `VOCAB`
+price off each name, expands shorthand (`ABBR`: GNT, BNLS, CHKN...) and repairs words against `VOCAB` (short words close to other groceries go in `ASIS`: known, but nothing is corrected to them; the list reader shares both)
 (one or two letters off, lost first letters, or cut short at the receipt's name width: "TUR" → turkey).
 Weight lines (`2.31 lb @`, also read as `Ib`/`1b`) and multiples (`2 @ 3.99`) become the qty; a multiple
 after its item (or with the @ read as 0/8: `204.99`) is taken when count × unit = that item's line price.
