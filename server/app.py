@@ -5024,7 +5024,9 @@ _ALIAS = {"flour": "all purpose flour", "mayo": "mayonnaise regular", "mayonnais
           "top loin steak": "beef short loin top loin steak lean and fat all grade raw",
           "crawfish": "crayfish farmed raw", "crawfish tail": "crayfish farmed raw", "crayfish tail": "crayfish farmed raw",
           "snow crab": "crab queen raw", "snow crab leg": "crab queen raw", "snow crab cluster": "crab queen raw",
-          "daikon": "radish oriental raw", "daikon radish": "radish oriental raw"}
+          "daikon": "radish oriental raw", "daikon radish": "radish oriental raw",
+          **{f"{how} {kind}rice": "rice white long grain regular enriched cooked"  # three times as heavy as it was dry
+             for how in ("cooked", "steamed", "leftover") for kind in ("", "white ", "jasmine ", "basmati ")}}
 
 
 def parseJSON(s):
@@ -5065,7 +5067,7 @@ def _match_foods(item: str, prep: str = "", unit: str = "", scope: Optional[tupl
     if not words:
         return []
     can = _container(unit) == "can"
-    extra = set(_words(prep)) | ({"canned"} if can else set())
+    extra = set(_words(prep)) | ({"canned"} if can else set()) | {"skinless"} & set(said)  # a cut word, but it's half the calories
     tries = [[w for w in words if w != "with"]]
     if "with" in words:  # 'green tea with honey' is tea: what comes first is tried before the rest
         first = words[:words.index("with")]
