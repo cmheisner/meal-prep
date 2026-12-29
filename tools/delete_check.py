@@ -248,7 +248,7 @@ def clean(what, s, victim: World, erased_household, marks):
     (s.folder / "copy.tmp").unlink()
     for f in ("mealprep.db", "mealprep.db-wal"):
         if (s.folder / f).exists():
-            blobs[f] = (s.folder / f).read_bytes()
+            blobs[f] = read_outside(s.folder / f)
     for f, b in blobs.items():
         for m in marks:
             if m.encode() in b:
@@ -267,6 +267,13 @@ def clean(what, s, victim: World, erased_household, marks):
     limits = s.db().execute("SELECT key FROM rate_limits").fetchall()
     if any(victim.email in r[0] or r[0].endswith(f":{victim.aid}") and "account" in r[0] for r in limits):
         bad(f"{what}: rate_limits still has them")
+
+
+def read_outside(path):
+    """A live database file's bytes, read by another process: on Linux, opening and closing it here drops the locks
+    this process's own SQLite connections hold on it, and they then fail with "disk I/O error"."""
+    return subprocess.run([sys.executable, "-c", "import sys; sys.stdout.buffer.write(open(sys.argv[1], 'rb').read())", str(path)],
+                          stdout=subprocess.PIPE, check=True, **QUIET).stdout
 
 
 def snapshot(s):
@@ -401,7 +408,7 @@ def member_leaves(s, s_other):
     if s.ok("GET", f"/api/diary?profile_id={again.pid}&start=2000-01-01&end=2040-01-01", tok=again.tok) or \
             s.ok("GET", f"/api/profiles/{again.pid}/weights", tok=again.tok):
         bad("signing up again with the same address brought something back")
-    r = s.upload(mate.tok, kind="personal")
+    r = s.upload(mate.tok, kind="meal")
     if (r,) in before["photos"]:
         bad("a new photo got the id of a deleted one: browsers would show the old picture")
     s.ok("DELETE", f"/api/photos/{r}", tok=mate.tok)
