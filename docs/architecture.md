@@ -129,7 +129,7 @@ Deleting an account ("deleting an account" in `app.py`): `GET /api/auth/delete` 
 `POST /api/auth/delete {password, erase_household}` does it, all rows in one transaction and the files after it commits.
 `erase_household` is what the person was shown; if that isn't true any more the answer is 409 and nothing happens.
 - *Someone else in the household can still sign in* (has an account, or could still use the household's key): the person goes (`_erase_person`: profile,
-  diary, weights, usual changes, votes, meal photos and loose photos, unused invites they made), the household keeps its
+  diary, weights, usual changes and what they always use, votes, meal photos and loose photos, unused invites they made), the household keeps its
   kitchen, lists, plan, notes, foods and recipes. Their recipe, step and food photos stay with `profile_id` cleared; ones shared
   with everyone are unshared and leave the covers of library recipes and other households' copies.
 - *Nobody else can*: the household goes too (`_erase_household`), with its people without the app, recipes and photos, also shared and library ones.
@@ -150,7 +150,7 @@ Tables: `profiles`, `weight_log`, `water_log`, `recipes`, `ingredients` (qty tex
 `is_alt` for "OR" substitutes), `steps`, `photos`, `grocery`, `diary`, `plan`, `foods` (calorie
 reference table), `notes`, `fridge` (bought food: location fridge/freezer/pantry, purchased_at,
 expires_at, expires_manual, frozen_at, kind, `meal` = homemade meal vs bought item, `package` = how it was bought: '' fresh, bag, frozen, can, jar, box), `autophoto` (which recipes the photo finder tried),
-`item_pref` (usual kind per item group, see Item kinds).
+`item_pref` (usual kind per item group, see Item kinds), `swap_always` (what a person always uses per swap group, see Ready swaps).
 
 Cart mode (per device, `S` key `gTick` = 'cart'): a tick only sets `grocery.checked` ("In the cart"). The receipt review (`scanGrocerySheet`, `opts.cart`) pre-ticks cart rows whose words match a receipt line (`sameFoodName`) and sends them as `cart` to `POST /api/fridge/bulk`, which deletes those checked rows in the same transaction and returns them as `cleared`; `POST /api/grocery/restore` puts them back for Undo.
 Fridge: `POST /api/grocery/{id}/to-fridge` moves a ticked item in one transaction. The use-by date
@@ -528,7 +528,7 @@ Sugar: `sugar_g` = all of it, `added_sugar_g` = the added part (natural = the re
 typed-in) get the added part from `server/sugar.py` (`added_share(name, group)`: keyword and food-group rules, 0 / 0.5 / 1;
 `fill()` sets the column and `per100`): `_sugar_foods` at every start (so a USDA re-import is covered), and on
 `/api/foods/label`, `POST/PUT /api/foods`, `/api/foods/online`. Online: FDC nutrient 539, OFF `added-sugars`. The label
-reader keeps "Includes Xg Added Sugars". `_backfill_estimates` re-estimated every recipe once (meta `sugar_v1`). The limit is
+reader keeps "Includes Xg Added Sugars". `_backfill_estimates` re-estimated every recipe once. The limit is
 `stats.added_sugar_g` (AHA: 25 g women, 36 g men; set even when the profile is incomplete); the diary card's `sbar`.
 `_diary_sugar` (add/update diary): a new recipe entry sent with its own calories (photo scan) takes sugar from the recipe;
 a sugar total with no added part gets `added_share(text)`.
@@ -538,12 +538,19 @@ kcal/macros, `used` matches with grams, `missed` items). Each ingredient is matc
 (cut/shape words like filet/crown dropped, a few aliases (`_ALIAS`) such as flour → all-purpose and Monterey Jack →
 "Cheese, monterey", ketchup → catsup, mint → spearmint, bean sprouts → mung bean sprouts, red pepper flakes → red/cayenne
 pepper, red/green bell pepper → sweet pepper, strip steak → top loin lean and fat, then fewer words; light/reduced/nonfat/
-fat free/spread versions, and "pulled pork in barbecue sauce", lose to the regular one unless asked for; a cup of heavy
+fat free/spread versions, and "pulled pork in barbecue sauce", lose to the regular one unless asked for. A food first has to
+be the thing itself: `_names_it` (the words are in what the food is, not further back: "half" isn't "Pork, leg, rump half"),
+and `_asks_more` leaves out special versions the ingredient doesn't name (`_SPECIAL`: gluten-free, breaded, a nut's butter; and
+the app's own generic foods when only half named, so "cashews" aren't cashew milk). One word left over from a longer name counts
+only when it's the food (`_HOW` words like "instant" or "green" never do). Only when that finds nothing, the rest. A cup of heavy
 cream is never weighed by USDA's "1 cup, whipped" measure unless the row says whipped;
 USDA group prefixes like "Fish," skipped; plain/raw beats prepared) and weighed by `_grams`: weights
 directly, cups/tbsp/tsp and counts (large, cloves, stalks) through the food's `portions`, a size in the
 unit ("24oz Can") or the food's typical `package` for a bare can. Nothing is guessed when no measure fits;
-items with no amount and water are skipped. A recipe is weighed with the shared foods plus its own household's
+items with no amount, water, and what's taken out again (`_STEEPED`: a cinnamon stick, bay leaves) are skipped. The food names
+are kept in memory per household (`_food_names`) until a food changes: triggers on `foods` count meta `foods_version` up.
+After a change to the matching, raise the meta key in `_backfill_estimates` (now `estimates_v2`): all recipes are worked out
+again once, in the background. `tools/swap_check.py` has the matches that must hold. A recipe is weighed with the shared foods plus its own household's
 (`_recipe_foods`), whoever opens it and in background work, so nobody else's food can change its stored `est_*`; what a person
 swaps in or adds (`mods`) is weighed with theirs. The app prefers typed-in values and scales by the stepper.
 Amounts are as eaten (`_as_eaten`, also in `mods_delta`): `ingredients.eaten` ('3 tbsp'; '0' = none) replaces the
@@ -563,9 +570,37 @@ delta on the recipe's own numbers (`_recipe_nutrition` = typed or estimated per 
 `mods_delta`): skips and swaps change the batch (÷ recipe servings × servings eaten), extras are on the plate
 (absolute). A swap with no amount keeps the original's; one that can't be weighed counts as no change
 (`missed`). `_apply_mods` feeds `_needs`, so Made it leaves skipped items, uses a swap's `fridge_id` row first,
-and the grocery list follows. `POST /api/diary` with a recipe and no `mods` applies the person's usual.
+and the grocery list follows. **No `mods` in a request means the person's own changes** (`_start_mods`: their usual for the
+recipe, then what they always use, see Ready swaps); an empty `mods` means as written. That goes for `POST /api/diary`,
+`/api/recipes/{id}/shop` and `/made`, `/api/plan`, `/api/plan/preview` and a planned meal that gets another recipe. A planned
+meal keeps the changes it was planned with (every-day ones too), whoever makes it; `exact: true` on `/api/plan/{id}/made` says
+the changes sent are the ones, also when there are none. No total goes below zero.
 App: `modsEditor` (shared by Edit meal, Log food and `changeSheet`), `state.cookMods[rid]` (seeded from the usual)
 for the recipe page and cook mode.
+
+Ready swaps (`server/swaps.py`: only rules and numbers, no database): `GROUPS` has 16 groups with their choices. Each choice has a
+food (by `source` and `source_id`, never an id), its amount against the group's usual one (`vol`, `wt`, or `each` for a piece), a
+note, and notes for steps (`use`, `bake`, `cook`) with the temperature it's safe at. `find` says which group an ingredient is in:
+the whole name has to match, so buttermilk or peanut butter aren't. `offers(r)` applies the group's rule to the recipe's title,
+category, ingredients and steps; every row with that name has to pass, and when in doubt nothing is offered. Add a made-up recipe to
+`tools/swap_rules_check.py` with each rule you change.
+`GET /api/recipes/{id}` adds `choices`: `{key: {group, label, ask, place, own, own_label, choices: [{item, qty, unit, food_id, pick, key,
+label, kind, temp, note, prep, kcal, steps}]}}` (`_row_choices`). A choice goes into `mods.swap` as it is, `pick` = "milk/oat"; `kcal` is the
+difference for one serving, worked out like `mods_delta`, so it's what gets logged. Amounts go by volume, weight or pieces as the row
+is written (`_choice_amount`), rounded to what a cook can measure. A row that can't be weighed gets no choices. `r.choices` never says
+what someone always uses.
+What a person always uses: `swap_always` (profile, group, choice), `GET`/`PUT /api/swaps/always`, own only. `_always_for` gives the swaps
+it makes in a recipe: only where that choice is offered and isn't the recipe's own. The order is this time > the recipe's usual > always >
+the recipe. Two marks travel with `mods` between the server and the app and are never stored with a meal: `swap[key].always` (comes from
+always; saving the usual leaves it out) and `own: [key]` (the recipe's own, no always here; kept only in `recipe_usual`). For someone
+else `GET /api/recipes/{id}/usual` has neither.
+The kitchen: with a `pick`, a kitchen row counts when `swaps.fits` says so: "Milk" is any dairy milk, "Whole milk" isn't the 2% someone
+picked. Ingredients without a pick match as before (`same_food`).
+Foods the USDA list lacks come from `server/seed_foods.py` (sources in its docstring), once each at a start (meta `seeded_foods`); a changed
+or deleted one stays that way. Search and matching rank them behind USDA's unless their whole name is asked for.
+App: `web/swaps.js` (also runs in Node) places the notes on the steps (`stepNotes`) and shortens long lists (`shown`). `choiceChips` draws the
+choices for `modsEditor` and `swapSheet` (the recipe page's button). Settings → What I always use lists and removes them. An older server
+sends no `choices`: no buttons then.
 
 Step phases: `steps.phase` is `prep`/`cook`/`finish` or '' (guess). `guessPhase` in `web/app.js` reads the
 first verb, then any cooking/prep/serving word; a step with no clue keeps the previous step's phase, and
@@ -748,6 +783,9 @@ Run them with an empty scratch folder after a change in their area; each prints 
   kitchen, stores and the Maps link reader. Google is a stand-in, nothing goes on the network.
 - `describe_check.py`: descriptions of recipes and foods (saving, length, copies, who sees them), a USDA re-import, a database without the
   column, and what a recipe page gives: its description and its steps without their numbers.
+- `swap_check.py`: ready swaps on a server: the calories each choice shows against what gets logged, what a person always uses in every place it
+  counts, which milk in the kitchen is used, and which food an ingredient is matched to. `usda_sample.json` has the USDA foods it needs.
+- `swap_rules_check.py` (no server) and `swaps_check.js` (Node): made-up recipes for where swaps are offered, amounts, and the notes on steps.
 - `recipeparse_check.js` (Node, no server): splitting long steps without losing a word or number, cleaning ingredient lines, and a pasted description.
 - `legacy_off_check.py`: the move to email sign-ins and `LEGACY_AUTH=0`; `--copy-of data\mealprep.db` rehearses it on a copy.
 

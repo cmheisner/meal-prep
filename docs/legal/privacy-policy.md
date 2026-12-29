@@ -18,6 +18,10 @@ only to calculate your targets and show your progress.
 **Kitchen and planning.** Recipes you create or save, grocery lists, the food in your kitchen with dates,
 meal plans and notes.
 
+**Choices you save for yourself.** The changes you usually make to a recipe, and what you always use in place
+of an ingredient (for example oat milk). What you always use is never shown to others as such. A meal you plan
+for the household does show the changes it is planned with.
+
 **Photos.** Photos you add to recipes or diary entries are stored on our servers. Photos you send to
 **Scan a photo** are described below.
 
@@ -81,7 +85,7 @@ We do not sell your information or share it for advertising.
 
 ## How long we keep it
 
-As long as your account exists. When you delete your account, your profile, diary, weight log and meal photos
+As long as your account exists. When you delete your account, your profile, diary, weight log, saved choices and meal photos
 are deleted right away, and leave our backups about 30 days later. If you are the last person in your household,
 its recipes, photos, kitchen, grocery lists and plans are deleted too. If others are still in it, the household
 keeps what belongs to all of you (recipes, their photos, food pictures, lists and plans), without your name.

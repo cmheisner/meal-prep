@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-12-29: Swaps in one tap
+
+- Ingredients with ready choices have a **Swap** button (a milk row says **Choose milk**): oat for whole milk, ground turkey for beef, a banana for the eggs. It is on the recipe page, in cook mode, in Log food and in Edit meal.
+- Sixteen groups: milk, butter, sugar, rice, bread and buns, pasta, cream, chicken, sour cream, mayonnaise, tortillas, cheddar, mozzarella, ground beef, bacon, and eggs in baking.
+- Each choice shows how many calories it adds or saves, and the recipe's calories change at once. The grocery list, Made it and the diary follow it, as other swaps do.
+- Amounts change where they have to: 3/4 as much honey as sugar, 1/4 cup of mashed banana for an egg.
+- A choice can bring a short note, shown with the ingredient and in cook mode on the step it changes: "Cook ground turkey to 165°F." Your saved steps stay as they are.
+- Swaps are offered only where they work. Custards, yeast doughs, candy and dishes about the ingredient itself don't get them. Searching for another ingredient still works everywhere.
+- **Always use this**: your own choice for a group, used in every recipe that offers it. A recipe's usual, or another choice this time, goes first. The recipe shows it's in use, with one tap back to its own. See and remove them in Settings, **What I always use**.
+- What you always use is private to you, off until you choose it, and never changes what's already logged.
+- Planning a recipe now starts with your changes for it (your usual, and what you always use). Before, a plan was always as written.
+- The kitchen: if you pick 2% milk, whole milk isn't used for it and 2% goes on the list. A kitchen row that only says "Milk" counts for any dairy milk.
+- Fourteen everyday foods added that the USDA list lacks: more carton milks, sourdough, chickpea pasta, low-carb tortillas, plant-based meat and cheese, zero-calorie sweetener.
+- Fixed: ingredients weighed as the wrong food. Romaine was taro leaves, sandwich bread a gluten-free brand, pepper was banana peppers, French fries were tortillas, half-and-half was pork leg, and 85% lean ground beef counted as 80%. Every recipe is worked out again once, at the first start.
+- Fixed: a swap could take a recipe's calories below zero.
+- New checks `tools/swap_check.py`, `tools/swap_rules_check.py` and `tools/swaps_check.js`. Cache v174. Server change: pull and restart `MealPrepAPI`.
+
 ## 2026-12-29: Receipts: misread prices
 
 - A 5 that looks like a 6 or 8 is now told apart. Digits that something else on the receipt proves right (a barcode that checks out, "5.99 less 1.00 is 4.99", weight × price) show what a 5 looks like in that receipt's print, and the other digits are compared with them.
