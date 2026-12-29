@@ -13,7 +13,8 @@
   const DEPTS = new Set(['GROCERY', 'PRODUCE', 'DAIRY', 'MEAT', 'MEATS', 'SEAFOOD', 'DELI', 'BAKERY', 'FROZEN',
     'FROZEN FOOD', 'FROZEN FOODS', 'GENERAL MERCHANDISE', 'HBC', 'HEALTH & BEAUTY', 'BEER & WINE', 'FLORAL',
     'NATURAL/ORGANIC', 'NATURAL FOODS', 'PREPARED FOODS', 'SPECIALTY CHEESE', 'BULK', 'SNACKS', 'BEVERAGES',
-    'HOUSEHOLD', 'PET', 'BABY', 'MISC', 'MISCELLANEOUS', 'DAIRY/FROZEN', 'MEAT/SEAFOOD']);
+    'HOUSEHOLD', 'PET', 'BABY', 'MISC', 'MISCELLANEOUS', 'DAIRY/FROZEN', 'MEAT/SEAFOOD', 'BAKE SHOP', 'CHEESE SHOP',
+    'DELI SHOP', 'MEAT SHOP', 'COFFEE SHOP']);
 
   // Receipt shorthand -> plain words. Brand prefixes (GNT = Giant brand) map to ''.
   const ABBR = {
@@ -55,6 +56,13 @@
     PIZ: 'pizza', PIZZ: 'pizza', ICE: 'ice', ICECRM: 'ice cream', 'ICE CRM': 'ice cream', WFL: 'waffles', WAFF: 'waffles',
     OG: 'organic', DK: 'dark', MXD: 'mixed', BRY: 'berry', BRRY: 'berry', BTTRMLK: 'buttermilk', BTRMLK: 'buttermilk',
     SHPHRD: 'shepherd', SLTD: 'salted', UNSLTD: 'unsalted', FD: 'freeze-dried', HIM: 'himalayan', BULK: '',
+    SMKD: 'smoked', CLSC: 'classic', STRSS: 'stress', LAV: 'lavender', RSTD: 'roasted', FRSTED: 'frosted', STRWBRY: 'strawberry',
+    SRDOUGH: 'sourdough', SSLT: 'sea salt', 'POT CHIPS': 'potato chips', SYGRT: 'yogurt', PLT: 'planet', DAR: 'dark', GARBANZ: 'garbanzo',
+    BACN: 'bacon', CHRY: 'cherry', SMKHS: 'smokehouse', CNLA: 'canola', EVOO: 'extra virgin olive oil', SPGSCE: 'spaghetti sauce', HTSC: 'hot sauce',
+    'BLDY MRY': 'bloody mary', PZZ: 'pizza', SPBF: 'spicy beef', JASMT: 'jasmati rice', JASM: 'jasmine', 'RC SLCT': 'riceselect', 'SAN GR': 'san giorgio', SPG: 'spaghetti',
+    A2: 'a2', MRY: 'mary', BLDY: 'bloody', PZ2: 'pizza', P2Z: 'pizza', P22: 'pizza', 'N PATH': "nature's path", 'BACK TO NAT': 'back to nature', HC: '', MERC: 'mercury',
+    HLMNS: 'hellmanns', PRGO: 'prego', CRPLLI: 'carapelli', NSCF: 'nescafe', 'GL ES': 'gold espresso', NSN: 'nissin', SMYNG: 'samyang', 'TACO RAM': 'taco ramen',
+    FRSK: 'friskies cat food', SCTBRT: 'scotch brite', ELLO: 'ellios', CNTNA: 'cantina', STYL: 'style', SALAME: 'salami', 'SS CHIP': 'sea salt chips',
     W: 'with', 'W/': 'with', '&': 'and', PKG: '', PK_: '', CT: '', EA: '', OZ: '', LB: '', BTL: '', CN: '', BX: '', BG: '', BAG: '', JAR: '', CAN: '',
   };
   // Size/count tokens to drop from names: 16OZ, 12CT, 1GAL, 2LB, 6PK, 32 FL.
@@ -78,8 +86,12 @@
     + 'chocolate coffee tea juice water soda sparkling seltzer frozen pizza ice waffles fries vegetables large white brown '
     + 'wheat whole grain organic fresh sliced shredded diced crushed chopped boneless thick thin cut lean extra natural '
     + 'unsalted salted plain vanilla strawberry original classic family pack value espresso berry mixed flapjack '
-    + 'pancake mix flavor extract navel sticks buttermilk dried dark flat flatbread multigrain pink himalayan nature back').split(' ');
+    + 'pancake mix flavor extract navel sticks buttermilk dried dark flat flatbread multigrain pink himalayan nature back sockeye smoked '
+    + 'sourdough potato chocolate covered cherries cherry bears gummy tart berries mini medley melons yellow red gala hass brioche '
+    + 'venison stick maple cider half gallon fire veggies san fran donut truffle goat salami sponge blue maya hive baker street '
+    + 'bun cream cookie tomato honey tea wild siete taco pate jalapeno bell dog apple low skipjack chana garbanzo circle').split(' ');
   const VSET = new Set(VOCAB);
+  const KNOWN = new Set(Object.values(ABBR).join(' ').split(' ')); // what shorthand turns into
   // Misread shorthand one letter off ("CHAC" -> CHOC): same length and first letter, one key only.
   const AKEYS = Object.keys(ABBR).filter((k) => /^[A-Z]{4,}$/.test(k));
   function abbrNear(w) {
@@ -96,6 +108,16 @@
     const n = m[1].trim().replace(/S/g, '5').replace(/B/g, '8').replace(/[bh]/g, '5').replace(/^\./, '0.').replace(/\.$/, '');
     return /^\d+(\.\d+)?$/.test(n) && Number(n) > 0 && Number(n) < 1000 ? `${Number(n)} oz` : '';
   }
+  // The rest of a wrapped name when it is only its size, with "oz" read as digits: "8.2502" = 8.25oz, "15,202" = 15.2oz,
+  // "11202" = l12oz (the l ends the word before it).
+  function tailFix(t) {
+    t = t.replace(/^(\d+[.,]) (?=\d)/, '$1');
+    if (/^[coO0][zZ2]$/.test(t)) return 'oz';
+    const m = t.match(/^([.,]?\d[\d.,]*)\s?[0oOcC][2zZ]\.?$/) || t.match(/^([.,]?\d[\d.,]*)c2$/);
+    if (!m) return t;
+    const n = m[1].replace(',', '.');
+    return (/^1\d\d$/.test(n) && n !== '128' ? 'l' + n.slice(1) : n) + 'oz';
+  }
   // A squashed word with at most one misread letter -> two grocery words ("milkihole" -> "milk whole").
   function segment(w) {
     if (w.length < 7 || VSET.has(w)) return null;
@@ -108,7 +130,7 @@
     return best ? [best[0], best[1]] : null;
   }
   function splitSquashed(s) {
-    s = s.replace(SIZE_END, '');
+    s = s.replace(SIZE_END, '').replace(/([a-z])[\dSBb]+pk$/, '$1');
     if (!/[a-z]/.test(s)) return s;
     return s.replace(/([A-Za-z])\.(?=[A-Za-z\d])/g, '$1 .').replace(/([a-z])([A-Z])/g, '$1 $2')
       .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').replace(/(\d)([A-Z][a-z])/g, '$1 $2').replace(/([A-Za-z]{2,})(\d)/g, '$1 $2');
@@ -123,8 +145,8 @@
   // strict: the name was printed in mixed case (not shorthand), so brand words ("Back", "Valley") stay as they
   // are: only one-letter misreads are fixed.
   function fixWord(w, last, strict) {
-    if (VSET.has(w) || w.length < 2) return w;
-    if (last) { const f = VOCAB.find((v) => v.startsWith(w) && v.length > w.length); if (f) return f; } // cut short
+    if (VSET.has(w) || KNOWN.has(w) || w.length < 2) return w;
+    if (last && w.length > 2) { const f = VOCAB.find((v) => v.startsWith(w) && v.length > w.length); if (f) return f; } // cut short
     if (w.length < 4) return w;
     if (strict) return VOCAB.find((v) => Math.abs(v.length - w.length) <= (w.length >= 5 ? 1 : 0) && dist(w, v) === 1) || w;
     // One letter off, or two when the first letter agrees (OCR rarely gets every letter of a word wrong).
@@ -143,11 +165,11 @@
     return w;
   }
 
-  const money = (s) => Number(String(s).replace(',', '.'));
+  const money = (s) => Number(String(s).replace(/[,:]/, '.'));
   // The name part of an item line: before the item code / price, without leading codes and stray marks.
   function nameOf(line) {
     const t = line.split(' ');
-    const cut = t.findIndex((x, i) => i > 0 && (/^\d{4,}$/.test(x) || /^\$?\d+[.,]\d{2}$/.test(x)));
+    const cut = t.findIndex((x, i) => i > 0 && (/^\d{4,}$/.test(x) || /^\$?\d+[.,:]\d{2}$/.test(x)));
     let n = (cut > 0 ? t.slice(0, cut) : t);
     while (n.length && /^[^A-Za-z]*$/.test(n[0])) n.shift();             // leading item code or OCR crumbs
     while (n.length > 1 && (/^[^A-Za-z]*$/.test(n[n.length - 1]) || /^[A-Za-z]$/.test(n[n.length - 1]))) n.pop(); // price, tax flag
@@ -158,8 +180,9 @@
     let s = ' ' + splitSquashed(raw.trim()).toUpperCase().replace(/[^A-Z0-9%&/'. -]/g, ' ').replace(/\s+/g, ' ') + ' ';
     // two-word shorthands first
     for (const k of Object.keys(ABBR)) if (k.includes(' ')) s = s.replace(new RegExp(' ' + k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ' ', 'g'), ' ' + ABBR[k] + ' ');
-    const toks = s.trim().split(' ').filter(Boolean);
+    const toks = s.trim().split(' ').filter(Boolean).map((w) => w.replace(/^([A-Z]{4,})\d[\d.]*[A-Z]{0,2}$/, '$1')); // "EVOO16.9Z"
     const words = toks.flatMap((w, i) => {
+      if (/^[a-z]/.test(w)) return [w]; // spelled out already, just above
       if (SIZE.test(w) || /^\d+\/\d+$/.test(w) || /^[.'/-]+$/.test(w)) return [];
       const key = w.replace(/[.']+$/, '').replace(/^[.'/-]+/, '');
       if (Object.prototype.hasOwnProperty.call(ABBR, key)) return ABBR[key] ? [ABBR[key]] : [];
@@ -200,13 +223,38 @@
     return '';
   }
   const TOTALS = /\b(SUB ?TOTAL|SUB ?\/ ?T|SUBTTL|S\/?TTL|TTL|TOTAL|TOTA|BALANCE|BAL DUE|AMOUNT DUE|ROUND ?UP|NON-?PRO)/;
-  const PRICE_END = /\s\$?(\d{1,4}[.,]\d{2})\s*[A-Z*#]{0,3}$/;
+  const PRICE_END = /\s\$?(\d{1,4}[.,:]\d{2})(?!\d)(?:\s?\.?[A-Z*#£€§¢]{0,3})(?:\s+[^\w\s]+|\s+\S)?$/;
   const CODE_FIRST = /^\W{0,3}\d{4,}\s+\S*[A-Za-z]/; // "813267020007  A2MilkWhole59oz  9.98 E"
-  function parseReceipt(text) {
+  // "0.41 lb @ $26.99/lb", with the @ or the first 0 maybe misread ("C.47 lb 8 $14.99/lb") -> the weight and the rate.
+  const WEIGHT = /([\dCOG]*\d?[.,]\d+)\s*(LBS?|KG)\b(?:\s*@(?:\s*[$§S]?\s?(\d+[.,]\d{2})(?!\d))?|\s*\S?\s*[$§]\s?(\d+[.,]\d{2})(?!\d))/;
+  const weightOf = (s) => money(s.replace(/^[COG€]+(?=[.,])/, '0').replace(/^(?=[.,])/, '0'));
+  // A code that can't be a misread: a UPC that passes its check digit, or a produce sticker number.
+  function goodCode(c) {
+    if (/^9?[34]\d{3}$/.test(c || '')) return true;
+    if (!/^\d{12}$/.test(c || '')) return false;
+    return [...c].reduce((t, d, i) => t + Number(d) * (i % 2 ? 1 : 3), 0) % 10 === 0;
+  }
+  const cents = (n) => Math.round(n * 100) / 100;
+  // Squashed names have no space before a small letter, so one there is the reader's ("Val leyShphrd"). A size stuck to
+  // its word: "stickloz" = 1 oz, "Chanal0oz" = 10 oz, "almondoz" = 4 oz.
+  function joined(n) {
+    if (!/[a-z]{2}/.test(n)) return n;
+    return n.replace(/([a-z]) ?I(?=k)/g, '$1l').replace(/([A-Za-z]) (?=[a-z])/g, '$1').replace(/^AZ(?=Mi)/, 'A2').replace(/[lI]0oz$/, '10oz').replace(/([a-z]{2})[lI]oz$/, '$11oz').replace(/([a-z]{3})doz$/, '$14oz');
+  }
+  // One reading of a receipt -> its lines as items, not yet added up (finish does that). sure: the price agrees with
+  // something else printed (weight x rate, count x price, regular less saved, line less savings = "price you pay").
+  function parseLines(text) {
     const lines = text.split(/\r?\n/).map((l) => l
-      .replace(/([A-Za-z]) ?\| ?(?=[a-z])/g, '$1l').replace(/^\| ?(?=[a-z])/, 'l') // "Mi |kWhole" -> "MilkWhole"
+      .replace(/([A-Za-z])\|(?=\d)/g, '$11').replace(/([A-Za-z]) ?\| ?(?=[a-z])/g, '$1l').replace(/^\| ?(?=[a-z])/, 'l') // "Mi |kWhole" -> "MilkWhole"
+      .replace(/(\d[.,]\d{2})[~¬—–]\s?(?=[A-Z]?\W*$)/, '$1-')                         // "0.80~F" is "0.80-F"
+      .replace(/(\s\d{1,3}\.\d{2})[17]{1,2}$/, '$1')                                // "6.7971": the T after a taxed price
       .replace(/(\d)\s*[Il1|]b\b/g, '$1 lb')                                          // "0.41 Ib @", "0.42 1b @"
-      .replace(/[|_~`“”‘’"«»¢©®{}\[\]]/g, ' ').replace(/\s+/g, ' ').trim()).filter(Boolean);
+      .replace(/[|_~`“”‘’"«»¢©®{}\[\]]/g, ' ').replace(/\s+/g, ' ').trim()
+      .replace(/^\S{1,2}\s+(?=\d{5,}\s+\S*[A-Za-z(])/, '')                             // a speck before the item code
+      .replace(/(\d[.,:]) (?=\d{2}\b)/g, '$1').replace(/(\d) (?=[.,]\d{2}\b)/g, '$1') // "1, 00", "5 .99"
+      .replace(/^(\d{4,}\s+)?[0OCGc(][G6C]\s+(?=[A-Z][a-z]{2})/, '$1OG ').replace(/^(\d{4,}\s+)?06\s+(?=[A-Z][a-z]{2})/, '$1OG ') // "0G Apples", "(G Apples"
+      .replace(/^(?!\d{5})\S{1,8}( \S{1,8})?\s+[0OCGc(]G\s+(?=[A-Z][a-z]{2})/, 'OG ')                 // its code unreadable
+      ).filter(Boolean);
     // Items sit between the header (store, address, date/time line) and the totals.
     let start = lines.findIndex((l, i) => i < lines.length * 0.6 && (/\d{1,2}[/-]\d{1,2}[/-]\d{2}/.test(l) || /\d{1,2}[:.]\d{2} ?[AP]M/i.test(l)));
     start = start < 0 ? 0 : start + 1;
@@ -223,35 +271,44 @@
     let blk = false;    // still in the last item's lines (its weight, count, savings, regular price)
     let sum = 0;        // the line prices so far
     const add = (name, qty, raw) => {
-      const base = nameOf(name), n = cleanName(base), p = (raw.toUpperCase().match(PRICE_END) || [])[1];
+      const base = joined(nameOf(name)), n = cleanName(base), p = (raw.toUpperCase().match(PRICE_END) || [])[1];
       if (n && /[a-z]{3}/.test(n)) {
         const it = { name: n, qty, raw, base };
         if (p) { it.price = money(p); sum += it.price; }
         // The item's code: UPC first on co-op receipts, or a long code after the name.
         const c = raw.match(/^\W{0,3}(\d{4,14})\s/) || raw.match(/\s(\d{11,13})(?=\s|$)/);
         if (c) it.code = c[1];
+        if (/^9[34]\d{3}$/.test(it.code || '') && !/\borganic\b/.test(it.name)) it.name = 'organic ' + it.name;
         items.push(it);
       }
       return n;
     };
     const last = () => items[items.length - 1];
+    const near = (a, b) => Math.abs(a - b) < 0.015;
+    // The totals print the same amount over and over, so a misread TOTAL line is one whose amount comes again below.
+    const again = (i, amt) => body.slice(i + 1, i + 7).some((l) => near(money((l.toUpperCase().match(PRICE_END) || [])[1] || 0), amt));
     // "2 @ 4.99" after an item whose line price is 9.98 belongs to that item.
     const fitsLast = (n, unit) => items.length && !last().qty && last().price && unit && Math.abs(n * unit - last().price) < 0.015;
     for (let i = 0; i < body.length; i++) {
       const line = body[i], U = line.toUpperCase(), was = after;
       after = false;
       if (TOTALS.test(U) && !/[A-Z]{3,}.*\s\d{4,}\s/.test(U)) { if (items.length) break; else continue; } // items are above the totals
-      const weight = U.match(/(\d+[.,]\d+)\s*(LB|LBS|KG)\b\s*@/);
+      const weight = U.match(WEIGHT);
       if (weight) {
-        const q = `${money(weight[1])} ${weight[2].toLowerCase().replace('lbs', 'lb')}`;
-        const before = line.slice(0, weight.index).trim();
+        const q = `${weightOf(weight[1])} ${weight[2].toLowerCase().replace('lbs', 'lb')}`;
+        const before = line.slice(0, weight.index).trim(), rate = weight[3] || weight[4] || '0';
+        // "$3.99" read as "33.99" or "93.99"
+        const cost = weightOf(weight[1]) * money(!/[$§]/.test(weight[0]) && /^[3589]\d[.,]/.test(rate) ? rate.slice(1) : rate);
         if (/[A-Za-z]{3}/.test(before)) add(before, q, line);
         else if (pending) add(pending, q, pending + ' / ' + line);
-        else if (items.length && !last().qty) {
+        // (a weight after a packaged item, or that would cost something else entirely, belongs to a line that wasn't read)
+        else if (items.length && !last().qty && !(codeFirst && /^[013-9]\d{10,}$/.test(last().code || '')) && !(cost && last().price != null && Math.abs(cost - last().price) > last().price * 0.4)) {
           last().qty = q;
           const p = U.match(PRICE_END); // Giant: the weighed item's price is on its weight line
           if (p && last().price == null) { last().price = money(p[1]); sum += last().price; }
         }
+        if (items.length && last().qty === q && last().price != null && cost && near(cost, last().price)) last().sure = true;
+        if (items.length && last().qty === q && cost) last().cost = cents(cost);
         pending = null; continue;
       }
       const multi = U.match(/^(\d+)\s*@\s*\$?\d/) || U.match(/\b(\d+)\s*@\s*\$?\d+[.,]\d{2}/);
@@ -261,45 +318,64 @@
         const n = Number(multi[1]), total = /\d[.,]\d{2}.*\s\$?\d+[.,]\d{2}\s*[A-Z*]{0,2}$/.test(U);
         const unit = money((U.match(/@\s*\$?(\d+[.,]\d{2})/) || [])[1] || 0);
         if (pending) { add(pending, String(n), pending + ' / ' + line); pending = null; }
-        else if (fitsLast(n, unit)) last().qty = String(n);
+        else if (fitsLast(n, unit)) { last().qty = String(n); last().sure = true; }
         else if (total && items.length && !last().qty && last().multiOk) last().qty = String(n);
-        else mult = String(n);
+        else if (codeFirst && items.length && !last().qty && last().price == null && unit) { last().qty = String(n); last().price = cents(n * unit); sum += last().price; }
+        else if (!codeFirst) mult = String(n); // there it always comes after its item
         continue;
       }
-      // "2 @ 4.99" with the @ read as 0 or 8: "204.99", "28250". Only taken when the sum fits.
-      const mis = U.match(/^(\d)\s?[08]\s?\$?(\d{1,3})[.,]?(\d{2})$/);
-      if (mis && fitsLast(Number(mis[1]), money(mis[2] + '.' + mis[3]))) { last().qty = mis[1]; continue; }
+      // "2 @ 4.99" with the @ read as a digit or two: "204.99", "28250", "2682.50". Only taken when the sum fits the
+      // item above, or the one below.
+      const digits = U.replace(/\D/g, ''), mis = /^\d{4,6}$/.test(digits) && !/[A-Z]{2}/.test(U) && misMulti(digits);
+      if (mis) {
+        const m = mis.find(([n, u]) => fitsLast(n, u));
+        if (m) { last().qty = String(m[0]); last().sure = true; continue; }
+        const below = money(((body[i + 1] || '').toUpperCase().match(PRICE_END) || [])[1] || 0), b = below && mis.find(([n, u]) => near(n * u, below));
+        if (b) { mult = String(b[0]); continue; }
+      }
       if (/\d-\s*[A-Z]{0,2}$/.test(U) || /^-/.test(U) || /\s-\$?\d+[.,]\d{2}\b/.test(U) || /\d\s*%\s*OFF\b/.test(U)) { // savings / refunds
         // Taken off the item above ("20% OFF -2.21", "BONUS SAVINGS 1.00-"): what was paid is less, the line price was the regular one.
-        const m = U.match(/(\d+[.,]\d{2})-\s*[A-Z]{0,2}$/) || U.match(/-\s?\$?(\d+[.,]\d{2})\b/);
+        const m = U.match(/(\d+[.,:]\d{2})-\s*[A-Z]{0,2}$/) || U.match(/-\s?\$?(\d+[.,]\d{2})\b/) || U.match(/%\s*OFF\s+\$?(\d+[.,]\d{2})$/);
         if (m && blk && last().price > money(m[1])) {
           if (last().regular == null) last().regular = last().price;
-          last().price = Math.round((last().price - money(m[1])) * 100) / 100;
+          if (last().cost) last().cost = near(last().cost, last().price) ? cents(last().cost - money(m[1])) : undefined;
+          last().sure = false; last().price = cents(last().price - money(m[1]));
         }
         pending = null; continue;
       }
       if (/PRICE/.test(U) || /\b\d+\s*\/\s*[$%S]\d/.test(U)) { // "Reg. Price:6.99 You Saved:3.00", "2/$5"
         const m = U.match(/REG\.?\s*PRICE\s*:?\s*\$?(\d+[.,]\d{2})/);
-        if (m && blk && last().price && money(m[1]) > last().price) last().regular = money(m[1]);
+        if (m && blk && last().price && money(m[1]) > last().price) {
+          last().regular = money(m[1]);
+          const saved = U.match(/SAVED\s*:?\s*\$?(\d+[.,]\d{2})/);
+          if (saved && near(last().regular - money(saved[1]), last().price)) last().sure = true;
+        }
+        const pay = U.match(/YOU P[AR]Y\b.*?(\d+[.,]\d{2})/); // Giant prints what is left after the savings
+        if (pay && blk && last().price == null) { last().price = money(pay[1]); sum += last().price; }
+        else if (pay && blk && near(money(pay[1]), last().price)) last().sure = true;
+        else if (pay && blk && money(pay[1]) < (last().regular ?? last().price)) last().pay = money(pay[1]);
         pending = null; continue;
       }
       if (SKIP.test(U)) { pending = null; blk = false; continue; }
       // The rest of a wrapped name: "CascadianNSMxdBryCerea" + "l12oz", "Bulk Org Dk Choc" + "Espresso Beans".
       // Not when a priced weight line follows (Giant prints a weighed item's name, then "2.31 lb @ 0.59 /lb 1.36").
-      if (codeFirst && was && !CODE_FIRST.test(line) && !PRICE_END.test(U) && /[A-Za-z]/.test(line) && /^[A-Za-z0-9.,' -]+$/.test(line)
+      const rest = tailFix(line.replace(/^[^A-Za-z0-9.]+|[^A-Za-z0-9.)]+$/g, '').replace(/^\S\s+(?=[A-Za-z0-9]{2})/, '')
+        .replace(/^([a-z]{1,2}) (?=[a-z])/, '$1').replace(/(oz) \S{1,3}$/i, '$1'));
+      if (codeFirst && was && !/(^|\s)[O0CG(]G\s[A-Z]/.test(line) && !CODE_FIRST.test(line) && !PRICE_END.test(U) && /[A-Za-z]/.test(rest) && /^[A-Za-z0-9.,'\/() -]+$/.test(rest)
         && !(body[i + 1] && /\bLBS?\b\s*@/i.test(body[i + 1]) && PRICE_END.test(body[i + 1].toUpperCase()))) {
         const it = last(), tail = it.base.split(' ').pop();
-        it.base += (tail.length >= 12 ? '' : ' ') + line;
+        it.base = joined(it.base + (tail.length >= 12 ? '' : ' ') + rest);
         it.raw += ' / ' + line;
         const n = cleanName(it.base);
-        if (n) it.name = n;
+        if (n) it.name = /^9[34]\d{3}$/.test(it.code || '') && !/\borganic\b/.test(n) ? 'organic ' + n : n;
         after = true; continue;
       }
       if (!/[A-Z]{3}/.test(U)) { pending = null; continue; }
       if (DEPTS.has(U.replace(/[^A-Z/& ]/g, '').trim())) { pending = null; blk = false; continue; }
-      const price = U.match(PRICE_END), coded = /[A-Z]{2,}.*\s\d{4,}(\s|$)/.test(U) || CODE_FIRST.test(line);
+      const price = U.match(PRICE_END), coded = /[A-Z]{2,}.*\s\d{4,}(\s|$)/.test(U) || CODE_FIRST.test(line) || (codeFirst && /^OG [A-Z][a-z]/.test(line));
       // The totals, even when the word itself is misread: a line costing about as much as everything above.
-      if (price && !coded && items.length >= 3 && Math.abs(money(price[1]) - sum) <= Math.max(1.5, sum * 0.12)) break;
+      if (price && !coded && items.length >= 3 && Math.abs(money(price[1]) - sum) <= Math.max(1.5, sum * 0.12) && again(i, money(price[1]))) break;
+      if (codeFirst && !price && !coded) { pending = null; continue; } // every item there has a code or a price
       if (price || coded || start > 0) {
         const n = add(line, mult, line);
         if (n && items.length && last().raw === line) { last().multiOk = !mult; after = blk = true; }
@@ -309,11 +385,38 @@
       pending = /^[A-Z0-9 %&/'.-]{4,}$/.test(U) && !/\d{3,}/.test(U) ? line : null;
       blk = false;
     }
+    for (const it of items) { it.size = sizeOf(it.base); delete it.multiOk; delete it.base; }
+    return { date: parseDate(text), store: storeOf(lines.slice(0, Math.max(0, start - 1)).slice(0, 6)), items, ...sums(lines) };
+  }
+  // What the receipt says it all came to: the amount on most of its total and payment lines, and the part of it that
+  // isn't items (tax, a round-up gift).
+  function sums(lines) {
+    const seen = {};
+    let extra = 0;
+    for (const l of lines) {
+      const U = l.toUpperCase(), m = U.match(PRICE_END) || U.match(/\s\$(\d+[.,]\d{2})$/);
+      if (!m) continue;
+      const v = money(m[1]);
+      if (/^\W*(SALES )?TAX\b|ROUND ?UP/.test(U)) { extra += v; continue; }
+      if (/TOTAL|BALANCE|CREDIT|DISCOVER|VISA|MASTER ?CARD|AMEX|DEBIT|PAYMENT|TENDER|AMOUNT/.test(U) && !/SAV|ITEMS/.test(U) && v > 0) seen[v] = (seen[v] || 0) + 1;
+    }
+    const best = Object.entries(seen).sort((a, b) => b[1] - a[1] || b[0] - a[0])[0];
+    return { total: best && best[1] > 1 ? Number(best[0]) : null, extra: cents(extra) };
+  }
+  // "282.79", "2682.50" -> the ways it can be "2 @ 2.79", "2 @ 2.50": [[2, 2.79], [2, 82.79]]
+  function misMulti(d) {
+    const out = [];
+    for (let k = 3; k <= 4 && k < d.length; k++) if (d[0] > 0) out.push([Number(d[0]), Number(d.slice(-k)) / 100]);
+    return out;
+  }
+  const addsUp = (items, r) => r.total != null && items.length > 0 && items.every((i) => i.price != null)
+    && Math.abs(items.reduce((t, i) => t + i.price, 0) + r.extra - r.total) < 0.005;
+  // Same product twice: one row. Amounts as the kitchen keeps them.
+  function finish(items) {
     // Same product twice on a receipt (scanned two at a time): one row with the count added up.
     const merged = [];
     for (const it of items) {
-      it.size = sizeOf(it.base);
-      delete it.multiOk; delete it.base;
+      delete it.sure; delete it.cost; delete it.pay;
       const same = merged.find((m) => m.name === it.name);
       if (same && /^\d*$/.test(same.qty) && /^\d*$/.test(it.qty)) {
         same.qty = String((Number(same.qty) || 1) + (Number(it.qty) || 1));
@@ -327,8 +430,88 @@
       it.count = Number(it.qty) || 1;
       it.qty = it.size ? `${it.count} × ${it.size} each` : `${it.count} each`;
     }
-    return { date: parseDate(text), store: storeOf(lines.slice(0, Math.max(0, start - 1)).slice(0, 6)), items: merged };
+    return merged;
   }
+  // Several readings of the same receipt (each gets other letters wrong) -> one. Lines are paired up in order, then each
+  // part of a line is what most readings say; a price or code that checks out counts for more. The printed total settles the rest.
+  const letters = (s) => String(s).toUpperCase().replace(/[^A-Z0-9]/g, '');
+  function alike(a, b) { // 0..1, by pairs of letters
+    const P = (s) => { const m = new Map(); for (let i = 0; i < s.length - 1; i++) m.set(s.slice(i, i + 2), (m.get(s.slice(i, i + 2)) || 0) + 1); return m; };
+    const A = P(letters(a)), B = P(letters(b));
+    let same = 0, all = 0;
+    for (const [k, n] of A) { same += Math.min(n, B.get(k) || 0); all += n; }
+    for (const n of B.values()) all += n;
+    return all ? (2 * same) / all : 0;
+  }
+  function pairScore(slot, it) {
+    return Math.max(...slot.map((o) => alike(o.raw, it.raw) * 3 + (o.price != null && o.price === it.price ? 1 : 0) + (o.code && o.code === it.code ? 1 : 0))) - 1.5;
+  }
+  function vote(list) { // [[value, weight]] -> values, best first
+    const m = new Map();
+    for (const [v, w] of list) if (v !== undefined && v !== null && v !== '') m.set(v, (m.get(v) || 0) + w);
+    return [...m].sort((a, b) => b[1] - a[1]);
+  }
+  const wordy = (name) => { const w = name.split(' '); return w.filter((x) => VSET.has(x) || KNOWN.has(x)).length / w.length; };
+  function combine(reads) {
+    reads = reads.filter((r) => r.items.length);
+    if (!reads.length) return null;
+    let slots = [];
+    for (const r of reads) {
+      const n = slots.length, m = r.items.length, S = Array.from({ length: n + 1 }, () => new Float64Array(m + 1)), P = [];
+      for (let i = 1; i <= n; i++) { P[i] = []; for (let j = 1; j <= m; j++) { P[i][j] = pairScore(slots[i - 1], r.items[j - 1]); S[i][j] = Math.max(S[i - 1][j], S[i][j - 1], S[i - 1][j - 1] + P[i][j]); } }
+      const out = [];
+      let i = n, j = m;
+      while (i || j) {
+        if (i && j && P[i][j] > 0 && S[i][j] === S[i - 1][j - 1] + P[i][j]) out.push([...slots[--i], r.items[--j]]);
+        else if (j && (!i || S[i][j] === S[i][j - 1])) out.push([r.items[--j]]);
+        else out.push(slots[--i]);
+      }
+      slots = out.reverse();
+    }
+    const one = reads.length === 1;
+    const rows = slots.map((v) => {
+      const code = (vote(v.map((x) => [x.code, goodCode(x.code) ? 4 : 1]))[0] || [])[0];
+      // weight x rate, or "price you pay", also speaks for a price nobody read right
+      const prices = vote(v.flatMap((x) => [[x.price, x.sure ? 3 : 1], [x.cost, v.filter((y) => y.cost === x.cost).length > 1 ? 1.5 : 0.9], [x.pay, 0.9]]));
+      const held = v.some((x) => x.sure && x.price === prices[0][0]) || v.filter((x) => x.cost === (prices[0] || [])[0]).length > 1; // not the total's to change
+      const names = vote(v.map((x) => [x.name, 1 + 2 * wordy(x.name) + 0.4 * x.name.split(' ').length * wordy(x.name)])), best = v.find((x) => x.name === names[0][0]);
+      const it = { name: best.name, raw: best.raw, qty: (vote(v.map((x) => [x.qty || '1', x.sure ? 3 : /lb|kg/.test(x.qty) ? 2 : 1]))[0] || [''])[0], size: (vote(v.map((x) => [x.size, 1]))[0] || [''])[0] };
+      if (prices.length) it.price = prices[0][0];
+      if (code) it.code = code;
+      const reg = vote(v.map((x) => [x.regular > it.price ? x.regular : null, x.sure ? 3 : 1]))[0];
+      if (reg) it.regular = reg[0];
+      return { it, prices, held, real: one || v.length > 1 || (goodCode(code) && it.price != null) || v[0].sure };
+    });
+    const total = (vote(reads.map((r) => [r.total, 1]))[0] || [null])[0];
+    const extras = vote(reads.map((r) => [r.extra, r.extra ? 1 : 0.5])), extra = extras.length ? extras[0][0] : 0;
+    // A tax or round-up nobody read twice the same way can't vouch for the prices.
+    const loose = reads.length > 1 && extras.some(([v]) => v) && !(extra && extras[0][1] >= 2);
+    const keep = rows.filter((r) => r.real), res = { total, extra };
+    // The same line twice, one of the prices unreadable: it's the other one's.
+    keep.forEach(({ it }, i) => {
+      const twin = it.price == null && [keep[i - 1], keep[i + 1]].find((r) => r && r.it.price != null && r.it.name === it.name && r.it.qty === it.qty && !/lb|kg/.test(it.qty));
+      if (twin) it.price = twin.it.price;
+    });
+    // A store name only one of several readings came up with is a guess at a logo.
+    const stores = reads.map((r) => r.store).filter(Boolean), names = stores.filter((a) => reads.length < 3 || stores.filter((b) => alike(a, b) > 0.6).length > 1);
+    if (total != null && !addsUp(keep.map((r) => r.it), res)) settle(keep, res);
+    return { ...res, loose, date: (vote(reads.map((r) => [r.date, 1]))[0] || [''])[0], store: (vote(names.map((n) => [n, 1]))[0] || [''])[0], items: keep.map((r) => r.it) };
+  }
+  // The prices don't add up: take another reading of one line when that makes them. Only one line, and only when a single
+  // line can do it: with more to choose from some wrong set always fits. A price nobody read stays empty.
+  function settle(rows, res) {
+    if (rows.some((r) => r.it.price == null)) return;
+    const off = cents(res.total - res.extra - rows.reduce((t, r) => t + r.it.price, 0));
+    const fits = rows.filter((r) => !r.held).flatMap((r) => r.prices.slice(1).filter(([p, w]) => w >= r.prices[0][1] / 2 && cents(p - r.it.price) === off).map(([p]) => [r, p]));
+    if (fits.length === 1) fits[0][0].it.price = fits[0][1];
+  }
+  // Texts of the same receipt -> { date, store, items, total, adds }. adds: the prices come to the printed total.
+  function readTexts(texts) {
+    const r = combine(texts.map(parseLines)) || { date: '', store: '', items: [], total: null, extra: 0 };
+    const adds = !r.loose && addsUp(r.items, r);
+    return { date: r.date || parseDate(texts[0] || ''), store: r.store, total: r.total, adds, items: finish(r.items) };
+  }
+  const parseReceipt = (text) => readTexts([text]);
 
   // Browser: load Tesseract.js once (from the CDN, ~3 MB the first time, then cached) and read the image.
   let loading = null;
@@ -444,9 +627,8 @@
   }
 
   // A photo taken sideways (or upside down) reads as nothing, so when a read comes back thin, the other ways
-  // round are looked at small and the best is read again. tall (receipts): a photo wider than tall is taken
-  // as sideways and looked at both ways round first.
-  async function readText(file, onProgress, tall = false) {
+  // round are looked at small and the best is read again. (Receipts have their own way: readReceipt.)
+  async function readText(file, onProgress) {
     const T = await loadOcr();
     const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => null);
     let base = 0, span = 1; // which part of the progress bar the current read fills
@@ -457,20 +639,13 @@
       await worker.setParameters({ preserve_interword_spaces: '1', tessedit_pageseg_mode: '4' });
       const read = async (img, b, s) => { base = b; span = s; return (await worker.recognize(img)).data.text; };
       if (!bmp) return await read(file, 0, 1);
-      const look = async (turns, b, s) => {
-        let best = { q: turns[0], score: -1 };
-        for (let i = 0; i < turns.length; i++) {
-          const score = textScore(await read(prepImage(bmp, turns[i], 0.6), b + (s * i) / turns.length, s / turns.length));
-          if (score > best.score) best = { q: turns[i], score };
-        }
-        return best;
-      };
-      const sideways = tall && bmp.width > bmp.height * 1.15;
-      const q = sideways ? (await look([1, 3], 0, 0.3)).q : 0;
-      const text = await read(prepImage(bmp, q), sideways ? 0.3 : 0, sideways ? 0.7 : 1);
-      const score = textScore(text);
+      const text = await read(prepImage(bmp), 0, 1), score = textScore(text);
       if (score >= 12) return text;
-      const other = await look([0, 1, 2, 3].filter((t) => t !== q && !(sideways && t % 2)), 0.5, 0.25);
+      let other = { q: 0, score: -1 };
+      for (const q of [1, 2, 3]) {
+        const n = textScore(await read(prepImage(bmp, q, 0.6), 0.5 + (q - 1) / 12, 1 / 12));
+        if (n > other.score) other = { q, score: n };
+      }
       if (other.score <= score) return text;
       return await read(prepImage(bmp, other.q), 0.75, 0.25);
     } finally { worker.terminate(); }
@@ -505,11 +680,186 @@
   }
   async function readList(file, onProgress) { return parseList(await readText(file, onProgress)); }
 
-  async function readReceipt(file, onProgress) {
-    const text = await readText(file, onProgress, true);
-    return { text, ...parseReceipt(text) };
+  // ---- a photo of a receipt: find the paper, turn it upright, enlarge it, flatten its curl, read it a few ways.
+  // The paper: the biggest patch that is bright in its darkest colour (wood and skin are not, paper is) -> its box in
+  // the photo, or the whole photo when there is no such patch (a screenshot).
+  function paperBox(bmp) {
+    const k = 400 / Math.max(bmp.width, bmp.height), w = Math.max(1, Math.round(bmp.width * k)), h = Math.max(1, Math.round(bmp.height * k));
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    g.drawImage(bmp, 0, 0, w, h);
+    const px = g.getImageData(0, 0, w, h).data, v = new Uint8Array(w * h), hist = new Array(256).fill(0);
+    for (let i = 0; i < v.length; i++) { v[i] = Math.min(px[i * 4], px[i * 4 + 1], px[i * 4 + 2]); hist[v[i]]++; }
+    // Otsu's threshold: the split of dark and bright that keeps each side most alike.
+    let all = 0, below = 0, n = 0, best = 0, cut = 0;
+    hist.forEach((m, i) => { all += m * i; });
+    for (let i = 0; i < 256; i++) {
+      n += hist[i]; below += i * hist[i];
+      if (!n || n === v.length) continue;
+      const d = below / n - (all - below) / (v.length - n), x = n * (v.length - n) * d * d;
+      if (x > best) { best = x; cut = i; }
+    }
+    const seen = new Uint8Array(v.length);
+    let patch = [];
+    for (let i = 0; i < v.length; i++) {
+      if (seen[i] || v[i] <= cut) continue;
+      const todo = [i], got = [];
+      seen[i] = 1;
+      while (todo.length) {
+        const j = todo.pop(), x = j % w;
+        got.push(j);
+        for (const m of [x ? j - 1 : -1, x < w - 1 ? j + 1 : -1, j - w, j + w]) if (m >= 0 && m < v.length && !seen[m] && v[m] > cut) { seen[m] = 1; todo.push(m); }
+      }
+      if (got.length > patch.length) patch = got;
+    }
+    const whole = { x: 0, y: 0, w: bmp.width, h: bmp.height };
+    if (patch.length < v.length * 0.08) return whole;
+    const mid = (list, f) => list[Math.floor((list.length - 1) * f)];
+    const xs = patch.map((j) => j % w).sort((a, b) => a - b), ys = patch.map((j) => Math.floor(j / w)).sort((a, b) => a - b);
+    return grow({ x: mid(xs, 0.005) / k, y: mid(ys, 0.005) / k, w: (mid(xs, 0.995) - mid(xs, 0.005)) / k, h: (mid(ys, 0.995) - mid(ys, 0.005)) / k }, 0.01, whole);
   }
-  const api = { parseReceipt, parseList, cleanName, parseDate, readReceipt, readText, readPasses, readList, binarize, turnPixels, textScore };
+  // A box a bit bigger all round (f of its size), kept inside another.
+  function grow(b, f, lim) {
+    const x = Math.max(lim.x, b.x - b.w * f), y = Math.max(lim.y, b.y - b.h * f);
+    return { x, y, w: Math.min(lim.x + lim.w, b.x + b.w * (1 + f)) - x, h: Math.min(lim.y + lim.h, b.y + b.h * (1 + f)) - y };
+  }
+  // That part of the photo, turned q quarter turns, width px wide -> { px, w, h }.
+  function cutOut(bmp, box, q, width) {
+    const k = Math.min(3, width / (q % 2 ? box.h : box.w), 7000 / (q % 2 ? box.w : box.h));
+    const w = Math.max(1, Math.round(box.w * k)), h = Math.max(1, Math.round(box.h * k)), c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(bmp, box.x, box.y, box.w, box.h, 0, 0, w, h);
+    return turnPixels(g.getImageData(0, 0, w, h).data, w, h, q);
+  }
+  function asCanvas({ px, w, h }) {
+    const o = document.createElement('canvas');
+    o.width = w; o.height = h;
+    o.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(px), w, h), 0, 0);
+    return o;
+  }
+  // Curled or tilted paper: a line's price can sit a whole line lower than its name. The picture is cut into upright
+  // strips; going out from the one with the most ink, each strip is slid up or down (a different amount at each height)
+  // until its rows of text meet the rows of the strips before it. Then every column moves by that. Returns grey pixels.
+  function flatten({ px, w, h }) {
+    const N = 24, sw = w / N, STEP = 24, WIN = 96, nb = Math.ceil(h / STEP) + 1;
+    const gray = new Uint8ClampedArray(w * h), bw = new Uint8ClampedArray(px);
+    for (let i = 0; i < gray.length; i++) gray[i] = 0.299 * px[i * 4] + 0.587 * px[i * 4 + 1] + 0.114 * px[i * 4 + 2];
+    binarize(bw, w, h);
+    // How much ink each strip has at each height, smoothed, less the average around it (so gaps between lines count too).
+    const ink = Array.from({ length: N }, (_, s) => {
+      const a = new Float32Array(h), b = new Float32Array(h), c = new Float32Array(h), x0 = Math.round(s * sw), x1 = Math.round((s + 1) * sw), R = 22;
+      for (let y = 0; y < h; y++) { let n = 0; for (let x = x0; x < x1; x++) if (!bw[(y * w + x) * 4]) n++; a[y] = Math.min(n, sw / 2); }
+      for (let y = 0; y < h; y++) { let t = 0; for (let k = -3; k <= 3; k++) t += (a[y + k] || 0) * (4 - Math.abs(k)); b[y] = t / 16; }
+      for (let y = -R, run = 0; y < h; y++) { run += (b[y + R] || 0) - (b[y - R - 1] || 0); if (y >= 0) c[y] = b[y] - run / (2 * R + 1); }
+      return c;
+    });
+    const much = ink.map((p) => p.reduce((t, v) => t + v * v, 0));
+    let mid = 5;
+    for (let s = 5; s < N - 5; s++) if (much[s] > much[mid]) mid = s;
+    const D = Array.from({ length: N }, () => new Float32Array(nb)); // how far each strip is off, at each height
+    const at = (s, y) => { const f = Math.max(0, Math.min(nb - 1.001, y / STEP)), i = Math.floor(f); return D[s][i] + (D[s][i + 1] - D[s][i]) * (f - i); };
+    for (const dir of [1, -1]) {
+      const ref = Float32Array.from(ink[mid]), slope = new Float32Array(nb);
+      for (let s = mid + dir; s >= 0 && s < N; s += dir) {
+        const prev = D[s - dir], P = ink[s], off = new Float32Array(nb), sure = new Float32Array(nb);
+        for (let b = 0; b < nb; b++) {
+          const y0 = Math.max(0, b * STEP - WIN), y1 = Math.min(h, b * STEP + WIN), guess = prev[b] + slope[b];
+          let er = 0, ep = 0, best = -1e9;
+          for (let y = y0; y < y1; y++) { const v = P[Math.round(y + guess)] || 0; er += ref[y] * ref[y]; ep += v * v; }
+          if (er > WIN * 0.8 && ep > WIN * 0.8) for (let d = -7; d <= 7; d++) {
+            let c = 0;
+            for (let y = y0; y < y1; y++) c += ref[y] * (P[Math.round(y + guess + d)] || 0);
+            c = c / Math.sqrt(er * ep) - 0.004 * d * d;
+            if (c > best) { best = c; off[b] = d; }
+          }
+          sure[b] = Math.max(0.02, best > 0 ? best : 0);
+        }
+        for (let b = 0; b < nb; b++) { // neighbours in height move together
+          let t = 0, n = 0;
+          for (let j = Math.max(0, b - 4); j <= Math.min(nb - 1, b + 4); j++) { const m = sure[j] * (5 - Math.abs(j - b)); t += off[j] * m; n += m; }
+          D[s][b] = prev[b] + slope[b] + t / n;
+        }
+        for (let b = 0; b < nb; b++) slope[b] = Math.max(-6, Math.min(6, slope[b] * 0.6 + (D[s][b] - prev[b]) * 0.4));
+        for (let y = 0; y < h; y++) ref[y] = ref[y] * 0.75 + (P[Math.round(y + at(s, y))] || 0);
+      }
+    }
+    const out = new Uint8ClampedArray(w * h * 4);
+    for (let x = 0; x < w; x++) {
+      const f = Math.max(0, Math.min(N - 1.001, x / sw - 0.5)), i = Math.floor(f), t = f - i;
+      for (let y = 0; y < h; y++) {
+        const yy = Math.max(0, Math.min(h - 1.001, y + at(i, y) * (1 - t) + at(i + 1, y) * t)), j = Math.floor(yy), d = (y * w + x) * 4;
+        out[d] = out[d + 1] = out[d + 2] = gray[j * w + x] * (1 - yy + j) + gray[(j + 1) * w + x] * (yy - j);
+        out[d + 3] = 255;
+      }
+    }
+    return { px: out, w, h };
+  }
+  // The ways a receipt is read, best first: [width, black and white, page mode]. Three always; the
+  // fourth when the prices don't come to the printed total.
+  const READINGS = [[1300, true, '4'], [1300, false, '6'], [900, true, '4'], [1100, true, '4']];
+  async function readReceipt(file, onProgress) {
+    const T = await loadOcr();
+    const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => null);
+    if (!bmp) { const text = await readText(file, onProgress); return { text, ...parseReceipt(text) }; }
+    let base = 0, span = 0;
+    const worker = await T.createWorker('eng', 1, {
+      logger: (m) => { if (onProgress && m.status === 'recognizing text') onProgress(base + m.progress * span); },
+    });
+    const read = async (img, mode, b, s, out) => {
+      base = b; span = s;
+      await worker.setParameters({ preserve_interword_spaces: '1', tessedit_pageseg_mode: mode });
+      return (await worker.recognize(img, {}, out)).data;
+    };
+    try {
+      // Which way up, and where the text is: a small look each way. Upside-down print reads as long gibberish, but the
+      // reader isn't sure of it, so only words it is sure of count.
+      const whole = paperBox(bmp), tall = whole.h / whole.w, turns = tall < 0.87 ? [1, 3, 0, 2] : tall > 1.15 ? [0, 2, 1, 3] : [0, 1, 2, 3];
+      let up = null;
+      for (let i = 0; i < 4; i++) {
+        if (i === 2 && up.score >= 12 && (tall < 0.87 || tall > 1.15)) break;
+        const pic = cutOut(bmp, whole, turns[i], 1000);
+        binarize(pic.px, pic.w, pic.h);
+        const d = await read(asCanvas(pic), '4', i * 0.05, 0.05, { text: true, blocks: true });
+        const lines = (d.blocks || []).flatMap((b) => b.paragraphs.flatMap((p) => p.lines));
+        const good = (x) => x.confidence > 65 && /[A-Za-z0-9]{3}|\d[.,]\d{2}/.test(x.text), words = lines.flatMap((l) => l.words.filter(good));
+        const score = textScore(words.map((x) => x.text).join(' '));
+        if (!up || score > up.score) up = { q: turns[i], score, w: pic.w, lines: lines.filter((l) => l.words.some(good)),
+          ends: lines.flatMap((l) => l.words.filter((x) => /\d[.,]\d{2}$/.test(x.text) && x.confidence > 30).map((x) => x.bbox.x1)) };
+        if (score >= 60) break;
+      }
+      // Glare next to the paper can pass for paper: a side with a wide empty strip is cut to the text. Only then, and
+      // with room to spare, as the small look can miss the prices at the edge.
+      let box = whole;
+      if (up.lines.length >= 8) {
+        const mid = (list, f) => list.sort((a, b) => a - b)[Math.floor((list.length - 1) * f)];
+        let x0 = mid(up.lines.map((l) => l.bbox.x0), 0.1) / up.w - 0.08, x1 = mid(up.lines.map((l) => l.bbox.x1), 0.95) / up.w + 0.08;
+        x1 = up.ends.length >= Math.max(4, up.lines.length / 4) ? Math.max(x1, mid(up.ends, 0.9) / up.w + 0.08) : 1; // no prices seen: they may be out there
+        if (x0 < 0.17) x0 = 0;
+        if (x1 > 0.75) x1 = 1;
+        if (x1 - x0 > 0.3) {
+          const { x, y, w, h } = whole; // back to the photo as it was taken
+          box = [{ x: x + x0 * w, y, w: (x1 - x0) * w, h }, { x, y: y + (1 - x1) * h, w, h: (x1 - x0) * h },
+            { x: x + (1 - x1) * w, y, w: (x1 - x0) * w, h }, { x, y: y + x0 * h, w, h: (x1 - x0) * h }][up.q];
+        }
+      }
+      const texts = [];
+      let r = null, flat = null, was = 0;
+      for (let i = 0; i < READINGS.length; i++) {
+        const [width, bw, mode] = READINGS[i];
+        if (was !== width) { flat = flatten(cutOut(bmp, box, up.q, width)); was = width; }
+        const pic = { ...flat, px: new Uint8ClampedArray(flat.px) };
+        if (bw) binarize(pic.px, pic.w, pic.h);
+        texts.push((await read(asCanvas(pic), mode, 0.2 + i * 0.2, 0.2)).text);
+        r = readTexts(texts);
+        if (i >= 2 && r.adds) break;
+      }
+      return { text: texts.join('\n\n'), texts, ...r };
+    } finally { worker.terminate(); if (bmp.close) bmp.close(); }
+  }
+  const api = { parseReceipt, readTexts, parseList, cleanName, parseDate, readReceipt, readText, readPasses, readList, binarize, turnPixels, textScore };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Receipt = api;
 })(typeof window !== 'undefined' ? window : globalThis);

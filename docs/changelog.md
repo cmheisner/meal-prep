@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-29: Receipts read much better
+
+- A receipt can be photographed any way up, upside down too. Before, an upside-down one read as gibberish items.
+- The reader finds the paper, enlarges it and flattens its curl, so a price stays with its own line on a crumpled receipt.
+- It reads the receipt three or four times and keeps what most readings agree on. Weight × price, "price you pay" and barcodes help settle it.
+- The review sheet says whether the prices match the receipt's total. If not, a price or an item may be misread. A price that can't be read stays empty.
+- On four real receipts (71 lines), 68 prices came out right, up from 28. A 5 that looks like a 6 or 8 can still be misread.
+- More shorthand is spelled out (EVOO, SPGSCE, SMKHS CHRY BACN, SAN GR SPG...). "0G" and "CG" read as organic.
+- A receipt now takes longer to read: about 10 to 16 seconds on the PC, longer on a phone. It still runs in the background.
+- New check `tools/receipt_check.js`. Cache v170, no server change.
+
 ## 2026-12-29: A short description on recipes and foods
 
 - Recipes and foods can have a **Description**: what it is and why you'd pick it, up to 200 characters. Existing ones start empty.

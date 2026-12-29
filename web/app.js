@@ -6622,7 +6622,7 @@ const receiptShow = (p) => async ({ r, items }, from) => {
   // Items ticked into the cart on the grocery list: the receipt covers them, so they leave the list.
   const cart = await GET('/api/grocery').then((g) => g.filter((i) => i.checked)).catch(() => []);
   if (from && !from.open) return;
-  scanGrocerySheet(items, null, { receipt: true, date: r.date && r.date <= todayISO() ? r.date : todayISO(), prices: r.items.filter((i) => i.price), store: r.store || '', cart, shot: p, from });
+  scanGrocerySheet(items, null, { receipt: true, date: r.date && r.date <= todayISO() ? r.date : todayISO(), prices: r.items.filter((i) => i.price), total: r.total, adds: r.adds, store: r.store || '', cart, shot: p, from });
 };
 // Nutrition Facts label: read on this device (web/label.js, the receipt reader, no AI), checked in a sheet,
 // then saved to the food catalog (POST /api/foods/label) so recipe estimates use the package's numbers.
@@ -6700,7 +6700,8 @@ function scanGrocerySheet(items, blob, opts) {
     <p class="muted" style="margin-top:0">Untick anything wrong, fix names or amounts, then add.${prices.length ? ' A name you fix is remembered for the next receipt.' : ''}</p>
     ${opts.receipt ? `<div class="grid2" style="margin-bottom:8px"><label class="f"><span>Bought on</span><input type="date" id="sc-date" value="${opts.date}" max="${todayISO()}"></label>
       ${prices.length ? `<label class="f"><span>Store</span><input type="text" id="sc-store" list="sc-stores" value="${esc(opts.store)}" placeholder="e.g. Giant" autocomplete="off"><datalist id="sc-stores"></datalist></label>` : ''}</div>
-      ${prices.length ? `<label class="row" style="gap:8px;margin-bottom:8px"><input type="checkbox" id="sc-pr" checked><span>Save the prices of all ${prices.length} items (${money(prices.reduce((t, p) => t + p.price, 0))}) for <a href="#/prices">Prices</a></span></label>` : ''}` : ''}
+      ${prices.length ? `<label class="row" style="gap:8px;margin-bottom:8px"><input type="checkbox" id="sc-pr" checked><span>Save the prices of all ${prices.length} items (${money(prices.reduce((t, p) => t + p.price, 0))}) for <a href="#/prices">Prices</a></span></label>` : ''}
+      ${prices.length && opts.total ? `<p class="muted" style="margin:0 0 8px">${opts.adds ? `Matches the receipt's total, ${money(opts.total)}.` : `<b>Doesn't add up to the receipt's total, ${money(opts.total)}.</b> A price or an item may be misread.`}</p>` : ''}` : ''}
     <ul class="list">${items.map(row).join('')}</ul>
     ${cart.length ? `<h3 style="margin:14px 0 4px">In your cart (${cart.length})</h3>
       <p class="muted" style="margin-top:0">Ticked ones are on this receipt, so they come off your grocery list and only the receipt's line goes in the kitchen. Unticked ones stay in your cart.</p>

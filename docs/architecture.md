@@ -359,9 +359,15 @@ An invite link can carry a `scan` token. PIN guesses: 1 s delay, lockout after 5
 Receipt import (`web/receipt.js`, + → Receipt): no AI. Tesseract.js (loaded from jsDelivr on
 first use, pinned 7.0.0) reads a photo or screenshot on the device after `binarize` (adaptive threshold,
 so shadows and the table behind the paper turn white; dark mode is told by stroke polarity, not average
-brightness, since paper on a dark table is dark on average), page mode 4. A sideways photo reads as nothing:
-`readText(file, p, tall)` with `tall` (receipts) takes a wide photo as sideways and reads it small turned both
-ways (`turnPixels`, scored by `textScore`); any read that comes back thin tries the other turns. `parseReceipt` takes the lines
+brightness, since paper on a dark table is dark on average). Labels and lists use `readText` (page mode 4; a read that comes
+back thin tries the other turns). A receipt photo has its own way, `readReceipt`: `paperBox` finds the paper (largest patch bright in its
+darkest colour), a small look each way round picks the turn (`textScore` over words Tesseract is sure of only: upside-down print
+reads as long gibberish) and trims glare at the sides, `cutOut` enlarges, `flatten` straightens curled rows (upright strips slid until
+their text rows meet), then `READINGS` (three widths/modes, a fourth when the prices don't come to the total). `readTexts` parses
+each text (`parseLines`), pairs their lines up in order and votes per field (`combine`); prices that agree with another printed fact
+(`sure`, `cost` = weight x rate, `pay` = "price you pay") and codes that pass their check digit weigh more. `settle` may take one other
+reading of one price when that makes the total. `adds` (shown in the review sheet) = prices + tax/round-up = the printed total; it never
+fills a price in from the total, as that would hide other misreads. `parseReceipt` takes the lines
 between the date/time line and the totals, skips payment/savings/tax lines, cuts the item code and
 price off each name, expands shorthand (`ABBR`: GNT, BNLS, CHKN...) and repairs words against `VOCAB`
 (one or two letters off, lost first letters, or cut short at the receipt's name width: "TUR" → turkey).
@@ -371,14 +377,14 @@ Code-first receipts (co-op style: `813267020007  A2MilkWhole59oz  9.98 E`, 3+ su
 line with no code and no price onto the name (no space when the name filled the column), and squashed
 mixed-case names are split (`splitSquashed`) with their size dropped; mixed-case words get only one-letter
 repairs, so brand words stay. `Reg. Price`/`You Saved`, `20% OFF -2.21`, `2/$5` are skipped; the items end
-at `Non-Profit Round Up` or at a line costing about the sum so far (a misread TOTAL). Each item carries
+at `Non-Profit Round Up` or at a line costing about the sum so far whose amount comes again below (a misread TOTAL). Each item carries
 `price` (what was paid for the line: less a following `-2.21` / `1.00-` deduction), `regular` (from
 `Reg. Price:` or the line before a deduction), `code` (leading item code or an 11–13 digit one) and the parse
 returns `store` (first header line that reads like a name). Only the read items go to the PC, never the photo:
 `POST /api/fridge/preview` drops non-food and fills location/use-by previews (from the receipt date),
 then the same review sheet as Snap calls `POST /api/fridge/bulk` with `date` (bought on; `_stock`
 dates purchase, freezing and use-by from it). Works on every device, not only scan-enabled ones.
-To test the parser in Node: `require('./web/receipt.js').parseReceipt(text)`.
+Parser and voting check: `node tools/receipt_check.js` (made-up receipts; never commit real ones). One text in Node: `require('./web/receipt.js').parseReceipt(text)`.
 Prices (`#/prices`, `viewPrices`): the receipt review sheet has a Store field (matched to saved stores by
 `storeMatch`, typos and cut-off names allowed) and "Save the prices" (on), which sends every priced line, food
 or not, to `POST /api/prices/receipt` (the same store + day + line + price is skipped, so a re-read adds
