@@ -404,6 +404,8 @@
           if (last().regular == null) last().regular = last().price;
           if (last().cost) last().cost = near(last().cost, last().price) ? cents(last().cost - money(m[1])) : undefined;
           last().sure = false; last().price = cents(last().price - money(m[1]));
+        } else if (!m && blk && /OFF\b/.test(U)) { // something came off, but how much can't be read: the line price isn't what was paid
+          last().sure = false; last().cost = undefined; last().less = true;
         }
         pending = null; continue;
       }
@@ -480,7 +482,7 @@
     // Same product twice on a receipt (scanned two at a time): one row with the count added up.
     const merged = [];
     for (const it of items) {
-      delete it.sure; delete it.vague; delete it.cost; delete it.pay;
+      delete it.sure; delete it.vague; delete it.cost; delete it.pay; delete it.less;
       const same = merged.find((m) => m.name === it.name && (!m.size || !it.size || m.size === it.size)); // not an 8 oz and a 16 oz
       if (same && /^\d*$/.test(same.qty) && /^\d*$/.test(it.qty)) {
         same.size = same.size || it.size;
@@ -537,7 +539,7 @@
     const rows = slots.map((v) => {
       const code = (vote(v.map((x) => [x.code, goodCode(x.code) ? 4 : 1]))[0] || [])[0];
       // weight x rate, or "price you pay", also speaks for a price nobody read right
-      const prices = vote(v.flatMap((x) => [[x.price, x.sure ? 3 : 1], [x.cost, v.filter((y) => y.cost === x.cost).length > 1 ? 1.5 : 0.9], [x.pay, 0.9]]));
+      const prices = vote(v.flatMap((x) => [[x.price, x.sure ? 3 : x.less ? 0.4 : 1], [x.cost, v.filter((y) => y.cost === x.cost).length > 1 ? 1.5 : 0.9], [x.pay, 0.9]]));
       const held = v.some((x) => x.sure && x.price === prices[0][0]) || v.filter((x) => x.cost === (prices[0] || [])[0]).length > 1; // not the total's to change
       const names = vote(v.map((x) => [x.name, 1 + 2 * wordy(x.name) + 0.4 * x.name.split(' ').length * wordy(x.name)])), best = v.find((x) => x.name === names[0][0]);
       const it = { name: best.name, raw: best.raw, qty: (vote(v.map((x) => [x.qty || '1', x.sure ? 3 : /lb|kg/.test(x.qty) ? 2 : 1]))[0] || [''])[0], size: (vote(v.map((x) => [x.size, x.vague ? 0.4 : 1]))[0] || [''])[0] };
@@ -863,17 +865,13 @@
     return { px: out, w, h };
   }
   // A size with a digit read as a letter ("Sauceboz", "latboz", "Bunbpk"): that b is a 6 on one receipt and a 5 on another. Each
-  // such character is cut out and read again on its own with only digits allowed, at a few sizes. -> the text with digits.
+  // such character is cut out and read again on its own with only digits allowed, at a few sizes. Changes the words.
   const VAGUE = /[\dSBbh.]*[SBbh][\dSBbh.]*(?:[oO0][zZ2]|pk|ct)$/;
-  async function digitsAgain(worker, pic, d) {
-    let text = d.text, pos = 0, set = false;
-    const words = (d.blocks || []).flatMap((b) => b.paragraphs.flatMap((p) => p.lines.flatMap((l) => l.words)));
-    for (const w of words) {
-      const m = w.text.match(VAGUE), at = text.indexOf(w.text, pos);
-      if (at < 0) continue;
-      pos = at + w.text.length;
+  async function digitsAgain(worker, pic, lines) {
+    let set = false;
+    for (const w of lines.flatMap((l) => l.words)) {
+      const m = w.text.match(VAGUE);
       if (!m || w.text.length < 4 || w.symbols.length !== w.text.length || /[a-z]B8[oO0][zZ2]$/.test(w.text)) continue;
-      let out = w.text;
       for (let i = m.index; i < w.text.length - 2; i++) {
         if (!/[SBbh]/.test(w.text[i])) continue;
         if (!set) { await worker.setParameters({ tessedit_pageseg_mode: '10', tessedit_char_whitelist: '0123456789' }); set = true; }
@@ -888,12 +886,193 @@
           if (/^\d$/.test(t)) votes.push([t, r.confidence]);
         }
         const best = vote(votes)[0];
-        if (best && best[1] >= 35) out = out.slice(0, i) + best[0] + out.slice(i + 1);
+        if (best && best[1] >= 35) w.text = w.text.slice(0, i) + best[0] + w.text.slice(i + 1);
       }
-      text = text.slice(0, at) + out + text.slice(pos);
     }
     if (set) await worker.setParameters({ tessedit_char_whitelist: '' });
-    return text;
+  }
+
+  // ---- the receipt's own digits. Some digits on it are proven: a barcode that passes its check digit, "5.99 less 1.00 is
+  // 4.99", weight x rate. They show what a 5 or a 6 looks like in this very print, so every other digit is compared with
+  // them; one that was read as an 8 but looks like the proven 5s is a 5. No proof on the receipt: nothing changes.
+  // reads = [{ lines: [{ words: [{ text, bbox, symbols: [{ text, bbox }] }] }], pic: { px, w, h } (grey) }]
+  const GW = 12, GH = 18;
+  const PRICE_WORD = /^\$?\d{1,4}[.,:]\d{2}$/;
+  const valueOf = (t) => money((t.match(/(\d+[.,:]\d{2})(?!.*\d[.,:]\d{2})/) || [])[1] || 'x');
+  // What is inside a box, trimmed to its ink and made one size, light and contrast evened out.
+  function shapeOf({ px, w: W, h: H }, b, room = 1) {
+    const x0 = Math.max(0, Math.floor(b.x0) - room), y0 = Math.max(0, Math.floor(b.y0) - room), w = Math.min(W, Math.ceil(b.x1) + room) - x0, h = Math.min(H, Math.ceil(b.y1) + room) - y0;
+    if (w < 4 || h < 6) return null;
+    const v = new Float32Array(w * h);
+    let lo = 255, hi = 0;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const g = 255 - px[((y0 + y) * W + x0 + x) * 4]; v[y * w + x] = g; if (g < lo) lo = g; if (g > hi) hi = g; }
+    const cut = (lo + hi) / 2;
+    let l = w, r = -1, t = h, d = -1;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (v[y * w + x] > cut) { if (x < l) l = x; if (x > r) r = x; if (y < t) t = y; if (y > d) d = y; }
+    if (d - t < 6 || r - l < 1) return null;
+    const out = new Float32Array(GW * GH), cw = (r - l + 1) / GW, ch = (d - t + 1) / GH;
+    for (let j = 0; j < GH; j++) for (let i = 0; i < GW; i++) {
+      const xa = Math.floor(l + i * cw), xb = Math.max(xa + 1, Math.ceil(l + (i + 1) * cw)), ya = Math.floor(t + j * ch), yb = Math.max(ya + 1, Math.ceil(t + (j + 1) * ch));
+      let sum = 0, n = 0;
+      for (let y = ya; y < yb && y < h; y++) for (let x = xa; x < xb && x < w; x++) { sum += v[y * w + x]; n++; }
+      out[j * GW + i] = n ? sum / n : 0;
+    }
+    return even(out);
+  }
+  function even(a) {
+    const m = a.reduce((t, x) => t + x, 0) / a.length, sd = Math.sqrt(a.reduce((t, x) => t + (x - m) ** 2, 0) / a.length) || 1;
+    return a.map((x) => (x - m) / sd);
+  }
+  const match = (a, b) => a.reduce((t, x, i) => t + x * b[i], 0) / a.length; // 1 = the same shape
+  // The words whose digits are proven by something else on the receipt.
+  function provenWords(lines) {
+    const L = [...lines].sort((a, b) => a.bbox.y0 - b.bbox.y0), text = L.map((l) => l.words.map((w) => w.text).join(' ')), out = new Set();
+    const price = (l) => l && [...l.words].reverse().find((w) => PRICE_WORD.test(w.text));
+    const near = (a, b) => Math.abs(a - b) < 0.0051;
+    const totals = {};
+    L.forEach((l, i) => {
+      for (const w of l.words) if (/^\d{12}$/.test(w.text) && goodCode(w.text)) out.add(w);
+      const U = text[i].toUpperCase(), sums = l.words.filter((w) => /\d[.,:]\d{2}/.test(w.text));
+      if (/YOU P[AR]Y/.test(U) && L[i - 2]) { // 5.99, less 1.00, you pay 4.99
+        const a = price(L[i - 2]), b = L[i - 1].words.find((w) => /^-?\d+[.,:]\d{2}-?/.test(w.text)), c = price(l);
+        if (a && b && c && near(valueOf(a.text) - valueOf(b.text), valueOf(c.text))) [a, b, c].forEach((w) => out.add(w));
+      }
+      if (/REG\.? ?PRICE/.test(U) && /SAVED/.test(U) && sums.length === 2) {
+        const p = [i - 1, i - 2, i - 3].map((k) => price(L[k])).find(Boolean);
+        if (p && near(valueOf(sums[0].text) - valueOf(sums[1].text), valueOf(p.text))) [p, ...sums].forEach((w) => out.add(w));
+      }
+      if (/\bL?[I1|]?B\b.*@/.test(U) && sums.length >= 2) {
+        const p = [i, i - 1, i - 2].map((k) => (k === i && sums.length < 3 ? null : price(L[k]))).find(Boolean);
+        if (p && near(Math.round(valueOf(sums[0].text) * valueOf(sums[1].text) * 100) / 100, valueOf(p.text))) [p, sums[0], sums[1]].forEach((w) => out.add(w));
+      }
+      const p = price(l);
+      if (p && /TOTAL|BALANCE|CREDIT|DISCOVER|VISA|MASTER|AMEX|DEBIT|TENDER|AMT/.test(U)) (totals[valueOf(p.text)] = totals[valueOf(p.text)] || []).push(p);
+    });
+    for (const same of Object.values(totals)) if (same.length > 2) same.forEach((w) => out.add(w));
+    return out;
+  }
+  // -> how alike a shape is to each proven digit, best first: [['5', 0.87], ['6', 0.55]...]
+  const rank = (shape, known) => Object.entries(known).map(([d, k]) => [d, match(shape, k)]).sort((a, b) => b[1] - a[1]);
+  function learnDigits(reads) {
+    const seen = {};
+    for (const r of reads) for (const w of r.proven = provenWords(r.lines)) if (w.symbols.length === w.text.length) {
+      for (let i = 0; i < w.text.length; i++) if (/\d/.test(w.text[i])) { const v = shapeOf(r.pic, w.symbols[i].bbox); if (v) (seen[w.text[i]] = seen[w.text[i]] || []).push(v); }
+    }
+    const mean = (list) => even(list[0].map((_, i) => list.reduce((t, v) => t + v[i], 0) / list.length));
+    return Object.fromEntries(Object.entries(seen).map(([d, list]) => { // without the odd ones out
+      const m = mean(list), like = list.filter((v) => match(v, m) > 0.6);
+      return [d, like.length ? mean(like) : m];
+    }));
+  }
+  function sharpen(reads) {
+    const known = learnDigits(reads);
+    return reads.map((r) => {
+      const words = new Map(); // word -> its text put right
+      for (const w of r.lines.flatMap((l) => l.words)) {
+        if (r.proven.has(w) || w.symbols.length !== w.text.length || !/\d/.test(w.text)) continue;
+        const priced = /^\$?[\dSBbIlO§]{1,3}[.,:][\dSBbIlO§]{2}$/.test(w.text), at = priced ? /[\dSBbIlO§]/ : /\d/;
+        const text = [...w.text].map((c, i) => {
+          const v = at.test(c) && shapeOf(r.pic, w.symbols[i].bbox);
+          if (!v) return c;
+          const best = rank(v, known);
+          if (!best.length || best[0][0] === c) return c;
+          const own = best.find(([d]) => d === c), rival = own ? own[1] : best[1] ? best[1][1] : 0;
+          return best[0][1] >= (own || !/\d/.test(c) ? 0.72 : 0.85) && best[0][1] - rival >= 0.15 ? best[0][0] : c;
+        }).join('');
+        if (text !== w.text && (!/^\d{11,}$/.test(w.text) || goodCode(text))) words.set(w, text); // a barcode only when it then checks out
+      }
+      const cells = priceCells(r, known);
+      return r.lines.map((l) => {
+        const c = cells.get(l);
+        const said = l.words.filter((w) => !c || !c.over.includes(w)).map((w) => [w.bbox.x0, words.get(w) || w.text]);
+        if (c) said.push([c.x, c.text]);
+        return said.sort((a, b) => a[0] - b[0]).map((x) => x[1]).join(' ');
+      }).join('\n');
+    });
+  }
+  // A price the reader made a mess of ("1.9" for 7.99, as two of its digits touch): its characters are found by their ink where
+  // the prices next to it are printed, and each is compared with the proven digits.
+  function priceCells(r, known) {
+    const out = new Map();
+    const good = r.lines.flatMap((l) => l.words.filter((w) => PRICE_WORD.test(w.text) && w.symbols.length === w.text.length && !/^\$/.test(w.text)).slice(-1).map((w) => ({ w, y: (w.bbox.y0 + w.bbox.y1) / 2 })));
+    if (good.length < 4 || Object.keys(known).length < 4) return out;
+    const med = (list) => list.sort((a, b) => a - b)[Math.floor(list.length / 2)], mid = (b) => (b.x0 + b.x1) / 2;
+    const { px, w: W, h: H } = r.pic;
+    for (const l of r.lines) {
+      const text = l.words.map((w) => w.text).join(' ');
+      if (!/[A-Za-z]{3}/.test(text) || /PRICE|SAVED|@|%.*[A-Z]{2}|YOU P|SAVINGS|\d:\d\d ?[ap]m|\d\/\d+\/\d/i.test(text)) continue;
+      const y = (l.bbox.y0 + l.bbox.y1) / 2, by = [...good].sort((a, b) => Math.abs(a.y - y) - Math.abs(b.y - y)).slice(0, 5).map((g) => g.w);
+      const pitch = med(by.map((w) => (mid(w.symbols[w.symbols.length - 1].bbox) - mid(w.symbols[0].bbox)) / (w.symbols.length - 1)));
+      const end = med(by.map((w) => w.bbox.x1)), tall = med(by.map((w) => w.bbox.y1 - w.bbox.y0));
+      const left = end - 5.2 * pitch, right = end + 0.45 * pitch;
+      const over = l.words.filter((w) => mid(w.bbox) > left && mid(w.bbox) < right && w.bbox.x0 > left - pitch);
+      if (l.words.some((w) => PRICE_WORD.test(w.text) && mid(w.bbox) > left - 2 * pitch)) continue;
+      // the line's own height, at its last word before the prices
+      const before = l.words.filter((w) => w.bbox.x1 < left + pitch && /[A-Za-z0-9]{2}/.test(w.text)).pop();
+      if (!before || pitch < 4) continue;
+      const cy = (over.length ? (over[0].bbox.y0 + over[0].bbox.y1) / 2 : (before.bbox.y0 + before.bbox.y1) / 2);
+      const x0 = Math.max(0, Math.floor(left - 1.5 * pitch)), x1 = Math.min(W, Math.ceil(right + pitch)), y0 = Math.max(0, Math.floor(cy - 1.3 * tall)), y1 = Math.min(H, Math.ceil(cy + 1.3 * tall)), w = x1 - x0, h = y1 - y0;
+      if (w < 10 || h < 10) continue;
+      const cut = new Uint8ClampedArray(w * h * 4);
+      for (let yy = 0; yy < h; yy++) cut.set(px.subarray(((y0 + yy) * W + x0) * 4, ((y0 + yy) * W + x1) * 4), yy * w * 4);
+      const ink = inkOf(cut, w, h), seen = new Uint8Array(w * h);
+      const found = [];
+      for (let i = 0; i < seen.length; i++) {
+        if (seen[i] || !ink[i]) continue;
+        const todo = [i], b = { x0: w, x1: 0, y0: h, y1: 0 };
+        seen[i] = 1;
+        while (todo.length) {
+          const j = todo.pop(), x = j % w, yy = (j - x) / w;
+          b.x0 = Math.min(b.x0, x); b.x1 = Math.max(b.x1, x + 1); b.y0 = Math.min(b.y0, yy); b.y1 = Math.max(b.y1, yy + 1);
+          for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+            const m = (yy + dy) * w + x + dx;
+            if (x + dx >= 0 && x + dx < w && m >= 0 && m < seen.length && !seen[m] && ink[m]) { seen[m] = 1; todo.push(m); }
+          }
+        }
+        if (Math.abs((b.y0 + b.y1) / 2 - (cy - y0)) < 0.55 * tall && b.y1 - b.y0 > 0.7 * tall && b.y1 - b.y0 < 1.4 * tall) found.push(b);
+      }
+      const all = found.sort((a, b) => a.x0 - b.x0).flatMap((b) => { // touching digits apart
+        const n = Math.max(1, Math.round((b.x1 - b.x0 + 0.2 * pitch) / pitch)), step = (b.x1 - b.x0) / n, at = [b.x0];
+        for (let i = 1; i < n; i++) { // where there is the least ink, near where one should end
+          let best = null;
+          for (let x = Math.round(b.x0 + i * step - pitch / 4); x <= b.x0 + i * step + pitch / 4; x++) {
+            let sum = Math.abs(x - b.x0 - i * step) / pitch;
+            for (let yy = b.y0; yy < b.y1; yy++) sum += ink[yy * w + x];
+            if (!best || sum < best[0]) best = [sum, x];
+          }
+          at.push(best[1]);
+        }
+        return at.map((x, i) => ({ ...b, x0: x, x1: i < n - 1 ? at[i + 1] : b.x1 }));
+      });
+      // In line with the prices next to it; failing that a little further right, as the paper may lean.
+      for (const edge of [right, right + 0.8 * pitch]) {
+        const c = priceOf(all.filter((b) => mid(b) + x0 < edge));
+        if (c) { out.set(l, { over, ...c }); break; }
+      }
+      function priceOf(bits) {
+        if (bits.length < 3) return null;
+        const last = mid(bits[bits.length - 1]), spot = bits.map((b) => Math.round((mid(b) - last) / pitch)); // ... -3 [point] -1 0
+        let n = 0;
+        while (n < 5 && n < bits.length && spot[bits.length - 1 - n] === [0, -1, -3, -4, -5][n]) n++;
+        if (n < 3 || spot[bits.length - 1 - n] >= [0, 0, 0, -4, -5, -6][n]) return null; // something right before it: not all of the price
+        bits = bits.slice(-n);
+        const read = bits.map((b) => { const v = shapeOf({ px: cut, w, h }, b, 0), k = v && rank(v, known); return k && k[0][1] >= 0.5 && k[0][1] - k[1][1] >= 0.15 ? k[0][0] : null; });
+        if (read.includes(null)) return null;
+        if (Math.abs(last + x0 + pitch * 0.4 - end) > pitch) return null;
+        return { x: x0 + bits[0].x0, text: `${read.slice(0, -2).join('')}.${read.slice(-2).join('')}` };
+      }
+    }
+    return out;
+  }
+  // Where the ink is: 1 for a pixel well darker than the paper around it.
+  function inkOf(px, w, h) {
+    const v = new Uint8Array(w * h), tone = [];
+    for (let i = 0; i < v.length; i++) tone.push(px[i * 4]);
+    const sorted = [...tone].sort((a, b) => a - b), paper = sorted[Math.floor(sorted.length * 0.6)], dark = sorted[Math.floor(sorted.length * 0.02)];
+    if (paper - dark < 25) return v;
+    const cut = paper - (paper - dark) * 0.45;
+    tone.forEach((t, i) => { v[i] = t < cut ? 1 : 0; });
+    return v;
   }
   // The ways a receipt is read, best first: [width, black and white, page mode]. Three always; the
   // fourth when the prices don't come to the printed total.
@@ -943,7 +1122,8 @@
             { x: x + (1 - x1) * w, y, w: (x1 - x0) * w, h }, { x, y: y + x0 * h, w, h: (x1 - x0) * h }][up.q];
         }
       }
-      const texts = [];
+      const reads = [];
+      let texts = [];
       let r = null, flat = null, was = 0;
       for (let i = 0; i < READINGS.length; i++) {
         const [width, bw, mode] = READINGS[i];
@@ -952,14 +1132,19 @@
         if (bw) binarize(pic.px, pic.w, pic.h);
         const shot = asCanvas(pic), d = await read(shot, mode, 0.2 + i * 0.2, 0.2, { text: true, blocks: true });
         span = 0;
-        texts.push(await digitsAgain(worker, shot, d));
+        const lines = (d.blocks || []).flatMap((b) => b.paragraphs.flatMap((p) => p.lines)).map((l) => ({ bbox: l.bbox,
+          words: l.words.map((w) => ({ text: w.text, bbox: w.bbox, symbols: w.symbols.map((y) => ({ text: y.text, bbox: y.bbox })) })) }));
+        await digitsAgain(worker, shot, lines);
+        reads.push({ lines, pic: flat });
+        if (i < 2) continue;
+        texts = sharpen(reads);
         r = readTexts(texts);
-        if (i >= 2 && r.adds) break;
+        if (r.adds) break;
       }
       return { text: texts.join('\n\n'), texts, ...r };
     } finally { worker.terminate(); if (bmp.close) bmp.close(); }
   }
-  const api = { sizeParts, amountOf, parseReceipt, readTexts, parseList, cleanName, parseDate, readReceipt, readText, readPasses, readList, binarize, turnPixels, textScore };
+  const api = { sizeParts, amountOf, parseReceipt, readTexts, parseList, cleanName, parseDate, readReceipt, readText, readPasses, readList, binarize, turnPixels, textScore, sharpen };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Receipt = api;
 })(typeof window !== 'undefined' ? window : globalThis);

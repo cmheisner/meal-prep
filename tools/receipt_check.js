@@ -124,6 +124,42 @@ same('two sizes of one thing stay apart', till('YOGURT PLAIN 32OZ 5.00 F', 'YOGU
 same('pounds misread', ['3\\b', '3ib', '31b', '3/b'].map((x) => sized(`012345678905 HillsideApplesGala ${x} 4.49 E`)), Array(4).fill('1 × 3 lb each'));
 same('a pack on the wrapped line, its 6 read as b', sized('012345678905 HillsideBriocheHotD 4.49 E', 'ogBunbpk'), '6 each');
 
+// ---- a discount whose amount can't be read: the readings that could read it win
+{
+  const slip = (off) => ['TOWN MARKET', '12/03/26 05:24pm', '012345678905 HillsideRiceBrown 4.49 E', '01041 Bulk Org Dk Choc 10.00 E', '0.50 lb @ $20.00/lb', `20% OFF ${off}`, '012345678912 HillsideButter 5.99 E', '012345678929 HillsideSalsa 2.99 E'].join('\n');
+  same('smudged discount', R.readTexts([slip('-2.0%'), slip('~2 0)'), slip('-2.00'), slip('-2.00')]).items.map((i) => i.price), [4.49, 8, 5.99, 2.99]);
+}
+
+// ---- digits compared with the receipt's own proven ones, on made-up print (a 5 x 7 dot font)
+{
+  const FONT = { 0: '0e11131519110e', 1: '040c040404040e', 2: '0e11010204081f', 3: '1f02040201110e', 4: '02060a121f0202', 5: '1f101e0101110e', 6: '0608101e11110e', 7: '1f010204080808', 8: '0e11110e11110e', 9: '0e11110f01020c', '.': '00000000000c0c' };
+  // rows = [[what is printed, what was read, where it starts]...] per line -> one reading of it
+  const print = (rows) => {
+    const S = 4, CW = 6 * S, LH = 14 * S, W = 60 * CW, H = rows.length * LH + LH, px = new Uint8ClampedArray(W * H * 4).fill(200);
+    const lines = rows.map((words, r) => {
+      const y0 = r * LH + LH / 2, y1 = y0 + 7 * S;
+      const ws = words.map(([real, read, col]) => {
+        [...real].forEach((c, i) => { const f = FONT[c]; if (f) for (let y = 0; y < 7 * S; y++) for (let x = 0; x < 5 * S; x++) if (parseInt(f.substr(Math.floor(y / S) * 2, 2), 16) >> (4 - Math.floor(x / S)) & 1) px.fill(40, ((y0 + y) * W + (col + i) * CW + x) * 4, ((y0 + y) * W + (col + i) * CW + x) * 4 + 3); });
+        const at = (i) => ({ x0: (col + i) * CW, x1: (col + i) * CW + 5 * S, y0, y1 });
+        return { text: read, bbox: { ...at(0), x1: at(real.length - 1).x1 }, symbols: [...read].map((c, i) => ({ text: c, bbox: at(Math.min(i, real.length - 1)) })) };
+      });
+      return { words: ws, bbox: { x0: 0, x1: W, y0, y1 } };
+    });
+    return { lines, pic: { px, w: W, h: H } };
+  };
+  const row = (code, name, real, read = real) => [[code, code, 0], [name, name, 14], [real, read, 52 - real.length]];
+  const good = [row('012345678905', 'RICE', '4.49'), row('036000291452', 'SOUP', '12.99'), row('049000006346', 'BREAD', '3.50'), row('078000082401', 'SALSA', '6.25'), row('012345678905', 'BEANS', '7.18')];
+  const says = (...rows) => R.sharpen([print([...good, ...rows])])[0].split('\n').slice(good.length);
+  same('a 5 read as 8', says(row('012345678905', 'SAUCE', '2.59', '2.89')), ['012345678905 SAUCE 2.59']);
+  same('a right one stays', says(row('012345678905', 'SAUCE', '2.89'), row('012345678905', 'TEA', '3.60')), ['012345678905 SAUCE 2.89', '012345678905 TEA 3.60']);
+  same('a letter for a digit', says(row('012345678905', 'OIL', '5.79', 'B.79')), ['012345678905 OIL 5.79']);
+  same('a price in pieces', says(row('012345678905', 'APPLES', '7.99', '1.9')), ['012345678905 APPLES 7.99']);
+  same('all of the price or none of it', says(row('012345678905', 'ROAST', '1234567.99', 'TE')), ['012345678905 ROAST TE']);
+  same('no price printed, none made up', says([['012345678905', '012345678905', 0], ['APPLES', 'APPLES', 14]]), ['012345678905 APPLES']);
+  // nothing proven on the receipt: nothing to go by, nothing changed
+  same('no proof, no change', R.sharpen([print([[['RICE', 'RICE', 14], ['2.59', '2.89', 48]], [['SOUP', 'SOUP', 14], ['4.49', '4.49', 48]]])])[0], 'RICE 2.89\nSOUP 4.49');
+}
+
 // ---- ordinary groceries aren't "corrected" into other words
 for (const w of ['Mint', 'Tacos', 'Mayo', 'Masa', 'Plate', 'Bakery Bread', 'Glue', 'Donuts', 'Bin Bags']) same(`list: ${w}`, R.parseList(w), [w]);
 for (const w of ['MINT', 'TACOS', 'DATES', 'PLATES', 'CURRY']) same(`receipt: ${w}`, R.cleanName(w), w.toLowerCase());
