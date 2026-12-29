@@ -34,7 +34,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.security.api_key import APIKeyHeader
 from fastapi.staticfiles import StaticFiles
 
-from server import images, mailer, online_foods, packages, places, recipe_import, shelf_life, sugar, units, vision
+from server import images, mailer, online_foods, packages, places, recipe_import, seed_foods, shelf_life, sugar, units, vision
 from server.foodwords import DESCRIPTORS, clean_item, item_key
 from server.foodwords import words as _words
 
@@ -621,6 +621,10 @@ def init_db() -> None:
                 "WHERE account_id IS NOT NULL")
     _units_migrate(con)
     _kinds_migrate(con)
+    for event in ("INSERT", "UPDATE", "DELETE"):  # so _food_names knows when to read them again
+        con.execute(f"CREATE TRIGGER IF NOT EXISTS foods_{event.lower()} AFTER {event} ON foods BEGIN INSERT INTO meta(key, value) "
+                    "VALUES('foods_version', '1') ON CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+1; END")
+    seed_foods.seed(con)
     _sugar_foods(con)
     if not con.execute("SELECT 1 FROM profiles LIMIT 1").fetchone():
         # First run: people from DEFAULT_PROFILES in .env, e.g. "Alex:female,Jordan:male"
@@ -4712,8 +4716,7 @@ def _search_foods(q: str = "", limit: int = 100, group: str = "", scope: Optiona
     duplicate check). group= keeps one food_group (see /api/foods/groups). scope: whose foods (_foods_of; every
     query here must select from it), this request's household by default."""
     F = _foods_of(scope or _food_scope())
-    # 'beans' should also find 'bean' and the other way round
-    stems = [w[:-1] if len(w) > 3 and w.endswith("s") else w for w in re.findall(r"[\w%']+", q.lower())][:8]
+    stems = _stems(q)
     where = " AND ".join("lower(name) LIKE ?" for _ in stems) or "1"
     with db() as con:
         found = rows(con.execute(f"SELECT * FROM {F} WHERE {where} ORDER BY id", [f"%{s}%" for s in stems]))
@@ -4754,7 +4757,20 @@ def _search_foods(q: str = "", limit: int = 100, group: str = "", scope: Optiona
                     s = s[:-1]
                 stems[i] = s
             found = rows(con.execute(f"SELECT * FROM {F} WHERE {where} ORDER BY id", [f"%{s}%" for s in stems]))
+    if group:
+        found = [f for f in found if f.get("food_group") == group]
+    found.sort(key=_food_rank(q, stems))
+    return found[:min(limit, 500)] if limit > 0 else found
+
+
+def _stems(q: str) -> list[str]:
+    """'beans' should also find 'bean' and the other way round."""
+    return [w[:-1] if len(w) > 3 and w.endswith("s") else w for w in re.findall(r"[\w%']+", q.lower())][:8]
+
+
+def _food_rank(q: str, stems: list[str]):
     pats = [re.compile(rf"(?<![\w%]){re.escape(s)}(e?s)?(?![\w%])") for s in stems]
+    asked = set(_words(q))
 
     def rank(f):
         name = f["name"].lower()
@@ -4764,13 +4780,33 @@ def _search_foods(q: str = "", limit: int = 100, group: str = "", scope: Optiona
             sq = re.sub(r"[^a-z0-9]", "", name)
             score = 0.5 * sum(re.sub(r"[^a-z0-9]", "", s) in sq for s in stems)
         score += bool(re.search(r"\b(raw|fresh)\b", name))  # plain eggs before dried egg powder
-        # restaurant dishes rank with USDA, by match: 'chicken' finds chicken first, 'pad thai' the dish
-        return (f.get("source") in ("usda", "restaurant"), -score, len(name), name)
+        # restaurant dishes rank with USDA, by match: 'chicken' finds chicken first, 'pad thai' the dish. Our own generic
+        # foods come later unless all of their name is asked for: 'milk' is cow's milk, 'oats' aren't oat milk
+        score -= 2 * _half_named(f, asked)
+        return (f.get("source") in ("usda", "restaurant", seed_foods.SOURCE), -score, _seeded(f), len(name), name)
+    return rank
 
-    if group:
-        found = [f for f in found if f.get("food_group") == group]
-    found.sort(key=rank)
-    return found[:min(limit, 500)] if limit > 0 else found
+
+_NAMES: dict[tuple, tuple] = {}  # scope -> (foods_version, [(lower-case name, food)]), the last few households
+
+
+def _food_names(scope: tuple[int, int]) -> list[tuple[str, dict]]:
+    """The foods an ingredient can be matched to, id and name only: kept in memory until a food changes (triggers on
+    foods count meta foods_version up). A recipe takes dozens of lookups, and each used to read the whole table."""
+    with db() as con:
+        v = con.execute("SELECT value FROM meta WHERE key='foods_version'").fetchone()
+        v, have = v and v[0], _NAMES.get(scope)
+        if have and have[0] == v:
+            return have[1]
+        # restaurant dishes are whole plates, never an ingredient ('chicken' isn't Chicken parmesan), and foods picked
+        # from the online search (volunteer numbers, odd brands) stay out of recipe estimates
+        got = [(f["name"].lower(), {k: f[k] for k in ("id", "name", "source", "source_id")}) for f in map(dict, con.execute(
+            f"SELECT id, name, source, source_id, kcal, serving_g, per100, {', '.join(k for k in _NUTRI if k != 'kcal')} "
+            f"FROM {_foods_of(scope)} ORDER BY id")) if f["source"] not in NOT_INGREDIENTS and _food_nutrition(f)]
+    if len(_NAMES) > 7:
+        _NAMES.clear()
+    _NAMES[scope] = (v, got)
+    return got
 
 
 @app.get("/api/foods/online", dependencies=auth, summary="Look up brand-name foods online (nothing is saved)")
@@ -4828,8 +4864,11 @@ def add_food(body: dict):
     _describe(data, body)
     sugar.fill(data)
     data["household_id"] = _food_owner(body)
-    with db(True) as con:
-        return {"id": _insert(con, "foods", data)}
+    try:
+        with db(True) as con:
+            return {"id": _insert(con, "foods", data)}
+    except sqlite3.IntegrityError:  # (source, source_id) is unique
+        raise HTTPException(409, "That food is already in the list.")
 
 
 # Recipe nutrition estimate: when a recipe has no kcal/macros typed in, each ingredient is matched to
@@ -4841,10 +4880,27 @@ _PROCESSED = re.compile(r"\b(gravy|frozen|breaded|prepared|salisbury|roll|fat-fr
                         r"prepackaged|sliced|peel|juice|leaves|tops|greens|substitute|dietetic|low-sodium|yogurt|"
                         r"buttermilk|roasted|cooked|stewed|buns?|topping|light|reduced|nonfat|lowfat|free|spread|pulled)\b")
 # The usual form of a food: 'Egg, whole, raw', 'Wheat flour, white, all-purpose', 'Sugars, granulated'
-_PLAIN = re.compile(r"\b(raw|fresh|whole|granulated|all-purpose|ripe)\b")
+_PLAIN = re.compile(r"\b(raw|fresh|whole(?![- ](?:wheat|grain))|granulated|all-purpose|ripe|plain)\b")
+# Fine in a name, but a plainer one goes first
+_LESS_PLAIN = re.compile(r"\b(toasted|crushed|ready[- ]to[- ]drink|sodium|lemon|extra creme|decaffeinated)\b")
+# Another food made from it, or a version for a diet: only for an ingredient that says so. ('onion' isn't sauteed onions,
+# 'bread' isn't gluten-free, 'cashews' aren't cashew butter, 'coffee beans' aren't the chocolate-coated ones)
+_SPECIAL = re.compile(r"\b(sauteed|fried|breaded|battered|coated|covered|gluten|butter|industrial|babyfood|baby|diet|chips?|"
+                      r"concentrate|non-alcoholic|clarified|self-rising)\b")
+_WHOLE_GRAIN = re.compile(r"\b(whole[- ]wheat|white wheat|whole[- ]grain|multi-?grain)\b")
+_WITH = re.compile(r"\bwith (?!added|salt|skin|vitamin|calcium|enriched|or without)")  # 'canned, with green chilies'
+_BRAND = re.compile(r"\b(?!USDA)[A-Z][A-Z'&-]{3,}\b|^[A-Z][a-z]+'s\b|"  # 'SWANSON', "Udi's"
+                    r"^(Oscar Mayer|Archway|Pepperidge|Pillsbury|Kraft|Hormel|Martha White|Lean Pockets|Mission Foods)\b")
+# How a food is, not which one: never what's left of a longer name ('instant dashi' isn't instant coffee)
+_HOW = set("fresh dried dry raw cooked canned frozen ground hot cold sweet sour red green white yellow black brown "
+           "blue plain whole light low large small medium thin thick fine coarse smoked roasted toasted soft hard strong "
+           "homemade store bought good quality other more half instant granule powder".split())
+_MEATS = {"beef", "pork", "lamb", "veal", "chicken", "turkey"}  # USDA puts the cut far back: 'Pork, cured, ham, steak'
 # Words for the shape or cut, not the food: 'salmon filets' is salmon, 'broccoli crown' is broccoli
 _FORM_WORDS = set("filet fillet crown floret head bunch stalk stick sprig piece chunk cube can bag package jar "
                   "box and or of".split())
+# The same, but part of some foods' names ('grape leaves', 'bay leaf'): tried with them first, and never on their own
+_CUT_WORDS = set("leaf leave heart half halve wedge strip slice ring hearty style".split())
 _CONTAINERS = {"can": "can", "jar": "jar", "bag": "bag", "pkg": "pkg", "package": "pkg", "box": "box",
                "bottle": "bottle", "packet": "pkg"}
 _WEIGHT = re.compile(r"(\d+(?:\.\d+)?|\d+/\d+)\s*-?\s*(oz|ounces?|lbs?|pounds?|g|grams?)\b", re.I)
@@ -4855,12 +4911,18 @@ _CATEGORIES = {"fish", "spices", "nuts", "seeds", "beverages", "leavening agents
 # Bare names that mean the everyday kind
 _ALIAS = {"flour": "all purpose flour", "mayo": "mayonnaise regular", "mayonnaise": "mayonnaise regular",
           "light mayo": "light mayonnaise", "bacon": "pork cured bacon", "smoked bacon": "pork cured bacon", "milk": "whole milk", "bread": "white bread", "steak": "beef steak",
-          "unsalted butter": "butter without salt",
+          "butter": "butter salted", "unsalted butter": "butter without salt", "pasta": "pasta dry",
           # USDA names these cheeses differently: 'Cheese, monterey'; Oaxaca is a stretched cheese like mozzarella
           "monterey jack cheese": "cheese monterey", "monterey jack": "cheese monterey", "jack cheese": "cheese monterey",
           "pepper jack cheese": "cheese monterey", "pepper jack": "cheese monterey", "colby jack cheese": "cheese monterey",
           "oaxaca cheese": "cheese mozzarella whole milk", "oaxaca": "cheese mozzarella whole milk",
-          "sour cream": "cream sour cultured",
+          "sour cream": "cream sour cultured", "soy sauce": "soy sauce wheat",
+          "rice": "rice white long grain regular raw", "white rice": "rice white long grain regular raw",
+          "jasmine rice": "rice white long grain regular raw", "basmati rice": "rice white long grain regular raw",
+          "arborio rice": "rice white medium grain raw",
+          "vegetable oil": "oil soybean salad cooking", "butter lettuce": "lettuce butterhead raw",
+          "rice wine": "alcoholic beverage rice", "shaoxing wine": "alcoholic beverage rice", "sake": "alcoholic beverage rice",
+          "dashi granule": "soup bouillon cube granule", "dashi powder": "soup bouillon cube granule",
           # Everyday names for foods USDA files under another word (keys are _words: plurals made singular)
           "ketchup": "catsup", "tomato ketchup": "catsup",
           "mint": "spearmint fresh", "mint leave": "spearmint fresh", "fresh mint": "spearmint fresh",
@@ -4872,12 +4934,43 @@ _ALIAS = {"flour": "all purpose flour", "mayo": "mayonnaise regular", "mayonnais
           "red bell pepper": "pepper sweet red raw", "green bell pepper": "pepper sweet green raw",
           "yellow bell pepper": "pepper sweet yellow raw", "orange bell pepper": "pepper sweet yellow raw",
           "potato": "potato flesh skin raw",
+          "half half": "cream fluid half and half", "half half cream": "cream fluid half and half",
+          "pepper": "spice pepper black", "peppercorn": "spice pepper black", "cracked pepper": "spice pepper black",
+          "romaine": "lettuce co romaine raw", "romaine lettuce": "lettuce co romaine raw",
+          "bell pepper": "pepper sweet raw", "poblano pepper": "pepper sweet green raw", "poblano": "pepper sweet green raw",
+          "pepperoncini pepper": "pepper banana raw", "pepperoncini": "pepper banana raw",
+          "french fry": "potato french fried", "fry": "potato french fried", "steak fry": "potato french fried steak",
+          "sandwich bread": "white bread", "white sandwich bread": "white bread", "white bread": "bread white",
+          "wheat sandwich bread": "bread whole wheat", "whole wheat sandwich bread": "bread whole wheat",
+          "sourdough": "sourdough bread", "challah": "bread egg", "challah bread": "bread egg", "brioche": "bread egg",
+          "bun": "roll hamburger plain", "hamburger bun": "roll hamburger plain", "burger bun": "roll hamburger plain",
+          "hamburger roll": "roll hamburger plain", "hot dog bun": "roll hamburger plain", "hot dog roll": "roll hamburger plain",
+          "green chily": "pepper hot chili green", "green chile": "pepper hot chili green",
+          "green chile pepper": "pepper hot chili green", "ground pork": "pork fresh ground raw", "ham hock": "pork pickled hock", "chipotle pepper in adobo": "pepper hot chili red canned",
+          "chipotle in adobo": "pepper hot chili red canned",
+          "instant coffee": "beverage coffee instant regular powder", "instant espresso": "beverage coffee instant regular powder",
+          "instant espresso powder": "beverage coffee instant regular powder", "instant coffee powder": "beverage coffee instant regular powder",
+          "espresso powder": "beverage coffee instant regular powder",
+          "ground coffee": "coffee brewed", "coffee ground": "coffee brewed", "coffee bean": "coffee brewed",  # only the water is drunk
+          "espresso bean": "coffee brewed", "ground espresso": "coffee brewed",
+          "piloncillo": "sugar brown", "panela": "sugar brown", "jaggery": "sugar brown", "muscovado": "sugar brown",
+          "muscovado sugar": "sugar brown", "demerara sugar": "sugar turbinado", "raw sugar": "sugar turbinado",
+          "erythritol": "sweetener zero calorie", "monk fruit sweetener": "sweetener zero calorie", "monk fruit": "sweetener zero calorie",
+          "skim milk": "milk nonfat fluid", "fat free milk": "milk nonfat fluid", "nonfat milk": "milk nonfat fluid",
+          "lowfat milk": "milk lowfat fluid", "low fat milk": "milk lowfat fluid", "reduced fat milk": "milk reduced fat fluid",
+          "soy milk": "soymilk original vanilla", "unsweetened soy milk": "soymilk original vanilla unsweetened",
+          "carton coconut milk": "beverage coconut milk sweetened", "coconut milk drink": "beverage coconut milk sweetened",
+          "evaporated milk": "milk canned evaporated", "frozen pea": "pea green frozen", "pea": "pea green",
+          "lemon zest": "lemon peel raw", "lime zest": "lemon peel raw", "orange zest": "orange peel raw",
+          "dry mustard": "spice mustard seed ground", "mustard powder": "spice mustard seed ground",
+          "desiccated coconut": "coconut meat dried not sweetened", "unsweetened coconut": "coconut meat dried not sweetened",
           "bbq sauce": "sauce barbecue", "barbecue sauce": "sauce barbecue",
           "greek yogurt": "yogurt greek plain whole milk", "plain greek yogurt": "yogurt greek plain whole milk",
-          "strip steak": "beef top loin steak lean and fat all grade raw",
-          "ny strip steak": "beef top loin steak lean and fat all grade raw",
-          "new york strip steak": "beef top loin steak lean and fat all grade raw",
-          "top loin steak": "beef top loin steak lean and fat all grade raw",
+          "strip steak": "beef short loin top loin steak lean and fat all grade raw",
+          "ny strip steak": "beef short loin top loin steak lean and fat all grade raw",
+          "new york strip steak": "beef short loin top loin steak lean and fat all grade raw",
+          "beef top loin steak": "beef short loin top loin steak lean and fat all grade raw",
+          "top loin steak": "beef short loin top loin steak lean and fat all grade raw",
           "crawfish": "crayfish farmed raw", "crawfish tail": "crayfish farmed raw", "crayfish tail": "crayfish farmed raw",
           "snow crab": "crab queen raw", "snow crab leg": "crab queen raw", "snow crab cluster": "crab queen raw",
           "daikon": "radish oriental raw", "daikon radish": "radish oriental raw"}
@@ -4909,44 +5002,105 @@ def _all_words(name: str) -> set:
 def _match_foods(item: str, prep: str = "", unit: str = "", scope: Optional[tuple[int, int]] = None) -> list[dict]:
     """Catalog foods for an ingredient, best first: all its words (then fewer: 'truffle marinara sauce' ->
     'marinara sauce'), the food named first ('Sugars', not 'Sugar-apples'), plain and raw before prepared
-    foods, and the prep words and 'canned' for a can as tie-breaks. scope: whose foods (_foods_of)."""
+    foods, and the prep words and 'canned' for a can as tie-breaks. scope: whose foods (_foods_of).
+    First only foods that are the thing itself: the words name it (not 'Pork, leg, rump half' for half-and-half) and it
+    isn't a special version nobody asked for (_SPECIAL). Only when that finds nothing, the rest."""
     scope = scope or _food_scope()
-    words = [w for w in _words(item) if w not in _FORM_WORDS] or list(_words(item))
-    words = [_ALIAS.get(" ".join(words), " ".join(words))] if words else []
-    words = words[0].split() if words else []
+    if "milk" in item.lower():  # _words drops the numbers
+        item = re.sub(r"\b2\s*%", "reduced fat", re.sub(r"\b1\s*%", "lowfat", item))
+    said = list(_words(item))
+    words = [w for w in said if w not in _FORM_WORDS] or said
+    words = _ALIAS.get(" ".join(words), " ".join(words)).split() if words else []
     if not words:
         return []
-    extra = set(_words(prep)) | ({"canned"} if _container(unit) == "can" else set())
+    can = _container(unit) == "can"
+    extra = set(_words(prep)) | ({"canned"} if can else set())
+    tries = [[w for w in words if w != "with"]]
+    if "with" in words:  # 'green tea with honey' is tea: what comes first is tried before the rest
+        first = words[:words.index("with")]
+        words = [w for w in words if w != "with"]
+        tries += [words[i:] for i in range(1, len(first))] + [first[i:] for i in range(len(first))]
+    bare = [w for w in words if w not in _CUT_WORDS]
+    if bare and bare != words:
+        words = bare
+        tries.append(words)
     n = len(words)
-    tries = [words[i:] for i in range(n)] + [words[:j] for j in range(n - 1, 0, -1)] + [[w] for w in reversed(words)]
-    seen = set()
+    tries += [words[i:] for i in range(1, n)] + [words[:j] for j in range(n - 1, 0, -1)] + [[w] for w in reversed(words)]
+    seen, later = {}, []
+    asked = set(said) | set(words) | extra
+    names = _food_names(scope)
+
+    def whole_rows(best):
+        with db() as con:
+            full = {f["id"]: f for f in rows(con.execute(f"SELECT * FROM {_foods_of(scope)} WHERE id IN "
+                                                         f"({','.join('?' * len(best))})", [f["id"] for f in best]))}
+        return [full[f["id"]] for f in best if f["id"] in full]
     for ws in tries:
-        ws = _ALIAS.get(" ".join(ws), " ".join(ws)).split()  # 'applewood smoked bacon' -> ... 'bacon' -> pork bacon
+        whole = ws is tries[0] or ws == words
+        if not ws or (not whole and len(ws) == 1 and ws[0] in _HOW):
+            continue
+        if whole or ws != ["pepper"]:  # 'poblano peppers' without the poblano aren't black pepper
+            ws = _ALIAS.get(" ".join(ws), " ".join(ws)).split()  # 'applewood smoked bacon' -> ... 'bacon' -> pork bacon
         # LIKE-friendly: 'strawberry' -> 'strawberr' so 'Strawberries' is found too
         q = " ".join(w[:-1] if len(w) > 4 and w.endswith("y") else w for w in ws)
         if q in seen or len(q) < 3:
             continue
-        seen.add(q)
         qs = set(ws)
-        # no typo guesses; restaurant dishes are whole plates, never an ingredient ('chicken' isn't Chicken parmesan),
-        # and foods picked from the online search (volunteer numbers, odd brands) stay out of recipe estimates
-        found = [f for f in _search_foods(q, 0, scope=scope) if f.get("source") not in NOT_INGREDIENTS
-                 and qs <= _all_words(f["name"]) and _food_nutrition(f)]
+        stems = _stems(q)
+        found = seen[q] = sorted((f for n, f in names if all(s in n for s in stems) and qs <= _all_words(f["name"])),
+                                 key=_food_rank(q, stems))
         if not found:
             continue
+        score = _match_score(qs, extra, can)
+        good = [f for f in found if _names_it(f["name"], qs, whole) and not _asks_more(f, asked | qs)]
+        if good:
+            return whole_rows(sorted(good, key=score)[:5])
+        later.append(sorted(found, key=score)[:5])
+    return whole_rows(later[0]) if later else []
 
-        def score(f):
-            n = f["name"].lower()
-            parts = n.split(",")
-            if parts[0].strip() in _CATEGORIES and len(parts) > 1:  # 'Fish, salmon', 'Spices, pepper'
-                parts = parts[1:]
-            head = set(_words(parts[0]))
-            near = set(_words(parts[1])) if len(parts) > 1 else set()  # 'Oil, olive'
-            bad = set(_PROCESSED.findall(n)) - extra - qs
-            return (-(2 * len(qs & head) + 4 * (head == qs) + len(qs & near) + len(set(_PLAIN.findall(n)))
-                      + 2 * len(extra & _all_words(n)) - 3 * len(bad)), len(n))
-        return sorted(found, key=score)[:5]
-    return []
+
+def _name_parts(name: str) -> tuple[set, set]:
+    """The words of what the food is and of the part after it: 'Fish, salmon, raw' -> salmon, raw ('fish' is only a group)."""
+    parts = name.lower().split(",")
+    if parts[0].strip() in _CATEGORIES and len(parts) > 1:  # 'Fish, salmon', 'Spices, pepper'
+        parts = parts[1:]
+    return set(_words(parts[0])), set(_words(parts[1])) if len(parts) > 1 else set()  # near: 'Oil, olive'
+
+
+def _names_it(name: str, qs: set, whole: bool) -> bool:
+    """Do these words say what the food is? One word left over from a longer name has to be the food itself."""
+    head, near = _name_parts(name)
+    if whole or len(qs) > 1:
+        return bool(qs & (head | near)) or (len(qs) > 1 and bool(head & _MEATS))
+    return bool(qs & head) or near == qs
+
+
+def _seeded(f: dict) -> bool:
+    """One of the generic foods the app adds itself (server/seed_foods.py): oat milk, sourdough bread..."""
+    return (f.get("source"), f.get("source_id")) in seed_foods.KEYS
+
+
+def _half_named(f: dict, asked: set) -> bool:
+    """One of our own generic foods with only part of its name asked for: 'cashews' or 'milk' for cashew milk."""
+    return _seeded(f) and not _all_words(f["name"]) - {"unsweetened", "fat", "style", "dry", "shredded", "bread", "measure", "like", "sugar"} <= asked
+
+
+def _asks_more(f: dict, asked: set) -> bool:
+    """A special version of the food that the ingredient doesn't ask for, or _half_named."""
+    return _half_named(f, asked) or any(not set(_words(w)) <= asked for w in _SPECIAL.findall(f["name"].lower()))
+
+
+def _match_score(qs: set, extra: set, can: bool = False):
+    def score(f):
+        n = f["name"].lower()
+        head, near = _name_parts(n)
+        plain = re.sub(r"commercially prepared|prepared with (tap|distilled) water|packed in tomato juice", "", n)  # the ordinary shop loaf
+        bad = len(set(_PROCESSED.findall(plain)) - extra - qs) + bool(_WITH.search(n) and not {"with"} & qs)
+        bad += bool(_WHOLE_GRAIN.search(n)) and not {"wheat", "grain"} & (qs | extra)
+        return (-(2 * len(qs & head) + 4 * (head == qs) + len(qs & near) + bool(near and near <= qs)
+                  + len(set(_PLAIN.findall(n))) + 2 * len(extra & _all_words(n)) + 3 * (can and "canned" in n) - 3 * bad - 3 * bool(_BRAND.search(f["name"]))
+                  - len({w for w in _LESS_PLAIN.findall(n) if not set(_words(w)) & (qs | extra)})), len(n))
+    return score
 
 
 def _container(unit: str) -> str:
@@ -4967,7 +5121,31 @@ def _lead(label: str):
     return (n, _all_words(rest), rest.lower()) if n else None
 
 
-def _grams(qty: str, unit: str, f: dict, prep: str = "") -> Optional[float]:
+# A measure by volume: '1 cup, sliced', '½ cup', '1 serving 1/2 cup', '1 can 12 fl oz'
+_VOL_LABEL = re.compile(rf"^(?:1 (?:serving|can|bottle)\b\W*)?({units.NUM})\s*(cup|tbsp|tablespoon|tsp|teaspoon|fl oz)s?\b(.*)$", re.I)
+_VOL_TSP = {"cup": 48.0, "tbsp": 3.0, "tablespoon": 3.0, "tsp": 1.0, "teaspoon": 1.0, "fl oz": 6.0}
+
+
+def _vol_grams(tsp: float, f: dict, said: set) -> Optional[float]:
+    """Teaspoons → grams. said = the ingredient's words: 'shredded' cheese takes the '1 cup, shredded' measure, ground
+    flaxseed the ground one."""
+    best = None
+    for n, p in enumerate(parseJSON(f.get("portions")) or []):
+        m = _VOL_LABEL.match(units._fix_fracs(str(p.get("label") or "")).strip()) if p.get("g") else None
+        if not m or not _num(m.group(1)):
+            continue
+        rest, u = _all_words(m.group(3)), m.group(2).lower()
+        # '1 cup, whipped' heavy cream weighs half a cup of the liquid: only for a 'whipped' amount
+        if "whipped" in rest and "whipped" not in said:
+            continue
+        num = _num(m.group(1))
+        rank = (-len(rest & said), num < 1, -_VOL_TSP[u] if u != "fl oz" else 0, n)
+        if best is None or rank < best[0]:
+            best = (rank, p["g"] / (num * _VOL_TSP[u]))
+    return best and tsp * best[1]
+
+
+def _grams(qty: str, unit: str, f: dict, prep: str = "", item: str = "") -> Optional[float]:
     """Amount → grams using the food's measures. None if it can't be worked out (nothing is guessed
     for a can or bag with no size)."""
     unit = unit or ""
@@ -4982,7 +5160,8 @@ def _grams(qty: str, unit: str, f: dict, prep: str = "") -> Optional[float]:
         g = _num(w.group(1)) * CONVERT[UNIT_ALIASES.get(w.group(2).lower(), w.group(2).lower().rstrip("s"))][1]
         return g if re.search(r"\w", unit[:w.start()].replace("(", "")) else n * g
     # '2 cups' with '6 ounces' in the prep note (units.norm_ing moves it there): the weight of it all
-    pw = _WEIGHT.search(prep or "") if unit and n and UNIT_ALIASES.get(unit.lower()) not in ("oz", "lb", "g", "kg") else None
+    pw = _WEIGHT.search(prep or "") if unit and n and UNIT_ALIASES.get(unit.lower()) not in ("oz", "lb", "g", "kg") else \
+        re.search(_WEIGHT.pattern + r"\s+(?:in )?(?:total|all)\b", prep or "", re.I) if n else None  # '8 leaves (6 oz total)'
     if pw:
         return _num(pw.group(1)) * CONVERT[UNIT_ALIASES.get(pw.group(2).lower(), pw.group(2).lower().rstrip("s"))][1]
     t = _term(" ".join(x for x in (str(qty or ""), unit) if x))
@@ -4992,13 +5171,9 @@ def _grams(qty: str, unit: str, f: dict, prep: str = "") -> Optional[float]:
         return t["amt"]
     portions = [(p, l) for p in (parseJSON(f.get("portions")) or [])
                 if p.get("g") and p.get("label") != "100 g" and (l := _lead(p["label"]))]
+    said = _all_words(f"{item}, {prep or ''}")
     if t["key"] == "vol":
-        for u, tsp in (("cup", 48.0), ("tbsp", 3.0), ("tablespoon", 3.0), ("tsp", 1.0), ("teaspoon", 1.0)):
-            for p, l in portions:
-                # '1 cup, whipped' heavy cream weighs half a cup of the liquid: only for a 'whipped' amount
-                if re.match(rf"{u}s?\b", l[2]) and not ("whipped" in l[1] and "whipped" not in _words(prep or "")):
-                    return t["amt"] * p["g"] / (l[0] * tsp)
-        return None
+        return _vol_grams(t["amt"], f, said)
     c = _container(unit)
     if c:  # 'Can': the food's typical shelf size ('15 oz can')
         for opt in re.split(r"\s*[·•\u00b7\ufffd]\s*", f.get("package") or ""):
@@ -5006,25 +5181,42 @@ def _grams(qty: str, unit: str, f: dict, prep: str = "") -> Optional[float]:
             if pw and _container(opt) == c:
                 return t["amt"] * _num(pw.group(1)) * CONVERT[UNIT_ALIASES.get(pw.group(2).lower(), "oz")][1]
         return None
-    uw = set(_words(unit))
+    uw = {"leaf" if w == "leave" else w for w in _words(unit)} or said & {"leave"} and {"leaf"}  # '8 romaine leaves'
     if uw:  # '3 cloves', '6 large stalks'
         for p, l in portions:
             if uw <= l[1]:
                 return t["amt"] * p["g"] / l[0]
         if uw - {"large", "medium", "small"}:
             return None
-    for size in (*(uw or ()), "medium", "large", "small", "nlea serving", "serving", ""):
-        for p, l in portions:
-            if l[2].startswith(size) and not re.match(r"(cups?|tbsp|tsp|oz|lb|fl)\b", l[2]):
+    pieces = [(p, l) for p, l in portions if not re.match(r"(cups?|tbsp|tsp|oz|lb|fl)\b", l[2])]
+    for size in (*(uw or ()), "medium", "large", "small"):
+        for p, l in pieces:
+            if l[2].startswith(size):
                 return t["amt"] * p["g"] / l[0]
+    name = set(_words(item))
+    named = [(p, l) for p, l in pieces if name & l[1]]  # '1 tortilla', not '1 enchilada'
+    inches = re.search(r"\b(\d+)(?:-|\s*)(?:in|inch)\b", prep or "")
+    for p, l in named if inches else []:  # '10 in' tortillas: '1 tortilla (approx 10" dia)'
+        d = re.search(r'\b(\d+)(?:\s*-\s*(\d+)(?!/))?(?:[- ]\d/\d)?\s*"', p["label"])
+        if d and int(d.group(1)) <= int(inches.group(1)) <= int(d.group(2) or d.group(1)):
+            return t["amt"] * p["g"] / l[0]
+    for p, l in sorted(named, key=lambda x: (not x[1][1] <= name, "medium" not in x[1][1])) or [
+            x for size in ("nlea serving", "serving", "") for x in pieces if x[1][2].startswith(size)]:
+        return t["amt"] * p["g"] / l[0]
     return f.get("serving_g") and t["amt"] * f["serving_g"]
 
 
+_STEEPED = ({"cinnamon", "stick"}, {"star", "anise"}, {"bay", "leaf"}, {"bay", "leave"})  # taken out before eating
+
+
 def _ing_counts(i: dict) -> bool:
-    """An ingredient with an amount that has calories ('salt to taste' and water don't)."""
+    """An ingredient with an amount that has calories ('salt to taste', water and a cinnamon stick don't)."""
     if i.get("is_alt") or not (i.get("item") or "").strip() or not _NUM.match(str(i.get("qty") or "")):
         return False
-    return not set(_words(i["item"])) - _all_words("lukewarm warm cold hot boiling") <= {"water", "ice"}
+    w = set(_words(i["item"]))
+    if any(s <= w for s in _STEEPED):
+        return False
+    return not w - _all_words("lukewarm warm cold hot boiling") <= {"water", "ice"}
 
 
 def _ing_nutrition(i: dict, scope: tuple[int, int]) -> Optional[tuple[dict, dict]]:
@@ -5036,9 +5228,10 @@ def _ing_nutrition(i: dict, scope: tuple[int, int]) -> Optional[tuple[dict, dict
         with db() as con:
             f = _food_by_id(con, i["food_id"], scope)
         foods = [f] if f and _food_nutrition(f) else []
-    foods += _match_foods(i["item"], i.get("prep", ""), i.get("unit", ""), scope)
+    if not (foods and _grams(i.get("qty"), i.get("unit", ""), foods[0], i.get("prep", ""), i["item"])):
+        foods += _match_foods(i["item"], i.get("prep", ""), i.get("unit", ""), scope)
     # the best match the amount can be weighed for ('1 crown' needs a count measure)
-    f, g = next(((f, g) for f in foods if (g := _grams(i.get("qty"), i.get("unit", ""), f, i.get("prep", "")))), (None, None))
+    f, g = next(((f, g) for f in foods if (g := _grams(i.get("qty"), i.get("unit", ""), f, i.get("prep", ""), i["item"]))), (None, None))
     if not g:
         return None
     p = _food_nutrition(f) or {}
@@ -5234,18 +5427,22 @@ def save_estimate(rid: int, calc: Optional[dict] = None) -> None:
                     [calc.get(k) for k in EST_COLS] + [rid])
 
 
+ESTIMATES = "estimates_v2"  # a new name works every saved estimate out again, once, at the next start
+
+
 def _backfill_estimates() -> None:
-    """At start: estimate every recipe that has none saved yet, and once (meta sugar_v1) every recipe, for sugar."""
+    """At start: estimate every recipe that has none saved yet, and once (meta ESTIMATES) every recipe: the way foods are
+    matched changed. Kept only when it got through them all, so a restart in the middle starts over."""
     try:
         with db() as con:
-            again = not con.execute("SELECT 1 FROM meta WHERE key='sugar_v1'").fetchone()
+            again = not con.execute("SELECT 1 FROM meta WHERE key=?", (ESTIMATES,)).fetchone()
             ids = [r[0] for r in con.execute(f"SELECT id FROM recipes WHERE {'1' if again else 'est_kcal IS NULL'} AND EXISTS "
                                              "(SELECT 1 FROM ingredients i WHERE i.recipe_id=recipes.id)")]
         for rid in ids:
             save_estimate(rid)
         if again:
             with db(True) as con:
-                con.execute("INSERT OR IGNORE INTO meta(key, value) VALUES('sugar_v1', '1')")
+                con.execute("INSERT OR IGNORE INTO meta(key, value) VALUES(?, '1')", (ESTIMATES,))
     except Exception as e:  # never take the server down over an estimate
         print(f"estimate backfill: {e}", flush=True)
 
