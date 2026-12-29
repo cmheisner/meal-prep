@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-29: Coffee drinks (data only)
+
+- 31 coffee drinks added to the starter library, hot and iced, with exact amounts: espresso, latte, cappuccino, cold brew and more.
+- Four older drinks (iced coffee, vanilla iced latte, iced matcha latte, chai latte) take their calories from their ingredients.
+- The old household-key sign-in is turned off on the live server.
+
 ## 2026-12-29: Swaps in one tap
 
 - Ingredients with ready choices have a **Swap** button (a milk row says **Choose milk**): oat for whole milk, ground turkey for beef, a banana for the eggs. It is on the recipe page, in cook mode, in Log food and in Edit meal.
