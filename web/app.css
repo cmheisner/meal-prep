@@ -751,9 +751,12 @@ details.card[open] > summary::after { transform: rotate(-135deg); }
   background: linear-gradient(135deg, var(--accent-2), var(--accent)); color: var(--accent-ink); }
 .srow textarea { grid-area: t; min-height: 42px; resize: none; overflow: hidden; line-height: 1.4; }
 .srow .sctl { grid-area: c; display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.srow .slong { grid-area: l; display: none; align-items: center; gap: 8px; flex-wrap: wrap; padding: 3px 0 5px; font-size: .85rem; color: var(--ink-2); }
+.srow.long .slong { display: flex; }
+.srow.long { grid-template-areas: "h n t" ". . l" ". . c"; }
 .srow select.ph { min-height: 32px; padding: 3px 8px; font-size: .82rem; width: auto; min-width: 0; }
-@media (max-width: 429px) { .srow { grid-template-areas: "h n t" "c c c"; } }
-@media (min-width: 700px) { .srow { grid-template-columns: 30px 28px 1fr 290px; grid-template-areas: "h n t c"; } .srow .sctl { padding-top: 4px; } }
+@media (max-width: 429px) { .srow { grid-template-areas: "h n t" "c c c"; } .srow.long { grid-template-areas: "h n t" ". . l" "c c c"; } }
+@media (min-width: 700px) { .srow { grid-template-columns: 30px 28px 1fr 290px; grid-template-areas: "h n t c"; } .srow.long { grid-template-areas: "h n t c" ". . l c"; } .srow .sctl { padding-top: 4px; } }
 .quick { display: flex; gap: 8px; margin-top: 10px; align-items: flex-end; }
 .quick input, .quick textarea { flex: 1; min-width: 0; border-style: dashed; }
 .quick .sugg-wrap { flex: 1; }

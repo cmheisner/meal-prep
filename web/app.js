@@ -4404,12 +4404,13 @@ function stepMediaSheet(row) {
 }
 
 // Server import (strings) or pasted text -> the editor's recipe shape. Steps' sections from the
-// page (HowToSection) aren't stored; ingredient groups become section headings.
+// page (HowToSection) aren't stored; ingredient groups become section headings. Long steps are cut into short ones, with
+// the picture and video on the first (RecipeParse.splitDraft).
 function draftRecipe(d) {
   const ings = (d.ingredients || []).map((x) => fixIng(typeof x === 'string' ? RecipeParse.parseIngLine(x) : x)).filter((i) => i.item);
   return { ...d, category: d.category || 'Mains', servings: d.servings || 4, ingredients: ings, video_url: d.video || '',
     // _img: the page's step picture, downloaded onto the step after Save
-    steps: (d.steps || []).map((s) => (typeof s === 'string' ? { text: s, phase: '' } : { text: s.text, phase: '', _img: s.image || '', video_url: s.video || '' })).filter((s) => s.text) };
+    steps: RecipeParse.splitDraft(d.steps).filter((s) => s.text).map((s) => ({ text: s.text, phase: '', _img: s.image || '', video_url: s.video || '' })) };
 }
 
 // To the editor for a new recipe, with what is known already (used once): title, url (read it there), draft (read already),
@@ -4561,7 +4562,7 @@ function recipeEditor(main, r, opts = {}) {
     ingHTML += ingRow(i);
   }
   const phaseSel = (ph) => `<select class="ph" aria-label="Part of the recipe"><option value="">Auto</option>${PHASES.map(([k, l]) => `<option value="${k}" ${ph === k ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
-  const stepRow = (s = {}) => `<div class="srow" data-pid="${s.photo_id || ''}" data-mt="${esc(s.media_type || '')}" data-img="${esc(s._img || '')}" data-vurl="${esc(s.video_url || '')}">${HANDLE}<span class="snum"></span><textarea rows="1" placeholder="What to do">${esc(s.text)}</textarea><div class="sctl">${phaseSel(s.phase)}<button type="button" class="btn sm ghost smedia" data-media>${stepMediaLabel(s)}</button><button type="button" class="btn sm icon ghost" data-rm title="Remove step" aria-label="Remove step">${icon('x')}</button></div></div>`;
+  const stepRow = (s = {}) => `<div class="srow" data-pid="${s.photo_id || ''}" data-mt="${esc(s.media_type || '')}" data-img="${esc(s._img || '')}" data-vurl="${esc(s.video_url || '')}">${HANDLE}<span class="snum"></span><textarea rows="1" placeholder="What to do">${esc(s.text)}</textarea><div class="slong"><span>This step is long.</span><button type="button" class="btn sm" data-split>Split it</button></div><div class="sctl">${phaseSel(s.phase)}<button type="button" class="btn sm ghost smedia" data-media>${stepMediaLabel(s)}</button><button type="button" class="btn sm icon ghost" data-rm title="Remove step" aria-label="Remove step">${icon('x')}</button></div></div>`;
   const cats = [...new Set([...CATEGORIES, ...(state.catNames || []), r.category].filter(Boolean))];
   const timeOpts = TIME_OPTS.map((n) => [n, minsLabel(n)]);
   const tags = (r.tags || '').split(',').map((t) => t.trim()).filter(Boolean);
@@ -4731,10 +4732,23 @@ function recipeEditor(main, r, opts = {}) {
   const grow = (ta) => { ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 2 + 'px'; };
   // The first option shows what the guess is right now, updated as steps are typed or moved.
   const autoLabels = () => { let prev = ''; $$('.srow', steps).forEach((row) => { const sel = $('.ph', row), g = guessPhase($('textarea', row).value, prev); prev = sel.value || g; sel.options[0].textContent = PHASES.find(([k]) => k === g)[1]; }); };
-  steps.addEventListener('input', (e) => { if (e.target.matches('textarea')) grow(e.target); autoLabels(); });
+  // A step over the limit says so; Split it cuts it as an import does, when there is a safe place to cut.
+  const markLong = (row) => {
+    const t = $('textarea', row).value, long = RecipeParse.countWords(t) > RecipeParse.MAX_WORDS;
+    row.classList.toggle('long', long);
+    if (long) $('[data-split]', row).hidden = RecipeParse.splitStep(t).length < 2;
+  };
+  steps.addEventListener('input', (e) => { if (e.target.matches('textarea')) { grow(e.target); markLong(e.target.closest('.srow')); } autoLabels(); });
   steps.addEventListener('change', autoLabels);
   sortable(steps, '.srow', () => { counts(); autoLabels(); });
-  const addSteps = (text) => { RecipeParse.splitSteps(text).forEach((t) => steps.insertAdjacentHTML('beforeend', stepRow({ text: t }))); $$('textarea', steps).forEach(grow); autoLabels(); counts(); };
+  // The row itself becomes the first part, so its picture and video stay where they were.
+  const splitRow = (row) => {
+    const ta = $('textarea', row), [first, ...rest] = RecipeParse.splitStep(ta.value), phase = $('.ph', row).value;
+    ta.value = first;
+    row.insertAdjacentHTML('afterend', rest.map((text) => stepRow({ text, phase })).join(''));
+    $$('.srow', steps).forEach(markLong); $$('textarea', steps).forEach(grow); autoLabels(); counts();
+  };
+  const addSteps = (text) => { RecipeParse.splitSteps(text).forEach((t) => steps.insertAdjacentHTML('beforeend', stepRow({ text: t }))); $$('.srow', steps).forEach(markLong); $$('textarea', steps).forEach(grow); autoLabels(); counts(); };
   const sadd = $('#sadd');
   const stepAdd = () => { if (!sadd.value.trim()) return; addSteps(sadd.value); sadd.value = ''; grow(sadd); sadd.focus(); };
   sadd.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); stepAdd(); } });
@@ -4744,10 +4758,11 @@ function recipeEditor(main, r, opts = {}) {
 
   form.addEventListener('click', (e) => {
     const md = e.target.closest('[data-media]'); if (md) { stepMediaSheet(md.closest('.srow')); return; }
+    const sp = e.target.closest('[data-split]'); if (sp) { splitRow(sp.closest('.srow')); return; }
     const rm = e.target.closest('[data-rm]'); if (!rm) return;
     rm.closest('.irow, .secrow, .srow').remove(); counts(); autoLabels();
   });
-  hydratePhotos(ings); hydratePhotos(steps); counts(); autoLabels();
+  hydratePhotos(ings); hydratePhotos(steps); counts(); autoLabels(); $$('.srow', steps).forEach(markLong);
   requestAnimationFrame(() => $$('textarea', steps).forEach(grow));
 
   // ---- read the form
@@ -4810,6 +4825,8 @@ function recipeEditor(main, r, opts = {}) {
   form.onsubmit = async (e) => {
     e.preventDefault();
     const body = collect();
+    // the page's step pictures, by the same rows as body.steps (the rows can still change while this saves)
+    const items = $$('.srow', steps).map((row, pos) => ({ pos, url: row.dataset.img })).filter((x, k) => x.url && !body.steps[k].photo_id);
     const btn = $('[type=submit]', form); btn.disabled = true;
     try {
       const id = r.id || (await POST('/api/recipes', body)).id;
@@ -4826,8 +4843,7 @@ function recipeEditor(main, r, opts = {}) {
       } else if (r._image && !(r.photos || []).some((p) => p.kind === 'personal')) {
         try { await api(`/api/recipes/${id}/photo-url`, { method: 'POST', body: { url: r._image, page: body.source }, timeout: 60000 }); } catch (err) { toast('Saved, but the photo didn’t come: ' + err.message, 4000); }
       }
-      // the page's step pictures download on the PC in the background; the live refresh shows them as they land
-      const items = $$('.srow', steps).map((row, pos) => ({ pos, url: row.dataset.img })).filter((x, k) => x.url && !body.steps[k].photo_id);
+      // the step pictures download on the PC in the background; the live refresh shows them as they land
       if (items.length) api(`/api/recipes/${id}/step-photos`, { method: 'POST', body: { page: body.source, items }, timeout: 180000 }).catch(() => {});
       state.editing = false; location.hash = `#/recipe/${id}`;
       shotUsed(opts.shot);

@@ -475,7 +475,14 @@ browser can't, CORS) and reads the schema.org Recipe JSON-LD (`@graph`, `@type` 
 ISO durations, yields, nutrition strings), else microdata + og: tags. It saves nothing and returns raw
 ingredient lines; the app parses them with `web/recipeparse.js` (`parseIngLine`: unicode fractions, ranges,
 "(15 oz) can" → unit "15 oz can", unit words → tbsp/tsp/oz/lb..., ", prep"; `parseRecipeText` for pasted
-pages; Node-testable). After Save, `POST /api/recipes/{id}/photo-url` downloads the page's picture, sets
+pages; Node-testable). `cleanIng` first takes out pointers ("see notes", "(note 1)", "see recipe below"), footnote `*` and
+what they leave empty; what else such a bracket said becomes the prep, unless it holds a number (it stays where it was).
+Long steps: `splitStep` (same file) cuts a step over `MAX_WORDS` (25, the style guide's limit) at sentence ends, one sentence a
+step; a short one (8 words) or one that leans on the one before ("Do not...", "It...", a bracket) stays with it when there is
+room. Abbreviations, decimals, brackets and a unit's dot ("350 F.") are no sentence end. One sentence over the limit is cut
+only at "; stir...", ", then stir..." (not after if/when/once) or "350 F. Bake", else it stays whole. Words and numbers are never dropped
+or moved, only a full stop and a capital added at a cut. `splitDraft` does an import's steps (in `draftRecipe`), `parseRecipeText`
+and `splitSteps` pasted ones. After Save, `POST /api/recipes/{id}/photo-url` downloads the page's picture, sets
 `cover_photo_id` and marks `autophoto` so the finder leaves it. Fetches go only to public http(s) hosts
 (every redirect hop is checked, so a link can't reach the home network), no gzip, 4 MB page cap. Sites
 that block bots (403) get a message pointing to "Paste the recipe text". The manifest's `share_target`
@@ -483,6 +490,8 @@ opens `./?url=` (or a link inside `text`), which boot turns into `#/recipe/new` 
 Units (`server/units.py`, mirrored by `fixIng`/`canonUnit`/`unitFor` in `web/app.js`; keep the two in step): `UNITS` is the one list, stored singular or plural by amount (`unit_for`). `norm_ing(qty, unit)` returns qty, a known unit (or a size like "15 oz can" / "4 oz each", which `_grams` weighs) and the extra words, which callers put in prep/note (`note_with`); `norm_text` does a grocery/kitchen amount, term by term on " + ". Applied in `_recipe_children`, `_grocery_add`, `update_grocery`, `_stock`, `_fridge_edit`; `_fmt_term`/`merge_qty` write canonical words; `_units_migrate` cleaned the saved data once (meta `units_v1`). In the app `amtField` (number + unit dropdown, sends the saved text back untouched if not changed) is used wherever an amount is typed; there are no free-typed units.
 Recipe editor: ingredient rows collapse to one line; section headings are rows, and on save each
 ingredient takes the heading above it (an empty heading = no section, so any order round-trips).
+A step over the limit gets `.long` (`markLong`, on every change to its text): a line, and Split it (`splitRow`) when `splitStep`
+can cut it. It never blocks Save.
 `sortable()` reorders rows with pointer events on a handle (touch-action:none), `pickOrType()` is a
 dropdown whose Other… becomes a text box and always offers the current value.
 
@@ -591,7 +600,9 @@ and send them back. Uploads: images as usual, clips (mp4/webm/mov) only with `ki
 refuses over 100 MB); a picked file uploads at once and joins the step on Save, Cancel deletes it. `_sweep_step_media`
 (on recipe save/delete) removes step media no step points at, after a day's grace. The importer reads HowToStep
 `image`/`video` and the recipe's `video`; after Save the app calls `POST /api/recipes/{id}/step-photos` (by step
-position, never touches the cover or `autophoto`) without waiting, and the live refresh shows them. Clips sit in the
+position, never touches the cover or `autophoto`) without waiting. The page's picture address sits on the editor row
+(`data-img`), and `pos` is the row's place when Save was tapped (empty rows counted, as the server does), so it follows its step when
+rows are moved, removed or split (the first part is the old row and keeps its media), and the live refresh shows them. Clips sit in the
 photos folder, so the nightly rclone copies them too.
 
 Recipe equipment (`recipeEquipment` in `web/app.js`): browser-only keyword rules (`EQUIPMENT`) over the
@@ -708,6 +719,7 @@ Run them with an empty scratch folder after a change in their area; each prints 
   on made-up pictures (nothing is generated).
 - `plus_check.py`: water, planning previews against what planning then does (also with made-up mixes of amounts), Undo row by row, what is free in the
   kitchen, stores and the Maps link reader. Google is a stand-in, nothing goes on the network.
+- `recipeparse_check.js` (Node, no server): splitting long steps without losing a word or number, and cleaning ingredient lines.
 - `legacy_off_check.py`: the move to email sign-ins and `LEGACY_AUTH=0`; `--copy-of data\mealprep.db` rehearses it on a copy.
 
 `tools/isolation_check.py <scratch server> <its API_KEY> [<its data folder>]` checks that one household can't

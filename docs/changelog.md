@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-29: Short steps in imported recipes
+
+- A recipe from a link or pasted text: steps over 25 words are split at the ends of sentences. No words are dropped.
+- A step's picture and video stay with its first part.
+- The editor says **This step is long.** and offers **Split it** when there is a safe place to split. Saved recipes don't change.
+- Ingredients: "see notes", footnote marks and empty brackets are left out. "(not thick cut, SEE NOTES)" becomes the prep "not thick cut".
+- Fixed: pasted steps starting with an amount or time lost their first number ("10-12 minutes" became "12 minutes").
+- New check `tools/recipeparse_check.js`; two fixes in `tools/delete_check.py`. Cache v168, no server change.
+
 ## 2026-12-27: Backlog
 
 - Backlog: added item 9, short and simple cooking instructions for every recipe. No app changes.
