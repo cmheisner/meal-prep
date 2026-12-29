@@ -56,6 +56,7 @@ const ICONS = {
   plus: '<path d="M12 5v14M5 12h14"/>',
   x: '<path d="M18 6 6 18M6 6l12 12"/>',
   check: '<path d="M20 6 9 17l-5-5"/>',
+  swap: '<path d="M7 4 3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7"/>',
   left: '<path d="m15 18-6-6 6-6"/>',
   right: '<path d="m9 18 6-6-6-6"/>',
   fork: '<path d="M7 2v20M4 2v6a3 3 0 0 0 6 0V2M17 2c-2 1-3 4-3 7v4h3M17 2v20"/>',
@@ -109,7 +110,7 @@ const legalLinks = (credits = false) => [['privacy-policy', 'Privacy policy'], [
 const SERVED_BY_API = location.pathname.startsWith('/app/');
 const apiBase = () => (S.get('apiBase') || (SERVED_BY_API ? location.origin : '')).replace(/\/+$/, '');
 
-const state = { version: null, offline: false, connected: null, profiles: [], editing: false, modal: false, recipeScale: {}, cookMods: {}, cookSlot: {}, counts: S.get('counts', {}) };
+const state = { version: null, offline: false, connected: null, profiles: [], editing: false, modal: false, recipeScale: {}, cookMods: {}, cookTouched: {}, modTotals: {}, always: null, cookSlot: {}, counts: S.get('counts', {}) };
 
 // Theme: 'auto' follows the system, or pick light/dark in Settings.
 function applyTheme() { const t = S.get('theme', 'auto'); if (t === 'auto') document.documentElement.removeAttribute('data-theme'); else document.documentElement.dataset.theme = t; }
@@ -1087,7 +1088,7 @@ function useKey(key) {
 }
 // This device's person and their sign-in token; signOut forgets both (the router then asks again).
 // signIn is the old household-key sign-in (X-Person-Token); signInAccount an account's (Authorization: Bearer).
-function signIn(id, token) { S.set('authToken', null); S.set('profileId', id); S.set('personToken', token); S.set('invite', null); S.set('legacyJoin', null); viewPid = null; }
+function signIn(id, token) { S.set('authToken', null); S.set('profileId', id); S.set('personToken', token); S.set('invite', null); S.set('legacyJoin', null); viewPid = null; forgetChanges(); }
 function signInAccount(r) {
   if (r.token) {
     if (r.token !== S.get('authToken')) for (const k of Object.keys(localStorage)) if (k.startsWith('mp.cache.')) localStorage.removeItem(k);
@@ -1097,7 +1098,7 @@ function signInAccount(r) {
   S.set('profileId', r.profile ? r.profile.id : null);
   S.set('account', r.account ? { email: r.account.email, verified: !!r.account.email_verified } : null);
   S.set('invite', null); S.set('legacyJoin', null);
-  viewPid = null;
+  viewPid = null; forgetChanges();
 }
 // Signing out also drops this device's copies of what the person could see.
 function signOut() {
@@ -1108,7 +1109,10 @@ function dropCopies() {
   for (const k of Object.keys(localStorage)) if (k.startsWith('mp.cache.')) localStorage.removeItem(k);
   lateClear().catch(() => {}); later.who = ''; bg.jobs = []; bgPaint(); // pictures and what was read off them too
   photoCache.clear(); state.profiles = []; state.version = null; state.counts = {}; S.set('counts', {});
+  forgetChanges();
 }
+// What was picked in recipes belongs to the person who was signed in
+function forgetChanges() { Object.assign(state, { cookMods: {}, cookTouched: {}, modTotals: {}, always: null }); }
 // The account is deleted: this device keeps only how to reach the PC and the look. The reload drops what is in memory
 // (pictures, label reads, requests under way) and lands on the join page with the message.
 function forgetDevice(msg) {
@@ -1178,6 +1182,7 @@ function viewSettings(main) {
       ${[['share_diary', 'My food diary', 'What I eat, day by day'], ['share_weight', 'My weight log', 'The weights I log and the chart'], ['share_profile', 'My details and targets', 'Height, weight, goal and calorie targets']].map(([k, l, d]) => `<label class="row" style="gap:8px;align-items:flex-start;flex-wrap:nowrap"><input type="checkbox" data-share="${k}" ${currentProfile()[k] ? 'checked' : ''}><span><b>${l}</b><br><small class="muted">${d}</small></span></label>`).join('')}</div>` : ''}
     ${hasWater() ? `<div class="card stack" id="wset"><h2>Water</h2><p class="muted" style="margin:0">${currentProfile().water_on ? `On: the goal is ${ozText(currentProfile().water_goal_oz || (currentProfile().stats || {}).water_oz || 64)} oz a day.` : 'Off.'} Only you see it.</p>
       <div><button class="btn" id="w-set">${currentProfile().water_on ? 'Change or turn off' : 'Turn on'}</button></div></div>` : ''}
+    ${currentProfile() ? '<div class="card stack" id="always" hidden><h2>What I always use</h2><div id="al-l"></div></div>' : ''}
     <div class="card stack"><h2>Invite someone<span class="muted" id="hh-name" style="font-weight:400;font-size:.9rem"></span></h2><p class="muted">${onAccount() ? "Send this link to one person. It holds a code that lets them join your household, to share your kitchen, grocery list and plan; it works once, for 7 days. They can start their own household instead. For your own other device, open the link there and sign in with your email." : "Send this link to someone new, or to your own other device (tap Sign in there). A new person starts their own household, or joins yours to share your kitchen, grocery list and plan. It contains your household's key, so send it privately (a direct text, not a group chat)."}</p>
       <p class="muted" id="hh-shared" style="margin:0" hidden></p>
       ${!onAccount() && currentProfile() ? '<label class="row" style="gap:8px;align-items:flex-start;flex-wrap:nowrap"><input type="checkbox" id="inv-code"><span>For someone outside your household: send a one-time code, not your household\'s key<br><small class="muted">They make an account and start their own household, or join yours. It works once, for 7 days.</small></span></label>' : ''}
@@ -1206,6 +1211,19 @@ function viewSettings(main) {
     catch (err) { e.target.checked = !e.target.checked; fail(err); }
   };
   if ($('#w-set')) $('#w-set').onclick = () => waterSheet();
+  const drawAlways = () => {
+    const box = $('#always'), list = Object.values(state.always || {}); if (!box || !state.always) return; // an older PC server has none
+    box.hidden = false;
+    $('#al-l').innerHTML = `<p class="muted" style="margin:0">${list.length ? 'Used in every recipe where it works. Only you see this.' : 'Nothing yet. Swap something in a recipe, then tap Always use this.'}</p>
+      ${list.length ? `<ul class="list allist">${list.map((x) => `<li><span class="grow"><b>${esc(x.group_label)}:</b> ${esc(x.label)}</span><button type="button" class="btn sm" data-al="${esc(x.group)}">Remove</button></li>`).join('')}</ul>` : ''}`;
+  };
+  if ($('#always')) {
+    state.always = null; loadAlways().then(drawAlways);
+    $('#always').onclick = async (e) => {
+      const b = e.target.closest('[data-al]'); if (!b) return;
+      try { await putAlways(b.dataset.al, ''); drawAlways(); toast('Removed. Recipes use their own again.'); } catch (err) { fail(err); }
+    };
+  }
   $('#theme').onclick = (e) => { const b = e.target.closest('[data-th]'); if (!b) return; S.set('theme', b.dataset.th); applyTheme(); $$('#theme button').forEach((x) => x.classList.toggle('on', x === b)); };
   $('#autoph').onclick = async () => {
     try { const r = await POST('/api/photos/autofill', { retry: true }); $('#autoph-msg').textContent = `Looking for photos in the background (${r.left || 'checking'} recipes to go, about 20 s each). They appear as they're found.`; } catch (e) { fail(e); }
@@ -1323,7 +1341,7 @@ async function deleteAccountSheet(from = null) {
   const c = w.counts, n = (x, one, many) => `${x.toLocaleString()} ${x === 1 ? one : many}`, li = (x) => (x ? `<li>${x}</li>` : '');
   const all = w.erases_household, hh = w.household && `<b>${esc(w.household.name)}</b>`;
   const goes = li(`Your account, <b>${esc((S.get('account') || {}).email || '')}</b>, and its sign-in on all your devices`)
-    + (w.person ? li(`Your food diary (${n(c.diary, 'entry', 'entries')}), your weights (${c.weights.toLocaleString()}), your details, your votes and your usual changes to recipes`)
+    + (w.person ? li(`Your food diary (${n(c.diary, 'entry', 'entries')}), your weights (${c.weights.toLocaleString()}), your details, your votes, your usual changes to recipes and what you always use`)
       + li('Your meal photos, and photos you added that aren\'t of a recipe or a food') : '')
     + (all ? li(`Your whole household, ${hh}, since nobody else in it can sign in: its ${[['kitchen', 'kitchen'], ['grocery', 'grocery list and prices']].filter(([k]) => !w.shared_lists.includes(k)).map(([, t]) => t + ', ').join('')}meal plan, notes and foods, ${n(c.recipes, 'recipe', 'recipes')} and ${n(c.photos, 'photo', 'photos')}, also what you shared with everyone`)
       + li(w.without_app.length && `${names(w.without_app)}, who ${w.without_app.length === 1 ? 'doesn\'t' : 'don\'t'} sign in to the app: their diary and weights go too`) : '');
@@ -2540,12 +2558,13 @@ const toCook = (plan, rid) => plan.find((x) => x.recipe_id === rid && !x.made_at
 const cookSlotOf = (rid) => (state.cookSlot[rid]?.day === todayISO() ? state.cookSlot[rid].slot : undefined);
 async function startCooking(r, servings, mods, slot) {
   state.cookMods[r.id] = mods;
+  delete state.cookTouched[r.id]; // the meal on the plan gets them
   state.recipeScale[r.id] = servings;
   state.cookSlot[r.id] = { day: todayISO(), slot };
   try {
     const p = toCook(await todaysPlan(), r.id);
-    if (!p) await POST('/api/plan', { date: todayISO(), slot, recipe_id: r.id, servings, shop: false, have: true });
-    else await PUT(`/api/plan/${p.id}`, p.repeat_id ? { have: true } : { slot, servings, have: true });
+    if (!p) await POST('/api/plan', { date: todayISO(), slot, recipe_id: r.id, servings, shop: false, have: true, mods });
+    else await PUT(`/api/plan/${p.id}`, p.repeat_id ? { have: true, mods } : { slot, servings, have: true, mods });
   } catch (e) { fail(e); } // the recipe still opens
   state.startCook = r.id;
   if (location.hash === `#/recipe/${r.id}`) render(); else location.hash = `#/recipe/${r.id}`;
@@ -3252,7 +3271,10 @@ async function viewRecipes(main) {
 
 async function viewRecipe(main, [id, sub]) {
   if (id === 'new') { const known = state.newRecipe || {}; state.newRecipe = null; return recipeEditor(main, null, known); }
-  const r = await GET(`/api/recipes/${id}`);
+  const edits = sub === 'edit' || id in state.cookMods;
+  const [r, mine] = await Promise.all([GET(`/api/recipes/${id}`), edits ? null : getUsual(id)]);
+  // This cooking's changes (skip/swap/extras) start as the person's usual and what they always use
+  if (mine && !(id in state.cookMods)) state.cookMods[id] = mine;
   // Recipes are shared by every household; only the one that added a recipe can change it.
   if (sub === 'edit' && !r.mine) { toast('This recipe belongs to another household. Use Copy to make your own version.', 3500); location.hash = `#/recipe/${r.id}`; return; }
   if (sub === 'edit') return recipeEditor(main, r);
@@ -3269,6 +3291,11 @@ async function viewRecipe(main, [id, sub]) {
     const v = r[k === 'kcal' ? 'kcal_per_serving' : k];
     if (v != null && v !== '') nut[k] = Number(v); else if (calc[k] != null) { nut[k] = calc[k]; est = true; }
   }
+  // With changes: what the server says a serving is then (asked once for each set of changes; as written until it answers)
+  const cm = modsOf(state.cookMods[r.id]);
+  const changedKey = modsEmpty(cm) ? '' : `${r.id}|${nut.kcal}|${modsKey(cm)}`, changedNut = state.modTotals[changedKey];
+  if (changedNut) Object.assign(nut, changedNut);
+  else if (changedKey) modTotal(r.id, cm).then((t) => { if (t) { state.modTotals = { [changedKey]: t }; if (location.hash === `#/recipe/${r.id}` && !state.modal) render(); } });
   const nv = (k) => (nut[k] == null ? '–' : round(nut[k] * want));
   const kcalPer = nut.kcal || 0;
   const portion = per && per[slot] && kcalPer ? Math.max(0.25, Math.floor((per[slot] / kcalPer) * 4) / 4) : null;
@@ -3278,21 +3305,16 @@ async function viewRecipe(main, [id, sub]) {
   // Ticked-off ingredients ("got it") and the cook-mode step survive the 5 s live refresh.
   state.ingGot = state.ingGot || {};
   const got = state.ingGot[r.id] || (state.ingGot[r.id] = new Set());
-  // This cooking's changes (skip/swap/extras), seeded once from the person's usual
-  if (!(r.id in state.cookMods)) {
-    state.cookMods[r.id] = {};
-    getUsual(r.id).then((m) => { if (!modsEmpty(m) && modsEmpty(state.cookMods[r.id])) { state.cookMods[r.id] = m; if (location.hash === `#/recipe/${r.id}` && !state.modal) render(); } });
-  }
-  const cm = modsOf(state.cookMods[r.id]);
   let section = null;
   // The picture slot opens the ingredient sheet (picture + edit); the rest of the row ticks it off.
   const ingHTML = r.ingredients.map((i, k) => {
     let h = '';
     if ((i.section || '') !== (section || '')) { section = i.section; if (section) h += `<li class="sec">${esc(section)}</li>`; }
     const ik = ingKey(i.item), sw = !i.is_alt && cm.swap[ik], skip = !i.is_alt && cm.skip.includes(ik);
-    if (sw) i = ingKey(sw.item) === ik ? { ...i, ...(sw.qty ? { qty: sw.qty, unit: sw.unit } : {}), resized: true } // just a new amount
-      : { ...i, item: sw.item, prep: '', variety: '', ...(sw.qty ? { qty: sw.qty, unit: sw.unit } : {}), swappedFrom: ik };
-    return h + `<li class="${i.is_alt ? 'alt' : ''} ${got.has(k) ? 'got' : ''} ${skip ? 'skipped' : ''}" data-k="${k}"><button type="button" class="tick" aria-pressed="${got.has(k)}" aria-label="Got ${esc(i.item)}">${icon('check')}</button><button type="button" class="ithumb sm ${i.photo_id ? '' : 'none'}" data-ing="${k}" aria-label="Picture and details of ${esc(i.item)}" title="${r.mine ? 'Edit ingredient or picture' : 'Change picture'}">${i.photo_id ? `<img data-photo="${i.photo_id}" alt="">` : foodPic(i.item)}</button><span class="q">${i.is_alt ? 'or ' : ''}${esc(scaleQty(i.qty, f))} ${esc(i.unit)}</span><span class="grow">${esc(i.item)}${i.prep ? `<span class="muted">, ${esc(i.prep)}</span>` : ''}${i.variety ? ` <span class="tag kind" title="Recommended kind">${esc(i.variety)}</span>` : ''}${i.swappedFrom ? ` <span class="tag warm" title="Swapped this time">for ${esc(i.swappedFrom)}</span>` : ''}${i.resized ? ' <span class="tag warm" title="A different amount this time">changed</span>' : ''}${skip ? ' <span class="tag">skipping</span>' : ''}</span>${GO}</li>`;
+    const was = i, ch = choiceOf(r, ik, sw);
+    if (sw) i = ingKey(sw.item) === ik && !ch ? { ...i, ...(sw.qty ? { qty: sw.qty, unit: sw.unit } : {}), resized: true } // just a new amount
+      : { ...i, item: sw.item, prep: ch?.prep || '', variety: '', ...(sw.qty ? { qty: sw.qty, unit: sw.unit } : {}), swappedFrom: ik };
+    return h + `<li class="${i.is_alt ? 'alt' : ''} ${got.has(k) ? 'got' : ''} ${skip ? 'skipped' : ''}" data-k="${k}"><button type="button" class="tick" aria-pressed="${got.has(k)}" aria-label="Got ${esc(i.item)}">${icon('check')}</button><button type="button" class="ithumb sm ${i.photo_id ? '' : 'none'}" data-ing="${k}" aria-label="Picture and details of ${esc(i.item)}" title="${r.mine ? 'Edit ingredient or picture' : 'Change picture'}">${i.photo_id ? `<img data-photo="${i.photo_id}" alt="">` : foodPic(i.item)}</button><span class="q">${i.is_alt ? 'or ' : ''}${esc(scaleQty(i.qty, f))} ${esc(i.unit)}</span><span class="grow">${esc(i.item)}${i.prep ? `<span class="muted">, ${esc(i.prep)}</span>` : ''}${i.variety ? ` <span class="tag kind" title="Recommended kind">${esc(i.variety)}</span>` : ''}${i.swappedFrom ? ` <span class="tag warm" title="Swapped this time">for ${esc(i.swappedFrom)}</span>` : ''}${i.resized ? ' <span class="tag warm" title="A different amount this time">changed</span>' : ''}${skip ? ' <span class="tag">skipping</span>' : ''}${was.is_alt || skip ? '' : swapLine(r, ik, sw)}</span>${GO}</li>`;
   }).join('') + cm.add.map((a) => `<li class="extra"><span class="q">+ ${esc(amtText(a))}</span><span class="grow">${esc(a.item)} <span class="muted">extra</span></span></li>`).join('');
   const t = totalMin(r);
   const tags = (r.tags || '').split(',').map((x) => x.trim()).filter(Boolean);
@@ -3356,6 +3378,13 @@ async function viewRecipe(main, [id, sub]) {
     const ib = e.target.closest('[data-ing]');
     if (ib) { ingSheet(r, Number(ib.dataset.ing)); return; }
     if (ipicClick(e)) return;
+    const sb = e.target.closest('[data-swk]');
+    if (sb) {
+      const k = sb.dataset.swk, m = modsOf(state.cookMods[r.id]), done = () => { state.cookMods[r.id] = m; state.cookTouched[r.id] = true; render(); };
+      if (sb.dataset.do === 'own') { pickChoice(r, m, k, ''); return done(); }
+      if (sb.dataset.do === 'always') return setAlways(r, m, k).then((ok) => ok && done());
+      return swapSheet(r, k, f, (x) => { Object.assign(m, x); done(); });
+    }
     const li = e.target.closest('li[data-k]'); if (!li) return;
     const k = Number(li.dataset.k), box = e.target.closest('.tick');
     if (!box) return ingSheet(r, k); // the box ticks it off; the rest of the row opens the item, like its picture
@@ -3367,7 +3396,7 @@ async function viewRecipe(main, [id, sub]) {
   $('#made').onclick = () => madeRecipe(r, want, state.cookMods[r.id]);
   $('#tolog').onclick = () => logSheet({ date: todayISO(), slot: cookSlotOf(r.id), recipe: r, mods: state.cookMods[r.id] });
   if ($('#chg')) $('#chg').onclick = () => changeSheet(r, want, () => render());
-  $('#toplan').onclick = () => planSheet({ date: todayISO(), recipe: r });
+  $('#toplan').onclick = () => planSheet({ date: todayISO(), recipe: r, mods: state.cookMods[r.id] });
   $('#tokit').onclick = () => mealSheet({ name: r.title, recipe_id: r.id, n: want, loc: 'freezer' });
   if ($('#cook')) $('#cook').onclick = () => cookMode(r, f, want);
   if (state.startCook === r.id) { state.startCook = null; $('#cook')?.click(); } // came from "Cooking it"
@@ -3381,10 +3410,14 @@ async function viewRecipe(main, [id, sub]) {
 // ------------------------------------------------------------------ MEAL CHANGES
 // What someone did differently this time: skip an ingredient (no bacon), swap one (light mayo for
 // mayonnaise, kitchen items first) or add an extra on the plate (a slice of cheese).
-// mods = { skip: [key], swap: { key: { item, qty, unit, food_id, fridge_id } }, add: [{ item, qty, unit, food_id }] }
+// mods = { skip: [key], swap: { key: { item, qty, unit, food_id, fridge_id, pick } }, add: [{ item, qty, unit, food_id }] }
 // key = ingKey(item), the same as the server's clean_item, lowercased. The server works out the calories.
+// pick = a ready choice ('milk/oat', r.choices). Until it's saved: a swap with always: 1 came from what this person always
+// uses, and own: [key] keeps the recipe's own ingredient although they always use something else.
 function ingKey(item) { return String(item || '').replace(/\s*\(.*?\)\s*/g, ' ').replace(/\s*\(.*$|[,;].*$/, '').trim().toLowerCase(); }
-function modsOf(m) { m = typeof m === 'string' ? parseJSON(m, {}) : (m || {}); return { skip: [...(m.skip || [])], swap: { ...(m.swap || {}) }, add: [...(m.add || [])] }; }
+function modsOf(m) { m = typeof m === 'string' ? parseJSON(m, {}) : (m || {}); return { skip: [...(m.skip || [])], swap: { ...(m.swap || {}) }, add: [...(m.add || [])], own: [...(m.own || [])] }; }
+// The changes themselves, without the marks: to tell whether anything changed
+function modsKey(m) { m = modsOf(m); return JSON.stringify([m.skip, Object.entries(m.swap).map(([k, s]) => [k, s.item, s.qty || '', s.unit || '', s.food_id || 0, s.fridge_id || 0]), m.add]); }
 function modsEmpty(m) { m = modsOf(m); return !m.skip.length && !Object.keys(m.swap).length && !m.add.length; }
 const amtText = (x) => [x.qty, x.unit].filter(Boolean).join(' ');
 function modsSummary(m) {
@@ -3395,22 +3428,93 @@ function modsSummary(m) {
 async function getUsual(rid) {
   const pid = profileId();
   if (!pid) return {};
-  try { return (await api(`/api/recipes/${rid}/usual?profile_id=${pid}`, { nocache: true })).mods || {}; } catch { return {}; }
+  try { return (await Promise.all([api(`/api/recipes/${rid}/usual?profile_id=${pid}`, { nocache: true }), loadAlways()]))[0].mods || {}; } catch { return {}; }
+}
+// A serving of a recipe with these changes: the numbers it changes, or null
+async function modTotal(rid, mods) {
+  try {
+    const { total } = await POST(`/api/recipes/${rid}/mods/preview`, { mods, servings: 1 });
+    return total?.kcal == null ? null : Object.fromEntries(Object.entries(total).filter(([, v]) => v != null));
+  } catch { return null; } // offline
 }
 async function saveUsual(rid, mods) {
   try { await PUT(`/api/recipes/${rid}/usual`, { profile_id: profileId(), mods: modsOf(mods) }); toast('Saved as your usual'); } catch (e) { fail(e); }
 }
 const usualBox = (r, on = false) => `<label class="usualchk"><input type="checkbox" class="m-usual" ${on ? 'checked' : ''}> Make these my usual for ${esc(r.title)}</label>`;
 
+// Ready choices (r.choices, from the server): one tap swaps the milk for oat milk. The same buttons on the recipe page and in
+// the editor below. What a person always uses ({ group: { choice, label } }) is asked for once; a PC server from before has none.
+async function loadAlways() {
+  if (!state.always) {
+    const got = await api('/api/swaps/always', { nocache: true }).then((x) => x.always, () => null);
+    if (!got) return {};
+    state.always = Object.fromEntries(got.map((x) => [x.group, x]));
+  }
+  return state.always;
+}
+async function putAlways(group, choice) {
+  const { always } = await PUT('/api/swaps/always', { group, choice });
+  state.always = Object.fromEntries(always.map((x) => [x.group, x]));
+  for (const id of Object.keys(state.cookMods)) if (!state.cookTouched[id]) delete state.cookMods[id]; // worked out again
+}
+const choiceOf = (r, k, sw) => (sw?.pick && r.choices?.[k]?.choices.find((c) => c.pick === sw.pick)) || null;
+const alwaysPick = (r, k) => { const g = r.choices?.[k], a = g && state.always?.[g.group]; return a && g.choices.some((c) => c.key === a.choice) ? `${g.group}/${a.choice}` : ''; };
+// Changes m: this choice instead ('' = the recipe's own, also when they always use something else).
+function pickChoice(r, m, k, pick) {
+  const c = pick && r.choices[k].choices.find((x) => x.pick === pick), al = alwaysPick(r, k) || (m.swap[k]?.always ? m.swap[k].pick : '');
+  delete m.swap[k]; m.own = m.own.filter((x) => x !== k); m.skip = m.skip.filter((x) => x !== k);
+  if (c) m.swap[k] = { item: c.item, qty: c.qty, unit: c.unit, food_id: c.food_id, pick: c.pick, ...(al === c.pick ? { always: 1 } : {}) };
+  else if (al) m.own.push(k);
+}
+async function setAlways(r, m, k) {
+  const c = choiceOf(r, k, m.swap[k]);
+  try { await putAlways(r.choices[k].group, c.key); } catch (e) { fail(e); return false; }
+  m.swap[k] = { ...m.swap[k], always: 1 };
+  toast(`${c.item} from now on, in recipes where it works. Settings has the list.`, 5000);
+  return true;
+}
+const canAlways = (r, k) => !!profileId() && !!state.always && r.choices[k].group !== 'egg';
+// The buttons: the recipe's own first, each with what it does to the calories. more = all of them, under their headings.
+function choiceChips(r, k, sw, f = 1, more = false) {
+  const g = r.choices[k], cur = choiceOf(r, k, sw), list = Swaps.shown(g, [cur?.pick, alwaysPick(r, k)]);
+  const chip = (pick, label, sub, on) => `<button type="button" class="chip pick ${on ? 'on' : ''}" data-pick="${esc(pick)}" aria-pressed="${on}"><span>${esc(label)}</span>${sub}</button>`;
+  const one = (c) => chip(c.pick, c.label, `<small>${c.qty ? `${esc(scaleQty(c.qty, f))} ${esc(c.unit)} · ` : ''}${Swaps.diff(c.kcal)}</small>`, c === cur);
+  const own = chip('', g.own_label, '<small>in the recipe</small>', !sw);
+  return `<div class="picks">${more ? `<div class="chips wrap">${own}</div>${Swaps.kinds(g).map(([t, cs]) => `${t ? `<div class="modsec">${esc(t)}</div>` : ''}<div class="chips wrap">${cs.map(one).join('')}</div>`).join('')}`
+    : `<div class="chips wrap">${own}${list.map(one).join('')}${list.length < g.choices.length ? `<button type="button" class="chip pick" data-more><span>More</span><small>${g.choices.length - list.length}</small></button>` : ''}</div>`}
+    <p class="muted hint">+ and − are calories a serving.</p></div>`;
+}
+// Under an ingredient on the recipe page: the button to choose, or what was chosen with its note and the way back.
+function swapLine(r, k, sw) {
+  const g = r.choices?.[k]; if (!g) return '';
+  const c = choiceOf(r, k, sw), b = (act, t) => `<button type="button" class="linkbtn" data-swk="${esc(k)}" data-do="${act}">${t}</button>`;
+  if (!c) return `<span class="swline">${b('pick', g.ask ? esc(g.ask) : 'Swap')}</span>`;
+  return `${sw.always ? ' <span class="tag kind">Always</span>' : ''}${c.note ? `<span class="swnote">${esc(c.note)}</span>` : ''}<span class="swline">${b('pick', 'Change')}${b('own', `Use ${esc(k)}`)}${!sw.always && canAlways(r, k) ? b('always', 'Always use this') : ''}</span>`;
+}
+// One ingredient's choices on their own, from the recipe page. A tap is the choice.
+function swapSheet(r, k, f, onPick) {
+  const g = r.choices[k], m = modsOf(state.cookMods[r.id]), i = r.ingredients.find((x) => !x.is_alt && ingKey(x.item) === k);
+  const s = sheet(`<h2 style="margin-bottom:2px">${esc(g.ask || g.label)}</h2><p class="muted" style="margin-top:0">The recipe has ${esc([scaleQty(i.qty, f), i.unit, k].filter(Boolean).join(' '))}.</p><div id="sw-box"></div>
+    <div class="row end"><button type="button" class="btn sm" id="sw-else">Something else</button><button class="btn" data-close>Cancel</button></div>`);
+  const box = $('#sw-box', s.el), draw = (more) => { box.innerHTML = choiceChips(r, k, m.swap[k], f, more); };
+  box.onclick = (e) => {
+    if (e.target.closest('[data-more]')) return draw(true);
+    const b = e.target.closest('[data-pick]'); if (!b) return;
+    pickChoice(r, m, k, b.dataset.pick); s.close(true); onPick(m);
+  };
+  $('#sw-else', s.el).onclick = () => changeSheet(r, (Number(r.servings) || 1) * f, () => onPick(modsOf(state.cookMods[r.id])), { open: k, from: s });
+  draw();
+}
+
 // The editor: each ingredient can be skipped or swapped, extras added at the bottom; a live calorie line.
 // getServings() says how many servings the numbers are for; onChange(mods, total) after each change.
 // kcalEl: where the calorie line goes (a sheet's footer keeps it in view); else it sits under the list.
 const modName = (item) => { const p = String(item || '').match(/^(.*?)\s*(\(.*\))\s*$/); return p && p[1] ? `${esc(p[1])} <span class="mnote">${esc(p[2])}</span>` : esc(item); };
-function modsEditor(box, r, mods, { getServings = () => 1, onChange = () => {}, kcalEl = null } = {}) {
+function modsEditor(box, r, mods, { getServings = () => 1, onChange = () => {}, kcalEl = null, opened = null } = {}) {
   const m = modsOf(mods);
   const ings = r.ingredients.filter((i) => !i.is_alt && ingKey(i.item));
-  let open = null, amtOpen = null, swaps = null, t, seq = 0; // amtOpen: the key (or 'x3' for an extra) whose amount is being changed
-  const sameAs = (k) => m.swap[k] && ingKey(m.swap[k].item) === k; // a "swap" for itself = just a new amount
+  let open = opened, amtOpen = null, swaps = null, more = false, t, seq = 0; // amtOpen: the key (or 'x3' for an extra) whose amount is being changed
+  const sameAs = (k) => m.swap[k] && !m.swap[k].pick && ingKey(m.swap[k].item) === k; // a "swap" for itself = just a new amount
   // The amount pill: tap to change it. Edited in place with the same qty + unit fields as everywhere else.
   const amtPill = (id, amt, was) => amtOpen === id
     ? `<span class="mamtedit">${amtField(amt, { cls: 'm-amt' })}<button type="button" class="btn sm primary" data-mamtok>Set</button><button type="button" class="btn sm" data-mamtx>Cancel</button></span>`
@@ -3435,11 +3539,11 @@ function modsEditor(box, r, mods, { getServings = () => 1, onChange = () => {}, 
     const changed = m.skip.length + Object.keys(m.swap).length + m.add.length;
     box.innerHTML = `<div class="modsec"><span>Ingredients</span>${changed ? `<span class="modcount">${changed} change${changed === 1 ? '' : 's'}</span>` : ''}</div>
       <ul class="list modlist">${ings.map((i) => {
-      const k = ingKey(i.item), sk = m.skip.includes(k), same = sameAs(k), sw = same ? null : m.swap[k];
+      const k = ingKey(i.item), sk = m.skip.includes(k), same = sameAs(k), sw = same ? null : m.swap[k], ch = choiceOf(r, k, sw);
       const amt = m.swap[k] ? amtText(m.swap[k]) || amtText(i) : amtText(i);
-      return `<li data-mk="${esc(k)}" class="${sk ? 'skipped' : sw ? 'swapped' : same ? 'resized' : ''}"><div class="grow"><span class="mname">${sw ? `<s>${esc(k)}</s> → <b>${esc(sw.item)}</b>` : modName(i.item)}</span>${sk ? (amt ? `<span class="mamt">${esc(amt)}</span>` : '') + '<span class="mamt mout">left out</span>' : amtPill(k, amt, same && amt !== amtText(i) ? amtText(i) : '')}</div>
-        <div class="mact">${sk ? '' : `<button type="button" class="btn sm ${open === k ? 'on' : ''}" data-mswap>${sw ? 'Undo swap' : 'Swap'}</button>`}<button type="button" class="btn sm ${sk ? 'primary' : ''}" data-mskip>${sk ? 'Put back' : 'Skip'}</button></div>
-        ${open === k ? `<div class="swappick">${kitchen(k).length ? `<div class="modsec">From my kitchen</div><div class="chips">${kitchen(k).map((f) => `<button type="button" class="chip" data-mfr="${f.id}">${esc(f.name)}${f.qty ? ` <span class="muted">${esc(f.qty)}</span>` : ''}</button>`).join('')}</div>` : ''}
+      return `<li data-mk="${esc(k)}" class="${sk ? 'skipped' : sw ? 'swapped' : same ? 'resized' : ''}"><div class="grow"><span class="mname">${sw ? `<s>${esc(k)}</s> → <b>${esc(sw.item)}</b>` : modName(i.item)}</span>${sk ? (amt ? `<span class="mamt">${esc(amt)}</span>` : '') + '<span class="mamt mout">left out</span>' : amtPill(k, amt, same && amt !== amtText(i) ? amtText(i) : '')}${ch && sw.always ? '<span class="tag kind">Always</span>' : ''}${ch?.note ? `<span class="swnote">${esc(ch.note)}</span>` : ''}</div>
+        <div class="mact">${sk ? '' : `${ch && !sw.always && canAlways(r, k) ? '<button type="button" class="btn sm" data-malways>Always use this</button>' : ''}<button type="button" class="btn sm ${open === k ? 'on' : ''}" data-mswap>${sw ? 'Undo swap' : 'Swap'}</button>`}<button type="button" class="btn sm ${sk ? 'primary' : ''}" data-mskip>${sk ? 'Put back' : 'Skip'}</button></div>
+        ${open === k ? `<div class="swappick">${r.choices?.[k] ? choiceChips(r, k, m.swap[k], 1, more) : ''}${kitchen(k).length ? `<div class="modsec">From my kitchen</div><div class="chips">${kitchen(k).map((f) => `<button type="button" class="chip" data-mfr="${f.id}">${esc(f.name)}${f.qty ? ` <span class="muted">${esc(f.qty)}</span>` : ''}</button>`).join('')}</div>` : ''}
           <div class="modadd"><input type="text" class="m-sw-n" placeholder="Use instead: light mayo, turkey bacon">${amtField(amt, { cls: 'm-sw-a' })}<button type="button" class="btn sm primary" data-muse>Use</button></div></div>` : ''}</li>`;
     }).join('')}${m.add.map((a, j) => `<li class="extra"><div class="grow"><span class="mname">+ ${esc(a.item)}</span>${amtPill('x' + j, amtText(a), '')}<span class="mamt mx">extra</span></div><div class="mact"><button type="button" class="btn sm" title="Take it off" data-mxdel="${j}">Remove</button></div></li>`).join('')}</ul>
       <div class="modsec">Add an extra</div>
@@ -3449,7 +3553,7 @@ function modsEditor(box, r, mods, { getServings = () => 1, onChange = () => {}, 
     const sn = $('.m-sw-n', box), xn = $('.m-x-n', box);
     const ma = $('.m-amt .amt-n', box);
     if (ma) { ma.focus(); ma.select(); ma.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('[data-mamtok]', box).click(); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); amtOpen = null; draw(); } }; }
-    if (sn) { foodSuggest(sn, (f) => { sn.value = shortFood(f); swFood = f; }); sn.addEventListener('input', () => { swFood = null; }); sn.focus(); }
+    if (sn) { foodSuggest(sn, (f) => { sn.value = shortFood(f); swFood = f; }); sn.addEventListener('input', () => { swFood = null; }); if (!r.choices?.[open]) sn.focus(); }
     foodSuggest(xn, (f) => { xn.value = shortFood(f); xFood = f; });
     xn.addEventListener('input', () => { xFood = null; });
     const addX = () => {
@@ -3463,6 +3567,7 @@ function modsEditor(box, r, mods, { getServings = () => 1, onChange = () => {}, 
     $('[data-muse]', box)?.addEventListener('click', () => {
       const item = sn.value.trim(); if (!item) return sn.focus();
       m.swap[open] = { item, ...amtParts($('.m-sw-a', box)), ...(swFood ? { food_id: swFood.id } : {}) };
+      m.own = m.own.filter((x) => x !== open);
       open = null; draw();
     });
     preview();
@@ -3485,36 +3590,52 @@ function modsEditor(box, r, mods, { getServings = () => 1, onChange = () => {}, 
       return draw();
     }
     if (!k) return;
+    if (e.target.closest('[data-more]')) { more = true; return draw(); }
+    const pb = e.target.closest('[data-pick]');
+    if (pb) { pickChoice(r, m, k, pb.dataset.pick); open = null; return draw(); }
+    if (e.target.closest('[data-malways]')) { if (await setAlways(r, m, k)) draw(); return; }
     if (e.target.closest('[data-mskip]')) {
-      if (m.skip.includes(k)) m.skip = m.skip.filter((x) => x !== k); else { m.skip.push(k); delete m.swap[k]; if (open === k) open = null; if (amtOpen === k) amtOpen = null; }
+      if (m.skip.includes(k)) m.skip = m.skip.filter((x) => x !== k); else { m.skip.push(k); delete m.swap[k]; m.own = m.own.filter((x) => x !== k); if (open === k) open = null; if (amtOpen === k) amtOpen = null; }
       return draw();
     }
     if (e.target.closest('[data-mswap]')) {
-      if (m.swap[k] && !sameAs(k)) { delete m.swap[k]; return draw(); }
-      open = open === k ? null : k; amtOpen = null;
-      if (open && !swaps) swaps = state.swapCache[r.id] = state.swapCache[r.id] || await api(`/api/recipes/${r.id}/swaps`, { nocache: true }).catch(() => []);
-      return draw();
+      if (m.swap[k] && !sameAs(k)) { if (r.choices?.[k]) pickChoice(r, m, k, ''); else delete m.swap[k]; return draw(); }
+      open = open === k ? null : k; amtOpen = null; more = false;
+      return openUp();
     }
     const fr = e.target.closest('[data-mfr]');
     if (fr) {
       const f = kitchen(k).find((x) => String(x.id) === fr.dataset.mfr);
       const i = ings.find((x) => ingKey(x.item) === k);
       m.swap[k] = { item: f.name, ...($('.m-sw-a', box) ? amtParts($('.m-sw-a', box)) : { qty: i.qty, unit: i.unit }), fridge_id: f.id };
+      m.own = m.own.filter((x) => x !== k);
       open = null; draw();
     }
   });
-  draw();
+  // The panel at once, and what the kitchen has for it when that is known
+  const openUp = async () => {
+    draw();
+    if (!open || swaps) return;
+    const k = open, typed = () => $('.m-sw-n', box)?.value;
+    swaps = state.swapCache[r.id] = state.swapCache[r.id] || await api(`/api/recipes/${r.id}/swaps`, { nocache: true }).catch(() => []);
+    if (open === k && kitchen(k).length && !typed()) draw();
+  };
+  openUp();
+  if (opened) $(`[data-mk="${CSS.escape(opened)}"]`, box)?.scrollIntoView({ block: 'center' });
+  if (!state.always && r.choices) loadAlways().then(() => { if (state.always && Object.keys(m.swap).length && !amtOpen && !open) draw(); });
   return { get mods() { return modsOf(m); }, refresh: preview };
 }
 // Change a recipe for this cooking (recipe page and cook mode). onDone(mods) after Done.
-function changeSheet(r, servings, onDone) {
+function changeSheet(r, servings, onDone, { open = null, from } = {}) {
   const s = sheet(`<h2 style="margin-bottom:2px">Change ingredients</h2><p class="muted" style="margin-top:0">Skip or swap what you won't use this time. Made it then leaves skipped items in your kitchen and uses the swapped ones, and Log it counts the change.</p>
     <div id="cs-box"></div>${usualBox(r)}
-    <div class="row end"><button class="btn" id="cs-clear">Clear changes</button><span class="m-kc" id="cs-kc"></span><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="cs-done">Done</button></div>`, { wide: true });
-  const ed = modsEditor($('#cs-box', s.el), r, state.cookMods[r.id], { getServings: () => servings, kcalEl: $('#cs-kc', s.el) });
-  $('#cs-clear', s.el).onclick = () => { state.cookMods[r.id] = {}; s.close(true); onDone({}); };
+    <div class="row end"><button class="btn" id="cs-clear">Clear changes</button><span class="m-kc" id="cs-kc"></span><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="cs-done">Done</button></div>`, { wide: true, from });
+  const ed = modsEditor($('#cs-box', s.el), r, state.cookMods[r.id], { getServings: () => servings, kcalEl: $('#cs-kc', s.el), opened: open });
+  // Clear = the recipe as written, so also without what this person always uses
+  $('#cs-clear', s.el).onclick = () => { state.cookMods[r.id] = { own: Object.keys(r.choices || {}).filter((k) => alwaysPick(r, k)) }; state.cookTouched[r.id] = true; s.close(true); onDone({}); };
   $('#cs-done', s.el).onclick = async () => {
     const m = ed.mods;
+    if (modsKey(m) !== modsKey(state.cookMods[r.id])) state.cookTouched[r.id] = true;
     state.cookMods[r.id] = m;
     if ($('.m-usual', s.el).checked) await saveUsual(r.id, m);
     s.close(true); onDone(m);
@@ -3551,7 +3672,7 @@ async function editMealSheet(e) {
     // Only what changed: sending servings or changes works the calories out again from today's recipe.
     const body = {}, slot = $('#de-slot', s.el).value;
     if (slot !== e.slot) body.slot = slot;
-    if (sv !== (Number(e.servings) || 1) || JSON.stringify(ed.mods) !== JSON.stringify(modsOf(e.mods))) Object.assign(body, { servings: sv, mods: ed.mods });
+    if (sv !== (Number(e.servings) || 1) || modsKey(ed.mods) !== modsKey(e.mods)) Object.assign(body, { servings: sv, mods: ed.mods });
     btn.disabled = true;
     try {
       if (pic.picked) body.photo_id = await pic.upload(r.title);
@@ -3676,14 +3797,16 @@ function cookMode(r, f, want) {
     // this time's changes: skipped items drop out, swaps show what's used instead
     const cm = modsOf(state.cookMods[r.id]);
     const st = steps[i], uses = stepIngredients(st.text, r.ingredients).filter((x) => !cm.skip.includes(ingKey(x.item)))
-      .map((x) => { const sw = cm.swap[ingKey(x.item)]; return sw ? { ...x, item: ingKey(sw.item) === ingKey(x.item) ? x.item : `${sw.item} (for ${ingKey(x.item)})`, prep: '', ...(sw.qty ? { qty: sw.qty, unit: sw.unit } : {}) } : x; });
+      .map((x) => { const sw = !x.is_alt && cm.swap[ingKey(x.item)], ch = choiceOf(r, ingKey(x.item), sw); return sw ? { ...x, item: ingKey(sw.item) === ingKey(x.item) && !ch ? x.item : `${sw.item} (for ${ingKey(x.item)})`, prep: ch?.prep || '', note: ch?.note, ...(sw.qty ? { qty: sw.qty, unit: sw.unit } : {}) } : x; });
+    const notes = Swaps.stepNotes(r, cm)[i]; // what a swap changes here, next to the step as it's written
     const times = stepTimes(st.text, uses);
     const media = mediaHTML(st);
     body.innerHTML = `${media ? `<div class="ck-media">${media}</div>` : r.video_url && isHttp(r.video_url) ? `<button class="btn sm ghost ck-vbtn" id="ck-vid">${icon('play')}Watch the recipe video</button>` : ''}
       <div class="ck-step"><span class="ck-n">Step ${i + 1} of ${n}</span><span class="tag ph-${ph[i]}">${PHASES.find(([k]) => k === ph[i])[1]}</span></div>
       <p class="ck-text">${esc(st.text)}</p>
+      ${notes.map((x) => `<p class="ck-note">${icon('swap')}<span><b>${esc(x.item)}:</b> ${esc(x.text)}</span></p>`).join('')}
       ${times.map((t, k) => `<button class="btn warm" data-timer="${k}">${icon('clock')}Start ${minsLabel(t.min)} timer${times.length > 1 ? ` · ${esc(t.name)}` : ''}</button>`).join('')}
-      ${uses.length ? `<div class="ck-uses"><div class="muted">You'll need</div><ul>${uses.map((x) => `<li><b>${esc(scaleQty(x.qty, f))} ${esc(x.unit)}</b> ${esc(x.item)}${x.prep ? `<span class="muted">, ${esc(x.prep)}</span>` : ''}</li>`).join('')}</ul></div>` : ''}`;
+      ${uses.length ? `<div class="ck-uses"><div class="muted">You'll need</div><ul>${uses.map((x) => `<li><b>${esc(scaleQty(x.qty, f))} ${esc(x.unit)}</b> ${esc(x.item)}${x.prep ? `<span class="muted">, ${esc(x.prep)}</span>` : ''}${x.note ? `<span class="swnote">${esc(x.note)}</span>` : ''}</li>`).join('')}</ul></div>` : ''}`;
     hydrateMedia(body);
     if ($('#ck-vid', s.el)) $('#ck-vid', s.el).onclick = (e) => { e.currentTarget.outerHTML = `<div class="ck-media">${mediaHTML({ video_url: r.video_url }, { loop: false })}</div>`; hydrateMedia(body); };
     const nx = steps[i + 1]; if (nx && nx.photo_id && !isClip(nx)) photoURL(nx.photo_id); // next picture ready before Next
@@ -4136,7 +4259,8 @@ async function madeRecipe(r, servings, mods) {
     // Planned for today and not made yet: mark that one, so its set-aside fridge stock is what gets used.
     const today = await api(`/api/plan?start=${todayISO()}&end=${todayISO()}`, { nocache: true });
     const p = today.find((x) => x.recipe_id === r.id && !x.made_at && !x.leftover); // eating leftovers isn't cooking it
-    const res = p ? await POST(`/api/plan/${p.id}/made`, { mods }) : await POST(`/api/recipes/${r.id}/made`, { servings, mods });
+    // Changed by hand here: exactly these changes. Else a meal that was planned with changes keeps those.
+    const res = p ? await POST(`/api/plan/${p.id}/made`, state.cookTouched[r.id] ? { mods, exact: true } : modsEmpty(p.mods) ? { mods } : {}) : await POST(`/api/recipes/${r.id}/made`, { servings, mods });
     madeToast(res);
     if (!res.already && !isDrink(r) && !(p && p.repeat_id)) leftoversSheet(r.id, r.title, p ? p.servings : servings);
   } catch (e) { fail(e); }
@@ -7035,7 +7159,7 @@ function planRecipe({ date, recipe: r, mods, from }) {
     else if (wait) need.innerHTML = '<p class="muted"><span class="spinner sm"></span> Checking your kitchen</p>';
     else if (err) need.innerHTML = `<p class="muted">${esc(err)}. <button type="button" class="linkbtn" id="p-again">Try again</button></p>`;
     else {
-      need.innerHTML = part('have', 'have', 'lock', 'Save from my kitchen', got.have) + part('buy', 'buy', 'cart', 'Add to groceries', got.buy,
+      need.innerHTML = (modsEmpty(got.mods) ? '' : `<p class="muted hint">With <b>${esc(modsSummary(got.mods))}</b></p>`) + part('have', 'have', 'lock', 'Save from my kitchen', got.have) + part('buy', 'buy', 'cart', 'Add to groceries', got.buy,
         (got.low || []).length ? `<p class="why">Running low, so also: ${esc(got.low.map((x) => x.item).join(', '))}</p>` : '') || '<p class="muted">Nothing to save or buy.</p>';
     }
   };

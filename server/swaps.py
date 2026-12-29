@@ -22,14 +22,15 @@ def _c(key, label, item, food, *, vol=1.0, wt=None, each=None, unit="", note="",
     variant ('raw' / 'cooked', 'slice' / 'bun'). Amounts for the same job, against the group's usual one: vol by volume,
     wt by weight (vol when left out), each: pieces for one piece, counted in `unit`.
     note: shown with the ingredient. steps: use (the step it goes in), bake (the baking step), cook (the step that cooks
-    it), each a text or a dict by place ('baking', 'drink', 'dessert', 'savoury'). temp: °F it is safe at (0 = none)."""
+    it), each a text or a dict by place ('baking', 'drink', 'cold' (a cold drink), 'dessert', 'savoury'). temp: °F it is safe at (0 = none)."""
     return {"key": key, "label": label, "item": item, "food": food, "vol": vol, "wt": vol if wt is None else wt, "each": each,
             "unit": unit, "note": note, "tags": set(tags.split()), "kind": kind, "temp": steps.pop("temp", None), "steps": steps}
 
 
 SPLITS = {"savoury": "Can split if it boils. Keep the heat low."}
-CURDLES = {"drink": "Can curdle in very hot coffee. Warm it first."}
-OIL = "Lean: add a tablespoon of oil to the pan."
+CURDLES = {"drink": "Can curdle in a very hot drink. Warm it first."}
+MELT = "Stir the honey into something warm so it melts."
+OIL = "Lean: a tablespoon of oil keeps it moist."
 WATERY = "Has more water in it. Not for frying."
 NO_FAT = "Leaves little fat in the pan. Add a tablespoon of oil if a step cooks in the bacon fat."
 
@@ -76,7 +77,7 @@ GROUPS: dict[str, dict] = {
         _c("brown", "Brown sugar", "Brown sugar", (USDA, "168833"), wt=1.1, tags="baking", note="Pack it into the cup. Tastes a little of caramel.",
            bake={"baking": "Comes out darker and softer, so don't go by color alone."}),
         _c("honey", "Honey", "Honey", (USDA, "169640"), vol=0.75, wt=1.27, note="Sweeter than sugar, so about 3/4 as much.",
-           use={"drink": "Stir the honey into something warm so it melts.", "savoury": "Honey browns fast. Turn the heat down if it gets dark."}),
+           use={"drink": MELT, "cold": MELT, "savoury": "Honey browns fast. Turn the heat down if it gets dark."}),
         _c("maple", "Maple syrup", "Maple syrup", (USDA, "169661"), vol=0.75, wt=1.18, note="Thinner, with a maple taste. About 3/4 as much."),
         _c("zero", "Zero-calorie sweetener", "Zero-calorie sweetener", (AVERAGE, "sweetener, zero calorie, measures like sugar|"), wt=0.96,
            note="The granulated kind that measures like sugar. It doesn't brown or thicken."),
@@ -348,6 +349,7 @@ _SET_MILK = re.compile(r"\b(custards?|flan|cr[eè]me (?:br[uû]l[eé]e|caramel|a
                        r"pastry cream|eggnog|ricotta|paneer|queso fresco|yogurt|dulce de leche|tres leches|fudge|caramels?|souffl[eé]s?|kheer|atole|clafoutis|"
                        r"cream pie|homemade cheese|fried milk|dalgona milk)\b")
 _DRINK = re.compile(r"\b(latte|cappuccino|coffee|espresso|cortado|macchiato|mocha|smoothie|shake|milkshake|tea|chai|cocoa|hot chocolate|lemonade|frappe|cocktail)\b")
+_COLD = re.compile(r"\b(iced|cold|frozen|frappe|smoothie|shake|milkshake|dalgona|lemonade|limeade|agua fresca|soda|cooler)\b")
 _ABOUT_BREAD = re.compile(r"\b(garlic bread|french toast|bread pudding|stuffing|dressing|bruschetta|crostini|croutons?|panzanella|strata|toast points|bread ?crumbs?|"
                           r"(?:cheesy|pull[- ]apart|monkey|texas) (?:bread|toast)|pizza)\b")
 _ABOUT_RICE = re.compile(r"\b(rice pudding|risotto|sushi|maki|nigiri|onigiri|musubi|horchata|paella|arancini|congee|jook|juk|porridge|rice cakes?|mochi|bibimbap|kimbap|gimbap|"
@@ -586,7 +588,7 @@ def offers(r: dict) -> dict[str, dict]:
         g, own, variant = hits.pop()
         choices = [c for c in RULES[g](a, rows, own, variant) if c != own and by(CHOICES[f"{g}/{c}"]["food"], variant or "raw")]
         if choices:
-            out[k] = {"group": g, "own": own, "variant": variant, "place": a["place"], "choices": choices, "rows": rows}
+            out[k] = {"group": g, "own": own, "variant": variant, "place": "cold" if a["drink"] and _COLD.search(a["title"]) else a["place"], "choices": choices, "rows": rows}
     return out
 
 

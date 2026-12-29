@@ -1491,3 +1491,18 @@ h2.whath { margin: 12px 0 10px; }
 .stfoot { margin-top: 10px; flex-wrap: nowrap; } .stfoot .grow { flex: 1; font-size: .85rem; }
 #st-paste { margin-top: 12px; } #st-paste > .btn { width: 100%; justify-content: center; } #st-f { flex-wrap: nowrap; margin-top: 10px; } #st-f .grow { flex: 1; min-width: 0; }
 #st-pick { margin-top: 14px; } #st-ad { margin: 8px 0 12px; } #st-ad:empty { display: none; }
+
+/* ready swaps: the choices for an ingredient, and what was picked */
+.picks { display: flex; flex-direction: column; gap: 4px; }
+.picks .chips.wrap { gap: 8px 6px; margin-top: 4px; padding: 0 0 4px; }
+.picks .modsec { margin: 8px 0 0; }
+.chip.pick { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; min-height: 48px; padding: 5px 13px; border-radius: 14px; line-height: 1.15; white-space: normal; text-align: center; }
+.chip.pick small { font-size: .74rem; font-weight: 600; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.chip.pick.on small { color: inherit; opacity: .85; }
+.picks .hint { margin: 4px 0 0; font-size: .82rem; }
+.swline { display: flex; flex-wrap: wrap; gap: 4px 8px; margin-top: 4px; }
+.ing .swline .linkbtn { min-height: 34px; padding: 3px 12px; margin: 0 0 3px; font-size: .84rem; font-weight: 700; }
+.swnote { display: block; flex-basis: 100%; margin-top: 2px; font-size: .85rem; font-weight: 400; line-height: 1.35; color: var(--ink-2); }
+.ck-note { display: flex; gap: 10px; align-items: flex-start; margin: 0; padding: 10px 14px; border-radius: 14px; border: 1.5px solid var(--accent-2); background: color-mix(in srgb, var(--accent-2) 14%, var(--surface)); font-size: 1.02rem; line-height: 1.4; }
+.ck-note svg { width: 20px; height: 20px; flex: none; margin-top: 2px; color: var(--accent); }
+.allist li { padding: 8px 0; }

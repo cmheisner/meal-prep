@@ -5527,7 +5527,7 @@ def _row_value(i: dict, r: dict, scope: tuple[int, int]) -> Optional[dict]:
 
 
 def _row_choices(r: dict, only: Optional[dict] = None) -> dict:
-    """{ingredient key: {group, label, ask, own (the choice the recipe has, if it is one), own_label, choices}} for the rows
+    """{ingredient key: {group, label, ask, place, own (the choice the recipe has, if it is one), own_label, choices}} for the rows
     with ready choices. A choice is the swap to put in mods ({item, qty, unit, food_id, pick}) with its label, kind, prep,
     kcal = the difference a serving, and its notes. Only for a row with an amount that can be weighed, and a food that can.
     only = {group: choice}: just those (_always_for)."""
@@ -5562,7 +5562,7 @@ def _row_choices(r: dict, only: Optional[dict] = None) -> dict:
                         "steps": {k2: t for k2 in ("use", "bake", "cook") if (t := swaps.step_text(c, k2, o["place"], v))}})
         if got:
             mine = swaps.CHOICES.get(f"{g}/{o['own']}")
-            out[key] = {"group": g, "label": swaps.GROUPS[g]["label"], "ask": swaps.GROUPS[g].get("ask", ""), "own": o["own"] if mine else "",
+            out[key] = {"group": g, "label": swaps.GROUPS[g]["label"], "ask": swaps.GROUPS[g].get("ask", ""), "place": o["place"], "own": o["own"] if mine else "",
                         "own_label": mine["label"] if mine else o["rows"][0]["item"], "choices": got}
     return out
 
