@@ -12,7 +12,7 @@ import re
 from typing import Optional
 
 from server import units
-from server.foodwords import clean_item
+from server.foodwords import clean_item, words
 
 USDA, AVERAGE = "usda", "average"
 
@@ -169,8 +169,8 @@ GROUPS: dict[str, dict] = {
     ]},
     "egg": {"label": "Eggs", "choices": [
         _c("whole", "Eggs", "Eggs", (USDA, "171287")),
-        _c("banana", "Mashed banana", "Mashed ripe banana", (USDA, "173944"), each=0.25, unit="cup",
-           note="Tastes a little of banana, and comes out denser and sweeter.",
+        _c("banana", "Mashed banana", "Ripe bananas", (USDA, "173944"), each=0.25, unit="cup",
+           note="Mash them first. Tastes a little of banana, and comes out denser and sweeter.",
            use="Add the mashed banana here, where the eggs go in.", bake="May need a few more minutes. Check that the middle is set."),
         _c("applesauce", "Applesauce", "Unsweetened applesauce", (USDA, "171695"), each=0.25, unit="cup", note="Comes out moist and a little denser.",
            use="Add the applesauce here, where the eggs go in.", bake="May need a few more minutes. Check that the middle is set."),
@@ -202,6 +202,7 @@ def valid_pick(pick, item: str) -> str:
     return str(pick) if c and str(item or "").strip() in items_of(c) else ""
 
 
+_PREP = {"egg/banana": "mashed"}  # what a choice itself needs
 _ANOTHER = {"butter/olive_oil", "rice/cauliflower", "rice/quinoa", "bread/lettuce", "tortilla/lettuce", "pasta/zucchini", "chicken/shrimp"}
 _ABOUT_IT = re.compile(r"\b(or|lean|fat|whole|skim|low|reduced|unsalted|salted|boneless|bone|skin\w*|oz|lbs?|ounces?|pounds?|cups?|about|such as|like|preferably|plus)\b|\d\s*%|\d+/\d\d", re.I)
 
@@ -210,15 +211,38 @@ def kept_prep(pick, prep) -> str:
     """What the recipe says to do with the ingredient, as far as it goes for the choice too: 'warmed' milk is warmed oat milk,
     but '80% lean' and 'or half-and-half' were about the old one, and honey can't be packed."""
     group = str(pick or "").partition("/")[0]
+    if pick in _PREP:
+        return _PREP[pick]
     if pick not in CHOICES or pick in _ANOTHER or group in ("sugar", "egg"):
         return ""
     return ", ".join(p.strip() for p in re.split(r"[,;]", re.sub(r"\([^)]*\)", "", prep or "")) if p.strip() and not _ABOUT_IT.search(p)
                      and not (group == "bacon" and re.search(r"\bslices\b|\b(?:thick|thin|regular)(?: |-)cut\b", p)))
 
 
+def same(pick, item: str, name: str) -> bool:
+    """Is this food in the kitchen the choice under a shorter name? 'Almond milk' is unsweetened almond milk, 'Mozzarella' the
+    whole-milk one, 'Bananas' the ripe ones to mash. item = what the choice is called."""
+    c = CHOICES.get(str(pick or ""))
+    if not c:
+        return False
+    a = find(item)
+    if a and f"{a[0]}/{a[1]}" == pick and a == find(name):
+        return True
+    return _plain(name) == _plain(item) or clean_item(name).lower() in _ALSO.get(item, ())
+
+
+def _plain(name: str) -> set:
+    """Its words without the ones a shelf label may leave out, and with the numbers (2% milk isn't 1% milk)."""
+    return {*words(name), *re.findall(r"\d+", name)} - _LEFT_OUT
+
+
+_LEFT_OUT = set("unsweetened plain extra firm leaf leave peeled ripe".split())  # words people leave out on a shelf label
+_ALSO = {"White buns": ("buns", "hamburger buns", "burger buns", "hamburger rolls"), "Ground flaxseed": ("flaxseed", "flax seed", "flaxseed meal", "flax meal", "ground flax")}
+
+
 def fits(pick, name: str) -> bool:
-    """Can this food in the kitchen be used for a choice? 'Milk' can be any dairy milk, but 'Whole milk' isn't the 2% someone
-    picked. For anything that isn't a choice, and foods outside its group: yes (same_food has already said so)."""
+    """Can this food in the kitchen be used for a choice? 'Milk' can be any plain dairy milk, but 'Whole milk' isn't the 2%
+    someone picked. For anything that isn't a choice, and foods outside its group: yes (same_food has already said so)."""
     c = CHOICES.get(str(pick or ""))
     if not c:
         return True
@@ -228,12 +252,12 @@ def fits(pick, name: str) -> bool:
     if not said:
         hit = find(name)
         said = hit[1] if hit and hit[0] == g else None
-    return said in (None, key) or n in _BARE.get(g, ())
+    return said in (None, key) or n in _BARE.get(g, ((), ""))[0] and key in _BARE[g][1].split()
 
 
-# Names that don't say which one it is
-_BARE = {"milk": ("milk", "dairy milk"), "butter": ("butter",), "sugar": (), "rice": ("rice", "white rice", "long-grain white rice"),
-         "ground_beef": ("ground beef", "lean ground beef"), "chicken": (), "cheddar": (), "mozzarella": ("mozzarella", "mozzarella cheese")}
+# Names that don't say which one it is, and the choices they can be: never the plant-based or lactose-free ones
+_BARE = {"milk": (("milk", "dairy milk"), "whole m2 m1 skim a2"), "butter": (("butter",), "salted unsalted"),
+         "ground_beef": (("ground beef", "lean ground beef"), "b80 b90 b93")}
 
 
 # ---------------------------------------------------------------- which group an ingredient belongs to

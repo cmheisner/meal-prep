@@ -110,7 +110,7 @@ const legalLinks = (credits = false) => [['privacy-policy', 'Privacy policy'], [
 const SERVED_BY_API = location.pathname.startsWith('/app/');
 const apiBase = () => (S.get('apiBase') || (SERVED_BY_API ? location.origin : '')).replace(/\/+$/, '');
 
-const state = { version: null, offline: false, connected: null, profiles: [], editing: false, modal: false, recipeScale: {}, cookMods: {}, cookTouched: {}, modTotals: {}, always: null, cookSlot: {}, counts: S.get('counts', {}) };
+const state = { version: null, offline: false, connected: null, profiles: [], editing: false, modal: false, recipeScale: {}, cookMods: {}, cookTouched: {}, cookStale: {}, modTotals: {}, always: null, cookSlot: {}, counts: S.get('counts', {}) };
 
 // Theme: 'auto' follows the system, or pick light/dark in Settings.
 function applyTheme() { const t = S.get('theme', 'auto'); if (t === 'auto') document.documentElement.removeAttribute('data-theme'); else document.documentElement.dataset.theme = t; }
@@ -1112,7 +1112,7 @@ function dropCopies() {
   forgetChanges();
 }
 // What was picked in recipes belongs to the person who was signed in
-function forgetChanges() { Object.assign(state, { cookMods: {}, cookTouched: {}, modTotals: {}, always: null }); }
+function forgetChanges() { Object.assign(state, { cookMods: {}, cookTouched: {}, cookStale: {}, modTotals: {}, always: null }); }
 // The account is deleted: this device keeps only how to reach the PC and the look. The reload drops what is in memory
 // (pictures, label reads, requests under way) and lands on the join page with the message.
 function forgetDevice(msg) {
@@ -3271,10 +3271,10 @@ async function viewRecipes(main) {
 
 async function viewRecipe(main, [id, sub]) {
   if (id === 'new') { const known = state.newRecipe || {}; state.newRecipe = null; return recipeEditor(main, null, known); }
-  const edits = sub === 'edit' || id in state.cookMods;
+  const had = id in state.cookMods, edits = sub === 'edit' || (had && !state.cookStale[id]);
   const [r, mine] = await Promise.all([GET(`/api/recipes/${id}`), edits ? null : getUsual(id)]);
   // This cooking's changes (skip/swap/extras) start as the person's usual and what they always use
-  if (mine && !(id in state.cookMods)) state.cookMods[id] = mine;
+  if (mine) { state.cookMods[id] = had ? addAlways(state.cookMods[id], mine) : mine; delete state.cookStale[id]; }
   // Recipes are shared by every household; only the one that added a recipe can change it.
   if (sub === 'edit' && !r.mine) { toast('This recipe belongs to another household. Use Copy to make your own version.', 3500); location.hash = `#/recipe/${r.id}`; return; }
   if (sub === 'edit') return recipeEditor(main, r);
@@ -3456,7 +3456,18 @@ async function loadAlways() {
 async function putAlways(group, choice) {
   const { always } = await PUT('/api/swaps/always', { group, choice });
   state.always = Object.fromEntries(always.map((x) => [x.group, x]));
-  for (const id of Object.keys(state.cookMods)) if (!state.cookTouched[id]) delete state.cookMods[id]; // worked out again
+  // Recipes with nothing changed by hand are worked out again. In the others only what came from the old choice goes.
+  for (const [id, m] of Object.entries(state.cookMods)) {
+    if (!state.cookTouched[id]) { delete state.cookMods[id]; continue; }
+    for (const [k, s] of Object.entries(m.swap || {})) if (s.always && s.pick?.startsWith(`${group}/`) && s.pick !== `${group}/${choice}`) delete m.swap[k];
+    state.cookStale[id] = true;
+  }
+}
+// This time's changes plus what they always use now, where this time says nothing about it
+function addAlways(mods, mine) {
+  const m = modsOf(mods);
+  for (const [k, s] of Object.entries(mine.swap || {})) if (s.always && !m.swap[k] && !m.skip.includes(k) && !m.own.includes(k)) m.swap[k] = s;
+  return m;
 }
 const choiceOf = (r, k, sw) => (sw?.pick && r.choices?.[k]?.choices.find((c) => c.pick === sw.pick)) || null;
 const alwaysPick = (r, k) => { const g = r.choices?.[k], a = g && state.always?.[g.group]; return a && g.choices.some((c) => c.key === a.choice) ? `${g.group}/${a.choice}` : ''; };
@@ -6462,7 +6473,7 @@ function mealResult(p, m, from) {
   const paint = () => {
     const on = !!p.logged, day = p.date && p.date !== todayISO() ? p.date : '';
     $('#rs-n', s.el).textContent = e.name;
-    $('#rs-k', s.el).textContent = [m.kcal != null && `${m.label ? '' : 'About '}${round(m.kcal)} kcal${m.label ? ' from the label' : ''}`, e.slot, day && fmtDay(day)].filter(Boolean).join(' · ');
+    $('#rs-k', s.el).textContent = [m.kcal != null && `${m.label ? '' : 'About '}${round(m.kcal)} kcal${m.label ? ' from the label' : ''}`, e.recipe_id && !m.label && m.mods && modsSummary(m.mods), e.slot, day && fmtDay(day)].filter(Boolean).join(' · ');
     [['log', on, 'Log it', 'Logged'], ['pic', !!p.recipePic, 'Recipe photo', 'Photo added'], ['kit', !!p.kitchen, 'To kitchen', 'In kitchen']].forEach(([id, did, todo, done]) => {
       const b = $('#rs-' + id, s.el);
       b.classList.toggle('done', did); b.lastChild.textContent = did ? done : todo; b.setAttribute('aria-pressed', did);
@@ -6566,7 +6577,7 @@ async function logMeal(p, m, entry, left) {
   const ph = await api('/api/photos', { method: 'POST', body: fd, timeout: 60000 });
   let r = null, lo = null;
   try {
-    r = await POST('/api/diary', { profile_id: profileId(), note: m.portion_note || '', photo_id: ph.id, ...entry });
+    r = await POST('/api/diary', { profile_id: profileId(), note: m.portion_note || '', photo_id: ph.id, ...entry, ...(entry.recipe_id && m.mods && !m.label ? { mods: m.mods } : {}) });
     if (left) lo = await POST('/api/fridge', { ...left, location: 'fridge', meal: true });
   } catch (e) { await DEL(r ? `/api/diary/${r.id}` : `/api/photos/${ph.id}`).catch(() => {}); throw e; }
   p.logged = r.id; p.paint?.(); shotUsed(p);

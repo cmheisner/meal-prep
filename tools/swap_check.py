@@ -42,6 +42,17 @@ def query(s, sql, *args) -> list[dict]:
         con.close()
 
 
+PIN = "135790"
+# The server with a photo scan that always sees 2 servings of the recipe named in a file (no AI, nothing sent)
+STUB = """import os
+from pathlib import Path
+from server import vision
+vision.scan = lambda *a, **k: {"kind": "meal", "items": [], "meal": {"description": "Zz", "servings": 2, "kcal": 1, "portion_note": "",
+    "recipe_id": int((Path(os.environ["MEALPREP_DATA_DIR"]) / "scan_recipe").read_text())}}
+from server.app import app
+"""
+
+
 def change(s, sql, *args) -> None:
     con = s.db()
     try:
@@ -203,6 +214,11 @@ def latte(s, tok):
     return recipe(s, "Zz latte", "Drinks", ["1 cup|Whole milk", "2 oz|Strong coffee"], ["Steam the milk.", "Pour it on the coffee."], tok=tok)
 
 
+def muffins(s, tok):
+    return recipe(s, "Zz oat muffins", "Baking", ["2 cups|All-purpose flour", "2 tsp|Baking powder", "3/4 cup|Granulated sugar", "2 large|Eggs", "1 cup|Milk"],
+                  ["Whisk the eggs and milk.", "Bake 20 minutes until golden."], 12, tok=tok)
+
+
 def soup(s, tok):
     return recipe(s, "Zz carrot soup", "Soup", ["1 lb|Carrots", "4 cups|Water"], ["Simmer the carrots."], 4, tok=tok)
 
@@ -313,6 +329,20 @@ def always(s):
     s.ok("POST", f"/api/plan/{x['id']}/made", {"mods": {}, "exact": True}, a)
     same("a planned meal, made as written after all", left(), {oat: "2 cups", own: "1 cup"})
 
+    # an entry that comes with its own calories keeps them, and no change is added to it
+    e = log(a, pa, kcal=77)
+    same("logged with its own calories", (e["mods"] or "", e["kcal"]), ("", 77))
+    # a photo the scan takes for the recipe: with what they always use, and the same entry
+    (s.folder / "scan_recipe").write_text(str(rid))
+    scan = {}
+    for who, t in (("a", a), ("b", b)):
+        dev = s.ok("POST", "/api/scan/devices", {"pin": PIN, "label": who}, t)["token"]
+        body = b'--x\r\nContent-Disposition: form-data; name="file"; filename="x.png"\r\nContent-Type: image/png\r\n\r\nx\r\n--x--\r\n'
+        scan[who] = s.ok("POST", "/api/scan", tok=t, data=body, ctype="multipart/form-data; boundary=x", headers={"X-Scan-Token": dev})["meal"]
+    same("a photo of it", (swapped(scan["a"].get("mods")), "always" in json.dumps(scan["a"]), "mods" in scan["b"]), ("Oat milk", False, False))
+    near("its calories, 2 servings", scan["a"]["kcal"], 2 * log(a, pa)["kcal"], .2)
+    near("the other person's, 2 servings", scan["b"]["kcal"], 2 * whole["kcal"], .2)
+
     # removed: the recipe's own again; what's logged stays
     n = query(s, "SELECT COUNT(*) n FROM diary WHERE mods LIKE '%Oat milk%'")[0]["n"]
     same("removed", s.ok("PUT", "/api/swaps/always", {"group": "milk", "choice": ""}, a), {"always": []})
@@ -346,6 +376,19 @@ def kitchen(s, a, rid):
     same("a kitchen that only says Milk", (buy({}), buy({"swap": {"whole milk": two}}), buy({"swap": {"whole milk": skim}})), ([], [], []))
     s.ok("PUT", f"/api/fridge/{whole}", {"name": "2% milk"}, a)
     same("2% milk is there", (buy({"swap": {"whole milk": two}}), buy({"swap": {"whole milk": skim}})), ([], ["Skim milk"]))
+    # a plant milk: the dairy milk isn't it, and 'Almond milk' is the unsweetened one
+    oat, almond = (pick_of(s, a, rid, "whole milk", k) for k in ("oat", "almond"))
+    s.ok("PUT", f"/api/fridge/{whole}", {"name": "Milk"}, a)
+    same("oat milk picked, only milk there", buy({"swap": {"whole milk": oat}}), ["Oat milk"])
+    s.ok("PUT", f"/api/fridge/{whole}", {"name": "Almond milk"}, a)
+    same("almond milk there", (buy({"swap": {"whole milk": almond}}), buy({"swap": {"whole milk": oat}})), ([], ["Oat milk"]))
+    # a banana for the eggs: the bananas in the kitchen count, else bananas go on the list, and no eggs
+    m = muffins(s, a)
+    mods = {"swap": {"eggs": pick_of(s, a, m, "eggs", "banana")}}
+    need = lambda: {x["item"] for x in s.ok("POST", "/api/plan/preview", {"date": TOMORROW, "recipe_id": m, "servings": 12, "mods": mods}, a)["buy"]} & {"Ripe bananas", "Eggs"}  # noqa: E731
+    same("no bananas", need(), {"Ripe bananas"})
+    s.ok("POST", "/api/fridge", {"name": "Bananas", "qty": "6", "location": "pantry"}, a)
+    same("bananas in the kitchen", need(), set())
     # a pick only counts while the ingredient still is what the choice calls it
     m = s.ok("POST", f"/api/recipes/{rid}/mods/preview", {"mods": {"swap": {"whole milk": {**two, "item": "Goat milk"}}, "own": ["whole milk", "coffee"]}}, a)["mods"]
     same("a pick that isn't the ingredient", (m["swap"]["whole milk"].get("pick"), m["own"]), (None, ["coffee"]))
@@ -353,13 +396,14 @@ def kitchen(s, a, rid):
 
 def main() -> int:
     folder, port = Path(sys.argv[1]), int(sys.argv[2]) if len(sys.argv) > 2 else 8778
-    with Scratch(folder, port) as s:
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "scan_stub.py").write_text(STUB, encoding="utf-8")
+    with Scratch(folder, port, app="scan_stub:app", PYTHONPATH=folder.resolve(), ADMIN_PIN=PIN) as s:
         usda(s)
         s.restart()  # the extra measures go on the USDA foods at a start
         R = {
             "latte": latte(s, OWNER),
-            "muffins": recipe(s, "Zz oat muffins", "Baking", ["2 cups|All-purpose flour", "2 tsp|Baking powder", "3/4 cup|Granulated sugar", "2 large|Eggs", "1 cup|Milk"],
-                              ["Whisk the eggs and milk.", "Bake 20 minutes until golden."], 12),
+            "muffins": muffins(s, OWNER),
             "tacos": recipe(s, "Zz tacos", "Dinner", ["1 lb|Ground beef|80/20", "8|Corn tortillas|6 in", "1/2 cup|Sour cream"], ["Cook the beef to 160°F.", "Fill the tortillas."], 4),
             "soup": soup(s, OWNER),
             "brine": recipe(s, "Zz sweet chicken", "Dinner", ["1 lb|Chicken breast|boneless, skinless", "3 tbsp|Sugar", "1 tsp|Pepper"], ["Stir the sugar into the water.", "Bake to 165°F."], 2),

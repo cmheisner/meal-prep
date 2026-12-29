@@ -163,7 +163,7 @@ WEIGHTS = [(3, False, "1/4 oz"), (28.35, False, "1 oz"), (227, False, "8 oz"), (
 
 # the choice and the notes it must carry: (pick, where, place, words)
 NOTES = [
-    ("egg/banana", "note", "", "banana"), ("egg/banana", "note", "", "denser and sweeter"), ("egg/banana", "use", "baking", "Add the mashed banana here"),
+    ("egg/banana", "note", "", "banana"), ("egg/banana", "note", "", "Mash"), ("egg/banana", "note", "", "denser and sweeter"), ("egg/banana", "use", "baking", "Add the mashed banana here"),
     ("egg/banana", "bake", "baking", "May need a few more minutes. Check that the middle is set."), ("ground_beef/turkey", "cook", "savoury", "165°F"),
     ("ground_beef/chicken", "cook", "savoury", "165°F"), ("ground_beef/b93", "cook", "savoury", "160°F"), ("chicken/thigh", "cook", "savoury", "165°F"),
     ("chicken/turkey", "cook", "savoury", "165°F"), ("chicken/tofu", "cook", "savoury", "no temperature"), ("chicken/shrimp", "cook", "savoury", "2 to 3 minutes a side"),
@@ -220,8 +220,16 @@ def main() -> int:
 
     # which food in the kitchen is the one that was picked
     for pick, name, want in (("milk/m2", "Milk", True), ("milk/m2", "Whole milk", False), ("milk/m2", "2% milk", True), ("milk/oat", "Oat milk", True),
-                             ("ground_beef/b93", "Ground beef", True), ("butter/plant", "Butter", True), ("", "Whole milk", True)):
+                             ("ground_beef/b93", "Ground beef", True), ("butter/salted", "Butter", True), ("", "Whole milk", True),
+                             ("milk/oat", "Milk", False), ("milk/lf_whole", "Milk", False), ("butter/plant", "Butter", False), ("ground_beef/turkey", "Ground beef", False)):
         same(f"{name} for {pick or 'no choice'}", swaps.fits(pick, name), want)
+    # ... and which shorter names on the shelf are the same thing
+    for pick, name, want in (("milk/almond", "Almond milk", True), ("milk/soy", "Soy milk", True), ("milk/pea", "Pea milk", True), ("milk/almond", "Vanilla almond milk", False), ("milk/m1", "2% milk", False), ("ground_beef/b90", "80% lean ground beef", False),
+                             ("milk/oat", "Milk", False), ("milk/lf_whole", "Milk", False), ("milk/coconut", "Coconut milk", False), ("milk/oat_barista", "Oat milk", False),
+                             ("milk/skim", "Milk", False), ("mozzarella/regular", "Mozzarella", True), ("mozzarella/fat_free", "Mozzarella", False), ("rice/white", "Rice", True),
+                             ("rice/brown", "Rice", False), ("rice/cauliflower", "Rice", False), ("chicken/tofu", "Tofu", True), ("chicken/tofu", "Silken tofu", False),
+                             ("egg/banana", "Bananas", True), ("egg/flax", "Flaxseed", True), ("egg/applesauce", "Applesauce", True), ("bread/white", "Whole wheat bread", False)):
+        same(f"{name} is {pick}", any(swaps.same(pick, i, name) for i in swaps.items_of(swaps.CHOICES[pick])), want)
 
     for p in problems:
         print("PROBLEM:", p)

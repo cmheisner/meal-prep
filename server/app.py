@@ -3016,7 +3016,7 @@ def _forecast(con, items: list[dict]) -> None:
         r = _full_recipe(con, rp["recipe_id"])
         factor = float(rp["servings"] or 1) / float(r["servings"] or 1)
         for need in _needs(r, factor, rp["mods"]):
-            match = [it for it in stock if same_food(it["name"], need["name"]) and swaps.fits(need["pick"], it["name"])]
+            match = [it for it in stock if _is_need(it["name"], need)]
             if not need["term"] or not match:
                 continue
             g = groups.setdefault(item_key(match[0]["name"]), {"rows": match, "needs": [], "uses": []})
@@ -3619,12 +3619,18 @@ def _needs(r: dict, factor: float, mods=None) -> list[dict]:
     return out
 
 
-def _stock_for(con, name: Optional[str], other_plans_only: Optional[int] = None) -> list[dict]:
-    """Matching fridge items (soonest use-by first; name None = all) with what other planned meals have set aside."""
+def _is_need(name: str, need: dict) -> bool:
+    """Is this food in the kitchen the ingredient? With a ready choice (2% milk) it has to be that one, not the whole milk."""
+    pick = need.get("pick")
+    return swaps.same(pick, need["name"], name) or same_food(name, need["name"]) and swaps.fits(pick, name)
+
+
+def _stock_for(con, need: Optional[dict], other_plans_only: Optional[int] = None) -> list[dict]:
+    """Matching fridge items (soonest use-by first; need None = all) with what other planned meals have set aside."""
     items = [it for it in rows(con.execute(
         "SELECT * FROM fridge WHERE household_id=? AND meal=0 ORDER BY expires_at IS NULL, expires_at, id",
         (kh(),)))  # a cooked meal isn't an ingredient
-        if name is None or same_food(it["name"], name)]
+        if need is None or _is_need(it["name"], need)]
     for it in items:
         q = "SELECT u.qty FROM plan_use u JOIN plan p ON p.id=u.plan_id WHERE u.fridge_id=? AND p.made_at IS NULL"
         args: list = [it["id"]]
@@ -3639,9 +3645,8 @@ def _take(con, need: dict, plan_id: Optional[int] = None, kitchen: Optional[list
     """Pick fridge stock for one ingredient. Returns ([(item, term, amount)], amount still missing).
     term None = 'have some, amount unknown'. Stock set aside for plan_id counts as free (it's ours)."""
     t = need["term"]
-    stock = (_stock_for(con, need["name"], plan_id) if kitchen is None  # kitchen: every row, already loaded
-             else [it for it in kitchen if same_food(it["name"], need["name"])])
-    stock = [it for it in stock if swaps.fits(need.get("pick"), it["name"])]  # they picked 2%: the whole milk isn't it
+    stock = (_stock_for(con, need, plan_id) if kitchen is None  # kitchen: every row, already loaded
+             else [it for it in kitchen if _is_need(it["name"], need)])
     if need.get("prefer"):  # the kitchen row picked for a swap goes first
         stock.sort(key=lambda it: it["id"] != need["prefer"])
     if not stock:
@@ -3861,9 +3866,7 @@ def _held_why(con, need: dict, plan_id: Optional[int]) -> str:
     because of other meals."""
     total, held, unit, meals = {}, {}, {}, {}
     rv, ra = _rvis()
-    for it in _stock_for(con, need["name"], plan_id):
-        if not swaps.fits(need.get("pick"), it["name"]):
-            continue
+    for it in _stock_for(con, need, plan_id):
         for t in _terms(it["qty"]):
             total[t["key"]] = total.get(t["key"], 0.0) + t["amt"]
             unit.setdefault(t["key"], t)
@@ -6804,12 +6807,12 @@ async def scan_photo(request: Request, file: UploadFile = File(...), mode: str =
             meal["recipe_id"] = None
         else:  # nutrition from the recipe, scaled by the estimated portion
             meal["recipe_title"] = r["title"]
-            s = meal.get("servings") or 1
-            with db() as con:
-                full = with_estimate(one(con.execute("SELECT * FROM recipes WHERE id=?", (r["id"],))))
-            for k in ("kcal", "protein_g", "carbs_g", "fat_g"):
-                src = full.get("kcal_per_serving" if k == "kcal" else k)
-                meal[k] = round(src * s, 1) if src is not None else meal.get(k)
+            with db() as con:  # with the changes this person makes to it; the app sends them back with the entry
+                mods = _parse_mods(_mods_json(_start_mods(con, _me(request), r["id"])))
+                got = _recipe_nutrition(con, r["id"], meal.get("servings") or 1, mods)
+            meal.update({k: got[k] for k in ("kcal", "protein_g", "carbs_g", "fat_g") if k in got})
+            if mods:
+                meal["mods"] = mods
     kind = out.get("kind")
     if kind == "groceries" and not items:
         kind = "nothing"

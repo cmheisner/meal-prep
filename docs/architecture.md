@@ -574,7 +574,9 @@ delta on the recipe's own numbers (`_recipe_nutrition` = typed or estimated per 
 and the grocery list follows. **No `mods` in a request means the person's own changes** (`_start_mods`: their usual for the
 recipe, then what they always use, see Ready swaps); an empty `mods` means as written. That goes for `POST /api/diary`,
 `/api/recipes/{id}/shop` and `/made`, `/api/plan`, `/api/plan/preview` and a planned meal that gets another recipe. A planned
-meal keeps the changes it was planned with (every-day ones too), whoever makes it; `exact: true` on `/api/plan/{id}/made` says
+meal keeps the changes it was planned with (every-day ones too), whoever makes it; one planned as written is made with what the
+maker's own recipe page shows. A meal photo the scan takes for a recipe comes back with the person's changes and their calories
+(`meal.mods`), which the app logs. An entry sent with its own `kcal` never gets changes added. `exact: true` on `/api/plan/{id}/made` says
 the changes sent are the ones, also when there are none. No total goes below zero.
 App: `modsEditor` (shared by Edit meal, Log food and `changeSheet`), `state.cookMods[rid]` (seeded from the usual)
 for the recipe page and cook mode.
@@ -595,7 +597,8 @@ it makes in a recipe: only where that choice is offered and isn't the recipe's o
 the recipe. Two marks travel with `mods` between the server and the app and are never stored with a meal: `swap[key].always` (comes from
 always; saving the usual leaves it out) and `own: [key]` (the recipe's own, no always here; kept only in `recipe_usual`). For someone
 else `GET /api/recipes/{id}/usual` has neither.
-The kitchen: with a `pick`, a kitchen row counts when `swaps.fits` says so: "Milk" is any dairy milk, "Whole milk" isn't the 2% someone
+The kitchen (`_is_need`): with a `pick`, a row counts when it is that choice, also under a shorter name (`swaps.same`: "Almond milk" is the
+unsweetened one). "Milk" can be any plain dairy milk (`swaps.fits`), never oat or lactose-free; "Whole milk" isn't the 2% someone
 picked. Ingredients without a pick match as before (`same_food`).
 Foods the USDA list lacks come from `server/seed_foods.py` (sources in its docstring), once each at a start (meta `seeded_foods`); a changed
 or deleted one stays that way. Search and matching rank them behind USDA's unless their whole name is asked for.

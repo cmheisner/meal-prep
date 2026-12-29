@@ -11,7 +11,8 @@
 - **Always use this**: your own choice for a group, used in every recipe that offers it. A recipe's usual, or another choice this time, goes first. The recipe shows it's in use, with one tap back to its own. See and remove them in Settings, **What I always use**.
 - What you always use is private to you, off until you choose it, and never changes what's already logged.
 - Planning a recipe now starts with your changes for it (your usual, and what you always use). Before, a plan was always as written.
-- The kitchen: if you pick 2% milk, whole milk isn't used for it and 2% goes on the list. A kitchen row that only says "Milk" counts for any dairy milk.
+- A photo of a meal that the scan takes for one of your recipes is counted with your changes too, and says so.
+- The kitchen: if you pick 2% milk, whole milk isn't used for it and 2% goes on the list. A kitchen row that only says "Milk" counts for any plain dairy milk, and "Almond milk" for the unsweetened one. Bananas in the kitchen count for the ones to mash.
 - Fourteen everyday foods added that the USDA list lacks: more carton milks, sourdough, chickpea pasta, low-carb tortillas, plant-based meat and cheese, zero-calorie sweetener.
 - Fixed: ingredients weighed as the wrong food. Romaine was taro leaves, sandwich bread a gluten-free brand, pepper was banana peppers, French fries were tortillas, half-and-half was pork leg, and 85% lean ground beef counted as 80%. Every recipe is worked out again once, at the first start.
 - Fixed: a swap could take a recipe's calories below zero.
