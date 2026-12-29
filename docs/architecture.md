@@ -542,7 +542,8 @@ fat free/spread versions, and "pulled pork in barbecue sauce", lose to the regul
 be the thing itself: `_names_it` (the words are in what the food is, not further back: "half" isn't "Pork, leg, rump half"),
 and `_asks_more` leaves out special versions the ingredient doesn't name (`_SPECIAL`: gluten-free, breaded, a nut's butter; and
 the app's own generic foods when only half named, so "cashews" aren't cashew milk). One word left over from a longer name counts
-only when it's the food (`_HOW` words like "instant" or "green" never do). Only when that finds nothing, the rest. A cup of heavy
+only when it's the food (`_HOW` words like "instant" or "green" never do). Only when that finds nothing, the rest. Ground meat goes to the food nearest to how lean it says it is (`_lean_asked`; ground beef that
+doesn't say is 80%). A cup of heavy
 cream is never weighed by USDA's "1 cup, whipped" measure unless the row says whipped;
 USDA group prefixes like "Fish," skipped; plain/raw beats prepared) and weighed by `_grams`: weights
 directly, cups/tbsp/tsp and counts (large, cloves, stalks) through the food's `portions`, a size in the
