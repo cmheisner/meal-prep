@@ -4,7 +4,7 @@
 
 - A 5 that looks like a 6 or 8 is now told apart. Digits that something else on the receipt proves right (a barcode that checks out, "5.99 less 1.00 is 4.99", weight × price) show what a 5 looks like in that receipt's print, and the other digits are compared with them.
 - A price the reader got in pieces ("1.9" for 7.99) is found where the other prices are printed and read digit by digit.
-- Still careful: a digit only changes when it clearly looks like another one. A price that stays unclear is left empty.
+- Still careful: a digit only changes when it clearly looks like another one. A price can still be misread or stay empty; the review sheet then says the prices don't add up.
 - Barcodes and package sizes are read better too, by the same comparison.
 - Fixed: when a "20% OFF" amount was smudged, the price before the discount could win.
 - On the four real receipts all 71 prices and all 71 amounts came out right. On 32 copies (smaller, darker, tilted): 557 of 568 prices, up from 518.

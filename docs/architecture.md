@@ -366,7 +366,7 @@ reads as long gibberish) and trims glare at the sides, `cutOut` enlarges, `flatt
 their text rows meet), then `READINGS` (three widths/modes, a fourth when the prices don't come to the total). After each, `digitsAgain` cuts a size's digit that came out as a letter (`VAGUE`: "Sauceboz") out of the picture and reads it alone, digits only; one that stays unclear counts less in the vote.
 From the third reading on, `sharpen` goes over all readings: digits in `provenWords` (a barcode's check digit, price less savings = "you pay", reg. price less saved, weight x rate, a total
 printed three times) give an average shape per digit (`learnDigits`, 12 x 18 grey), and every other digit is compared with those; it changes only with a good match and a lead of 0.15 on what was read
-(2,668 digits measured: no real mistakes at that lead). An 11+ digit code changes only if it then passes its check digit. `priceCells` does the same for an item line without a proper price: ink in the price
+(tried on 32 altered copies of four receipts: 557 of 568 prices right, `adds` never true with a wrong one). An 11+ digit code changes only if it then passes its check digit. `priceCells` does the same for an item line without a proper price: ink in the price
 column, at the spacing of the prices around it, touching digits split at the least ink; all digits must pass, and anything right before them means none is taken. No proof on the receipt = nothing changes. `readTexts` parses
 each text (`parseLines`), pairs their lines up in order and votes per field (`combine`); prices that agree with another printed fact
 (`sure`, `cost` = weight x rate, `pay` = "price you pay") and codes that pass their check digit weigh more. `settle` may take one other
