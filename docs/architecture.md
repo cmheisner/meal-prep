@@ -244,6 +244,20 @@ the packages for its need) only has packages added and taken back (`merge_qty` /
 terms). `_buy_name` adds frozen / canned / fresh to the grocery name when the recipe says so only in a note or the
 prep ('broccoli florets (frozen)'), so the right product (and its package sizes) is listed.
 
+Descriptions: `description` on `recipes` and `foods` ('' = none), one line of at most `recipe_import.MAX_DESCRIPTION` (200)
+characters: what it is and why you'd pick it. A recipe's `notes` stay for cooking notes. Every route that saves one goes through
+`_describe`: left alone when the body doesn't send it, else `short_text` cuts it after the last sentence that fits, or after a
+word with "…" (`shortText` in `web/recipeparse.js` is the same for pasted text; keep the two in step). It follows its item's
+rules: only a recipe's own group changes it, a copy takes it along, and a household's change to a shared food is saved on its own version.
+`PUT /api/recipes/{id}` with only `{"description": "..."}` changes nothing else of the recipe. `PUT /api/foods/{id}` is not like that: it
+takes the whole food, and nutrients that aren't sent are emptied. The USDA importer doesn't write the column. The recipe
+search doesn't look in it (the app sorts what is found by date, so those hits would bury the titles), nor does the food search (it also
+matches ingredients). In the app `descLine(text, cut)` draws it: whole, in two lines (recipe cards) or in one (Log food); nothing when empty. Kitchen, grocery and plan rows have none:
+`GET /api/fridge` (`meal` rows only: on any other row `recipe_id` is what it was bought for) and `GET /api/plan` send their recipe's as
+`recipe_description` (null when the household may not see the recipe), and `rowDesc` looks up that of the food any other row surely is
+(`surelyFood`: the same name, or `catalogFits`). Their `note` is something
+else, though its field is also labelled Description.
+
 Food catalog (`foods`): the recipe sheet's 66 foods plus ~6,900 generic foods from USDA
 FoodData Central SR Legacy (public domain), loaded by `importer/import_usda.py`. The importer
 downloads the zip into `data/usda/` (never the repo), skips baby/fast/restaurant food, and upserts
@@ -306,7 +320,7 @@ in the recipe editor's rows it only fills the name. The editor's quick-add box s
 (`query` option: "2 cups bla" searches "bla") and a pick adds a row keeping the typed amount and prep.
 Enter with nothing highlighted adds the text as typed.
 Edit food (`foodSheet`, opened from `ingSheet` on a recipe page): `GET /api/foods/match` lists the catalog foods an
-ingredient row is weighed against; `PUT /api/foods/{id}` saves name, package, serving, serving_g and per-serving
+ingredient row is weighed against; `PUT /api/foods/{id}` saves name, description, package, serving, serving_g and per-serving
 nutrients (`per100` updated for changed nutrients, all of them if the serving weight changed; `portions` gets the
 serving first). It sets `foods.edited`, which the USDA importer's upsert respects (`WHERE edited = 0`). No match =
 `POST /api/foods/label`. The owner's edit of a shared food applies to all; anyone else's makes their own copy (see Food
@@ -472,11 +486,13 @@ queues the names for `_autofill_items`. The owner's sheet asks `/api/items/photo
 
 Recipe import (`server/recipe_import.py`): `POST /api/recipes/import {url}` fetches the page on the PC (the
 browser can't, CORS) and reads the schema.org Recipe JSON-LD (`@graph`, `@type` lists, HowToSection steps,
-ISO durations, yields, nutrition strings), else microdata + og: tags. It saves nothing and returns raw
+ISO durations, yields, nutrition strings), else microdata + og: tags. The page's description goes in `description`. It saves nothing and returns raw
 ingredient lines; the app parses them with `web/recipeparse.js` (`parseIngLine`: unicode fractions, ranges,
 "(15 oz) can" → unit "15 oz can", unit words → tbsp/tsp/oz/lb..., ", prep"; `parseRecipeText` for pasted
 pages; Node-testable). `cleanIng` first takes out pointers ("see notes", "(note 1)", "see recipe below"), footnote `*` and
 what they leave empty; what else such a bracket said becomes the prep, unless it holds a number (it stays where it was).
+Pasted text has a description when it is labelled ("Description: ...", or on the line below that word), or when one paragraph stands
+above headings for both the ingredients and the steps.
 Long steps: `splitStep` (same file) cuts a step over `MAX_WORDS` (25, the style guide's limit) at sentence ends, one sentence a
 step; a short one (8 words) or one that leans on the one before ("Do not...", "It...", a bracket) stays with it when there is
 room. Abbreviations, decimals, brackets and a unit's dot ("350 F.") are no sentence end. One sentence over the limit is cut
@@ -719,7 +735,9 @@ Run them with an empty scratch folder after a change in their area; each prints 
   on made-up pictures (nothing is generated).
 - `plus_check.py`: water, planning previews against what planning then does (also with made-up mixes of amounts), Undo row by row, what is free in the
   kitchen, stores and the Maps link reader. Google is a stand-in, nothing goes on the network.
-- `recipeparse_check.js` (Node, no server): splitting long steps without losing a word or number, and cleaning ingredient lines.
+- `describe_check.py`: descriptions of recipes and foods (saving, length, copies, who sees them), a USDA re-import, a database without the
+  column, and what a recipe page gives: its description and its steps without their numbers.
+- `recipeparse_check.js` (Node, no server): splitting long steps without losing a word or number, cleaning ingredient lines, and a pasted description.
 - `legacy_off_check.py`: the move to email sign-ins and `LEGACY_AUTH=0`; `--copy-of data\mealprep.db` rehearses it on a copy.
 
 `tools/isolation_check.py <scratch server> <its API_KEY> [<its data folder>]` checks that one household can't

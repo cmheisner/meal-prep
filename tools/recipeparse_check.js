@@ -111,5 +111,21 @@ same('a times sign', R.parseIngLine('2 * 14 oz cans tomatoes').item.includes('* 
 const r = R.parseRecipeText(`Lentil pot\nServes 4\n\nIngredients\n1 cup lentils (see notes)\n2 leeks*, sliced\n*See note 1\n\nInstructions\n1. ${a[1]}\n2. Serve.`);
 same('a pasted recipe', [r.title, r.servings, r.ingredients.map((i) => [i.item, i.prep]), r.steps], ['Lentil pot', 4, [['Lentils', ''], ['Leeks', 'sliced']], [...a[2], 'Serve.']]);
 
+// ---- a description: labelled, or one paragraph above both headings. Anything less sure stays what it was.
+const about = 'A thick pot of lentils with leeks. Good for a cold day.', rest = '\n\nIngredients\n1 cup lentils\n\nInstructions\n1. Boil.';
+const desc = (t) => { const x = R.parseRecipeText(t); return [x.title, x.description, x.steps]; };
+same('a labelled description', desc(`Lentil pot\nDescription: ${about}\nServes 4${rest}`), ['Lentil pot', about, ['Boil.']]);
+same('a description under its heading', desc(`Lentil pot\nDescription\n${about}${rest}`), ['Lentil pot', about, ['Boil.']]);
+same('one paragraph above the headings', desc(`Lentil pot\n${about}${rest}`), ['Lentil pot', about, ['Boil.']]);
+same('no description', desc(`Lentil pot\nServes 4${rest}`), ['Lentil pot', '', ['Boil.']]);
+same('two paragraphs', desc(`Lentil pot\n${about}\nBy someone who cooks a lot of lentils.${rest}`)[1], '');
+same('a byline', desc(`Lentil pot\nBy A. Cook, posted on the first of May${rest}`)[1], '');
+same('no headings: a sentence is a step', desc(`Lentil pot\n1 cup lentils\nBoil the lentils until they are soft, 20 min.`), ['Lentil pot', '', ['Boil the lentils until they are soft, 20 min.']]);
+same('short enough', R.shortText(`  ${about}\n`), about);
+const wordy = 'Lentils and leeks, cooked slowly in one pot until they are soft and thick. ';
+same('cut after a sentence', R.shortText(wordy.repeat(4)), wordy.repeat(2).trim());
+same('cut after a word', R.shortText('word '.repeat(60)), 'word '.repeat(39) + 'word…');
+same('not cut at an abbreviation', R.shortText('Boil it for approx. ' + '9 or so '.repeat(30)).length > 190, true);
+
 console.log(bad ? `${bad} of ${n} wrong` : `Long steps are cut without losing a word, and ingredient lines come out clean (${n} comparisons).`);
 process.exit(bad ? 1 : 0);

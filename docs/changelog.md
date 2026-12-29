@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-12-29: A short description on recipes and foods
+
+- Recipes and foods can have a **Description**: what it is and why you'd pick it, up to 200 characters. Existing ones start empty.
+- It shows under the recipe's title, in two lines on recipe cards, in one in Log food's results, and on food, kitchen, grocery and plan sheets.
+- Change it in the recipe editor or in **Edit food**. When there is none, nothing shows.
+- A recipe from a link puts the page's description there, no longer in Notes. Pasted text does too when it clearly has one.
+- Prep and cook times over an hour read as hours, on the recipe page and in the editor: "25 h 15 min prep", not "1515 prep".
+- Fixed: a step from a link that starts with an amount keeps it ("1.5 cups" became "5 cups").
+- New check `tools/describe_check.py`. Cache v169. Server change: pull and restart `MealPrepAPI`.
+
+## 2026-12-29: Saved recipes tidied up (data only)
+
+- 32 recipes rewritten in short steps and our own words. No saved step is over 25 words any more.
+- 152 prep and cook times now include the waiting the steps need (marinating, rising, chilling).
+- 25 recipes with missing steps, missing ingredients or contradictions fixed. Parts filled in with a standard version say so in the notes.
+- Every recipe has a description.
+
 ## 2026-12-29: Short steps in imported recipes
 
 - A recipe from a link or pasted text: steps over 25 words are split at the ends of sentences. No words are dropped.

@@ -253,28 +253,49 @@
     return String(text || '').split(/\n+/).map((l) => stripNum(l.replace(/^[\s\-–•*·▢☐□]+/, '')).trim()).filter(Boolean).flatMap(splitStep);
   }
 
-  // A whole recipe pasted from a web page or a message: title, ingredients, steps, servings and times.
+  // A description in one line of at most MAX_DESC characters: up to the last sentence that fits, else the last word.
+  // The same as short_text in server/recipe_import.py.
+  const MAX_DESC = 200;
+  const NOT_END = /(?:^|[\s(.])(?:[a-z]|approx|min|max|mins?|hrs?|oz|lbs?|tbsp|tsp|etc|vs|dr|mrs?|ms|st|no)\.$/i;
+  function shortText(s) {
+    const t = String(s || '').split(/\s+/).filter(Boolean).join(' ');
+    if (t.length <= MAX_DESC) return t;
+    let end = 0;
+    for (const m of t.matchAll(/[.!?…]["'”’)\]]*(?=\s[^a-z])/g)) {
+      const e = m.index + m[0].length;
+      if (e <= MAX_DESC && !NOT_END.test(t.slice(0, m.index + 1))) end = e;
+    }
+    if (end >= MAX_DESC * 0.4) return t.slice(0, end);
+    let cut = t.slice(0, MAX_DESC - 1);
+    if (t[MAX_DESC - 1] !== ' ' && cut.includes(' ')) cut = cut.slice(0, cut.lastIndexOf(' '));
+    return cut.replace(/[\s,;:–—(-]+$/, '') + '…';
+  }
+
+  // A whole recipe pasted from a web page or a message: title, description, ingredients, steps, servings and times.
   function parseRecipeText(text) {
     const lines = fixFractions(text).split(/\r?\n/).map((l) => l.trim());
-    const r = { title: '', servings: null, prep_min: null, cook_min: null, ingredients: [], steps: [], notes: '' };
-    let mode = '', section = '';
+    const r = { title: '', servings: null, prep_min: null, cook_min: null, ingredients: [], steps: [], description: '', notes: '' };
+    let mode = '', section = '', heads = '', next = false;
+    const intro = []; // sentences before any heading
     const notes = [];
     const mins = (t) => { let n = 0; const h = t.match(/(\d+)\s*(h|hr|hrs|hours?)\b/i), mm = t.match(/(\d+)\s*(m|min|mins|minutes?)\b/i); if (h) n += 60 * h[1]; if (mm) n += +mm[1]; return n || null; };
     for (const l of lines) {
       if (!l) continue;
       let m;
-      if (ING_HEAD.test(l)) { mode = 'ing'; section = ''; continue; }
-      if (STEP_HEAD.test(l)) { mode = 'step'; continue; }
+      if (ING_HEAD.test(l)) { mode = 'ing'; section = ''; heads += 'i'; continue; }
+      if (STEP_HEAD.test(l)) { mode = 'step'; heads += 's'; continue; }
       if (NOTE_HEAD.test(l)) { mode = 'note'; continue; }
       if ((m = l.match(/^(servings|serves|yield|makes)\b\s*:?\s*(\d+)/i))) { r.servings = +m[2]; continue; }
       if ((m = l.match(/^prep(aration)?( time)?\s*:?\s*(.+)$/i)) && mins(m[3])) { r.prep_min = mins(m[3]); continue; }
       if ((m = l.match(/^cook(ing)?( time)?\s*:?\s*(.+)$/i)) && mins(m[3])) { r.cook_min = mins(m[3]); continue; }
       if (/^total( time)?\s*:?\s*\d/i.test(l)) continue;
+      // "Description: ..." or "Description" with the text on the next line, before the ingredients
+      if (!mode && !r.description && (next || (m = l.match(/^description\s*(?::\s*(.*))?$/i)))) { r.description = next ? l : m[1] || ''; next = !r.description; continue; }
       if (!mode) {
         if (!r.title && l.length < 90 && !/^\d/.test(l)) { r.title = l.replace(/\s*recipe$/i, ''); continue; }
         // No headings: amounts make ingredients, sentences make steps.
         if (QTY.test(fixFractions(l)) && l.split(' ').length <= 10) { r.ingredients.push({ ...parseIngLine(l), section }); continue; }
-        if (l.length > 30) { r.steps.push(stripNum(l)); continue; }
+        if (l.length > 30) { r.steps.push(stripNum(l)); intro.push(l); continue; }
         continue;
       }
       if (mode === 'ing') {
@@ -287,13 +308,16 @@
         if (t) r.steps.push(t);
       } else notes.push(l);
     }
+    // With headings for both the ingredients and the steps, one sentence or paragraph above them is no step: it says what the recipe is.
+    if (/i/.test(heads) && /s/.test(heads) && intro.length === 1 && !r.description && !STEP_NUM.test(intro[0]) && /[.!?…]["'”’)]*$/.test(intro[0])) { r.description = intro[0]; r.steps.shift(); }
+    r.description = shortText(r.description);
     r.notes = notes.join('\n');
     r.steps = r.steps.flatMap(splitStep);
     r.ingredients = r.ingredients.filter((i) => i.item);
     return r;
   }
 
-  const api = { parseIngLine, parseRecipeText, splitSteps, splitStep, splitDraft, countWords, MAX_WORDS, fixFractions };
+  const api = { parseIngLine, parseRecipeText, splitSteps, splitStep, splitDraft, countWords, MAX_WORDS, shortText, MAX_DESC, fixFractions };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.RecipeParse = api;
 })(typeof window !== 'undefined' ? window : globalThis);

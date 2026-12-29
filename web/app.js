@@ -2011,7 +2011,7 @@ function foodPortion(body, f, save, foot) {
     return out;
   };
   const label = () => portions.length ? portions[pi].label : (f.serving || '1 serving');
-  body.innerHTML = `<div class="stack"><div><h3 style="margin:0">${esc(f.name)}</h3>
+  body.innerHTML = `<div class="stack"><div><h3 style="margin:0">${esc(f.name)}</h3>${descLine(f.description)}
     ${f.package ? `<div class="sub muted">Typical package: ${esc(f.package)}</div>` : ''}</div>
     ${portions.length > 1 ? `<label class="f"><span>Measure</span><select id="fp-p">${portions.map((p, i) => `<option value="${i}">${esc(p.label)}${p.label === '100 g' ? '' : ` (${Math.round(p.g)} g)`}</option>`).join('')}</select></label>` : ''}
     <div class="modserv"><div class="grow"><b>How many</b><div class="sub muted" id="fp-l"></div></div><div class="stepper"><button id="m" aria-label="Less">−</button>${stepInp('sv', 'How many')}<button id="p" aria-label="More">+</button></div></div>
@@ -2037,8 +2037,34 @@ function foodPortion(body, f, save, foot) {
   });
 }
 
+// What a recipe or food is and why you'd pick it (its `description`, which may be empty or, on an older PC, missing).
+// cut: 'one' line (lists) or 'two' (recipe cards), with an ellipsis when it is longer. Nothing at all when there is none.
+const descLine = (t, cut = '') => (t ? `<span class="desc ${cut}">${esc(t)}</span>` : '');
+// Is food f surely this item? The same name, or what the notes go by (catalogFits).
+const surelyFood = (name, f) => f.name.trim().toLowerCase() === name.trim().toLowerCase() || catalogFits(name, f);
+// The description on the sheet of a kitchen, grocery or plan row, which has none of its own: that of the food it surely is.
+// It comes in above the sheet's fields once it's open. foods: where to look, if not the food search. menu: a tap there does
+// something at once, so its buttons stay where they are when the text comes in.
+async function rowDesc(s, name, { foods = null, menu = false } = {}) {
+  try {
+    const x = (await (foods || api('/api/foods?q=' + encodeURIComponent(name) + '&limit=5', { nocache: true }))).find((f) => surelyFood(name, f));
+    if (s.open) putDesc(s, x && x.description, menu);
+  } catch { /* offline */ }
+}
+// still: a sheet stands on the bottom of the screen, so text above the buttons only moves them once it is as tall as it gets;
+// scrolling by as much puts them back.
+function putDesc(s, text, still = false) {
+  const stack = $('.stack', s.el), top = () => stack.getBoundingClientRect().top, was = top();
+  $('.rowdesc', s.el)?.remove();
+  if (text) stack.insertAdjacentHTML('beforebegin', `<p class="rowdesc">${descLine(text)}</p>`);
+  if (still) stack.closest('.sheet-body').scrollTop += top() - was;
+}
+// A cooked meal or planned meal that has a recipe comes with that recipe's description; anything else goes by its name.
+// (recipe_id on any other kitchen or grocery row only says what it was bought for.)
+const mealDesc = (s, x, name, opt) => (x.recipe_id ? putDesc(s, x.recipe_description) : rowDesc(s, name, opt));
+
 // A catalog or online food as a row in a pick list
-const foodRow = (f, attr) => `<li ${attr} style="cursor:pointer"><div class="grow">${esc(f.name)}<div class="sub">${esc(f.serving || '1 serving')} · ${round(f.kcal)} kcal${f.protein_g != null ? ' · ' + round(f.protein_g) + ' g protein' : ''}${f.food_group ? ' · ' + esc(f.food_group) : ''}</div>${f.package ? `<div class="sub muted">Package: ${esc(f.package)}</div>` : ''}</div>${GO}</li>`;
+const foodRow = (f, attr) => `<li ${attr} style="cursor:pointer"><div class="grow">${esc(f.name)}<div class="sub">${esc(f.serving || '1 serving')} · ${round(f.kcal)} kcal${f.protein_g != null ? ' · ' + round(f.protein_g) + ' g protein' : ''}${f.food_group ? ' · ' + esc(f.food_group) : ''}</div>${f.package ? `<div class="sub muted">Package: ${esc(f.package)}</div>` : ''}${descLine(f.description, 'one')}</div>${GO}</li>`;
 
 // A plain name for a catalog food: USDA's 'Sauce, pasta, spaghetti/marinara, ready-to-serve' ->
 // 'Pasta sauce', 'Beans, black, mature seeds, canned' -> 'Black beans', 'Bananas, raw' -> 'Bananas'.
@@ -2129,6 +2155,7 @@ function foodQtySheet(f, { title, verb = 'Add', withLoc = false, loc = '', from 
   const s = sheet(`<h2>${esc(title)}</h2><div class="stack">
     <label class="f"><span>Name</span><input type="text" id="fq-n" value="${esc(shortFood(f))}"></label>
     ${f.name !== shortFood(f) ? `<div class="sub muted" style="margin-top:-6px">${esc(f.name)}</div>` : ''}
+    ${descLine(f.description)}
     <div class="grid2"><label class="f"><span>Size</span><select id="fq-s">${sizes.map((z) => `<option>${esc(z)}</option>`).join('')}<option value="each">Each (count)</option><option value="">Other amount…</option></select></label>
       <div class="f"><span>How many</span><div class="stepper wide"><button type="button" id="fq-m" aria-label="Fewer">−</button><input type="number" id="fq-c" inputmode="decimal" min="0" step="1" value="1" aria-label="How many"><button type="button" id="fq-p" aria-label="More">+</button></div></div></div>
     <div class="f" id="fq-ow" hidden><span>Amount</span>${amtField('', { id: 'fq-o' })}</div>
@@ -2781,7 +2808,7 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
     };
     const canTake = (o) => !!(o.unit || (o.g && kit.have_g != null));
     const name = it.name.charAt(0).toUpperCase() + it.name.slice(1);
-    body.innerHTML = `<div class="stack"><div><h3 style="margin:0">${esc(name)}</h3>
+    body.innerHTML = `<div class="stack"><div><h3 style="margin:0">${esc(name)}</h3>${f && surelyFood(it.name, f) ? descLine(f.description) : ''}
         <div class="sub muted">In your kitchen: ${it.qty ? `<b>${esc(it.qty)}</b>` : 'no amount set'}</div></div>
       <div class="modserv"><div class="grow"><b>How much you’re eating</b><div class="sub muted" id="k-of"></div></div><div class="stepper"><button id="m" aria-label="Less">−</button>${stepInp('sv', 'How much you’re eating')}<button id="p" aria-label="More">+</button></div></div>
       ${opts.length > 1 ? `<label class="f"><span>Measured in</span><select id="k-u">${opts.map((o, i) => `<option value="${i}" ${i === ko ? 'selected' : ''}>${esc(o.text)}${o.portion && o.g && !/\(\d/.test(o.text) ? ` (${Math.round(o.g)} g)` : ''}</option>`).join('')}</select></label>` : ''}
@@ -2897,7 +2924,7 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
       const hits = v === 'foods' ? [] : all.filter((r) => titleHas(r.title, typed));
       // Searching everything: a few recipes, so the foods below aren't buried
       const few = hits.slice(0, v === 'all' && typed ? 6 : 40);
-      const recipes = few.map((r) => `<li data-r="${r.id}" style="cursor:pointer"><div class="grow">${esc(r.title)}<div class="sub">${menu.has(r.id) ? 'On today’s plan · ' : ''}Recipe · ${esc(r.category)}${r.kcal_per_serving ? ' · ' + round(r.kcal_per_serving) + ' kcal/serving' : ''}</div></div>${GO}</li>`).join('')
+      const recipes = few.map((r) => `<li data-r="${r.id}" style="cursor:pointer"><div class="grow">${esc(r.title)}<div class="sub">${menu.has(r.id) ? 'On today’s plan · ' : ''}Recipe · ${esc(r.category)}${r.kcal_per_serving ? ' · ' + round(r.kcal_per_serving) + ' kcal/serving' : ''}</div>${descLine(r.description, 'one')}</div>${GO}</li>`).join('')
         + (v === 'all' && hits.length > few.length && typed ? row('data-show="recipes"', `All ${hits.length} recipes`, 'With this in the name') : '');
       const foodRows = foods.map((f) => foodRow(f, `data-f="${f.id}"`)).join('')
         + (v === 'all' && foods.length >= 15 ? row('data-show="foods"', 'More foods', 'Show the longer list') : '');
@@ -3014,7 +3041,7 @@ function recipeCard(r) {
   return `<a class="rcard ${catClass(r.category)}" href="#/recipe/${r.id}" data-rid="${r.id}"><div class="ph">${photo ? `<img data-photo="${photo}" alt="" loading="lazy">` : `<span class="dicon">${FoodIcons.dishIcon(r.title, r.category)}</span>`}${catPill(r.category)}
     <button type="button" class="favbtn ${r.favorite ? 'on' : ''}" data-fav="${r.id}" aria-pressed="${!!r.favorite}" aria-label="Star" title="Star">${icon('star')}</button>
     ${t ? `<span class="tbadge">${icon('clock')}${minsLabel(t)}</span>` : ''}</div>
-    <div class="body"><span class="t">${esc(r.title)}</span>${meta ? `<span class="m">${meta}</span>` : ''}</div></a>`;
+    <div class="body"><span class="t">${esc(r.title)}</span>${descLine(r.description, 'two')}${meta ? `<span class="m">${meta}</span>` : ''}</div></a>`;
 }
 // Recipe ideas (Food diary and Ideas & notes): a few cards that turn over every 20 s, with back and
 // forward arrows. The order is the server's (what's in the kitchen first, then the usual ones; ties hold
@@ -3211,7 +3238,7 @@ async function viewRecipes(main) {
       const photo = cur.cover_photo_id || cur.first_photo_id, m = totalMin(cur);
       const meta = [cur.category, m ? minsLabel(m) : '', cur.kcal_per_serving ? `${cur.kcal_est ? '~' : ''}${round(cur.kcal_per_serving)} kcal` : '', cur.protein_g ? `${round(cur.protein_g)} g protein` : ''].filter(Boolean).map(esc).join(' · ');
       $('#pcard', s.el).innerHTML = `<a class="rcard pickcard ${catClass(cur.category)}" href="#/recipe/${cur.id}"><div class="ph">${photo ? `<img data-photo="${photo}" alt="">` : `<span class="dicon">${FoodIcons.dishIcon(cur.title, cur.category)}</span>`}</div>
-        <div class="body"><span class="t">${esc(cur.title)}</span>${meta ? `<span class="m">${meta}</span>` : ''}</div></a>`;
+        <div class="body"><span class="t">${esc(cur.title)}</span>${descLine(cur.description, 'two')}${meta ? `<span class="m">${meta}</span>` : ''}</div></a>`;
       hydratePhotos(s.el);
     };
     s.el.onclick = (e) => {
@@ -3271,6 +3298,7 @@ async function viewRecipe(main, [id, sub]) {
   const tags = (r.tags || '').split(',').map((x) => x.trim()).filter(Boolean);
   main.innerHTML = topbar(esc(r.title), r.mine ? `<a class="btn sm" href="#/recipe/${r.id}/edit">${icon('edit')}Edit</a>`
     : `<button class="btn sm" id="rcopy" title="Shared by another household: make your own copy to change it">${icon('copy')}Copy to edit</button>`) + `
+    ${r.description ? `<p class="rdesc">${descLine(r.description)}</p>` : ''}
     <div class="rhead">
       ${catPill(r.category)}${goodFor(r).map((m) => `<span class="tag">${m}</span>`).join('')}${r.meal_prep ? `<span class="tag warm">${icon('box')}meal-prep friendly</span>` : ''}
       ${tags.map((x) => `<span class="tag">${esc(x)}</span>`).join('')}
@@ -3284,7 +3312,7 @@ async function viewRecipe(main, [id, sub]) {
         </div>
         ${recipeVotes(r, cover)}
         <div class="statstrip">
-          ${t ? `<div>${icon('clock')}<b>${minsLabel(t)}</b><span>${r.prep_min && r.cook_min ? `${r.prep_min} prep · ${r.cook_min} cook` : 'total'}</span></div>` : ''}
+          ${t ? `<div>${icon('clock')}<b>${minsLabel(t)}</b><span class="times">${r.prep_min && r.cook_min ? `<span>${minsLabel(r.prep_min)} prep</span><span>${minsLabel(r.cook_min)} cook</span>` : 'total'}</span></div>` : ''}
           <div>${icon('flame')}<b>${est && nut.kcal != null ? '~' : ''}${nv('kcal')}</b><span>kcal ${want === 1 ? 'a serving' : `· ${fmtNum(want)} serv.`}</span></div>
           <div>${icon('bolt')}<b>${nv('protein_g')} g</b><span>protein</span></div>
           <div class="sm2"><b>${nv('carbs_g')} g</b><span>carbs</span></div>
@@ -3929,6 +3957,9 @@ function ingSheet(r, k) {
     <div class="row"><span class="spacer"></span><button class="btn" data-close>${r.mine ? 'Cancel' : 'Close'}</button>${r.mine ? `<button class="btn primary" id="is">${icon('check')}Save</button>` : ''}</div></div>`,
   { onClose: () => { if (changed) render(); } });
   itemPics(s, name, () => { changed = true; });
+  // the food it is weighed against, as in Edit food; again after that changed something
+  const say = () => rowDesc(s, name, { foods: api(`/api/foods/match?item=${encodeURIComponent(name)}&prep=${encodeURIComponent(i.prep || '')}&unit=${encodeURIComponent(i.unit || '')}`, { nocache: true }).then((x) => x.foods.slice(0, 1)) });
+  say(); s.onBack = say;
   $('#ifood', s.el).onclick = () => foodSheet(i, r, s);
   if (r.mine) $('#is', s.el).onclick = async (e) => {
     const item = $('#ii', s.el).value.trim();
@@ -3954,6 +3985,7 @@ async function foodSheet(ing, r, from) {
     <p class="muted" style="margin:0;font-size:.85rem" id="fd-note"></p>
     <label class="f" id="fd-pw" hidden><span>Which food</span><select id="fd-sel"></select></label>
     <label class="f"><span>Name</span><input type="text" id="fd-n"></label>
+    <label class="f"><span>Description</span><textarea id="fd-d" class="descin" rows="2" maxlength="${RecipeParse.MAX_DESC}" placeholder="What it is and why you’d pick it"></textarea></label>
     <label class="f"><span>Package size</span><span id="fd-pk"></span></label>
     <small class="muted" id="fd-more" hidden></small>
     <div class="grid2"><label class="f"><span>Serving size</span><span id="fd-sv"></span></label>
@@ -3972,6 +4004,7 @@ async function foodSheet(ing, r, from) {
     $('#fd-who', el).textContent = (f && f.shared ? (owner ? 'Everyone uses this food: saving changes it for every household.' : 'Saving keeps your household\'s own version; other households don\'t see it.')
       : 'Only your household sees this food.') + (r && !r.mine ? ' This recipe\'s calories stay as they are, because another household added it: copy it to use your numbers.' : '');
     $('#fd-n', el).value = f ? f.name : ing.item;
+    $('#fd-d', el).value = f?.description || '';
     const sizes = f && f.package ? f.package.split(/\s*·\s*/).filter(Boolean) : [];
     rest = sizes.slice(1);
     $('#fd-pk', el).innerHTML = pkgField(sizes[0] || '', { id: 'fd-p' });
@@ -3990,7 +4023,7 @@ async function foodSheet(ing, r, from) {
   $('#fd-s', el).onclick = async (e) => {
     const name = $('#fd-n', el).value.trim();
     if (!name) { toast('Give the food a name'); $('#fd-n', el).focus(); return; }
-    const body = { name, serving: amtValue($('#fd-sa', el)), serving_g: $('#fd-g', el).value.trim() || null,
+    const body = { name, description: $('#fd-d', el).value.trim(), serving: amtValue($('#fd-sa', el)), serving_g: $('#fd-g', el).value.trim() || null,
       package: [pkgValue($('#fd-p', el)), ...rest].filter(Boolean).join(' · ') };
     $$('[data-k]', el).forEach((i) => { body[i.dataset.k] = i.value === '' ? null : Number(i.value); });
     const b = e.currentTarget; b.disabled = true;
@@ -4564,7 +4597,7 @@ function recipeEditor(main, r, opts = {}) {
   const phaseSel = (ph) => `<select class="ph" aria-label="Part of the recipe"><option value="">Auto</option>${PHASES.map(([k, l]) => `<option value="${k}" ${ph === k ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
   const stepRow = (s = {}) => `<div class="srow" data-pid="${s.photo_id || ''}" data-mt="${esc(s.media_type || '')}" data-img="${esc(s._img || '')}" data-vurl="${esc(s.video_url || '')}">${HANDLE}<span class="snum"></span><textarea rows="1" placeholder="What to do">${esc(s.text)}</textarea><div class="slong"><span>This step is long.</span><button type="button" class="btn sm" data-split>Split it</button></div><div class="sctl">${phaseSel(s.phase)}<button type="button" class="btn sm ghost smedia" data-media>${stepMediaLabel(s)}</button><button type="button" class="btn sm icon ghost" data-rm title="Remove step" aria-label="Remove step">${icon('x')}</button></div></div>`;
   const cats = [...new Set([...CATEGORIES, ...(state.catNames || []), r.category].filter(Boolean))];
-  const timeOpts = TIME_OPTS.map((n) => [n, minsLabel(n)]);
+  const timeOpts = (cur) => [...new Set([...TIME_OPTS, ...(Number(cur) > 0 ? [Number(cur)] : [])])].sort((a, b) => a - b).map((n) => [n, minsLabel(n)]); // a saved 1515 is listed as 25 h 15 min
   const tags = (r.tags || '').split(',').map((t) => t.trim()).filter(Boolean);
   const typedNut = ['kcal_per_serving', 'protein_g', 'carbs_g', 'fat_g', 'sugar_g', 'added_sugar_g'].some((k) => r[k] != null && r[k] !== '');
   const nutField = (name, label, ck) => `<label class="f"><span>${label}</span><input type="number" inputmode="decimal" name="${name}" value="${esc(r[name])}" placeholder="${calc[ck] != null ? '~' + round(calc[ck]) + ' est.' : ''}"></label>`;
@@ -4582,12 +4615,13 @@ function recipeEditor(main, r, opts = {}) {
       <div class="card stack">
         <div class="ed-head"><label class="ed-photo" title="${coverSrc ? 'Change photo' : 'Add a photo'}">${coverSrc}<span class="ed-photo-l">${icon('camera')}<small>${coverSrc ? '' : 'Add photo'}</small></span><input type="file" id="ed-file" accept="image/*" hidden></label>
         <input type="text" name="title" class="title-in" required placeholder="Recipe name" value="${esc(r.title)}" aria-label="Title"></div>
+        <label class="f"><span>Description</span><textarea name="description" class="descin" rows="2" maxlength="${RecipeParse.MAX_DESC}" placeholder="What it is and why you’d pick it">${esc(r.description)}</textarea></label>
         <div class="grid3">
           <label class="f"><span>Category</span>${pickOrType(cats, r.category, { name: 'category', placeholder: 'New category' })}</label>
           <div class="f"><span>Servings</span><div class="stepper wide"><button type="button" data-sv="-1" aria-label="Fewer">−</button><input type="number" name="servings" step="0.5" min="0.5" value="${esc(r.servings)}" aria-label="Servings"><button type="button" data-sv="1" aria-label="More">+</button></div></div>
           <label class="f"><span>Serving size</span>${amtField(r.serving_size, { id: 'r-ss' })}</label>
-          <label class="f"><span>Prep time</span>${pickOrType(timeOpts, r.prep_min, { cls: 'tm', name: 'prep_min', blank: '–', type: 'number', placeholder: 'minutes' })}</label>
-          <label class="f"><span>Cook time</span>${pickOrType(timeOpts, r.cook_min, { cls: 'tm', name: 'cook_min', blank: '–', type: 'number', placeholder: 'minutes' })}</label>
+          <label class="f"><span>Prep time</span>${pickOrType(timeOpts(r.prep_min), r.prep_min, { cls: 'tm', name: 'prep_min', blank: '–', type: 'number', placeholder: 'minutes' })}</label>
+          <label class="f"><span>Cook time</span>${pickOrType(timeOpts(r.cook_min), r.cook_min, { cls: 'tm', name: 'cook_min', blank: '–', type: 'number', placeholder: 'minutes' })}</label>
           <div class="f"><span>Total</span><div class="total" id="tot"></div></div>
         </div>
         <div class="f"><span>Good for <small class="muted">any that fit, or none</small></span><div class="chips wrap" id="ed-good">${GOOD_FOR.map((m) => `<button type="button" class="chip ${catClass(m)} ${goodFor(r).includes(m) ? 'on' : ''}" data-g="${m}" aria-pressed="${goodFor(r).includes(m)}"><i class="cdot"></i>${m}</button>`).join('')}</div></div>
@@ -4781,7 +4815,7 @@ function recipeEditor(main, r, opts = {}) {
       serving_size: amtValue($('#r-ss', form)),
       kcal_per_serving: num(f.kcal_per_serving.value), protein_g: num(f.protein_g.value), carbs_g: num(f.carbs_g.value), fat_g: num(f.fat_g.value), sugar_g: num(f.sugar_g.value), added_sugar_g: num(f.added_sugar_g.value),
       prep_min: num(potValue($('.pot:has([name=prep_min])', form))), cook_min: num(potValue($('.pot:has([name=cook_min])', form))),
-      tags: curTags().join(', '), notes: f.notes.value, reheat: f.reheat.value.trim(), source: f.source.value, meal_prep: f.meal_prep.checked ? 1 : 0,
+      tags: curTags().join(', '), description: f.description.value.trim(), notes: f.notes.value, reheat: f.reheat.value.trim(), source: f.source.value, meal_prep: f.meal_prep.checked ? 1 : 0,
       video_url: f.video_url.value.trim(),
       ingredients, steps: $$('.srow', steps).map((row) => ({ text: $('textarea', row).value.trim(), phase: $('.ph', row).value, photo_id: Number(row.dataset.pid) || null, video_url: row.dataset.vurl })),
     };
@@ -5058,7 +5092,7 @@ async function viewGrocery(main) {
     } catch (err) { fail(err); }
     render();
   };
-  const actions = (it) => actionSheet(it.name, [it.qty && esc(it.qty), it.recipe_title && 'for ' + esc(it.recipe_title)].filter(Boolean).join(' · '), [
+  const actions = (it) => rowDesc(actionSheet(it.name, [it.qty && esc(it.qty), it.recipe_title && 'for ' + esc(it.recipe_title)].filter(Boolean).join(' · '), [
     { icon: 'fridge', label: 'Got it: move to the kitchen', run: () => gotIt(it.id) },
     it.checked ? { icon: 'left', label: 'Take it out of the cart', run: () => setCart(it.id, false) }
       : cart ? { icon: 'cart', label: 'In my cart', run: () => setCart(it.id, true) } : null,
@@ -5066,7 +5100,7 @@ async function viewGrocery(main) {
     { icon: 'tag', label: pg[it.id]?.own?.startsWith('store:') ? `Store: ${pg[it.id].own.slice(6)}` : 'Set my store', next: true, run: (s) => groceryStoreSheet(it, pg[it.id], s) },
     { icon: 'edit', label: 'Edit details', next: true, run: (s) => groceryEdit(it, prefs, pg[it.id], s) },
     { icon: 'trash', label: 'Remove from list', danger: true, run: () => remove(it) },
-  ]);
+  ]), it.name, { menu: true });
   main.onclick = async (e) => {
     if (ipicClick(e)) return;
     const c = e.target.closest('[data-chk]');
@@ -5481,6 +5515,7 @@ function groceryEdit(it, prefs = {}, price = null, from = null) {
     ${it.checked ? '' : '<div id="e-st"></div>'}
     ${nutriField()}
     <div class="row"><button class="btn danger" id="e-d">${icon('trash')}Remove</button><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="e-s">Save</button></div></div>`, { from });
+  rowDesc(s, it.name);
   // Kind: "My usual (…)" / "Any kind" saves no kind on the row, so changing the usual one later follows.
   const sel = $('#e-k', s.el), other = $('#e-ko', s.el), box = $('#e-u', s.el);
   let k = null;
@@ -5810,9 +5845,10 @@ async function fridgeOpened(it) {
     toast(`${it.name} opened${now ? ': ' + expInfo(now).text.toLowerCase() : ''}`, 6000, undoRows(r)); render();
   } catch (err) { fail(err); }
 }
+const fridgeDesc = (s, it, opt) => (it.meal ? mealDesc(s, it, it.name, opt) : rowDesc(s, it.name, opt));
 function fridgeActions(it) {
   const frozen = it.location === 'freezer';
-  actionSheet(it.name, fridgeSub(it), [
+  fridgeDesc(actionSheet(it.name, fridgeSub(it), [
     eatOne(it) && { icon: 'check', label: `Ate one (${it.qty} left)`, run: () => mealUsed(it) },
     it.meal && { icon: 'cal', label: 'Plan it for a day', next: true, run: (s) => planSheet({ date: addDays(todayISO(), 1), leftoverId: it.id, from: s }) },
     it.meal && { icon: 'flame', label: 'How to thaw and reheat', next: true, run: (s) => reheatSheet({ title: it.name, recipe_id: it.recipe_id, src: it, from: s }) },
@@ -5823,7 +5859,7 @@ function fridgeActions(it) {
     { icon: 'upload', label: 'Share', run: () => shareItem(it.qty ? `${it.name} (${it.qty})` : it.name) },
     { icon: 'edit', label: 'Edit details', next: true, run: (s) => fridgeEdit(it, s) },
     { icon: 'trash', label: 'Tossed it', danger: true, run: () => fridgeRemove(it) },
-  ]);
+  ]), it, { menu: true });
 }
 function fridgeRowGestures(li, it, skip) {
   if (!it) return;
@@ -5849,6 +5885,7 @@ function fridgeEdit(it, from) {
     <label class="f"><span>Use by</span><input type="date" id="fe-x" value="${esc(it.expires_at)}"><small class="muted">Worked out for you${it.kind ? ` (${esc(it.kind)})` : ''}. Changing the bought date works it out again; change this only if you know better.</small></label>
     <label class="f"><span>Description</span><input type="text" id="fe-no" value="${esc(it.note)}" placeholder="e.g. Prego three cheese"></label>
     <div class="row"><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="fe-s">Save</button></div></div>`, { from });
+  fridgeDesc(s, it);
   let meal = it.meal ? 1 : 0, pkg = it.package || 'fresh', stored = it.stored || '', loc = it.location;
   $('#fe-st', s.el).onclick = (e) => { const b = e.target.closest('[data-st]'); if (!b) return; stored = stored === b.dataset.st ? '' : b.dataset.st; $$('#fe-st [data-st]', s.el).forEach((x) => x.classList.toggle('on', x.dataset.st === stored)); };
   $('#fe-t', s.el).onclick = (e) => { const b = e.target.closest('[data-t]'); if (!b) return; meal = Number(b.dataset.t); $$('#fe-t [data-t]', s.el).forEach((x) => x.classList.toggle('on', x === b)); $('#fe-pw', s.el).hidden = $('#fe-uw', s.el).hidden = !!meal; $('#fe-sw', s.el).hidden = !meal; };
@@ -6887,20 +6924,21 @@ async function viewPlan(main) {
   if ($('#sugg [data-trynew]')) $('#sugg [data-trynew]').onclick = () => { state.tryNew = !state.tryNew; state.suggN = 0; ideaDeck.start = 0; render(); };
   if ($('#sugg-more')) $('#sugg-more').onclick = () => { state.suggN = shown.length + 10; render(); };
   const byId = (id) => plan.find((y) => String(y.id) === id);
+  const said = (x, s) => mealDesc(s, x, x.note || '', { menu: true });
   // Same gestures as the food rows. A swipe slides the row away, so redraw afterwards: that puts it back
   // if the removal was cancelled or failed.
   $$('[data-pid]', main).forEach((el) => {
     const x = byId(el.dataset.pid);
     const made = async () => { await madePlan(x); render(); };
     const remove = async () => { await unplanMeal(x, false); render(); };
-    itemGestures(el, { right: x.made_at ? null : made, left: remove, tap: () => actionSheet(x.recipe_title || x.note || 'Meal', `${esc(x.slot)} · ${fmtDay(x.date)} · ${fmtNum(x.servings)} serving${x.servings == 1 ? '' : 's'}`, [
+    itemGestures(el, { right: x.made_at ? null : made, left: remove, tap: () => said(x, actionSheet(x.recipe_title || x.note || 'Meal', `${esc(x.slot)} · ${fmtDay(x.date)} · ${fmtNum(x.servings)} serving${x.servings == 1 ? '' : 's'}`, [
       !x.made_at && { icon: 'check', label: x.leftover ? 'Ate it' : 'Made it', run: made },
       x.leftover && !x.made_at && { icon: 'flame', label: 'How to thaw and reheat', next: true, run: (s) => reheatPlan(x, s) },
       x.date <= today && (x.recipe_id || x.note) && profileId() && !logged(x) && { icon: 'plus', label: 'Log it', next: true, run: (s) => logPlanned(x, s) },
       x.recipe_id && { icon: 'book', label: 'Open recipe', run: () => { location.hash = `#/recipe/${x.recipe_id}`; } },
       { icon: 'diary', label: 'Open this day in the food diary', run: () => { location.hash = x.date === today ? '#/diary' : '#/diary/' + x.date; } },
       { icon: 'trash', label: 'Remove from plan', danger: true, run: remove },
-    ]) });
+    ])) });
   });
   const soonById = (id) => soon.find((y) => String(y.id) === id);
   $$('[data-thaw]', main).forEach((b) => b.onclick = () => { const x = soonById(b.dataset.thaw); if (x.source) fridgeMove({ ...x.source, meal: 1 }, 'fridge'); });
@@ -7688,7 +7726,7 @@ async function noteItemSheet(text) {
     const have = x.kitchen.map((k) => { const e = expInfo(k); return `<li><span class="grow">${esc(k.name)}${k.qty ? ` <span class="muted">· ${esc(k.qty)}</span>` : ''}${k.match === 'similar' ? ' <span class="tag">similar</span>' : ''}</span><span class="muted">${where(k)}</span>${e.text ? `<span class="exp exp-${e.cls}">${e.text}</span>` : ''}</li>`; }).join('');
     const nut = f && f.kcal != null ? `${esc(f.name)}: ${Math.round(f.kcal)} kcal${f.serving ? ' per ' + esc(f.serving) : ''}${f.protein_g != null ? ` · ${Math.round(f.protein_g)} g protein` : ''}` : '';
     const listed = x.on_list.length ? `<div class="sub">On your grocery list: ${x.on_list.map((g) => esc(g.name + (g.qty ? ' · ' + g.qty : ''))).join(', ')}</div>` : '';
-    return `<div class="ni-grid">${pic}<div class="stack" style="gap:6px"><h3 style="margin:0">${esc(n)}</h3>${nut ? `<div class="muted">${nut}</div>` : ''}
+    return `<div class="ni-grid">${pic}<div class="stack" style="gap:6px"><h3 style="margin:0">${esc(n)}</h3>${nut ? `<div class="muted">${nut}</div>` : ''}${f ? descLine(f.description) : ''}
       <div><strong>In my kitchen</strong>${have ? `<ul class="list ni-have">${have}</ul>` : '<div class="muted">None</div>'}</div>${listed}
       <div class="row"><button class="btn sm primary" data-add="${i}">${icon('cart')}Add to grocery</button></div></div></div>`;
   };

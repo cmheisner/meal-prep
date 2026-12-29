@@ -221,6 +221,7 @@ so the app can read it.
 
 ```
 Recipe name
+Description: [what it is and why you'd pick it, 1-2 sentences, up to 200 characters]
 Servings: __
 Prep time: __ min
 Cook time: __ min
@@ -254,7 +255,7 @@ Pan: __ in, [greased/lined]
 ## Typing it into the app
 
 Add a recipe, tap **Paste the recipe text** and paste the whole filled template. The app fills in the name,
-servings, times, ingredients, steps and notes. It sorts each step into a group itself, so change the group
+description, servings, times, ingredients, steps and notes. It sorts each step into a group itself, so change the group
 on a step if it guesses wrong. To type it field by field instead, leave out the group headings in the steps.
 
 ## Final check

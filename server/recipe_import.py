@@ -24,6 +24,7 @@ UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like
       "Chrome/131.0 Safari/537.36")
 MAX_PAGE = 4_000_000
 MAX_IMAGE = 15_000_000
+MAX_DESCRIPTION = 200  # characters; web/recipeparse.js cuts pasted text the same way (shortText)
 
 
 class ImportError_(Exception):
@@ -89,6 +90,26 @@ def _text(v) -> str:
     s = html.unescape(re.sub(r"<[^>]+>", " ", s))
     s = html.unescape(s)  # some sites escape twice (&amp;#39;)
     return "\n".join(re.sub(r"[ \t ]+", " ", ln).strip() for ln in s.splitlines()).strip()
+
+
+# a dot after one of these, or after a single letter, doesn't end a sentence
+_ABBR = re.compile(r"(?:^|[\s(.])(?:[a-z]|approx|min|max|mins?|hrs?|oz|lbs?|tbsp|tsp|etc|vs|dr|mrs?|ms|st|no)\.$", re.I)
+
+
+def short_text(v, limit: int = MAX_DESCRIPTION) -> str:
+    """One line of at most `limit` characters: up to the last sentence that fits, or with none (or only a very short
+    one) up to the last word, with an ellipsis."""
+    t = " ".join(v.split()) if isinstance(v, str) else ""
+    if len(t) <= limit:
+        return t
+    ends = [m.end() for m in re.finditer(r"[.!?…][\"'”’)\]]*(?=\s[^a-z])", t)
+            if m.end() <= limit and not _ABBR.search(t[:m.start() + 1])]
+    if ends and ends[-1] >= limit * 0.4:
+        return t[:ends[-1]]
+    cut = t[:limit - 1]
+    if t[limit - 1] != " " and " " in cut:
+        cut = cut[:cut.rindex(" ")]
+    return re.sub(r"[\s,;:–—(-]+$", "", cut) + "…"
 
 
 def _minutes(v) -> int | None:
@@ -157,7 +178,8 @@ def _steps(v) -> list[dict]:
             lines = [p for ln in _text(x).split("\n")
                      for p in re.split(r"(?<=[.!?])\s+(?=(?:step\s*)?\d{1,2}[.)]\s)", ln, flags=re.I)]
             for ln in lines:
-                ln = re.sub(r"^\s*(step\s*)?\d{1,2}\s*[.):]\s*", "", ln, flags=re.I).strip()
+                # the list's number, not an amount or a time: "1.5 cups", "1:30"
+                ln = re.sub(r"^\s*(step\s*)?\d{1,2}\s*[.):](?:\s+|(?!\d))", "", ln, flags=re.I).strip()
                 if ln:
                     out.append({"text": ln, "section": section})
         elif isinstance(x, list):
@@ -290,7 +312,7 @@ def parse(page: str, url: str) -> dict:
         "fat_g": _number(nut.get("fatContent")) if nut else None,
         "sugar_g": _number(nut.get("sugarContent")) if nut else None,
         "tags": ", ".join(dict.fromkeys(k.lower() for k in keywords if len(k) < 30)),
-        "notes": _text(r.get("description")),
+        "description": short_text(_text(r.get("description"))),
         "source": url,
         "site": re.sub(r"^www\.", "", host),
         "image": _image(r.get("image")) or _meta(page, "og:image"),

@@ -217,6 +217,12 @@ input:focus, select:focus, textarea:focus, .btn:focus-visible { outline: 2px sol
 .rcard .body { padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 4px; }
 .rcard .t { font-weight: 600; line-height: 1.25; }
 .rcard .m { font-size: .8rem; color: var(--ink-2); }
+/* a recipe's or food's description: whole under its title, two lines on recipe cards, one in lists */
+.desc { display: block; color: var(--ink-2); line-height: 1.4; overflow-wrap: anywhere; }
+.desc.one { font-size: .8rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.desc.two { font-size: .8rem; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.rdesc { margin: -8px 0 14px; } .rowdesc { margin: -2px 0 12px; font-size: .94rem; }
+textarea.descin { min-height: 64px; field-sizing: content; }
 .tag { display: inline-block; font-size: .72rem; padding: 2px 8px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); }
 .tag.green { background: var(--accent-soft); color: var(--accent); }
 .tag.warm { background: var(--warm-soft); color: var(--warm); }
@@ -552,7 +558,8 @@ h2 { font-family: var(--serif); font-weight: 600; font-size: 1.25rem; }
 .rcard:hover { transform: translateY(-3px); box-shadow: var(--shadow-lg); }
 .rcard[class*=cat-] { border: 1px solid color-mix(in srgb, var(--cc) 35%, var(--glass-line)); box-shadow: var(--shadow); }
 .rcard[class*=cat-]:hover { box-shadow: 0 0 0 3px color-mix(in srgb, var(--cc) 22%, transparent), var(--shadow-lg); }
-.rcard .body { padding: 12px 14px 14px; }
+.rcard .body { padding: 12px 14px 14px; flex: 1; }
+.rcard .m { margin-top: auto; } /* at the bottom, so it lines up along a row of cards */
 .rcard .t { font-family: var(--serif); font-size: 1.05rem; }
 .hero { border-radius: 22px; box-shadow: var(--shadow-lg); }
 
@@ -849,6 +856,7 @@ details.card[open] > summary::after { transform: rotate(-135deg); }
 .statstrip > div:nth-child(3) > svg { color: var(--ok); }
 .statstrip b { font: 600 1.15rem var(--serif); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .statstrip span { font-size: .72rem; color: var(--ink-2); white-space: nowrap; }
+.statstrip > div { align-content: center; } .statstrip .times span { display: block; } /* prep and cook on a line each */
 .statstrip .sm2 { min-width: 70px; grid-template-columns: 1fr; }
 .card.slim { padding: 12px 16px; }
 .ing li { cursor: pointer; align-items: center; border-radius: 8px; transition: background .12s; }

@@ -374,6 +374,7 @@ FOOD_COLUMNS = {
     "cholesterol_mg": "REAL", "potassium_mg": "REAL",
     "per100": "TEXT DEFAULT ''", "portions": "TEXT DEFAULT ''", "package": "TEXT DEFAULT ''",
     "edited": "INTEGER DEFAULT 0",  # changed by hand (Edit food): the USDA importer leaves it alone
+    "description": "TEXT DEFAULT ''",  # what it is and why you'd pick it (recipe_import.short_text)
 }
 
 
@@ -541,6 +542,7 @@ def init_db() -> None:
     for t in ("diary", "recipes"):
         _add_column(con, t, "sugar_g", "REAL")
         _add_column(con, t, "added_sugar_g", "REAL")
+    _add_column(con, "recipes", "description", "TEXT DEFAULT ''")  # what it is and why you'd pick it; notes = cooking notes
     _add_column(con, "recipes", "serving_size", "TEXT DEFAULT ''")  # what one serving is, e.g. "1 cup"
     _add_column(con, "steps", "phase", "TEXT DEFAULT ''")  # prep / cook / finish; '' = the app guesses
     # A step's picture or uploaded clip (photos row, kind 'step', no recipe_id so it never becomes a
@@ -2278,11 +2280,18 @@ def water_delete(wid: int, request: Request):
 
 RECIPE_COLS = {"title", "category", "servings", "serving_size", "kcal_per_serving", "protein_g", "carbs_g", "fat_g",
                "sugar_g", "added_sugar_g",
-               "prep_min", "cook_min", "notes", "source", "tags", "favorite", "meal_prep", "good_for",
+               "prep_min", "cook_min", "description", "notes", "source", "tags", "favorite", "meal_prep", "good_for",
                "cover_photo_id", "video_url", "reheat"}
 
 
 STEP_PHASES = {"", "prep", "cook", "finish"}
+
+
+def _describe(row: dict, body: dict) -> None:
+    """A recipe's or food's description, in one line of at most recipe_import.MAX_DESCRIPTION characters. Left alone
+    when the body doesn't send one."""
+    if "description" in body:
+        row["description"] = recipe_import.short_text(body["description"])
 
 
 def _video_link(v) -> str:
@@ -2475,6 +2484,7 @@ def get_recipe(rid: int, request: Request):
 @app.post("/api/recipes", dependencies=auth)
 def create_recipe(body: dict):
     data = _clean(body, RECIPE_COLS - {"favorite"})
+    _describe(data, body)
     if "serving_size" in data:  # '1 cup', '1 bowl': the app's units only
         data["serving_size"] = units.norm_text(data["serving_size"])[0]
     data["created_at"] = data["updated_at"] = now()
@@ -2495,6 +2505,7 @@ def create_recipe(body: dict):
 def update_recipe(rid: int, body: dict, request: Request):
     """Anyone can favourite a recipe (per household); only its own household can change it."""
     data = _clean(body, RECIPE_COLS - {"favorite"})
+    _describe(data, body)
     if "good_for" in data:
         data["good_for"] = _good_for(data["good_for"])
     if "serving_size" in data:  # '1 cup', '1 bowl': the app's units only
@@ -3126,10 +3137,13 @@ def _level(it: dict) -> Optional[float]:
 @app.get("/api/fridge", dependencies=auth)
 def fridge_list():
     _repeats_tick()
+    rv, ra = _rvis()
     with db() as con:
-        items = _with_item_photos(con, rows(con.execute(
-            "SELECT * FROM fridge WHERE household_id=? ORDER BY expires_at IS NULL, expires_at, name COLLATE NOCASE",
-            (kh(),))))
+        items = _with_item_photos(con, rows(con.execute(  # a cooked meal comes with its recipe's description
+            "SELECT f.*, r.description AS recipe_description "
+            f"FROM fridge f LEFT JOIN recipes r ON f.meal=1 AND r.id=f.recipe_id AND {rv} "
+            "WHERE f.household_id=? ORDER BY f.expires_at IS NULL, f.expires_at, f.name COLLATE NOCASE",
+            (*ra, kh()))))
         uses = rows(con.execute(  # a shared kitchen shows every household's set-asides
             "SELECT u.fridge_id, u.qty, p.date, p.slot, p.leftover, p.made_at, r.title FROM plan_use u JOIN plan p ON p.id=u.plan_id "
             "LEFT JOIN recipes r ON r.id=p.recipe_id WHERE u.fridge_id IN (SELECT id FROM fridge WHERE household_id=?) "
@@ -4361,7 +4375,7 @@ def get_plan(start: str, end: str):
     with db() as con:
         out = rows(con.execute(
             "SELECT p.*, r.title AS recipe_title, COALESCE(r.kcal_per_serving, r.est_kcal) AS kcal_per_serving, "
-            "r.category, r.reheat, (SELECT COUNT(DISTINCT l.grocery_id) FROM grocery_plan l JOIN grocery g ON g.id=l.grocery_id "
+            "r.category, r.reheat, r.description AS recipe_description, (SELECT COUNT(DISTINCT l.grocery_id) FROM grocery_plan l JOIN grocery g ON g.id=l.grocery_id "
             "WHERE l.plan_id=p.id AND g.checked=0 AND g.household_id=?) AS grocery_n FROM plan p "
             f"LEFT JOIN recipes r ON r.id=p.recipe_id AND {rv} WHERE p.household_id=? AND p.date BETWEEN ? AND ? "
             "ORDER BY p.date, p.id", (gh(), *ra, hh(), start, end)))
@@ -4594,7 +4608,7 @@ def ideas(limit: int = 6, category: str = "", good_for: str = ""):
     salt, pepper and optional ingredients aren't counted."""
     sql = ("SELECT r.id, r.title, r.category, COALESCE(r.kcal_per_serving, r.est_kcal) AS kcal_per_serving, "
            "EXISTS (SELECT 1 FROM recipe_fav f WHERE f.recipe_id=r.id AND f.household_id=?) AS favorite, "
-           "r.meal_prep, r.good_for, r.cover_photo_id, "
+           "r.meal_prep, r.good_for, r.description, r.cover_photo_id, "
            f"(SELECT id FROM photos p WHERE p.recipe_id=r.id AND {RECIPE_PHOTO} ORDER BY p.id LIMIT 1) AS first_photo_id, "
            "(SELECT MAX(d.date) FROM diary d JOIN profiles pr ON pr.id=d.profile_id "
            " WHERE d.recipe_id=r.id AND pr.household_id=?) AS last_eaten, "
@@ -4811,6 +4825,7 @@ def _save_food(con, f: dict, row: dict) -> dict:
 @app.post("/api/foods", dependencies=auth)
 def add_food(body: dict):
     data = _clean(body, {"name", "food_group", "serving", "kcal", "carbs_g", "protein_g", "fat_g", *FOOD_COLUMNS})
+    _describe(data, body)
     sugar.fill(data)
     data["household_id"] = _food_owner(body)
     with db(True) as con:
@@ -6447,6 +6462,7 @@ def add_label_food(body: dict):
         "portions": json.dumps(([{"label": serving, "g": g}] if serving and g else []) + ([{"label": "100 g", "g": 100}] if g else [])),
         **nut,
     }
+    _describe(row, body)
     sugar.fill(row)  # a label from before 2020 has no added sugars line: worked out from the total
     owner = _food_owner(body)
     with db(True) as con:
@@ -6471,7 +6487,7 @@ def food_match(item: str = "", prep: str = "", unit: str = ""):
 
 
 def _food_public(f: dict) -> dict:
-    return {k: f.get(k) for k in ("id", "name", "food_group", "source", "serving", "serving_g", "package", "edited", *LABEL_KEYS)} | {
+    return {k: f.get(k) for k in ("id", "name", "description", "food_group", "source", "serving", "serving_g", "package", "edited", *LABEL_KEYS)} | {
         "shared": f.get("household_id") is None}
 
 
@@ -6479,7 +6495,7 @@ def _same_num(a, b) -> bool:
     return (a is None and b is None) or (a is not None and b is not None and abs(a - b) < 0.0005)
 
 
-@app.put("/api/foods/{fid}", dependencies=auth, summary="Edit a catalog food: name, package size, serving, nutrition")
+@app.put("/api/foods/{fid}", dependencies=auth, summary="Edit a catalog food: name, description, package size, serving, nutrition")
 def edit_food(fid: int, body: dict):
     """Per serving, like the label sheet. per100/portions follow: a nutrient that changed (or all of them when the
     serving weight changed) is turned into per-100 g with the serving weight, the rest keep USDA's own numbers.
@@ -6515,6 +6531,7 @@ def edit_food(fid: int, body: dict):
         pkg = " · ".join(dict.fromkeys(_label_package(s) or s[:60] for s in sizes))
         row = {"name": name, "serving": label, "serving_g": g, "package": pkg, "per100": json.dumps(per100) if per100 else "",
                "portions": json.dumps(portions) if portions else "", "edited": 1, **nut}
+        _describe(row, body)
         full = {**f, **row}
         if sugar.fill(full):  # added sugar left empty: worked out from the total
             row.update(added_sugar_g=full["added_sugar_g"], per100=full["per100"])
