@@ -56,8 +56,8 @@ TAX 1.00
 Payment Amt: $46.66
 VISA 46.66`;
 const shop = R.parseReceipt(SHOP);
-same('shop lines', short(shop), [['donut', '4 each', 4.76], ['goat truffle', '1 each', 4.99], ['friskies cat food pate', '1 each', 9.75], // 9.75 = the sum so far, yet no total
-  ['carapelli extra virgin olive oil', '1 each', 10.89], ['scotch brite sponge', '2 each', 13.58], ['san giorgio spaghetti', '1 each', 1.69]]);
+same('shop lines', short(shop), [['donut', '4 each', 4.76], ['goat truffle', '1 each', 4.99], ['friskies cat food pate', '1 × 11 lb each', 9.75], // 9.75 = the sum so far, yet no total
+  ['carapelli extra virgin olive oil', '1 × 16.9 oz each', 10.89], ['scotch brite sponge', '12 each', 13.58], ['san giorgio spaghetti', '1 × 16 oz each', 1.69]]);
 same('tax counts, savings too', [shop.total, shop.adds], [46.66, true]);
 
 // ---- several readings
@@ -87,6 +87,42 @@ same('oz read as 02', sized('012345678905 HillsideMilkWhole5902 4.49 E'), '1 × 
 same('a mark inside the size', sized('012345678905 HillsideMilkWhole59%0z 4.49 E'), '1 × 59 oz each');
 const sauce = (end) => swap(COOP, ['ltd8oz', end]);
 same('a clear digit beats two unclear ones', R.readTexts([sauce('ltdboz'), sauce('ltdboz'), sauce('ltd6oz')]).items[1].qty, '1 × 6 oz each');
+
+// ---- package sizes: [as printed, the name, how much one is, how much two are]
+const SIZES = [
+  // squashed co-op names
+  ['HillsideApplesGala3lb', 'hillside apples gala', '1 × 3 lb each', '2 × 3 lb each'], ['HillsideHotDogBun6pk', 'hillside hot dog bun', '6 each', '12 each'],
+  ['HillsideEggsLarge12ct', 'hillside eggs large', '12 each', '24 each'], ['HillsideAppleCiderHalfGallonHC', 'hillside apple cider', '0.5 gallon', '1 gallon'],
+  ['HillsideMilkWholeGal', 'hillside milk whole', '1 gallon', '2 gallon'], ['HillsideOliveOil750ml', 'hillside olive oil', '1 × 750 ml each', '2 × 750 ml each'],
+  ['HillsideCreamHeavy1pt', 'hillside cream heavy', '1 pint', '2 pint'], ['HillsideYogurtPlain32oz', 'hillside yogurt plain', '1 × 32 oz each', '2 × 32 oz each'],
+  ['HillsideSparklingWater12floz', 'hillside sparkling water', '1 × 12 fl oz each', '2 × 12 fl oz each'], ['HillsideBasil.75oz', 'hillside basil', '1 × 0.75 oz each', '2 × 0.75 oz each'],
+  ['HillsideRiceBrown2.5lbs', 'hillside rice brown', '1 × 2.5 lb each', '2 × 2.5 lb each'], ['HillsideButterSticks', 'hillside butter sticks', '1 each', '2 each'],
+  // shorthand in capitals
+  ['CARROTS 2LB', 'carrots', '1 × 2 lb each', '2 × 2 lb each'], ['5LB RUSSET POTATOES', 'russet potatoes', '1 × 5 lb each', '2 × 5 lb each'],
+  ['LG EGGS 18CT', 'large eggs', '18 each', '36 each'], ['EGGS LARGE DZ', 'eggs large', '12 each', '24 each'], ['ENG MUFFINS 6PK', 'english muffins', '6 each', '12 each'],
+  ['MILK WHL GAL', 'milk whole', '1 gallon', '2 gallon'], ['MILK 2% HALF GAL', 'milk 2%', '0.5 gallon', '1 gallon'], ['MILK 1/2 GAL', 'milk', '0.5 gallon', '1 gallon'],
+  ['CHICKEN BROTH QT', 'chicken broth', '1 quart', '2 quart'], ['SODA 2L', 'soda', '1 × 2 l each', '2 × 2 l each'], ['BUTTER 1 LB', 'butter', '1 × 1 lb each', '2 × 1 lb each'],
+  ['SPARKLING WATER 12PK 12OZ', 'sparkling water', '12 × 12 oz each', '24 × 12 oz each'], ['ENGLISH MUFFINS 13OZ 6CT', 'english muffins', '1 × 13 oz each', '2 × 13 oz each'],
+  ['YOGURT PLAIN 32OZ', 'yogurt plain', '1 × 32 oz each', '2 × 32 oz each'], ['YOGURT PLAIN 320Z', 'yogurt plain', '1 × 32 oz each', '2 × 32 oz each'],
+  ['CRACKERS 8 OZ', 'crackers', '1 × 8 oz each', '2 × 8 oz each'], ['SALSA 80Z', 'salsa', '1 × 8 oz each', '2 × 8 oz each'],
+  // no size, though it may look like one
+  ['VITAMIN C', null, '1 each', '2 each'], ['2% MILK', 'milk', '1 each', '2 each'], ['A2 MILK', 'a2 milk', '1 each', '2 each'], ['GRND BEEF 90/10', 'ground beef', '1 each', '2 each'],
+  ['HALF & HALF', null, '1 each', '2 each'], ['GALA APPLES', null, '1 each', '2 each'], ['PROTEIN BAR 12G', null, '1 each', '2 each'], ['HillsideGalaApples', null, '1 each', '2 each'],
+  ['HillsidePizza', null, '1 each', '2 each'], ['HillsideKaleBunch', null, '1 each', '2 each'], ['HillsideAlmondExtract', null, '1 each', '2 each'],
+];
+for (const [printed, name, one, two] of SIZES) {
+  const z = R.sizeParts(printed);
+  same(`size of ${printed}`, [R.amountOf(1, z.size), R.amountOf(2, z.size)], [one, two]);
+  if (name && !/2% MILK/.test(printed)) same(`name of ${printed}`, R.cleanName(printed), name);
+}
+const till = (...items) => R.parseReceipt(['TOWN MARKET', '12/03/26 05:24pm', ...items, 'TOTAL 99.99', 'VISA 99.99'].join('\n')).items.map((i) => i.qty);
+same('a store that writes ounces as Z', till('CANOLA OIL 40Z 5.79 F', 'PIZZA 18.9Z 3.99 F', 'SALSA 8Z 2.50 F'), ['1 × 40 oz each', '1 × 18.9 oz each', '1 × 8 oz each']);
+same('its Z read as 2', till('CANOLA OIL 402 5.79 F', 'PIZZA 18.92 3.99 F', 'SPAGHETTI 162 1.69 F'), ['1 × 40 oz each', '1 × 18.9 oz each', '1 × 16 oz each']);
+same('a price each is no size', till('LEMONS 1.22 2.44 F', 'BREAD 3.52 3.52 F', 'LIMES 0.52 1.04 F'), ['1 each', '1 each', '1 each']);
+same('a produce number is no size', till('BANANAS 4012 1.36 F', 'LEMONS 4052 1.10 F', 'SOUP 1.10 F'), ['1 each', '1 each', '1 each']);
+same('two sizes of one thing stay apart', till('YOGURT PLAIN 32OZ 5.00 F', 'YOGURT PLAIN 6OZ 1.00 F', 'YOGURT PLAIN 6OZ 1.00 F'), ['1 × 32 oz each', '2 × 6 oz each']);
+same('pounds misread', ['3\\b', '3ib', '31b', '3/b'].map((x) => sized(`012345678905 HillsideApplesGala ${x} 4.49 E`)), Array(4).fill('1 × 3 lb each'));
+same('a pack on the wrapped line, its 6 read as b', sized('012345678905 HillsideBriocheHotD 4.49 E', 'ogBunbpk'), '6 each');
 
 // ---- ordinary groceries aren't "corrected" into other words
 for (const w of ['Mint', 'Tacos', 'Mayo', 'Masa', 'Plate', 'Bakery Bread', 'Glue', 'Donuts', 'Bin Bags']) same(`list: ${w}`, R.parseList(w), [w]);

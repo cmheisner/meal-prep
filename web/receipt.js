@@ -60,7 +60,7 @@
     SRDOUGH: 'sourdough', SSLT: 'sea salt', 'POT CHIPS': 'potato chips', SYGRT: 'yogurt', PLT: 'planet', DAR: 'dark', GARBANZ: 'garbanzo',
     BACN: 'bacon', CHRY: 'cherry', SMKHS: 'smokehouse', CNLA: 'canola', EVOO: 'extra virgin olive oil', SPGSCE: 'spaghetti sauce', HTSC: 'hot sauce',
     'BLDY MRY': 'bloody mary', PZZ: 'pizza', SPBF: 'spicy beef', JASMT: 'jasmati rice', JASM: 'jasmine', 'RC SLCT': 'riceselect', 'SAN GR': 'san giorgio', SPG: 'spaghetti',
-    A2: 'a2', MRY: 'mary', BLDY: 'bloody', PZ2: 'pizza', P2Z: 'pizza', P22: 'pizza', 'N PATH': "nature's path", 'BACK TO NAT': 'back to nature', HC: '', MERC: 'mercury',
+    A2: 'a2', MRY: 'mary', BLDY: 'bloody', PZ2: 'pizza', P2Z: 'pizza', ENG: 'english', P22: 'pizza', PZ2Z: 'pizza', 'N PATH': "nature's path", 'BACK TO NAT': 'back to nature', HC: '', MERC: 'mercury',
     HLMNS: 'hellmanns', PRGO: 'prego', CRPLLI: 'carapelli', NSCF: 'nescafe', 'GL ES': 'gold espresso', NSN: 'nissin', SMYNG: 'samyang', 'TACO RAM': 'taco ramen',
     FRSK: 'friskies cat food', SCTBRT: 'scotch brite', ELLO: 'ellios', CNTNA: 'cantina', STYL: 'style', SALAME: 'salami', 'SS CHIP': 'sea salt chips',
     W: 'with', 'W/': 'with', '&': 'and', PKG: '', PK_: '', CT: '', EA: '', OZ: '', LB: '', BTL: '', CN: '', BX: '', BG: '', BAG: '', JAR: '', CAN: '',
@@ -102,15 +102,73 @@
     const hits = AKEYS.filter((k) => k.length === w.length && k[0] === w[0] && dist(w, k) === 1);
     return hits.length === 1 ? ABBR[hits[0]] : null;
   }
-  // Squashed mixed-case names ("A2MilkWhole59oz", "KerrygoldButterSticksSltd8oz") -> words, without the
-  // size at the end (also misread: "S90z" for 59oz, "Boz" for 8oz). All-caps names pass through unchanged.
-  // The size at the end of a name, digits possibly misread as letters: "S90z" = 59 oz, "Boz" = 8 oz, "latboz" = 5 oz.
-  const SIZE_END = /[\s,]*((?:[\dSBbh.]*\d[\dSBbh.]*|[SBbh])\s?)[o0O][zZ]\.?$/;
-  function sizeOf(name) {
-    const m = String(name || '').match(SIZE_END);
-    if (!m) return '';
-    const n = m[1].trim().replace(/S/g, '5').replace(/B/g, '8').replace(/[bh]/g, '5').replace(/^\./, '0.').replace(/\.$/, '');
-    return /^\d+(\.\d+)?$/.test(n) && Number(n) > 0 && Number(n) < 1000 ? `${Number(n)} oz` : '';
+  // ---- the package size in a name, in either style: "A2MilkWhole59oz", "HotDogBun6pk", "Apples Gala 3lb", "HalfGallon",
+  // "EVOO16.9Z", "SPONGE 6C", "EGGS LG 18CT", "2LB CARROTS". -> { rest: the name without it, size: "59 oz" / "6 ct" / "0.5 gallon"
+  // / "12x12 oz" (a 12-pack of 12 oz) or '', vague: a digit of it was read as a letter }.
+  const UNIT_OF = { OZ: 'oz', Z: 'oz', FZ: 'fl oz', FL: 'fl oz', FLOZ: 'fl oz', LB: 'lb', LBS: 'lb', KG: 'kg', G: 'g', ML: 'ml', L: 'l',
+    CT: 'ct', CNT: 'ct', C: 'ct', PC: 'ct', PK: 'pk', DZ: 'dozen', DOZ: 'dozen', DOZEN: 'dozen', GAL: 'gallon', GALLON: 'gallon',
+    QT: 'quart', QUART: 'quart', PT: 'pint', PINT: 'pint' };
+  const MOST = { oz: 300, 'fl oz': 300, lb: 50, kg: 25, g: 5000, ml: 5000, l: 20, ct: 300, pk: 60, dozen: 10, gallon: 5, quart: 20, pint: 20 };
+  // Mixed case: at the end of the name. A digit there may be read as a letter ("S90z" = 59 oz, "Boz" = 8 oz, "latboz", "Bunbpk").
+  const END_SOFT = /[\s,]*((?:[\dSBbh.]*\d[\dSBbh.]*|[SBbh]))\s?([oO0][zZ]|pk|ct)\.?$/;
+  const END_FIRM = /[\s,]*(\d{0,4}[.,]\d{1,2}|\d{1,4})\s?(fl ?oz|FL ?OZ|lbs?|LBS?|pc|kg|KG|g|ml|ML|L|qt|QT|pt|PT|dz|OZ|PK|CT)\.?(?:\s[A-Z]{1,2})?$/;
+  const GALLON = /(Half|HALF|HLF|HF|1\/2|\d(?:\.\d{1,2})?)?\s?(?:Gallon|Gal|GALLON|GAL)(?=[A-Z][A-Za-z]|[\d\s]|$)/;
+  // All caps: a word of its own anywhere, or stuck to the end of the last one. C, G, L and a bare Z only at the end.
+  const CAPS_WORD = /(^|\s)(\d{0,4}[.,]\d{1,2}|\d{1,4})? ?(FL ?OZ|OZ|Z|LBS?|CT|CNT|PK|PC|KG|ML|QT|QUART|PT|PINT|DZ|DOZ|DOZEN)(?=\s|$)/;
+  const CAPS_END = /(\d{1,3}[.,]\d{1,2}|[.,]\d{1,2}|\d{1,3})(FL ?OZ|OZ|FZ|FL|Z|LBS?|CT|CNT|C|PK|PC|KG|G|ML|L|QT|PT|DZ)$/;
+  const digits = (t, unit) => t.replace(/S/g, '5').replace(/B/g, '8').replace(/[bh]/g, unit === 'oz' ? '5' : '6');
+  // zOnly: this receipt writes ounces as a bare Z ("16.9Z"), so "40Z" is 40 oz. Elsewhere that is "4OZ" with the O read as 0.
+  function sizeParts(name, zOnly = false) {
+    let rest = String(name || '').trim(), vague = false;
+    const got = [], squashed = /[a-z]{2}/.test(rest);
+    const take = (num, unit) => {
+      let u = UNIT_OF[unit.toUpperCase().replace(/ /g, '').replace(/^0Z$/, 'OZ')], n = num === undefined ? 1 : Number(num.replace(',', '.').replace(/\.$/, ''));
+      if (unit === 'Z' && /^\d+0$/.test(num || '') && (n >= 100 || !zOnly)) n /= 10;
+      if (!u || !(n > 0) || n > MOST[u] || (u === 'g' && n < 20)) return false;
+      const isPack = (x) => x === 'ct' || x === 'pk' || x === 'dozen';
+      if (got.some(([, x]) => isPack(x) === isPack(u))) return false; // one weight and one count at most
+      if (u === 'dozen') { u = 'ct'; n *= 12; }
+      got.unshift([n, u]);
+      return true;
+    };
+    const g = rest.match(GALLON);
+    if (g && take(/^(H|1\/2)/.test(g[1] || '') ? '0.5' : g[1], 'GAL')) rest = `${rest.slice(0, g.index)} ${rest.slice(g.index + g[0].length)}`.trim();
+    for (let turn = 0; turn < 3; turn++) { // "12PK 12OZ" has two
+      let m = squashed && rest.match(END_SOFT);
+      if (m) {
+        const unit = /z$/i.test(m[2]) ? 'oz' : m[2];
+        if (take(digits(m[1], unit), unit)) { vague = vague || /[SBbh]/.test(m[1]); rest = rest.slice(0, m.index); continue; }
+      }
+      m = squashed && rest.match(END_FIRM);
+      if (m && take(m[1], m[2])) { rest = rest.slice(0, m.index); continue; }
+      if (squashed) break;
+      m = rest.match(CAPS_END);
+      if (m && m.index && take(m[1].replace(/^0+(?=\d)/, ''), m[2])) { rest = rest.slice(0, m.index).replace(/([A-Z])0+$/, (x) => x.replace(/0/g, 'O')).trim(); continue; }
+      m = rest.match(CAPS_WORD);
+      if (m && (m[2] || /^(QT|QUART|PINT|DZ|DOZ|DOZEN)$/.test(m[3])) && take(m[2], m[3])) { rest = `${rest.slice(0, m.index)} ${rest.slice(m.index + m[0].length)}`.trim(); continue; }
+      break;
+    }
+    // A pack and a weight: "12PK 12OZ" is twelve of 12 oz; "14OZ 6CT" is 14 oz in all.
+    const pack = got.find(([n, u]) => (u === 'ct' || u === 'pk') && n > 1), much = got.find(([, u]) => u !== 'ct' && u !== 'pk');
+    const size = !much ? (pack ? `${pack[0]} ct` : '') : pack && pack[1] === 'pk' && got.indexOf(pack) < got.indexOf(much) && /oz|ml|^l$/.test(much[1]) ? `${pack[0]}x${much[0]} ${much[1]}` : `${much[0]} ${much[1]}`;
+    return { rest: rest.replace(/[\s,]+$/, ''), size, vague };
+  }
+  // How much that is when n were bought, as the kitchen keeps it: "2 × 59 oz each", "12 each" (2 six-packs), "0.5 gallon".
+  function amountOf(n, size) {
+    const m = String(size || '').match(/^(?:(\d+)x)?([\d.]+) (.+)$/);
+    if (!m) return `${n} each`;
+    if (m[3] === 'ct') return `${n * Number(m[2])} each`;
+    if (/gallon|quart|pint/.test(m[3])) return `${Math.round(n * Number(m[2]) * 100) / 100} ${m[3]}`;
+    return `${n * Number(m[1] || 1)} × ${m[2]} ${m[3]} each`;
+  }
+  // A small receipt font's Z reads as 2: "18.92  3.99" is an 18.9Z pizza at 3.99, "402" is 40Z. Only between a name and a price
+  // that isn't a multiple of it (then it is a price each).
+  function caseZ(line) {
+    if (/@|PRICE|SAV|REG\b|SALE/i.test(line)) return line;
+    return line.replace(/^(.*[A-Z]{2}.*?)(\d{1,2}[.,]\d|\s\d{2})2(?=\s+\$?(\S{1,3}[.,:]\d{2})\b)/, (all, a, n, p) => {
+      const each = Number((n + '2').trim().replace(',', '.')), times = money(p) / each;
+      return times > 0.99 && Math.abs(times - Math.round(times)) < 0.001 ? all : `${a}${n}Z`;
+    });
   }
   // The rest of a wrapped name when it is only its size, with "oz" read as digits: "8.2502" = 8.25oz, "15,202" = 15.2oz,
   // "11202" = l12oz (the l ends the word before it).
@@ -134,7 +192,6 @@
     return best ? [best[0], best[1]] : null;
   }
   function splitSquashed(s) {
-    s = s.replace(SIZE_END, '').replace(/([a-z])[\dSBb]+pk$/, '$1');
     if (!/[a-z]/.test(s)) return s;
     return s.replace(/([A-Za-z])\.(?=[A-Za-z\d])/g, '$1 .').replace(/([a-z])([A-Z])/g, '$1 $2')
       .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').replace(/(\d)([A-Z][a-z])/g, '$1 $2').replace(/([A-Za-z]{2,})(\d)/g, '$1 $2');
@@ -181,7 +238,7 @@
   }
   function cleanName(raw) {
     const strict = /[a-z]{2}/.test(raw);
-    let s = ' ' + splitSquashed(raw.trim()).toUpperCase().replace(/[^A-Z0-9%&/'. -]/g, ' ').replace(/\s+/g, ' ') + ' ';
+    let s = ' ' + splitSquashed(sizeParts(raw).rest || raw.trim()).toUpperCase().replace(/[^A-Z0-9%&/'. -]/g, ' ').replace(/\s+/g, ' ') + ' ';
     // two-word shorthands first
     for (const k of Object.keys(ABBR)) if (k.includes(' ')) s = s.replace(new RegExp(' ' + k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ' ', 'g'), ' ' + ABBR[k] + ' ');
     const toks = s.trim().split(' ').filter(Boolean).map((w) => w.replace(/^([A-Z]{4,})\d[\d.]*[A-Z]{0,2}$/, '$1')); // "EVOO16.9Z"
@@ -254,7 +311,7 @@
       .replace(/([A-Za-z])\|(?=\d)/g, '$11').replace(/([A-Za-z]) ?\| ?(?=[a-z])/g, '$1l').replace(/^\| ?(?=[a-z])/, 'l') // "Mi |kWhole" -> "MilkWhole"
       .replace(/(\d[.,]\d{2})[~¬—–]\s?(?=[A-Z]?\W*$)/, '$1-')                         // "0.80~F" is "0.80-F"
       .replace(/(\s\d{1,3}\.\d{2})[17]{1,2}$/, '$1')                                // "6.7971": the T after a taxed price
-      .replace(/(\d)\s*[Il1|]b\b/g, '$1 lb')                                          // "0.41 Ib @", "0.42 1b @"
+      .replace(/(\d)\s*[Il1|i!\\]b\b/g, '$1 lb').replace(/(^|[^.,\d])(\d{1,2}(?:[.,]\d)?)\/b\b/g, '$1$2 lb') // "0.41 Ib @", "0.42 1b @", "3\b", "1.5/b"
       .replace(/[|_~`“”‘’"«»¢©®{}\[\]]/g, ' ').replace(/\s+/g, ' ').trim()
       .replace(/^\S{1,2}\s+(?=\d{5,}\s+\S*[A-Za-z(])/, '')                             // a speck before the item code
       .replace(/(\d[.,:]) (?=\d{2}\b)/g, '$1').replace(/(\d) (?=[.,]\d{2}\b)/g, '$1') // "1, 00", "5 .99"
@@ -270,6 +327,7 @@
     const body = lines.slice(start);
     // Code-first receipts wrap long names onto the next line, which has no code and no price.
     const codeFirst = body.filter((l) => CODE_FIRST.test(l)).length >= 3;
+    const sized = (l) => (codeFirst ? l : caseZ(l)), zOnly = !codeFirst && body.some((l) => /\d?[1-9]Z\b/.test(sized(l)));
     const items = [];
     let pending = null; // a name line with no price yet (weighed produce: price comes on the next line)
     let mult = '';      // "2 @ 3.99" seen before its item line
@@ -277,7 +335,7 @@
     let blk = false;    // still in the last item's lines (its weight, count, savings, regular price)
     let sum = 0;        // the line prices so far
     const add = (name, qty, raw) => {
-      const base = joined(nameOf(name)), n = cleanName(base), p = (raw.toUpperCase().match(PRICE_END) || [])[1];
+      const base = joined(nameOf(sized(name))), n = cleanName(base), p = (raw.toUpperCase().match(PRICE_END) || [])[1];
       if (n && /[a-z]{3}/.test(n)) {
         const it = { name: n, qty, raw, base };
         if (p) { it.price = money(p); sum += it.price; }
@@ -391,7 +449,7 @@
       pending = /^[A-Z0-9 %&/'.-]{4,}$/.test(U) && !/\d{3,}/.test(U) ? line : null;
       blk = false;
     }
-    for (const it of items) { it.size = sizeOf(it.base); it.vague = /[SBbh][\d.]*[oO0][zZ]\.?$/.test(it.base); delete it.multiOk; delete it.base; }
+    for (const it of items) { const z = sizeParts(it.base, zOnly); it.size = z.size; it.vague = z.vague; delete it.multiOk; delete it.base; }
     return { date: parseDate(text), store: storeOf(lines.slice(0, Math.max(0, start - 1)).slice(0, 6)), items, ...sums(lines) };
   }
   // What the receipt says it all came to: the amount on most of its total and payment lines, and the part of it that
@@ -423,8 +481,9 @@
     const merged = [];
     for (const it of items) {
       delete it.sure; delete it.vague; delete it.cost; delete it.pay;
-      const same = merged.find((m) => m.name === it.name);
+      const same = merged.find((m) => m.name === it.name && (!m.size || !it.size || m.size === it.size)); // not an 8 oz and a 16 oz
       if (same && /^\d*$/.test(same.qty) && /^\d*$/.test(it.qty)) {
+        same.size = same.size || it.size;
         same.qty = String((Number(same.qty) || 1) + (Number(it.qty) || 1));
         if (same.price != null && it.price != null) same.price = Math.round((same.price + it.price) * 100) / 100;
         if (same.regular != null || it.regular != null) same.regular = Math.round(((same.regular ?? same.price) + (it.regular ?? it.price ?? 0)) * 100) / 100;
@@ -434,7 +493,7 @@
     for (const it of merged) {
       if (/\b(lb|kg)$/.test(it.qty)) { it.count = 1; continue; }
       it.count = Number(it.qty) || 1;
-      it.qty = it.size ? `${it.count} × ${it.size} each` : `${it.count} each`;
+      it.qty = amountOf(it.count, it.size);
     }
     return merged;
   }
@@ -803,9 +862,9 @@
     }
     return { px: out, w, h };
   }
-  // A size with a digit read as a letter ("Sauceboz", "latboz"): that b is a 6 on one receipt and a 5 on another. Each
+  // A size with a digit read as a letter ("Sauceboz", "latboz", "Bunbpk"): that b is a 6 on one receipt and a 5 on another. Each
   // such character is cut out and read again on its own with only digits allowed, at a few sizes. -> the text with digits.
-  const VAGUE = /[\dSBbh.]*[SBbh][\dSBbh.]*[oO0][zZ2]$/;
+  const VAGUE = /[\dSBbh.]*[SBbh][\dSBbh.]*(?:[oO0][zZ2]|pk|ct)$/;
   async function digitsAgain(worker, pic, d) {
     let text = d.text, pos = 0, set = false;
     const words = (d.blocks || []).flatMap((b) => b.paragraphs.flatMap((p) => p.lines.flatMap((l) => l.words)));
@@ -900,7 +959,7 @@
       return { text: texts.join('\n\n'), texts, ...r };
     } finally { worker.terminate(); if (bmp.close) bmp.close(); }
   }
-  const api = { parseReceipt, readTexts, parseList, cleanName, parseDate, readReceipt, readText, readPasses, readList, binarize, turnPixels, textScore };
+  const api = { sizeParts, amountOf, parseReceipt, readTexts, parseList, cleanName, parseDate, readReceipt, readText, readPasses, readList, binarize, turnPixels, textScore };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Receipt = api;
 })(typeof window !== 'undefined' ? window : globalThis);

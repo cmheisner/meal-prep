@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-29: Receipts: pounds, packs and every other size
+
+- Package sizes were only read in ounces. Now also pounds, packs, counts, dozens, gallons, quarts, pints, fluid ounces, grams, ml and litres.
+- A 3 lb bag of apples goes in as 1 × 3 lb, a 6-pack of buns as 6, two 6-packs as 12, a half gallon as 0.5 gallon, a 12-pack of 12 oz cans as 12 × 12 oz.
+- Works for names run together ("ApplesGala3lb") and for shorthand in capitals ("SPONGE 6C", "EVOO16.9Z", "EGGS LG DZ").
+- Fixed: on receipts that write ounces as Z, "40Z" came out as 4 oz.
+- Fixed: the same food in two sizes was put together as one item.
+- `tools/receipt_check.js` now tries 40 kinds of names, with and without a size. Cache v172, no server change.
+
 ## 2026-12-29: Receipts: package sizes
 
 - Sizes read right much more often: an 8 oz yogurt no longer comes out as 88 oz, a 24 oz loaf as 4 oz.

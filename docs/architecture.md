@@ -419,8 +419,9 @@ or deleting the household takes it away at once. A store that joins or leaves a 
 Remembered names (`receipt_names`): a name fixed in the review sheet (`fixed: true` on that price line) or a
 Prices rename is stored under the line's code key and `raw:` + its letters (`_rkeys`); `readReceipt` asks
 `POST /api/prices/names` right after reading and uses them before the preview. Amounts: `parseReceipt` reads
-the size off the end of the name (`sizeOf`, misread digits S→5 B→8 b/h→5) and gives `qty` as the kitchen keeps
-it ("2 × 59 oz each", "0.41 lb", "1 each") with `count` = how many; squashed words with one misread letter
+the size out of the name (`sizeParts`: squashed or capitals, any unit in `UNIT_OF`; misread digits S→5 B→8 b/h→5, or 6 for packs; a bare Z ounce
+unit is settled per receipt, `zOnly`, and one read as 2 by `caseZ`) and `amountOf` gives `qty` as the kitchen keeps
+it ("2 × 59 oz each", "1 × 3 lb each", "12 each" for two 6-packs, "0.5 gallon", "0.41 lb", "1 each") with `count` = how many packages; squashed words with one misread letter
 are split against `VOCAB` (`segment`: "milkihole" → milk whole).
 Log food (meal-card Add, + > Food) opens `logSheet({ date, slot })`, the Food sheet: `usualFoods` (from their own diary, one tap = `again(e)`: the amount, numbers and
 changes of last time, without its note, picture or kitchen row), the search, camera → `foodPhoto` (the scan on scan-enabled
