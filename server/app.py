@@ -5080,7 +5080,7 @@ def _match_foods(item: str, prep: str = "", unit: str = "", scope: Optional[tupl
     n = len(words)
     tries += [words[i:] for i in range(1, n)] + [words[:j] for j in range(n - 1, 0, -1)] + [[w] for w in reversed(words)]
     seen, later = {}, []
-    asked = set(said) | set(words) | extra
+    asked, lean = set(said) | set(words) | extra, _lean_asked(said, f"{item} {prep}")
     names = _food_names(scope)
 
     def whole_rows(best):
@@ -5104,7 +5104,7 @@ def _match_foods(item: str, prep: str = "", unit: str = "", scope: Optional[tupl
                                  key=_food_rank(q, stems))
         if not found:
             continue
-        score = _match_score(qs, extra, can)
+        score = _match_score(qs, extra, can, lean)
         good = [f for f in found if _names_it(f["name"], qs, whole) and not _asks_more(f, asked | qs)]
         if good:
             return whole_rows(sorted(good, key=score)[:5])
@@ -5143,7 +5143,19 @@ def _asks_more(f: dict, asked: set) -> bool:
     return _half_named(f, asked) or any(not set(_words(w)) <= asked for w in _SPECIAL.findall(f["name"].lower()))
 
 
-def _match_score(qs: set, extra: set, can: bool = False):
+_LEAN = re.compile(r"\b([6-9]\d)\s*(?:%|/\s*\d)")  # '85% lean', '80/20'
+
+
+def _lean_asked(said: list[str], text: str) -> Optional[int]:
+    """How lean the ground meat is that an ingredient names; ground beef that doesn't say is the ordinary 80%."""
+    if "ground" not in said:
+        return None
+    if m := _LEAN.search(text):
+        return int(m.group(1))
+    return (90 if "lean" in _words(text) else 80) if "beef" in said else None
+
+
+def _match_score(qs: set, extra: set, can: bool = False, lean: Optional[int] = None):
     def score(f):
         n = f["name"].lower()
         head, near = _name_parts(n)
@@ -5153,6 +5165,7 @@ def _match_score(qs: set, extra: set, can: bool = False):
         bad += "meat and skin" in n and "skinless" in qs | extra
         return (-(2 * len(qs & head) + 4 * (head == qs) + len(qs & near) + bool(near and near <= qs)
                   + len(set(_PLAIN.findall(n))) + 2 * len(extra & _all_words(n)) + 3 * (can and "canned" in n) - 3 * bad - 3 * bool(_BRAND.search(f["name"]))
+                  - (abs(lean - int(m.group(1))) * .6 if lean and (m := _LEAN.search(n)) else 0)
                   - len({w for w in _LESS_PLAIN.findall(n) if not set(_words(w)) & (qs | extra)})), len(n))
     return score
 
@@ -5565,7 +5578,7 @@ def _row_choices(r: dict, only: Optional[dict] = None) -> dict:
         if got:
             mine = swaps.CHOICES.get(f"{g}/{o['own']}")
             out[key] = {"group": g, "label": swaps.GROUPS[g]["label"], "ask": swaps.GROUPS[g].get("ask", ""), "place": o["place"], "own": o["own"] if mine else "",
-                        "own_label": mine["label"] if mine else o["rows"][0]["item"], "choices": got}
+                        "own_label": swaps.own_label(g, o["own"], o["rows"][0]), "choices": got}
     return out
 
 

@@ -1502,6 +1502,9 @@ h2.whath { margin: 12px 0 10px; }
 .picks .hint { margin: 4px 0 0; font-size: .82rem; }
 .swline { display: flex; flex-wrap: wrap; gap: 4px 8px; margin-top: 4px; }
 .ing .swline .linkbtn { min-height: 34px; padding: 3px 12px; margin: 0 0 3px; font-size: .84rem; font-weight: 700; }
+.ing li.wide { flex-wrap: wrap; }
+.ing li.wide > .grow { flex: 1 1 0; }
+.swbelow { flex: 0 0 100%; margin-top: -4px; }
 .swnote { display: block; flex-basis: 100%; margin-top: 2px; font-size: .85rem; font-weight: 400; line-height: 1.35; color: var(--ink-2); }
 .ck-note { display: flex; gap: 10px; align-items: flex-start; margin: 0; padding: 10px 14px; border-radius: 14px; border: 1.5px solid var(--accent-2); background: color-mix(in srgb, var(--accent-2) 14%, var(--surface)); font-size: 1.02rem; line-height: 1.4; }
 .ck-note svg { width: 20px; height: 20px; flex: none; margin-top: 2px; color: var(--accent); }

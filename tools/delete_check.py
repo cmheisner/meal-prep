@@ -205,7 +205,7 @@ def compare(what, before, after, pts, victim_ids, removed_ok, changed_ok):
             elif old != r:
                 diff = {c for c in r if r[c] != old[c]}
                 counts.setdefault(t, set()).update(diff)
-                if t == "meta" and k == ("version",):
+                if t == "meta" and k in (("version",), ("foods_version",)):  # both only count changes
                     continue
                 if any(old.get(c) in victim_ids[pts[(t, c)][0]] for c in old if pts.get((t, c), ("",))[0] in victim_ids
                        and c == "household_id" and t != "households"):

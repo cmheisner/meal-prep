@@ -96,6 +96,7 @@ MATCHES = [
     ("1 cup|Coconut milk", "Nuts, coconut milk", None), ("1 cup|Carton coconut milk", "Beverages, coconut milk", None),
     ("1 cup|Rice milk", "Beverages, rice milk", 240), ("1|Yellow onion", "Onions, raw", None), ("4|Hamburger buns", "Rolls, hamburger", None),
     ("2|Flour tortillas|10 in", "Tortillas, ready-to-bake or -fry, flour", 144), ("1 lb|Boneless skinless chicken thighs", "Chicken, broilers or fryers, dark meat, thigh, meat only", 454),
+    ("1 lb|Ground beef", "Beef, ground, 80%", 454), ("1 lb|Ground beef|85% lean", "Beef, ground, 85%", 454), ("1 lb|Lean ground beef", "Beef, ground, 90%", 454),
     ("2|Chicken breast", "Chicken, broilers or fryers, breast, meat and skin", 290), ("2 tbsp|Butter", "Butter, salted", None),
     ("2 cups|Cooked rice", "Rice, white, long-grain, regular, enriched, cooked", 316), ("2 cups|Cooked jasmine rice", "Rice, white, long-grain, regular, enriched, cooked", 316),
     ("12 oz|Dry pasta|penne", "Pasta, dry, enriched", None), ("2 tbsp|Soy sauce", "Soy sauce made from soy and wheat", None), ("1 tsp|Dry mustard", "Spices, mustard seed", None),
@@ -170,6 +171,9 @@ def choices(s, R):
     got = {name: {k: g["group"] for k, g in s.ok("GET", f"/api/recipes/{rid}", tok=OWNER)["choices"].items()} for name, rid in R.items()}
     same("swaps offered", got, {"latte": {"whole milk": "milk"}, "muffins": {"granulated sugar": "sugar", "eggs": "egg", "milk": "milk"},
                                 "tacos": {"ground beef": "ground_beef", "corn tortillas": "tortilla", "sour cream": "sour_cream"}, "soup": {}, "brine": {"chicken breast": "chicken", "sugar": "sugar"}})
+    beef = s.ok("GET", f"/api/recipes/{R['tacos']}", tok=OWNER)["choices"]["ground beef"]
+    lean = {c["key"]: c["kcal"] for c in beef["choices"]}
+    same("leaner beef has fewer calories than 80/20", (beef["own_label"], lean["b93"] < lean["b90"] < -50), ("80% lean", True))
     egg = {c["key"]: (c["qty"], c["unit"]) for c in s.ok("GET", f"/api/recipes/{R['muffins']}", tok=OWNER)["choices"]["eggs"]["choices"]}
     same("for 2 eggs", egg, {"banana": ("1/2", "cup"), "applesauce": ("1/2", "cup"), "flax": ("2", "tbsp"), "whites": ("4", "large")})
     # 3 tbsp of sugar of which 1 is eaten: the same third of the honey counts

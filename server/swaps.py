@@ -649,6 +649,14 @@ def count_of(row: dict, variant: str, g: float) -> Optional[float]:
     return max(round(g / one), 1) if one and g else None
 
 
+def own_label(group: str, own: str, row: dict) -> str:
+    """What the recipe's own ingredient is called on the button: 'Whole', or '85% lean' when it says so itself."""
+    if group == "ground_beef" and own.startswith("b") and (m := re.search(r"\b([6-9]\d)\s*(?:%|/)", f"{row.get('item')} {row.get('prep')}")):
+        return f"{m.group(1)}% lean"
+    c = CHOICES.get(f"{group}/{own}")
+    return c["label"] if c else row.get("item") or ""
+
+
 def step_text(choice: dict, kind: str, place: str, variant: str) -> str:
     v = choice["steps"].get(kind)
     if isinstance(v, dict):

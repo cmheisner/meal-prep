@@ -210,6 +210,8 @@ def main() -> int:
         text = c["note"] if kind == "note" else swaps.step_text(c, kind, place, "raw")
         if words not in (text or ""):
             problems.append(f"{pick}: {kind} says {text!r}, without {words!r}")
+    for item, prep, want in (("Ground beef", "85% lean", "85% lean"), ("Ground beef", "80/20", "80% lean"), ("Ground beef", "", "80% lean"), ("Lean ground beef", "", "90% lean")):
+        same(f"the recipe's own: {item} {prep}", swaps.own_label(*swaps.find(item, prep)[:2], {"item": item, "prep": prep}), want)
     # a temperature for every meat, poultry at 165, and none for tofu
     for g, v in swaps.GROUPS.items():
         same(f"{g}: safe temperatures", {c["temp"] for c in v["choices"]}, {"chicken": {165, 145, 0}, "ground_beef": {160, 165}}.get(g, {None}))

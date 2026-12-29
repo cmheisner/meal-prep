@@ -3314,7 +3314,8 @@ async function viewRecipe(main, [id, sub]) {
     const was = i, ch = choiceOf(r, ik, sw);
     if (sw) i = ingKey(sw.item) === ik && !ch ? { ...i, ...(sw.qty ? { qty: sw.qty, unit: sw.unit } : {}), resized: true } // just a new amount
       : { ...i, item: sw.item, prep: ch?.prep || '', variety: '', ...(sw.qty ? { qty: sw.qty, unit: sw.unit } : {}), swappedFrom: ik };
-    return h + `<li class="${i.is_alt ? 'alt' : ''} ${got.has(k) ? 'got' : ''} ${skip ? 'skipped' : ''}" data-k="${k}"><button type="button" class="tick" aria-pressed="${got.has(k)}" aria-label="Got ${esc(i.item)}">${icon('check')}</button><button type="button" class="ithumb sm ${i.photo_id ? '' : 'none'}" data-ing="${k}" aria-label="Picture and details of ${esc(i.item)}" title="${r.mine ? 'Edit ingredient or picture' : 'Change picture'}">${i.photo_id ? `<img data-photo="${i.photo_id}" alt="">` : foodPic(i.item)}</button><span class="q">${i.is_alt ? 'or ' : ''}${esc(scaleQty(i.qty, f))} ${esc(i.unit)}</span><span class="grow">${esc(i.item)}${i.prep ? `<span class="muted">, ${esc(i.prep)}</span>` : ''}${i.variety ? ` <span class="tag kind" title="Recommended kind">${esc(i.variety)}</span>` : ''}${i.swappedFrom ? ` <span class="tag warm" title="Swapped this time">for ${esc(i.swappedFrom)}</span>` : ''}${i.resized ? ' <span class="tag warm" title="A different amount this time">changed</span>' : ''}${skip ? ' <span class="tag">skipping</span>' : ''}${was.is_alt || skip ? '' : swapLine(r, ik, sw)}</span>${GO}</li>`;
+    const [pick, below] = was.is_alt || skip ? ['', ''] : swapLine(r, ik, sw);
+    return h + `<li class="${i.is_alt ? 'alt' : ''} ${got.has(k) ? 'got' : ''} ${skip ? 'skipped' : ''} ${below ? 'wide' : ''}" data-k="${k}"><button type="button" class="tick" aria-pressed="${got.has(k)}" aria-label="Got ${esc(i.item)}">${icon('check')}</button><button type="button" class="ithumb sm ${i.photo_id ? '' : 'none'}" data-ing="${k}" aria-label="Picture and details of ${esc(i.item)}" title="${r.mine ? 'Edit ingredient or picture' : 'Change picture'}">${i.photo_id ? `<img data-photo="${i.photo_id}" alt="">` : foodPic(i.item)}</button><span class="q">${i.is_alt ? 'or ' : ''}${esc(scaleQty(i.qty, f))} ${esc(i.unit)}</span><span class="grow">${esc(i.item)}${i.prep ? `<span class="muted">, ${esc(i.prep)}</span>` : ''}${i.variety ? ` <span class="tag kind" title="Recommended kind">${esc(i.variety)}</span>` : ''}${i.swappedFrom ? ` <span class="tag warm" title="Swapped this time">for ${esc(i.swappedFrom)}</span>` : ''}${i.resized ? ' <span class="tag warm" title="A different amount this time">changed</span>' : ''}${skip ? ' <span class="tag">skipping</span>' : ''}${pick}</span>${GO}${below}</li>`;
   }).join('') + cm.add.map((a) => `<li class="extra"><span class="q">+ ${esc(amtText(a))}</span><span class="grow">${esc(a.item)} <span class="muted">extra</span></span></li>`).join('');
   const t = totalMin(r);
   const tags = (r.tags || '').split(',').map((x) => x.trim()).filter(Boolean);
@@ -3484,12 +3485,12 @@ function choiceChips(r, k, sw, f = 1, more = false) {
     : `<div class="chips wrap">${own}${list.map(one).join('')}${list.length < g.choices.length ? `<button type="button" class="chip pick" data-more><span>More</span><small>${g.choices.length - list.length}</small></button>` : ''}</div>`}
     <p class="muted hint">+ and − are calories a serving.</p></div>`;
 }
-// Under an ingredient on the recipe page: the button to choose, or what was chosen with its note and the way back.
+// An ingredient on the recipe page: [after its name, below the row]. The button to choose, or with a choice its note and the way back.
 function swapLine(r, k, sw) {
-  const g = r.choices?.[k]; if (!g) return '';
+  const g = r.choices?.[k]; if (!g) return ['', ''];
   const c = choiceOf(r, k, sw), b = (act, t) => `<button type="button" class="linkbtn" data-swk="${esc(k)}" data-do="${act}">${t}</button>`;
-  if (!c) return `<span class="swline">${b('pick', g.ask ? esc(g.ask) : 'Swap')}</span>`;
-  return `${sw.always ? ' <span class="tag kind">Always</span>' : ''}${c.note ? `<span class="swnote">${esc(c.note)}</span>` : ''}<span class="swline">${b('pick', 'Change')}${b('own', `Use ${esc(k)}`)}${!sw.always && canAlways(r, k) ? b('always', 'Always use this') : ''}</span>`;
+  if (!c) return [`<span class="swline">${b('pick', g.ask ? esc(g.ask) : 'Swap')}</span>`, ''];
+  return [sw.always ? ' <span class="tag kind">Always</span>' : '', `<div class="swbelow">${c.note ? `<span class="swnote">${esc(c.note)}</span>` : ''}<span class="swline">${b('pick', 'Change')}${b('own', `Use ${esc(k)}`)}${!sw.always && canAlways(r, k) ? b('always', 'Always use this') : ''}</span></div>`];
 }
 // One ingredient's choices on their own, from the recipe page. A tap is the choice.
 function swapSheet(r, k, f, onPick) {
