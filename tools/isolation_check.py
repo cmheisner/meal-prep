@@ -242,6 +242,7 @@ def main():
     r = make("/api/plan", {"date": "2026-01-06", "slot": "Dinner", "recipe_id": ids["rid"], "servings": 2, "note": M})
     ids["pid"] = r and r.get("id")
     make(f"/api/profiles/{apid}/weights", {"date": "2026-01-05", "weight_lb": 123.4})
+    call("PUT", "/api/swaps/always", {"group": "milk", "choice": "hemp"}, tok=A)
     call("PUT", f"/api/profiles/{apid}", {"goal_weight_lb": 111.1}, tok=A)
     make("/api/prices/stores", {"name": M + " Mart", "maps_url": f"https://www.google.com/maps/place/{M}+Mart,+1+{M}+St"})  # not shared
     call("PUT", f"/api/profiles/{apid}", {"water_on": 1, "water_goal_oz": 122.2}, tok=A)
@@ -257,7 +258,7 @@ def main():
         out = {}
         for p in ("/api/grocery", "/api/fridge", "/api/notes", "/api/plan?start=2026-01-01&end=2026-01-10",
                   f"/api/diary?start=2026-01-05&end=2026-01-05&profile_id={apid}", f"/api/profiles/{apid}/weights", "/api/profiles",
-                  "/api/prices/stores", "/api/prices", "/api/household/invites", f"/api/recipes/{ids['rid']}",
+                  "/api/prices/stores", "/api/prices", "/api/household/invites", "/api/swaps/always", f"/api/recipes/{ids['rid']}",
                   f"/api/water?profile_id={apid}&date=2026-01-05"):
             s, out[p] = call("GET", p, tok=A)
             if s != 200:
@@ -288,7 +289,7 @@ def main():
         s, body = call("GET", p + query.get(p, ""), tok=B)
         low = body.lower()
         hit = M.lower() in low or ("123.4" in body and "weight" in p) or ("111.1" in body and "profile" in p) \
-            or "122.2" in body or ("33.3" in body and "water" in p)
+            or "122.2" in body or ("33.3" in body and "water" in p) or ("hemp" in low and p == "/api/swaps/always")
         if hit:
             i = max(low.find(M.lower()), 0)
             line = f"GET {p} ({s}): ...{body[max(i - 50, 0):i + 50]}..."
@@ -303,6 +304,7 @@ def main():
               ("PUT", f"/api/plan/{ids['pid']}", {"note": "B"}), ("POST", f"/api/plan/{ids['pid']}/made", {}),
               ("DELETE", f"/api/plan/{ids['pid']}", None),
               ("PUT", f"/api/profiles/{apid}", {"name": "B"}), ("POST", f"/api/profiles/{apid}/weights", {"date": "2026-01-04", "weight_lb": 999}),
+              ("PUT", "/api/swaps/always", {"profile_id": apid, "group": "milk", "choice": "oat"}),
               ("DELETE", f"/api/profiles/{apid}", None), ("DELETE", f"/api/household/invites/{ids['iid']}", None),
               ("PUT", f"/api/recipes/{ids['rid']}", {"title": "B was here"}), ("DELETE", f"/api/recipes/{ids['rid']}", None),
               ("POST", "/api/prices/stores", {"name": M + " Mart", "remove": True}),

@@ -81,7 +81,7 @@ def paths(s: Scratch, pid: int) -> list[str]:
     return ["/api/version", "/api/profiles", "/api/recipes", "/api/categories", "/api/grocery", "/api/varieties/prefs", "/api/fridge",
             "/api/plan?start=2020-01-01&end=2030-01-01", "/api/ideas", "/api/foods?limit=0", "/api/foods/groups", "/api/notes", "/api/photos",
             "/api/household", "/api/household/invites", "/api/prices", "/api/prices/stores", "/api/prices/grocery", "/api/foods/match?item=rice",
-            "/api/scan/status", "/api/export", f"/api/diary/last-slots?profile_id={pid}",
+            "/api/scan/status", "/api/export", "/api/swaps/always", f"/api/diary/last-slots?profile_id={pid}",
             *(f"/api/profiles/{p}/weights" for p in people), *(f"/api/diary?profile_id={p}&start=2020-01-01&end=2030-01-01" for p in people),
             *(f"/api/recipes/{r}" for r in recipes), *(f"/api/recipes/{r}/usual?profile_id={pid}" for r in recipes[:5]),
             *(f"/api/recipes/{r}/swaps" for r in recipes[:5]), *(f"/api/fridge/{f}/eat" for f in kitchen)]
