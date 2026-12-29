@@ -34,7 +34,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.security.api_key import APIKeyHeader
 from fastapi.staticfiles import StaticFiles
 
-from server import images, mailer, online_foods, packages, places, recipe_import, seed_foods, shelf_life, sugar, units, vision
+from server import images, mailer, online_foods, packages, places, recipe_import, seed_foods, shelf_life, sugar, swaps, units, vision
 from server.foodwords import DESCRIPTORS, clean_item, item_key
 from server.foodwords import words as _words
 
@@ -241,6 +241,11 @@ CREATE TABLE IF NOT EXISTS recipe_usual (
   profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
   recipe_id INTEGER NOT NULL REFERENCES recipes(id) ON DELETE CASCADE,
   mods TEXT DEFAULT '', PRIMARY KEY (profile_id, recipe_id)
+);
+-- A person's own choice for a group of ready swaps (always oat milk): server/swaps.py's group and choice. Private to them.
+CREATE TABLE IF NOT EXISTS swap_always (
+  profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  grp TEXT NOT NULL, choice TEXT NOT NULL, created_at TEXT, PRIMARY KEY (profile_id, grp)
 );
 -- Each person's favourite picture of a recipe or a food: one per subject ('r:12' or 'i:rice'), so
 -- voting for another picture of it moves the vote. The most-voted picture is the default.
@@ -2482,6 +2487,7 @@ def get_recipe(rid: int, request: Request):
     r["calc"] = estimate_nutrition(r)
     if any(r.get(c) != r["calc"].get(k) for k, c in EST_COLS.items()):
         save_estimate(rid, r["calc"])
+    r["choices"] = _row_choices(r)
     return r
 
 
@@ -3010,7 +3016,7 @@ def _forecast(con, items: list[dict]) -> None:
         r = _full_recipe(con, rp["recipe_id"])
         factor = float(rp["servings"] or 1) / float(r["servings"] or 1)
         for need in _needs(r, factor, rp["mods"]):
-            match = [it for it in stock if same_food(it["name"], need["name"])]
+            match = [it for it in stock if same_food(it["name"], need["name"]) and swaps.fits(need["pick"], it["name"])]
             if not need["term"] or not match:
                 continue
             g = groups.setdefault(item_key(match[0]["name"]), {"rows": match, "needs": [], "uses": []})
@@ -3609,7 +3615,7 @@ def _needs(r: dict, factor: float, mods=None) -> list[dict]:
         if t and not i.get("extra"):
             t["amt"] *= factor
         out.append({"name": name, "term": t, "variety": (i.get("variety") or "").strip(), "prefer": i.get("fridge_id"),
-                    "row": i, "factor": 1.0 if i.get("extra") else factor})
+                    "row": i, "factor": 1.0 if i.get("extra") else factor, "pick": i.get("pick")})
     return out
 
 
@@ -3635,6 +3641,7 @@ def _take(con, need: dict, plan_id: Optional[int] = None, kitchen: Optional[list
     t = need["term"]
     stock = (_stock_for(con, need["name"], plan_id) if kitchen is None  # kitchen: every row, already loaded
              else [it for it in kitchen if same_food(it["name"], need["name"])])
+    stock = [it for it in stock if swaps.fits(need.get("pick"), it["name"])]  # they picked 2%: the whole milk isn't it
     if need.get("prefer"):  # the kitchen row picked for a swap goes first
         stock.sort(key=lambda it: it["id"] != need["prefer"])
     if not stock:
@@ -3855,6 +3862,8 @@ def _held_why(con, need: dict, plan_id: Optional[int]) -> str:
     total, held, unit, meals = {}, {}, {}, {}
     rv, ra = _rvis()
     for it in _stock_for(con, need["name"], plan_id):
+        if not swaps.fits(need.get("pick"), it["name"]):
+            continue
         for t in _terms(it["qty"]):
             total[t["key"]] = total.get(t["key"], 0.0) + t["amt"]
             unit.setdefault(t["key"], t)
@@ -4002,14 +4011,15 @@ def _deduct(con, cur: dict, t: dict, amt: float) -> bool:
     return True
 
 
-def _consume(con, rid: int, servings: Optional[float], plan_id: Optional[int] = None, mods=None) -> dict:
+def _consume(con, rid: int, servings: Optional[float], plan_id: Optional[int] = None, mods=None, exact: bool = False) -> dict:
     """Made it: take what the meal used out of the fridge (skipped items stay, swapped ones are used instead).
     A planned meal follows the changes it was planned with unless others are given (the recipe page sends {} when nothing was
-    changed there), and leaves alone what it was told not to save from the kitchen (plan.skip). Returns the old rows so it can be undone."""
+    changed there; exact = these are the changes, also when there are none), and leaves alone what it was told not to save
+    from the kitchen (plan.skip). Returns the old rows so it can be undone."""
     r = _full_recipe(con, rid)
     factor = float(servings or r["servings"] or 1) / float(r["servings"] or 1)
     p = one(con.execute("SELECT mods, skip FROM plan WHERE id=?", (plan_id,))) if plan_id else None
-    mods, skip = (p["mods"] if p and not _parse_mods(mods) else mods), _skips(parseJSON(p["skip"])) if p and p["skip"] else set()
+    mods, skip = (p["mods"] if p and not exact and not _parse_mods(mods) else mods), _skips(parseJSON(p["skip"])) if p and p["skip"] else set()
     before: dict[int, dict] = {}
     used, gone = [], []  # gone = rows it used up
     for need in _needs(r, factor, mods):
@@ -4040,17 +4050,19 @@ def _consume(con, rid: int, servings: Optional[float], plan_id: Optional[int] = 
 
 @app.post("/api/recipes/{rid}/shop", dependencies=auth,
           summary="Add what a recipe needs to the grocery list, skipping what the fridge has")
-def recipe_shop(rid: int, body: dict | None = None):
+def recipe_shop(rid: int, request: Request, body: dict | None = None):
+    body = body or {}
     with db(True) as con:
         _seen_recipe(con, rid)
-        return _shop(con, rid, (body or {}).get("servings"), mods=(body or {}).get("mods"))
+        return _shop(con, rid, body.get("servings"), mods=body["mods"] if "mods" in body else _start_mods(con, _me(request), rid))
 
 
 @app.post("/api/recipes/{rid}/made", dependencies=auth, summary="Made it (not planned): take the ingredients out of the fridge")
-def recipe_made(rid: int, body: dict | None = None):
+def recipe_made(rid: int, request: Request, body: dict | None = None):
+    body = body or {}
     with db(True) as con:
         _seen_recipe(con, rid)
-        return _consume(con, rid, (body or {}).get("servings"), mods=(body or {}).get("mods"))
+        return _consume(con, rid, body.get("servings"), mods=body["mods"] if "mods" in body else _start_mods(con, _me(request), rid))
 
 
 @app.post("/api/recipes/{rid}/mods/preview", dependencies=auth,
@@ -4096,20 +4108,58 @@ def get_usual(rid: int, profile_id: int, request: Request):
     _need_visible(request, profile_id, "diary", "food diary")
     with db() as con:
         row = one(con.execute("SELECT mods FROM recipe_usual WHERE profile_id=? AND recipe_id=?", (profile_id, rid)))
-    return {"mods": _parse_mods(row and row["mods"])}
+        usual = _parse_mods(row and row["mods"])
+        if _me(request) != profile_id:  # someone else's: what they always use is theirs alone
+            usual.pop("own", None)
+            return {"mods": usual}
+        return {"mods": _start_mods(con, profile_id, rid), "usual": usual}
 
 
 @app.put("/api/recipes/{rid}/usual", dependencies=auth, summary="Save (or clear, with no changes) my usual changes")
 def put_usual(rid: int, body: dict, request: Request):
     pid = _require_me(request, body.get("profile_id") or None)
-    m = _mods_json(body.get("mods"))
+    m = _parse_mods(body.get("mods"))
     with db(True) as con:
-        _full_recipe(con, rid)
+        r = _full_recipe(con, rid)
+        # What only comes from an always choice isn't this recipe's usual, and "the recipe's own" says something only
+        # where one would be used
+        m["swap"] = {k: s for k, s in m.get("swap", {}).items() if not s.get("always")}
+        m["own"] = [k for k in m.get("own", []) if k in _always_for(con, pid, r)] if m.get("own") else []
+        m = {k: v for k, v in m.items() if v}
+        m = json.dumps(m) if m else ""
         if m:
             con.execute("INSERT OR REPLACE INTO recipe_usual(profile_id, recipe_id, mods) VALUES(?,?,?)", (pid, rid, m))
         else:
             con.execute("DELETE FROM recipe_usual WHERE profile_id=? AND recipe_id=?", (pid, rid))
     return {"ok": True}
+
+
+def _always_list(con, pid: int) -> list[dict]:
+    """What a person always uses, in the groups' order; a choice the app no longer has is left out."""
+    mine = {x["grp"]: x["choice"] for x in con.execute("SELECT grp, choice FROM swap_always WHERE profile_id=?", (pid,))}
+    return [{"group": g, "group_label": v["label"], "choice": mine[g], "label": swaps.CHOICES[f"{g}/{mine[g]}"]["label"]}
+            for g, v in swaps.GROUPS.items() if f"{g}/{mine.get(g)}" in swaps.CHOICES]
+
+
+@app.get("/api/swaps/always", dependencies=auth, summary="What I always use (oat milk for milk), for every recipe that offers it")
+def get_always(request: Request):
+    pid = _require_me(request)
+    with db() as con:
+        return {"always": _always_list(con, pid)}
+
+
+@app.put("/api/swaps/always", dependencies=auth, summary="Always use a choice for its group; an empty choice stops it")
+def put_always(body: dict, request: Request):
+    pid = _require_me(request, body.get("profile_id") or None)
+    g, c = str(body.get("group") or ""), str(body.get("choice") or "")
+    if g not in swaps.GROUPS or c and f"{g}/{c}" not in swaps.CHOICES or g == "egg":
+        raise HTTPException(400, "That isn't one of the choices.")
+    with db(True) as con:
+        if c:
+            con.execute("INSERT OR REPLACE INTO swap_always(profile_id, grp, choice, created_at) VALUES(?,?,?,?)", (pid, g, c, now()))
+        else:
+            con.execute("DELETE FROM swap_always WHERE profile_id=? AND grp=?", (pid, g))
+        return {"always": _always_list(con, pid)}
 
 
 @app.post("/api/made/undo", dependencies=auth, summary="Undo 'made it': put the fridge rows and set-asides back")
@@ -4277,9 +4327,7 @@ def add_diary(body: dict, request: Request):
             if not r:
                 raise HTTPException(404, "recipe not found")
             if r and "mods" not in data:  # a quick log (planned meal): the person's usual changes
-                u = one(con.execute("SELECT mods FROM recipe_usual WHERE profile_id=? AND recipe_id=?",
-                                    (data["profile_id"], data["recipe_id"])))
-                data["mods"] = (u and u["mods"]) or ""
+                data["mods"] = _mods_json(_start_mods(con, data["profile_id"], data["recipe_id"]))
             if r:
                 data.update(_recipe_nutrition(con, data["recipe_id"], float(data.get("servings") or 1), data.get("mods")))
                 data.setdefault("text", r["title"])
@@ -4393,26 +4441,26 @@ def get_plan(start: str, end: str):
 
 @app.post("/api/plan", dependencies=auth,
           summary="Plan a meal; unless shop=false, set fridge stock aside and list the rest (skip: ingredients to leave out of both)")
-def add_plan(body: dict):
+def add_plan(body: dict, request: Request):
     with db(True) as con:
-        return _plan_meal(con, body)
+        return _plan_meal(con, body, me=_me(request))
 
 
 @app.post("/api/plan/preview", dependencies=auth,
           summary="What POST /api/plan would set aside from the kitchen (have) and put on the grocery list (buy). Saves nothing")
-def plan_preview(body: dict):
+def plan_preview(body: dict, request: Request):
     """have: {key, item, qty}, qty = what the meal takes from the kitchen, in the recipe's unit. buy: {key, item, qty, why,
     list_qty}, qty = what the meal is short of, list_qty = what goes on the list for it ('1 × 2 lb bag'), why = the meals
     that hold what the kitchen has. An ingredient the kitchen has a part of is in both, with one key. low = food an
-    every-day meal (repeat: 'daily') would put on the list for running out soon."""
+    every-day meal (repeat: 'daily') would put on the list for running out soon. mods = the changes it is planned with."""
     if not body.get("recipe_id"):
         raise HTTPException(400, "Which recipe?")
     lines: dict = {"have": {}, "buy": {}}
     with db_dry() as con:
         body = {**body, "date": body.get("date") or date.today().isoformat(), "shop": True, "leftover_id": None, "skip": None}
-        res = _plan_meal(con, body, lines)
+        res = _plan_meal(con, body, lines, _me(request))
         low = [one(con.execute("SELECT name AS item, qty FROM grocery WHERE id=?", (i,))) for i in res.get("low", [])]
-    return {"have": list(lines["have"].values()), "buy": list(lines["buy"].values()), "low": low}
+    return {"have": list(lines["have"].values()), "buy": list(lines["buy"].values()), "low": low, "mods": res.get("mods") or {}}
 
 
 def _plan_data(body: dict) -> dict:
@@ -4428,14 +4476,15 @@ def _plan_data(body: dict) -> dict:
     return data
 
 
-def _plan_meal(con, body: dict, lines: Optional[dict] = None) -> dict:
+def _plan_meal(con, body: dict, lines: Optional[dict] = None, me: Optional[int] = None) -> dict:
+    """me = who plans it: without `mods` in the body the meal starts with their changes (_start_mods), which it then keeps."""
     data = _plan_data(body)
     if data.get("recipe_id"):
         _seen_recipe(con, data["recipe_id"])
     if body.get("leftover_id"):
         return _plan_leftover(con, data, int(body["leftover_id"]))
     if data.get("recipe_id"):
-        data["mods"] = _mods_json(body.get("mods"))
+        data["mods"] = _mods_json(body["mods"] if "mods" in body else _start_mods(con, me, data["recipe_id"]))
     if body.get("repeat") == "daily":  # every day from this date; only the first day is shopped for
         if not data.get("recipe_id") or not data.get("date"):
             raise HTTPException(400, "a repeating meal needs a recipe and a date")
@@ -4449,7 +4498,7 @@ def _plan_meal(con, body: dict, lines: Optional[dict] = None) -> dict:
     if body.get("have"):  # being cooked from what's in: the week's shopping must not list it later
         data["shopped"] = 1
     pid = _insert(con, "plan", data)
-    res = {"id": pid, "repeat_id": data.get("repeat_id")}
+    res = {"id": pid, "repeat_id": data.get("repeat_id"), "mods": _parse_mods(data.get("mods"))}
     if data.get("recipe_id") and body.get("shop", True):
         res["shop"] = _shop(con, int(data["recipe_id"]), data.get("servings"), pid, data["mods"], body.get("skip"), lines)
     if data.get("repeat_id"):
@@ -4530,17 +4579,19 @@ def plan_made(pid: int, body: dict | None = None):
         if not p["recipe_id"]:
             con.execute("UPDATE plan SET made_at=? WHERE id=?", (now(), pid))
             return {"used": [], "undo": {"plan_id": pid, "fridge": [], "uses": []}}
-        return _consume(con, p["recipe_id"], p["servings"], pid, (body or {}).get("mods"))
+        return _consume(con, p["recipe_id"], p["servings"], pid, (body or {}).get("mods"), bool((body or {}).get("exact")))
 
 
 @app.put("/api/plan/{pid}", dependencies=auth)
-def update_plan(pid: int, body: dict):
+def update_plan(pid: int, body: dict, request: Request):
     with db(True) as con:
         data = _clean(body, {"date", "slot", "recipe_id", "servings", "note"})
         if body.get("recipe_id"):
             _seen_recipe(con, body["recipe_id"])
             if _own(con, "plan", pid, "plan")["recipe_id"] != int(body["recipe_id"]):  # the changes were to the other recipe
-                data.update(mods="", skip="")
+                data.update(mods=_mods_json(_start_mods(con, _me(request), body["recipe_id"])), skip="")
+        if "mods" in body:  # made with other changes than planned
+            data["mods"] = _mods_json(body["mods"])
         _update(con, "plan", pid, data)
         if body.get("have"):
             _update(con, "plan", pid, {"shopped": 1})
@@ -5097,6 +5148,7 @@ def _match_score(qs: set, extra: set, can: bool = False):
         plain = re.sub(r"commercially prepared|prepared with (tap|distilled) water|packed in tomato juice", "", n)  # the ordinary shop loaf
         bad = len(set(_PROCESSED.findall(plain)) - extra - qs) + bool(_WITH.search(n) and not {"with"} & qs)
         bad += bool(_WHOLE_GRAIN.search(n)) and not {"wheat", "grain"} & (qs | extra)
+        bad += "meat and skin" in n and "skinless" in qs | extra
         return (-(2 * len(qs & head) + 4 * (head == qs) + len(qs & near) + bool(near and near <= qs)
                   + len(set(_PLAIN.findall(n))) + 2 * len(extra & _all_words(n)) + 3 * (can and "canned" in n) - 3 * bad - 3 * bool(_BRAND.search(f["name"]))
                   - len({w for w in _LESS_PLAIN.findall(n) if not set(_words(w)) & (qs | extra)})), len(n))
@@ -5171,6 +5223,7 @@ def _grams(qty: str, unit: str, f: dict, prep: str = "", item: str = "") -> Opti
         return t["amt"]
     portions = [(p, l) for p in (parseJSON(f.get("portions")) or [])
                 if p.get("g") and p.get("label") != "100 g" and (l := _lead(p["label"]))]
+    portions.sort(key=lambda x: "yield from" in x[0]["label"])  # what a pound of chicken gives isn't a piece of it
     said = _all_words(f"{item}, {prep or ''}")
     if t["key"] == "vol":
         return _vol_grams(t["amt"], f, said)
@@ -5306,9 +5359,12 @@ def estimate_nutrition(r: dict) -> dict:
 
 
 # Meal changes: what one person did differently this time (no bacon, light mayo, a slice of cheese on top).
-# mods = {"skip": [key], "swap": {key: {item, qty, unit, food_id, fridge_id}}, "add": [{item, qty, unit,
+# mods = {"skip": [key], "swap": {key: {item, qty, unit, food_id, fridge_id, pick}}, "add": [{item, qty, unit,
 # food_id, fridge_id}]}; key = the ingredient's clean_item, lowercased, so reordering the recipe keeps them.
 # Skips and swaps change the batch (shared by its servings); extras are on that person's plate.
+# pick = the ready choice a swap is ('milk/oat', server/swaps.py). Two marks only live on the way to the app and back:
+# a swap with "always": 1 comes from the person's always choices, and "own": [key] keeps the recipe's own ingredient
+# although they always use something else. Only recipe_usual keeps "own"; nothing keeps "always".
 
 def _ing_key(item: str) -> str:
     return clean_item(item or "").lower()
@@ -5320,18 +5376,26 @@ def _parse_mods(m) -> dict:
     if not isinstance(m, dict):
         return {}
 
-    def part(x):
-        return {k: str(x.get(k) or "").strip() for k in ("item", "qty", "unit")} | \
+    def part(x, swap=False):
+        p = {k: str(x.get(k) or "").strip() for k in ("item", "qty", "unit")} | \
             {k: int(x[k]) for k in ("food_id", "fridge_id") if str(x.get(k) or "").isdigit()}
+        if swap and (pick := swaps.valid_pick(x.get("pick"), p["item"])):
+            p |= {"pick": pick, **({"always": 1} if x.get("always") else {})}
+        return p
     skip = sorted({_ing_key(str(x)) for x in m.get("skip") or [] if _ing_key(str(x))})
-    swap = {_ing_key(str(k)): part(v) for k, v in (m.get("swap") or {}).items()
+    swap = {_ing_key(str(k)): part(v, True) for k, v in (m.get("swap") or {}).items()
             if isinstance(v, dict) and str(v.get("item") or "").strip() and _ing_key(str(k)) not in skip}
     add = [part(a) for a in m.get("add") or [] if isinstance(a, dict) and str(a.get("item") or "").strip()]
-    return {k: v for k, v in (("skip", skip), ("swap", swap), ("add", add)) if v}
+    own = sorted({k for x in m.get("own") or [] if (k := _ing_key(str(x))) and k not in skip and k not in swap})
+    return {k: v for k, v in (("skip", skip), ("swap", swap), ("add", add), ("own", own)) if v}
 
 
 def _mods_json(m) -> str:
+    """What is saved with a meal: the changes, without the marks (see above)."""
     m = _parse_mods(m)
+    m.pop("own", None)
+    for s in m.get("swap", {}).values():
+        s.pop("always", None)
     return json.dumps(m) if m else ""
 
 
@@ -5342,7 +5406,22 @@ def _swapped(i: dict, s: dict) -> dict:
         return {**i, "qty": s["qty"] or i.get("qty"), "unit": s["unit"] if s["qty"] else i.get("unit", ""),
                 "fridge_id": s.get("fridge_id") or i.get("fridge_id")}
     return {**i, "item": s["item"], "qty": s["qty"] or i.get("qty"), "unit": s["unit"] if s["qty"] else i.get("unit", ""),
-            "prep": "", "variety": "", "food_id": s.get("food_id"), "fridge_id": s.get("fridge_id")}
+            "prep": swaps.kept_prep(s.get("pick"), i.get("prep")), "variety": "", "food_id": s.get("food_id"), "fridge_id": s.get("fridge_id"),
+            "pick": s.get("pick"), **_swap_eaten(i, s)}
+
+
+def _swap_eaten(i: dict, s: dict) -> dict:
+    """A row that's only partly eaten (sugar in a brine) keeps the same part of a ready choice's own amount. Bacon's part is
+    the fat that cooks out, which turkey and plant-based bacon don't have."""
+    e = str(i.get("eaten") or "").strip()
+    if not e or not s.get("pick"):
+        return {}
+    if s["pick"].startswith("bacon/"):
+        return {"eaten": ""}
+    was, part, new = _term(f"{i.get('qty') or ''} {i.get('unit') or ''}"), _term(e), _term(f"{s['qty']} {s['unit']}")
+    if not (was and part and new and was["amt"] and part["key"] == was["key"]):
+        return {}
+    return {"eaten": f"{new['amt'] / new['f'] * part['amt'] / was['amt']:.3f} {s['unit']}"}
 
 
 def _extra_row(a: dict) -> dict:
@@ -5361,13 +5440,10 @@ def mods_delta(r: dict, mods, servings: float = 1) -> dict:
     skip, swap = set(m.get("skip", [])), m.get("swap", {})
 
     def val(i, scope):
-        i = _as_eaten(i, r)
-        if not _ing_counts(i):
-            return dict.fromkeys(_NUTRI, 0.0)
-        res = _ing_nutrition(i, scope)
-        if not res:
+        v = _row_value(i, r, scope)
+        if v is None:
             missed.append(i["item"])
-        return res and res[0]
+        return v
     for i in r.get("ingredients") or []:
         if i.get("is_alt"):
             continue
@@ -5388,6 +5464,127 @@ def mods_delta(r: dict, mods, servings: float = 1) -> dict:
         for n in _NUTRI:
             d[n] += (v or {}).get(n, 0)
     return {**{k: round(v, 1) for k, v in d.items()}, "missed": missed}
+
+
+# ---- ready choices (server/swaps.py): which ones each ingredient has, as swaps that can go straight into mods
+
+_CHOICE_FOODS: dict[tuple, tuple] = {}  # scope -> (foods_version, {(source, source_id): food}), like _NAMES
+
+
+def _choice_foods(scope: tuple[int, int]) -> dict[tuple[str, str], dict]:
+    """The foods the choices use, in this household's own version when it has one."""
+    with db() as con:
+        v = con.execute("SELECT value FROM meta WHERE key='foods_version'").fetchone()
+        v, have = v and v[0], _CHOICE_FOODS.get(scope)
+        if have and have[0] == v:
+            return have[1]
+        ids = {f for c in swaps.CHOICES.values() for f in (c["food"].values() if isinstance(c["food"], dict) else [c["food"]])}
+        got = {(f["source"], f["source_id"]): f for f in rows(con.execute(
+            f"SELECT * FROM {_foods_of(scope)} WHERE source IN ('{swaps.USDA}', '{swaps.AVERAGE}') AND source_id IN "
+            f"({','.join('?' * len(ids))}) ORDER BY household_id IS NOT NULL", [i for _, i in ids])) if _food_nutrition(f)}
+    if len(_CHOICE_FOODS) > 7:
+        _CHOICE_FOODS.clear()
+    _CHOICE_FOODS[scope] = (v, got)
+    return got
+
+
+def _choice_amount(row: dict, c: dict, variant: str, food: dict, own_g: float) -> Optional[tuple[str, str]]:
+    """How much of a choice does the job of what the row says: ('', '') = the same amount, None = can't be said.
+    own_g = what the row weighs as written."""
+    t = _term(f"{row.get('qty') or ''} {row.get('unit') or ''}")
+    if not t:
+        return None
+    vol, wt, each = (swaps.by(c[k], variant) if c[k] is not None else None for k in ("vol", "wt", "each"))
+    counted = t["key"] not in ("vol", "wt") and "inner" not in t
+    if each:  # so many for each egg, slice, bun, tortilla
+        n = t["amt"] if counted and units.canon(t["key"]) in ("", "each", "piece", "slice", "strip", "large", "medium", "small") else \
+            swaps.count_of(row, variant, own_g)
+        if not n:
+            return None
+        if c["unit"] in CONVERT:
+            return swaps.volume(n * each * CONVERT[c["unit"]][1])
+        q = swaps.pieces(n * each)
+        return q, units.unit_for(c["unit"], q)
+    if t["key"] == "stick":  # butter
+        t = {"key": "vol", "amt": t["amt"] * 24}
+    elif (vol if t["key"] == "vol" else wt if t["key"] == "wt" else vol == wt and c["pieces"]) == 1 and \
+            _grams(row.get("qty"), row.get("unit") or "", food, swaps.kept_prep(c["pick"], row.get("prep")), swaps.by(c["item"], variant)):
+        return "", ""
+    if t["key"] == "vol":
+        q, u = swaps.volume(t["amt"] * vol)
+        if _grams(q, u, food):
+            return q, u
+    return swaps.weight(own_g * wt, metric=(UNIT_ALIASES.get((row.get("unit") or "").lower()) in ("g", "kg")))
+
+
+def _row_value(i: dict, r: dict, scope: tuple[int, int]) -> Optional[dict]:
+    """The calories and macros a row adds to the batch; None when it can't be weighed."""
+    i = _as_eaten(i, r)
+    if not _ing_counts(i):
+        return dict.fromkeys(_NUTRI, 0.0)
+    res = _ing_nutrition(i, scope)
+    return res and res[0]
+
+
+def _row_choices(r: dict, only: Optional[dict] = None) -> dict:
+    """{ingredient key: {group, label, ask, own (the choice the recipe has, if it is one), own_label, choices}} for the rows
+    with ready choices. A choice is the swap to put in mods ({item, qty, unit, food_id, pick}) with its label, kind, prep,
+    kcal = the difference a serving, and its notes. Only for a row with an amount that can be weighed, and a food that can.
+    only = {group: choice}: just those (_always_for)."""
+    theirs, ours = _recipe_foods(r), _food_scope()
+    foods, share, out = _choice_foods(ours), 1 / (float(r.get("servings") or 1) or 1), {}
+    for key, o in swaps.offers(r).items():
+        g, v = o["group"], o["variant"]
+        want = o["choices"] if only is None else [c for c in o["choices"] if c == only.get(g)]
+        if not want or any(not _ing_counts(i) for i in o["rows"]):
+            continue
+        own = [_ing_nutrition(_as_eaten(i, r), theirs) for i in o["rows"]]
+        if any(not x or not x[1]["g"] for x in own):
+            continue
+        whole = [_ing_nutrition(i, theirs) if i.get("eaten") else x for i, x in zip(o["rows"], own)]  # bacon: what's bought, not what's left of it
+        if any(not x or not x[1]["g"] for x in whole):
+            continue
+        before, got = sum(x[0]["kcal"] for x in own), []
+        for k in want:
+            c = swaps.CHOICES[f"{g}/{k}"]
+            f = foods.get(swaps.by(c["food"], v))
+            amounts = f and {_choice_amount(i, c, v, f, x[1]["g"]) for i, x in zip(o["rows"], whole)}
+            if not amounts or None in amounts or len(amounts) > 1:
+                continue  # a swap says one amount for every row of that name
+            (q, u), = amounts
+            s = {"item": swaps.by(c["item"], v), "qty": q, "unit": u, "food_id": f["id"], "pick": f"{g}/{k}"}
+            new = [_ing_nutrition(_as_eaten(_swapped(i, s), r), ours) for i in o["rows"]]
+            if any(not x or not x[1]["g"] or x[1]["food"] != f["name"] for x in new):
+                continue
+            got.append({**s, "key": k, "label": c["label"], "kind": c["kind"], "temp": c["temp"], "note": swaps.by(c["note"], v) or "",
+                        "prep": swaps.kept_prep(s["pick"], o["rows"][0].get("prep")),
+                        "kcal": round((sum(x[0]["kcal"] for x in new) - before) * share, 1),
+                        "steps": {k2: t for k2 in ("use", "bake", "cook") if (t := swaps.step_text(c, k2, o["place"], v))}})
+        if got:
+            mine = swaps.CHOICES.get(f"{g}/{o['own']}")
+            out[key] = {"group": g, "label": swaps.GROUPS[g]["label"], "ask": swaps.GROUPS[g].get("ask", ""), "own": o["own"] if mine else "",
+                        "own_label": mine["label"] if mine else o["rows"][0]["item"], "choices": got}
+    return out
+
+
+def _always_for(con, pid: Optional[int], r: dict) -> dict:
+    """{ingredient key: swap} from what this person always uses, where this recipe offers it."""
+    want = {x["grp"]: x["choice"] for x in con.execute("SELECT grp, choice FROM swap_always WHERE profile_id=?", (pid or -1,))}
+    return {k: {f: c[f] for f in ("item", "qty", "unit", "food_id", "pick")} | {"always": 1}
+            for k, v in (_row_choices(r, want) if want else {}).items() for c in v["choices"]}
+
+
+def _start_mods(con, pid: Optional[int], rid) -> dict:
+    """The changes a recipe starts with for a person who hasn't said otherwise this time: their usual for it, then what
+    they always use for the ingredients the usual says nothing about. {} without a person."""
+    if not pid or not rid:
+        return {}
+    u = one(con.execute("SELECT mods FROM recipe_usual WHERE profile_id=? AND recipe_id=?", (pid, rid)))
+    m = _parse_mods(u and u["mods"])
+    said = {*m.get("skip", []), *m.get("swap", {}), *m.get("own", [])}
+    more = {k: s for k, s in _always_for(con, pid, _full_recipe(con, rid)).items() if k not in said} \
+        if con.execute("SELECT 1 FROM swap_always WHERE profile_id=?", (pid,)).fetchone() else {}
+    return {**m, "swap": {**more, **m.get("swap", {})}} if more else m
 
 
 def _apply_mods(r: dict, mods) -> dict:
@@ -6991,6 +7188,7 @@ def export_all(request: Request):
         "grocery": ("SELECT * FROM grocery WHERE household_id=?", (gh(),)),
         "diary": (f"SELECT * FROM diary WHERE profile_id IN ({people})", ()),
         "recipe_usual": (f"SELECT * FROM recipe_usual WHERE profile_id IN ({people})", ()),
+        "swap_always": ("SELECT grp, choice, created_at FROM swap_always WHERE profile_id=?", (me or -1,)),  # like water: your own only
         "plan": ("SELECT * FROM plan WHERE household_id=?", (h,)),
         "notes": ("SELECT * FROM notes WHERE household_id=?", (h,)),
         "fridge": ("SELECT * FROM fridge WHERE household_id=?", (kh(),)),

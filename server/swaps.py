@@ -33,6 +33,8 @@ OIL = "Lean: add a tablespoon of oil to the pan."
 WATERY = "Has more water in it. Not for frying."
 NO_FAT = "Leaves little fat in the pan. Add a tablespoon of oil if a step cooks in the bacon fat."
 
+PIECE_G = {"bacon": 28, "bun": 57}  # a raw slice of ordinary bacon, a hamburger roll
+
 GROUPS: dict[str, dict] = {
     "milk": {"label": "Milk", "ask": "Choose milk", "choices": [
         _c("whole", "Whole", "Whole milk", (USDA, "171265"), kind="Dairy"),
@@ -179,6 +181,8 @@ GROUPS: dict[str, dict] = {
     ]},
 }
 CHOICES = {f"{g}/{c['key']}": c for g, v in GROUPS.items() for c in v["choices"]}
+for _pick, _ch in CHOICES.items():
+    _ch["pick"], _ch["pieces"] = _pick, not _pick.startswith("chicken/")  # a thigh isn't a breast's size: those go by weight
 
 
 def by(value, variant: str):
@@ -195,6 +199,40 @@ def valid_pick(pick, item: str) -> str:
     """'milk/oat' when that is a choice and the ingredient still is what the choice calls it, else ''."""
     c = CHOICES.get(str(pick or ""))
     return str(pick) if c and str(item or "").strip() in items_of(c) else ""
+
+
+_ANOTHER = {"butter/olive_oil", "rice/cauliflower", "rice/quinoa", "bread/lettuce", "tortilla/lettuce", "pasta/zucchini", "chicken/shrimp"}
+_ABOUT_IT = re.compile(r"\b(or|lean|fat|whole|skim|low|reduced|unsalted|salted|boneless|bone|skin\w*|oz|lbs?|ounces?|pounds?|cups?|about|such as|like|preferably|plus)\b|\d\s*%|\d+/\d\d", re.I)
+
+
+def kept_prep(pick, prep) -> str:
+    """What the recipe says to do with the ingredient, as far as it goes for the choice too: 'warmed' milk is warmed oat milk,
+    but '80% lean' and 'or half-and-half' were about the old one, and honey can't be packed."""
+    group = str(pick or "").partition("/")[0]
+    if pick not in CHOICES or pick in _ANOTHER or group in ("sugar", "egg"):
+        return ""
+    return ", ".join(p.strip() for p in re.split(r"[,;]", re.sub(r"\([^)]*\)", "", prep or "")) if p.strip() and not _ABOUT_IT.search(p)
+                     and not (group == "bacon" and re.search(r"\bslices\b|\b(?:thick|thin|regular)(?: |-)cut\b", p)))
+
+
+def fits(pick, name: str) -> bool:
+    """Can this food in the kitchen be used for a choice? 'Milk' can be any dairy milk, but 'Whole milk' isn't the 2% someone
+    picked. For anything that isn't a choice, and foods outside its group: yes (same_food has already said so)."""
+    c = CHOICES.get(str(pick or ""))
+    if not c:
+        return True
+    g, _, key = pick.partition("/")
+    n = re.sub(r"\s+", " ", clean_item(name).lower()).strip()
+    said = next((x["key"] for x in GROUPS[g]["choices"] if n in {i.lower() for i in items_of(x)}), None)
+    if not said:
+        hit = find(name)
+        said = hit[1] if hit and hit[0] == g else None
+    return said in (None, key) or n in _BARE.get(g, ())
+
+
+# Names that don't say which one it is
+_BARE = {"milk": ("milk", "dairy milk"), "butter": ("butter",), "sugar": (), "rice": ("rice", "white rice", "long-grain white rice"),
+         "ground_beef": ("ground beef", "lean ground beef"), "chicken": (), "cheddar": (), "mozzarella": ("mozzarella", "mozzarella cheese")}
 
 
 # ---------------------------------------------------------------- which group an ingredient belongs to
@@ -268,9 +306,11 @@ _FIND: list[tuple[str, str, str, str]] = [  # group, own choice, variant, the wh
 _FIND_RE = [(g, own, v, re.compile(p)) for g, own, v, p in _FIND]
 
 
-def find(item: str, prep: str = "") -> Optional[tuple[str, str, str]]:
+def find(item: str, prep: str = "", kind: str = "") -> Optional[tuple[str, str, str]]:
     """(group, the recipe's own choice, variant) of an ingredient, or None. The whole name has to be it: buttermilk,
-    peanut butter, powdered sugar, egg yolks and a can of coconut milk are other things."""
+    peanut butter, powdered sugar, egg yolks and a can of coconut milk are other things. kind = the kind picked for it ('2%')."""
+    if kind and (hit := find(f"{kind} {item}", prep)):
+        return hit
     name = re.sub(r"\s+", " ", clean_item(item).lower()).strip()
     for g, own, v, p in _FIND_RE:
         if p.fullmatch(name):
@@ -540,7 +580,7 @@ def offers(r: dict) -> dict[str, dict]:
             by_key.setdefault(k, []).append(i)
     out = {}
     for k, rows in by_key.items():
-        hits = {find(i.get("item") or "", i.get("prep") or "") for i in rows}
+        hits = {find(i.get("item") or "", i.get("prep") or "", i.get("variety") or "") for i in rows}
         if len(hits) != 1 or None in hits:
             continue
         g, own, variant = hits.pop()
@@ -592,6 +632,19 @@ def weight(g: float, metric: bool = False) -> tuple[str, str]:
 def pieces(n: float) -> str:
     v, text = _near(n, [(0, ""), (.5, "1/2")])
     return text or "1/2"
+
+
+_COUNT = re.compile(r"(?<![\d/.])(\d+)(?: count\b| (?:(?!in |inch |x )[\w-]+ ){0,2}(?:slices|rolls|buns|tortillas|strips|leaves)\b)", re.I)
+
+
+def count_of(row: dict, variant: str, g: float) -> Optional[float]:
+    """How many pieces a row given by weight is: '10 oz' tortillas '(4 tortillas, 10 in)', else by what one weighs."""
+    m = _COUNT.search(row.get("prep") or "")
+    if m:
+        return float(m.group(1))
+    hit = find(row.get("item") or "", row.get("prep") or "")
+    one = PIECE_G.get("bun" if variant == "bun" else hit[0] if hit else "")
+    return max(round(g / one), 1) if one and g else None
 
 
 def step_text(choice: dict, kind: str, place: str, variant: str) -> str:
