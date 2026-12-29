@@ -115,7 +115,7 @@
   // The rest of a wrapped name when it is only its size, with "oz" read as digits: "8.2502" = 8.25oz, "15,202" = 15.2oz,
   // "11202" = l12oz (the l ends the word before it).
   function tailFix(t) {
-    t = t.replace(/^(\d+[.,]) (?=\d)/, '$1');
+    t = t.replace(/^(\d+[.,]) (?=\d)/, '$1').replace(/([\dSBbh]\.) (?=\d+[oO0][zZ]$)/, '$1');
     if (/^[coO0][zZ2]$/.test(t)) return 'oz';
     const m = t.match(/^([.,]?\d[\d.,]*)\s?[0oOcC][2zZ]\.?$/) || t.match(/^([.,]?\d[\d.,]*)c2$/);
     if (!m) return t;
@@ -173,7 +173,7 @@
   // The name part of an item line: before the item code / price, without leading codes and stray marks.
   function nameOf(line) {
     const t = line.split(' ');
-    const cut = t.findIndex((x, i) => i > 0 && (/^\d{4,}$/.test(x) || /^\$?\d+[.,:]\d{2}$/.test(x)));
+    const cut = t.findIndex((x, i) => i > 0 && (/^\d{4,}$/.test(x) || /^\$?[\dgq]+[.,:]\d{2}$/.test(x)));
     let n = (cut > 0 ? t.slice(0, cut) : t);
     while (n.length && /^[^A-Za-z]*$/.test(n[0])) n.shift();             // leading item code or OCR crumbs
     while (n.length > 1 && (/^[^A-Za-z]*$/.test(n[n.length - 1]) || /^[A-Za-z]$/.test(n[n.length - 1]))) n.pop(); // price, tax flag
@@ -243,7 +243,9 @@
   // its word: "stickloz" = 1 oz, "Chanal0oz" = 10 oz, "almondoz" = 4 oz.
   function joined(n) {
     if (!/[a-z]{2}/.test(n)) return n;
-    return n.replace(/([a-z]) ?I(?=k)/g, '$1l').replace(/([A-Za-z]) (?=[a-z])/g, '$1').replace(/^AZ(?=Mi)/, 'A2').replace(/[lI]0oz$/, '10oz').replace(/([a-z]{2})[lI]oz$/, '$11oz').replace(/([a-z]{3})doz$/, '$14oz');
+    return n.replace(/([a-z]) ?I(?=k)/g, '$1l').replace(/([A-Za-z]) (?=[a-z])/g, '$1').replace(/^AZ(?=Mi)/, 'A2').replace(/[lI]0oz$/, '10oz').replace(/([a-z]{2})[lI]oz$/, '$11oz').replace(/([a-z]{3})doz$/, '$14oz')
+      .replace(/([a-z])B8(?=[oO0][zZ]?$)/, '$18') // one 8 read as two
+      .replace(/(\d)[^\w\s.](?=[oO0][zZ2]$)/, '$1').replace(/([a-z]\d{1,2})[oO0][2zZ]$/, '$1oz'); // "Whole59%0z", "Whole5902"
   }
   // One reading of a receipt -> its lines as items, not yet added up (finish does that). sure: the price agrees with
   // something else printed (weight x rate, count x price, regular less saved, line less savings = "price you pay").
@@ -364,7 +366,7 @@
       // The rest of a wrapped name: "CascadianNSMxdBryCerea" + "l12oz", "Bulk Org Dk Choc" + "Espresso Beans".
       // Not when a priced weight line follows (Giant prints a weighed item's name, then "2.31 lb @ 0.59 /lb 1.36").
       const rest = tailFix(line.replace(/^[^A-Za-z0-9.]+|[^A-Za-z0-9.)]+$/g, '').replace(/^\S\s+(?=[A-Za-z0-9]{2})/, '')
-        .replace(/^([a-z]{1,2}) (?=[a-z])/, '$1').replace(/(oz) \S{1,3}$/i, '$1'));
+        .replace(/^([a-z]{1,2}) (?=[a-z])/, '$1').replace(/([oO0][zZ2]) \S{1,3}$/, '$1'));
       if (codeFirst && was && !/(^|\s)[O0CG(]G\s[A-Z]/.test(line) && !CODE_FIRST.test(line) && !PRICE_END.test(U) && /[A-Za-z]/.test(rest) && /^[A-Za-z0-9.,'\/() -]+$/.test(rest)
         && !(body[i + 1] && /\bLBS?\b\s*@/i.test(body[i + 1]) && PRICE_END.test(body[i + 1].toUpperCase()))) {
         const it = last(), tail = it.base.split(' ').pop();
@@ -389,7 +391,7 @@
       pending = /^[A-Z0-9 %&/'.-]{4,}$/.test(U) && !/\d{3,}/.test(U) ? line : null;
       blk = false;
     }
-    for (const it of items) { it.size = sizeOf(it.base); delete it.multiOk; delete it.base; }
+    for (const it of items) { it.size = sizeOf(it.base); it.vague = /[SBbh][\d.]*[oO0][zZ]\.?$/.test(it.base); delete it.multiOk; delete it.base; }
     return { date: parseDate(text), store: storeOf(lines.slice(0, Math.max(0, start - 1)).slice(0, 6)), items, ...sums(lines) };
   }
   // What the receipt says it all came to: the amount on most of its total and payment lines, and the part of it that
@@ -420,7 +422,7 @@
     // Same product twice on a receipt (scanned two at a time): one row with the count added up.
     const merged = [];
     for (const it of items) {
-      delete it.sure; delete it.cost; delete it.pay;
+      delete it.sure; delete it.vague; delete it.cost; delete it.pay;
       const same = merged.find((m) => m.name === it.name);
       if (same && /^\d*$/.test(same.qty) && /^\d*$/.test(it.qty)) {
         same.qty = String((Number(same.qty) || 1) + (Number(it.qty) || 1));
@@ -479,7 +481,7 @@
       const prices = vote(v.flatMap((x) => [[x.price, x.sure ? 3 : 1], [x.cost, v.filter((y) => y.cost === x.cost).length > 1 ? 1.5 : 0.9], [x.pay, 0.9]]));
       const held = v.some((x) => x.sure && x.price === prices[0][0]) || v.filter((x) => x.cost === (prices[0] || [])[0]).length > 1; // not the total's to change
       const names = vote(v.map((x) => [x.name, 1 + 2 * wordy(x.name) + 0.4 * x.name.split(' ').length * wordy(x.name)])), best = v.find((x) => x.name === names[0][0]);
-      const it = { name: best.name, raw: best.raw, qty: (vote(v.map((x) => [x.qty || '1', x.sure ? 3 : /lb|kg/.test(x.qty) ? 2 : 1]))[0] || [''])[0], size: (vote(v.map((x) => [x.size, 1]))[0] || [''])[0] };
+      const it = { name: best.name, raw: best.raw, qty: (vote(v.map((x) => [x.qty || '1', x.sure ? 3 : /lb|kg/.test(x.qty) ? 2 : 1]))[0] || [''])[0], size: (vote(v.map((x) => [x.size, x.vague ? 0.4 : 1]))[0] || [''])[0] };
       if (prices.length) it.price = prices[0][0];
       if (code) it.code = code;
       const reg = vote(v.map((x) => [x.regular > it.price ? x.regular : null, x.sure ? 3 : 1]))[0];
@@ -801,6 +803,39 @@
     }
     return { px: out, w, h };
   }
+  // A size with a digit read as a letter ("Sauceboz", "latboz"): that b is a 6 on one receipt and a 5 on another. Each
+  // such character is cut out and read again on its own with only digits allowed, at a few sizes. -> the text with digits.
+  const VAGUE = /[\dSBbh.]*[SBbh][\dSBbh.]*[oO0][zZ2]$/;
+  async function digitsAgain(worker, pic, d) {
+    let text = d.text, pos = 0, set = false;
+    const words = (d.blocks || []).flatMap((b) => b.paragraphs.flatMap((p) => p.lines.flatMap((l) => l.words)));
+    for (const w of words) {
+      const m = w.text.match(VAGUE), at = text.indexOf(w.text, pos);
+      if (at < 0) continue;
+      pos = at + w.text.length;
+      if (!m || w.text.length < 4 || w.symbols.length !== w.text.length || /[a-z]B8[oO0][zZ2]$/.test(w.text)) continue;
+      let out = w.text;
+      for (let i = m.index; i < w.text.length - 2; i++) {
+        if (!/[SBbh]/.test(w.text[i])) continue;
+        if (!set) { await worker.setParameters({ tessedit_pageseg_mode: '10', tessedit_char_whitelist: '0123456789' }); set = true; }
+        const b = w.symbols[i].bbox, votes = [];
+        for (const room of [2, 4]) for (const k of [1, 1.6]) {
+          const cw = b.x1 - b.x0 + 2 * room, ch = b.y1 - b.y0 + 2 * room, c = document.createElement('canvas');
+          c.width = Math.round(cw * k) + 48; c.height = Math.round(ch * k) + 48;
+          const g = c.getContext('2d');
+          g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+          g.drawImage(pic, b.x0 - room, b.y0 - room, cw, ch, 24, 24, cw * k, ch * k);
+          const r = (await worker.recognize(c)).data, t = r.text.trim();
+          if (/^\d$/.test(t)) votes.push([t, r.confidence]);
+        }
+        const best = vote(votes)[0];
+        if (best && best[1] >= 35) out = out.slice(0, i) + best[0] + out.slice(i + 1);
+      }
+      text = text.slice(0, at) + out + text.slice(pos);
+    }
+    if (set) await worker.setParameters({ tessedit_char_whitelist: '' });
+    return text;
+  }
   // The ways a receipt is read, best first: [width, black and white, page mode]. Three always; the
   // fourth when the prices don't come to the printed total.
   const READINGS = [[1300, true, '4'], [1300, false, '6'], [900, true, '4'], [1100, true, '4']];
@@ -856,7 +891,9 @@
         if (was !== width) { flat = flatten(cutOut(bmp, box, up.q, width)); was = width; }
         const pic = { ...flat, px: new Uint8ClampedArray(flat.px) };
         if (bw) binarize(pic.px, pic.w, pic.h);
-        texts.push((await read(asCanvas(pic), mode, 0.2 + i * 0.2, 0.2)).text);
+        const shot = asCanvas(pic), d = await read(shot, mode, 0.2 + i * 0.2, 0.2, { text: true, blocks: true });
+        span = 0;
+        texts.push(await digitsAgain(worker, shot, d));
         r = readTexts(texts);
         if (i >= 2 && r.adds) break;
       }

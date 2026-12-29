@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-29: Receipts: package sizes
+
+- Sizes read right much more often: an 8 oz yogurt no longer comes out as 88 oz, a 24 oz loaf as 4 oz.
+- A digit that looks like a letter ("Sauceboz") is cut out of the picture and read again on its own, digits only.
+- On the three receipts that print sizes, all 23 came out right, up from 19. Cache v171, no server change.
+
 ## 2026-12-29: Receipts read much better
 
 - A receipt can be photographed any way up, upside down too. Before, an upside-down one read as gibberish items.

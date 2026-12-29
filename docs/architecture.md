@@ -363,7 +363,7 @@ brightness, since paper on a dark table is dark on average). Labels and lists us
 back thin tries the other turns). A receipt photo has its own way, `readReceipt`: `paperBox` finds the paper (largest patch bright in its
 darkest colour), a small look each way round picks the turn (`textScore` over words Tesseract is sure of only: upside-down print
 reads as long gibberish) and trims glare at the sides, `cutOut` enlarges, `flatten` straightens curled rows (upright strips slid until
-their text rows meet), then `READINGS` (three widths/modes, a fourth when the prices don't come to the total). `readTexts` parses
+their text rows meet), then `READINGS` (three widths/modes, a fourth when the prices don't come to the total). After each, `digitsAgain` cuts a size's digit that came out as a letter (`VAGUE`: "Sauceboz") out of the picture and reads it alone, digits only; one that stays unclear counts less in the vote. `readTexts` parses
 each text (`parseLines`), pairs their lines up in order and votes per field (`combine`); prices that agree with another printed fact
 (`sure`, `cost` = weight x rate, `pay` = "price you pay") and codes that pass their check digit weigh more. `settle` may take one other
 reading of one price when that makes the total. `adds` (shown in the review sheet) = prices + tax/round-up = the printed total; it never

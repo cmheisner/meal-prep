@@ -79,6 +79,15 @@ same('an unread price stays empty', [gone.items[4].price ?? null, gone.adds], [n
 same('a weight does not land on a packaged item above', R.parseReceipt(swap(COOP, ['0G Bananas Yel low 1.06 E\n', ''], ['01041 Bulk Org Dk Choc 11.07 E\n: Espresso Beans\n0.41 Ib @ $26.99/1b\n20% OFF 2.21\n', ''])).items[1].qty, '1 × 8 oz each');
 same('nothing read', R.readTexts(['', '']).items, []);
 
+// ---- sizes, with the digits or the "oz" misread
+const sized = (...lines) => R.parseReceipt(swap(COOP, ['012345678905 HillsideButterSticksS 4.49 E\nltd8oz', lines.join('\n')])).items[1].qty;
+same('8 read as B8', sized('012345678905 HillsideYogurtVanillaB8o 4.49 E', 'z'), '1 × 8 oz each');
+same('a stray mark after the size', sized('012345678905 HillsideSourdoughSand 4.49 E', 'wichBread240z k'), '1 × 24 oz each');
+same('oz read as 02', sized('012345678905 HillsideMilkWhole5902 4.49 E'), '1 × 59 oz each');
+same('a mark inside the size', sized('012345678905 HillsideMilkWhole59%0z 4.49 E'), '1 × 59 oz each');
+const sauce = (end) => swap(COOP, ['ltd8oz', end]);
+same('a clear digit beats two unclear ones', R.readTexts([sauce('ltdboz'), sauce('ltdboz'), sauce('ltd6oz')]).items[1].qty, '1 × 6 oz each');
+
 // ---- ordinary groceries aren't "corrected" into other words
 for (const w of ['Mint', 'Tacos', 'Mayo', 'Masa', 'Plate', 'Bakery Bread', 'Glue', 'Donuts', 'Bin Bags']) same(`list: ${w}`, R.parseList(w), [w]);
 for (const w of ['MINT', 'TACOS', 'DATES', 'PLATES', 'CURRY']) same(`receipt: ${w}`, R.cleanName(w), w.toLowerCase());
