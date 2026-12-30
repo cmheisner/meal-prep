@@ -1,10 +1,10 @@
-"""Delete my account: check that nothing of the person (or of a household nobody is left in) stays behind, and that
-nobody else's data changes more than it has to.
+"""Delete my account, and the owner removing a household: check that nothing of the person (or of the household) stays
+behind but what is meant to, and that nobody else's data changes more than it has to.
 
     venv\\Scripts\\python.exe tools\\delete_check.py <empty scratch folder> [port, default 8772]
 
 It starts its own server (tools/scratch_server.py), fills *every* table that has a person, account or household column
-for each household, points other households' rows at the ones that will be deleted, deletes accounts through the API and
+for each household, points other households' rows at the ones that will be deleted, deletes through the API and
 compares the whole database before and after. The tables and columns come from the schema, not from a list: a new table
 is filled and checked by itself, and a new column that could name someone or point at something stops the check until
 it is added to POINTS or KNOWN below.
@@ -217,7 +217,7 @@ def compare(what, before, after, pts, victim_ids, removed_ok, changed_ok):
     return gone
 
 
-def clean(what, s, victim: World, erased_household, marks):
+def clean(what, s, victim: World, erased_household, marks, account_goes=True):
     """Nothing of the victim anywhere: rows, dangling pointers, text, raw bytes of the file, photo files."""
     con = s.db()
     pts = pointers(con)
@@ -226,7 +226,8 @@ def clean(what, s, victim: World, erased_household, marks):
         for r in con.execute(f"SELECT * FROM {t} WHERE {c} IS NOT NULL AND {c} NOT IN (SELECT {key} FROM {target})"):
             if (t, c) not in LOOSE:
                 bad(f"{what}: {t}.{c} points at a {target} row that doesn't exist: {dict(r)}")
-    ids = {"profiles": victim.pid, "accounts": victim.aid, **({"households": victim.hid} if erased_household else {})}
+    ids = {"profiles": victim.pid, **({"accounts": victim.aid} if account_goes else {}),
+           **({"households": victim.hid} if erased_household else {})}
     for (t, c), (target, _) in pts.items():
         if target in ids and con.execute(f"SELECT 1 FROM {t} WHERE {c}=?", (ids[target],)).fetchone():
             bad(f"{what}: {t}.{c} still names them")
@@ -260,6 +261,8 @@ def clean(what, s, victim: World, erased_household, marks):
         for m in marks:
             if m.encode() in b:
                 bad(f"{what}: a photo file with '{m}' is still there")
+    if not account_goes:
+        return
     log = (s.folder / "mail.log").read_text(encoding="utf-8") if (s.folder / "mail.log").exists() else ""
     if victim.email in log:
         bad(f"{what}: mail.log still has their address")
@@ -551,6 +554,223 @@ def household_goes(s, other: World, sharing: bool):
     same("food it put in the owner's kitchen stays there", any(f["name"] == "Zzkeepme" for f in s.ok("GET", "/api/fridge", tok=OWNER)), True)
 
 
+def remark(con, t, where, args, old, new):
+    """Other text in the rows of t that are meant to stay."""
+    for c in cols(con, t):
+        if c["type"] == "TEXT":
+            con.execute(f"UPDATE {t} SET {c['name']}=replace({c['name']}, ?, ?) WHERE {where} AND {c['name']} LIKE ?", (old, new, *args, f"%{old}%"))
+
+
+def owner_removes(s, other: World):
+    """The owner removes a household in Settings: all of it goes, except its recipes others have planned or copied."""
+    print("The owner removes a household", flush=True)
+    r = World(s, s.household("rob@example.com", "MARKREMname", household_name="MARKREM home"), "MARKREM")
+    u = World(s, s.household("uma@example.com", "Uma"), "USERS")
+    dot = World(s, s.household("dot@example.com", "Dot"), "DOTS")
+    mia = World(s, s.join(OWNER, "mia@example.com", "Mia"), "MIAS")  # in the owner's household, but not the owner
+    op, pin = s.op, {"pin": "1234"}
+    s.ok("POST", f"/api/households/{r.hid}/sharing", {**pin, "share": {"grocery": True, "recipes": True}}, OWNER)
+    tomorrow = (date.today() + timedelta(days=1)).isoformat()
+    con = s.db()
+    with con:
+        kid = con.execute("INSERT INTO profiles(name, household_id) VALUES('MARKREMkid', ?)", (r.hid,)).lastrowid
+        fill(con, s, r)
+        fill(con, s, u)
+        r.ids["fridge"] = make(con, s, "fridge", r)
+        # the recipe everything of Uma's points at (cross) is one that stays; the account stays too
+        for t, c in (("recipes", "id"), ("ingredients", "recipe_id"), ("steps", "recipe_id")):
+            remark(con, t, f"{c}=?", (r.ids["recipes"],), "MARKREM", "KEPTREC")
+        con.execute("UPDATE recipes SET library=1 WHERE id=?", (r.ids["recipes"],))  # how Uma could see it
+        cross(con, s, u, r)
+        for t in tables(con):
+            have = {c["name"] for c in cols(con, t)}
+            if t != "accounts" and "account_id" in have and not have & {"household_id", "profile_id"}:
+                remark(con, t, "account_id=?", (r.aid,), "MARKREM", "KEPTACC")
+        make(con, s, "invites", other, account_id=None, profile_id=None, made_by=r.pid, used_at="2026-01-01T00:00:00")
+        con.execute("INSERT INTO rate_limits VALUES(?, 1e12)", (f"scan-hh:{r.hid}",))
+        con.execute("INSERT INTO rate_limits VALUES(?, 1e12)", (f"place-me:{r.pid}",))
+        con.execute("INSERT INTO rate_limits VALUES(?, 1e12)", (f"place-me:{r.pid}7",))
+    con.close()
+
+    food = {"serving": "1 cup (100 g)", "serving_g": 100, "kcal": 100, "protein_g": 1, "carbs_g": 1, "fat_g": 1}
+    wheat = s.ok("POST", "/api/foods", {"name": "zzwheatling", "shared": True, **food}, OWNER)["id"]
+    s.ok("PUT", f"/api/foods/{wheat}", {"name": "zzwheatling", **food, "kcal": 900}, r.tok)  # their own version of it goes with them
+
+    def recipe(title, library=True):
+        rid = s.ok("POST", "/api/recipes", {"title": title, "servings": 2, "ingredients": [
+            {"item": "zzwheatling", "qty": "200", "unit": "g"}, {"item": "zzremsugar", "qty": "1", "unit": "cup"}],
+            "steps": [{"text": "Stir it"}]}, r.tok)["id"]
+        if library:  # so that other households see it
+            s.ok("PUT", f"/api/recipes/{rid}", {"library": True}, OWNER)
+        return rid
+
+    planned, daily, copied, owners = (recipe(f"KEPTREC {x}") for x in ("planned", "daily", "copied", "owners"))
+    logged, starred = recipe("KEPTNAME logged"), recipe("MARKREM starred")
+    private = recipe("MARKREM private", library=False)
+    s.ok("POST", "/api/plan", {"date": tomorrow, "recipe_id": planned, "servings": 1, "slot": "Lunch"}, other.tok)
+    s.ok("POST", "/api/plan", {"date": date.today().isoformat(), "recipe_id": daily, "servings": 1, "repeat": "daily", "shop": False}, u.tok)
+    copy = s.ok("POST", f"/api/recipes/{copied}/copy", tok=other.tok)["id"]
+    s.ok("POST", "/api/plan", {"date": tomorrow, "recipe_id": owners, "servings": 1, "shop": False}, OWNER)
+    eaten = {who: s.ok("POST", "/api/diary", {"date": "2026-02-02", "recipe_id": rid, "servings": 1, "kcal": 100, "profile_id": w.pid}, w.tok)["id"]
+             for who, w, rid in (("logged", other, logged), ("planned", other, planned), ("owner", op, planned))}
+    s.ok("PUT", f"/api/recipes/{starred}", {"favorite": True}, other.tok)
+    # the owner's grocery list, shared: what a planned meal of theirs put there, and something they added by hand
+    s.ok("POST", "/api/plan", {"date": tomorrow, "recipe_id": private, "servings": 1}, r.tok)
+    s.ok("POST", "/api/grocery", {"name": "Zzremkeep", "qty": "1 cup"}, r.tok)
+    names = lambda: {g["name"].lower() for g in s.ok("GET", "/api/grocery", tok=OWNER)}
+    same("setup: the shared list", {"zzremsugar", "zzremkeep"} <= names(), True)
+    con = s.db()
+    with con:
+        # each recipe that stays has: their cover, a step's picture of theirs, and one found online; one also a picture of Cleo's
+        net = {}
+        for rid in (planned, daily, copied, owners, private):
+            cover = make(con, s, "photos", r, recipe_id=rid, shared=1, kind="professional")
+            con.execute("UPDATE recipes SET cover_photo_id=? WHERE id=?", (cover, rid))
+            con.execute("UPDATE steps SET photo_id=? WHERE recipe_id=?", (make(con, s, "photos", r, kind="step", recipe_id=None), rid))
+            net[rid] = make(con, s, "photos", r, household_id=None, profile_id=None, recipe_id=rid, shared=0, kind="professional",
+                            source_url="https://example.com/n", mark="MARKREMnet" if rid == private else "KEPTNET")
+            make(con, s, "photo_votes", r, photo_id=cover, subject=f"r:{rid}")
+        net_step = make(con, s, "photos", r, household_id=None, profile_id=None, recipe_id=None, kind="step", mark="KEPTNET")
+        con.execute("INSERT INTO steps(recipe_id, pos, text, photo_id) VALUES(?, 1, 'Bake it', ?)", (planned, net_step))
+    con.close()
+    pic = s.upload(other.tok, kind="personal", recipe_id=planned, shared="true")
+    s.ok("POST", f"/api/photos/{pic}/vote", tok=other.tok)
+
+    # refusals change nothing
+    s0, _ = snapshot(s)
+    path = f"/api/households/{r.hid}/delete"
+    same("only the owner, with the PIN, and never household 1", [s.call("POST", p, b, t)[0] for p, b, t in (
+        (path, pin, other.tok), (path, pin, mia.tok), (path, {"pin": "0000"}, OWNER), ("/api/households/1/delete", pin, OWNER),
+        (path, pin, OLD), (path, pin, None))], [409, 409, 401, 404, 428, 401])
+    con = s.db()
+    with con:  # something goes wrong at the very end
+        con.execute("CREATE TRIGGER boom BEFORE DELETE ON households BEGIN SELECT RAISE(ABORT, 'test'); END")
+    same("a failure at the end", s.call("POST", path, pin, OWNER)[0], 500)
+    with con:
+        con.execute("DROP TRIGGER boom")
+    con.close()
+    s1, _ = snapshot(s)
+    s0.pop("rate_limits"), s1.pop("rate_limits")
+    if s0 != s1:
+        bad("a refused or failed removal changed something")
+    same("a failed removal keeps the files", {f.name for f in (s.folder / "photos").iterdir()}, {x["filename"] for x in s1["photos"].values()})
+
+    stop, codes = threading.Event(), []
+
+    def busy():
+        while not stop.is_set():
+            codes.append(s.call("POST", "/api/diary", {"date": "2026-01-01", "text": "MARKREM late", "kcal": 1}, r.tok)[0])
+            codes.append(s.call("POST", "/api/notes", {"title": "MARKREM late", "body": "x"}, r.tok)[0])
+            try:
+                s.upload(r.tok, PNG + b"MARKREM-late", kind="meal")
+            except AssertionError:
+                pass
+    before, pts = snapshot(s)
+    th = [threading.Thread(target=busy) for _ in range(3)]
+    [t.start() for t in th]
+    got = s.call("POST", path, pin, OWNER)
+    stop.set()
+    [t.join() for t in th]
+    stay = {r.ids["recipes"], planned, daily, copied, owners}
+    same("the removal", got, (200, {"ok": True, "kept": len(stay)}))
+    after, _ = snapshot(s)
+    uses = {k for k in after["recipe_use"] if k not in before["recipe_use"]}
+    same("who can still read what", uses, {(planned, other.hid), (daily, u.hid), (owners, 1)})  # (the copied one was noted then)
+    same("and a copy counts from when it's made", (copied, other.hid) in before["recipe_use"], True)
+    for k in uses:
+        del after["recipe_use"][k]
+    compare("removed household", before, after, pts, {"households": {r.hid}, "profiles": {r.pid, kid}},
+            lambda t, x: (t == "grocery" and x["name"].lower() in ("zzremsugar", "zzwheatling")) or t == "grocery_plan" or (t == "photos" and x["id"] == net[private])
+            or (t == "photo_votes" and x["photo_id"] not in after["photos"].keys() | {pic}),
+            {"recipes": {"household_id", "library", "cover_photo_id", *(c for c in before["recipes"][(planned,)] if c.startswith("est_"))},
+             "diary": {"recipe_id", "text", "photo_id", "fridge_id", "fridge_qty", "fridge_row"}, "steps": {"photo_id"},
+             "invites": {"made_by"}, "grocery": {"recipe_id", "qty", "need"}, "fridge": {"recipe_id"}, "foods": {"copy_of"}})
+    clean("removed household", s, r, True, ["MARKREM"], account_goes=False)
+    for i in stay:
+        x = after["recipes"][(i,)]
+        same(f"{x['title']}: nobody's, and not in the library", (x["household_id"], x["library"]), (None, 0))
+    for i in (logged, starred, private):
+        same("a recipe nobody else planned or copied is gone", (i,) in after["recipes"], False)
+    d = after["diary"]
+    same("what was logged keeps its name; a link only where it still opens", [(d[(eaten[k],)]["recipe_id"], d[(eaten[k],)]["text"]) for k in eaten],
+         [(None, "KEPTNAME logged"), (planned, d[(eaten["planned"],)]["text"]), (None, "KEPTREC planned")])
+    limits = {k["key"] for k in after["rate_limits"].values()}
+    same("their counters", [f"scan-hh:{r.hid}" in limits, f"place-me:{r.pid}" in limits, f"place-me:{r.pid}7" in limits], [False, False, True])
+    same("the shared grocery list", ("zzremsugar" in names(), "zzremkeep" in names()), (False, True))
+
+    # who reads them, and who changes them
+    def reads(w):
+        ls = {x["id"]: x["mine"] for x in s.ok("GET", "/api/recipes", tok=w.tok)}
+        for i in stay:
+            same(f"{w.mark}: list and page agree", (i in ls, s.call("GET", f"/api/recipes/{i}", tok=w.tok)[0]), (i in ls, 200 if i in ls else 404))
+        return {i: ls[i] for i in stay if i in ls}
+    for again in (False, True):
+        same("reads", [reads(w) for w in (other, u, dot, mia, op)],
+             [{planned: False, copied: False}, {daily: False, r.ids["recipes"]: False}, {}, {owners: False}, {i: True for i in stay}])
+        if not again:
+            s.restart()  # a start gives nothing back to household 1
+    gone_text = {"detail": "The household that added this recipe is gone. Use Copy to make your own version."}
+    same("nobody changes one but the owner", [s.call(m, f"/api/recipes/{planned}", b, other.tok) for m, b in (("PUT", {"title": "x"}), ("DELETE", None))],
+         [(409, gone_text)] * 2)
+    same("nor a picture found for it", s.call("DELETE", f"/api/photos/{net[planned]}", tok=other.tok)[0], 404)
+    same("(not even see it, if they don't use it)", [s.call(m, f"/api/recipes/{planned}{p}", b, dot.tok)[0] for m, p, b in (
+        ("PUT", "", {"title": "x"}), ("PUT", "", {"favorite": True}), ("POST", "/copy", {}), ("DELETE", "", None))], [404] * 4)
+    page = s.ok("GET", f"/api/recipes/{planned}", tok=other.tok)
+    row = next(x for x in s.ok("GET", "/api/recipes", tok=other.tok) if x["id"] == planned)
+    same("the same calories in the list and on the page", (row["est_kcal"], page["est_kcal"], page["calc"].get("kcal")), (100, 100, 100))
+    same("which were different with their own food", before["recipes"][(planned,)]["est_kcal"], 900)
+    same("its pictures: no longer theirs; found online and Cleo's own stay", (page["cover_photo_id"], [x["photo_id"] for x in page["steps"]],
+         {x["id"] for x in page["photos"]}), (pic, [None, net_step], {net[planned], pic}))
+    same("the files", [s.call("GET", f"/api/photos/{i}/file", tok=t)[0] for i, t in (
+        (net[planned], other.tok), (net_step, other.tok), (net[planned], dot.tok), (net_step, dot.tok))], [200, 200, 404, 404])
+    same("their plan", [(p["recipe_id"], p["recipe_title"]) for p in s.ok("GET", f"/api/plan?start={tomorrow}&end={tomorrow}", tok=other.tok)
+                        if p["recipe_id"] == planned], [(planned, "KEPTREC planned")])
+    s.ok("GET", "/api/fridge", tok=u.tok)  # reads the recipes of every-day meals
+    same("the every-day meal goes on", any(p["recipe_title"] == "KEPTREC daily" for p in s.ok(
+        "GET", f"/api/plan?start={tomorrow}&end={tomorrow}", tok=u.tok)), True)
+    s.ok("PUT", f"/api/recipes/{planned}", {"title": "KEPTREC better", "ingredients": page["ingredients"], "steps": page["steps"]}, OWNER)
+    same("the owner changes one", s.ok("GET", f"/api/recipes/{planned}", tok=other.tok)["title"], "KEPTREC better")
+    s.ok("DELETE", f"/api/photos/{net_step}", tok=OWNER)
+    s.ok("POST", "/api/plan", {"date": tomorrow, "recipe_id": copied, "servings": 1, "shop": False}, OWNER)
+    same("planned by the owner: the others there read it too", sorted(reads(mia)), sorted([owners, copied]))
+
+    # the person can still sign in, and starts again with nothing
+    same("their device", s.call("GET", "/api/profiles", tok=r.tok), (412, {"detail": "no_household"}))
+    tok = s.ok("POST", "/api/auth/login", {"email": r.email, "password": PASSWORD})["token"]
+    new = s.ok("POST", "/api/household", {"name": "Rob"}, tok)
+    same("a new household, empty", (new["household"]["id"] != r.hid, s.ok("GET", "/api/notes", tok=tok), s.ok("GET", "/api/fridge", tok=tok)), (True, [], []))
+
+    # the last one who uses a recipe goes: so does the recipe
+    files = lambda ids: [(s.folder / "photos" / before["photos"][(i,)]["filename"]).exists() for i in ids]
+    same("found pictures are there", files([net[daily], net[copied]]), [True, True])
+    s.ok("POST", "/api/auth/delete", {"password": PASSWORD, "erase_household": True}, u.tok)
+    con = s.db()
+    left = lambda: {x[0] for x in con.execute("SELECT id FROM recipes WHERE household_id IS NULL")}
+    same("used by nobody any more", left(), {planned, copied, owners})
+    same("with its picture", files([net[daily], net[copied]]), [False, True])
+    s.ok("DELETE", f"/api/recipes/{copied}", tok=OWNER)
+    same("the owner deletes one, with its picture", (left(), files([net[copied]])), ({planned, owners}, [False]))
+    same("Cleo's copy of it stays", s.call("GET", f"/api/recipes/{copy}", tok=other.tok)[0], 200)
+    s.ok("PUT", f"/api/recipes/{owners}", {"library": True}, OWNER)
+    same("one in the starter library is everyone's", s.call("GET", f"/api/recipes/{owners}", tok=dot.tok)[0], 200)
+
+    # not the household the owner's account is in; and again after an older backup was put back, as docs/setup.md says
+    s.restart(OPERATOR_EMAILS=f"{op.email},{dot.email}")
+    same("the owner's own", s.call("POST", f"/api/households/{dot.hid}/delete", pin, OWNER)[0], 409)
+    s.stop()
+    s.env["OPERATOR_EMAILS"] = op.email
+    x = subprocess.run([sys.executable, "-c", f"from server.app import _remove_household; _remove_household({dot.hid})"], cwd=ROOT,
+                       env=s.env, capture_output=True, text=True, **QUIET)
+    same("removed again by the owner", (x.returncode, f"household {dot.hid} removed" in x.stdout), (0, True))
+    s.start()
+    same("gone, the account not", [con.execute(f"SELECT COUNT(*) FROM {t} WHERE id=?", (i,)).fetchone()[0] for t, i in (
+        ("households", dot.hid), ("profiles", dot.pid), ("accounts", dot.aid))], [0, 0, 1])
+    same("the library recipe is still there", (owners in left(), planned in left()), (True, True))
+    con.close()
+    for w in (mia, dot):
+        same("cleaning up", s.call("POST", "/api/auth/delete", {"password": PASSWORD}, w.tok)[0], 200)
+
+
 def owners_household(s, other: World):
     """Household 1: the operator can't go, a member can, and it can't be emptied."""
     print("The owner's household", flush=True)
@@ -630,6 +850,7 @@ def main():
         member_leaves(s, other)
         household_goes(s, other, sharing=False)
         household_goes(s, other, sharing=True)
+        owner_removes(s, other)
         owners_household(s, other)
         odd_cases(s)
     sys.exit(report(problems, "Nothing of them is left, and nobody else's data changed more than it had to."))

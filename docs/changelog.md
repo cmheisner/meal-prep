@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-12-29: Only the email sign-in, and removing a household
+
+- The old sign-in (a household key in the invite link, then a name and password) is gone from the app and the server. Everyone signs in with an email and password.
+- A device that still had it opens on the sign-in page, which says that signing in with just a name has ended and that nothing is lost. An old invite link says that it is an old one. On a device that is signed in, an old link does nothing.
+- Settings → **Invite someone**: one kind of link, with a code that works once for 7 days. No key is in it.
+- Manage households: **New invite link** is only there until someone in that household can sign in; they then invite the rest themselves.
+- A new server: the first account is the owner's (the email in `OPERATOR_EMAILS`), confirmed with a code. No key, no list of people in `.env`.
+- Locked out and no mail? On the PC, `tools\set_password.py you@example.com` sets a new password. See docs/setup.md, 4.
+- At the first start the server clears what the old sign-in had stored: password hashes of names, key hashes and sign-in tokens. Accounts, sign-ins, diaries and everything else stay as they are.
+- `API_KEY`, `LEGACY_AUTH` and `DEFAULT_PROFILES` in `.env` do nothing any more and can go.
+- **Remove** a household now deletes its recipes and photos too. Before, they became yours. Recipes that another household has planned or copied stay for those who use them, without the removed household's photos; only the owner can change them.
+- Before removing, the app says what goes and what stays. The people keep their email sign-in and can join or start another household.
+- Fixed: Settings opened straight from a bookmark didn't show your account until you went to another page. "Forgot your password?" no longer shows while making a new account.
+- Tools: `scratch_server.py` runs a test server to try by hand; the new `sign_in_check.py` takes over from `legacy_check.py` and `legacy_off_check.py`; `delete_check.py` also removes households.
+- Cache v175. Server change: pull and restart `MealPrepAPI`.
+
 ## 2026-12-29: Coffee drinks (data only)
 
 - 31 coffee drinks added to the starter library, hot and iced, with exact amounts: espresso, latte, cappuccino, cold brew and more.

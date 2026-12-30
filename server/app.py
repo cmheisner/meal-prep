@@ -227,6 +227,12 @@ CREATE TABLE IF NOT EXISTS recipe_fav (
   household_id INTEGER NOT NULL, recipe_id INTEGER NOT NULL REFERENCES recipes(id) ON DELETE CASCADE,
   PRIMARY KEY (household_id, recipe_id)
 );
+-- A household uses a recipe that isn't its own: it copied it, or the household that added it was removed while this one had it
+-- planned. A recipe whose household is gone (recipes.household_id NULL) can be read by the households listed here (_rvis).
+CREATE TABLE IF NOT EXISTS recipe_use (
+  recipe_id INTEGER NOT NULL REFERENCES recipes(id) ON DELETE CASCADE,
+  household_id INTEGER NOT NULL REFERENCES households(id) ON DELETE CASCADE, PRIMARY KEY (recipe_id, household_id)
+);
 -- A person's usual changes to a recipe (no bacon, light mayo): JSON like diary.mods (see _parse_mods).
 CREATE TABLE IF NOT EXISTS recipe_usual (
   profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
@@ -857,7 +863,8 @@ def _update(con, table: str, id_: int, data: dict) -> None:
     sets = ",".join(f"{k}=?" for k in data)
     if table == "recipes":
         g = rgroup()
-        cur = con.execute(f"UPDATE {table} SET {sets} WHERE id=? AND household_id IN ({_in(g)})", [*data.values(), id_, *g])
+        cur = con.execute(f"UPDATE {table} SET {sets} WHERE id=? AND (household_id IN ({_in(g)}) OR household_id IS NULL AND ?)",
+                          [*data.values(), id_, *g, int(_library_keeper())])
     elif table in HH_TABLES:
         cur = con.execute(f"UPDATE {table} SET {sets} WHERE id=? AND household_id=?",
                           [*data.values(), id_, _scope_of(table)])
@@ -876,9 +883,16 @@ def _own(con, table: str, id_, what: str = "item") -> dict:
 
 
 def _rvis(alias: str = "r") -> tuple[str, tuple]:
-    """SQL (and its arguments) for the recipes this request may see: the starter library, and its own group's."""
+    """SQL (and its arguments) for the recipes this request may see: the starter library, its own group's, and of those
+    whose household was removed (household_id NULL) the ones its household uses (the operator: all of them)."""
     g = rgroup()
-    return f"({alias}.library=1 OR {alias}.household_id IN ({_in(g)}))", g
+    return (f"({alias}.library=1 OR {alias}.household_id IN ({_in(g)}) OR ({alias}.household_id IS NULL AND "
+            f"(? OR {alias}.id IN (SELECT recipe_id FROM recipe_use WHERE household_id=?))))", (*g, int(_library_keeper()), hh()))
+
+
+def _may_change(owner: Optional[int]) -> bool:
+    """May this request change the recipes of household `owner`? Its own group's; those of a removed one (None) only the operator."""
+    return _library_keeper() if owner is None else owner in rgroup()
 
 
 def _library_keeper() -> bool:
@@ -900,9 +914,16 @@ def _own_recipe(con, rid: int) -> dict:
     r = _seen_recipe(con, rid)
     if not r:
         raise HTTPException(404, "recipe not found")
-    if r["household_id"] not in rgroup():
-        raise HTTPException(409, "This recipe belongs to another household. Use Copy to make your own version.")
+    if not _may_change(r["household_id"]):
+        raise HTTPException(409, "This recipe belongs to another household. Use Copy to make your own version."
+                            if r["household_id"] else "The household that added this recipe is gone. Use Copy to make your own version.")
     return r
+
+
+def _uses(con, r: dict) -> None:
+    """This household uses recipe r of another one: it can still read it when that household is removed (household_delete)."""
+    if r["household_id"] not in (1, hh()):  # (household 1 never is)
+        con.execute("INSERT OR IGNORE INTO recipe_use(recipe_id, household_id) VALUES(?,?)", (r["id"], hh()))
 
 
 # Photos: household_id NULL = found online, shared=1 = its household shares it with everyone.
@@ -1814,16 +1835,51 @@ def _erase_person(con, pid: int) -> tuple[list[str], set]:
     return files, recount | more
 
 
+RECIPE_USERS = ("(SELECT recipe_id, household_id FROM recipe_use UNION SELECT recipe_id, household_id FROM plan WHERE recipe_id "
+                "IS NOT NULL UNION SELECT recipe_id, household_id FROM plan_repeat)")
+
+
+def _online_of(con, recipes: str) -> list:
+    """The photos found online for these recipes (json ids), which are deleted next: the ones to delete with them. One that
+    another recipe (a copy) also has as its cover stays, with that recipe."""
+    online = json.dumps(_ids(con, f"SELECT id FROM photos WHERE household_id IS NULL AND recipe_id {IN_LIST}", (recipes,)))
+    con.execute(f"DELETE FROM photo_votes WHERE photo_id {IN_LIST}", (online,))
+    con.execute("UPDATE photos SET recipe_id=(SELECT MIN(r.id) FROM recipes r WHERE r.cover_photo_id=photos.id "
+                f"AND r.id NOT {IN_LIST}) WHERE id {IN_LIST}", (recipes, online))
+    return _ids(con, f"SELECT id FROM photos WHERE id {IN_LIST} AND recipe_id IS NULL", (online,))
+
+
+def _keep_used_recipes(con, hid: int) -> list:
+    """Recipes of a household that is being removed which another household has planned or copied: they stay, belong to nobody
+    (household_id NULL), and those households can still read them (recipe_use, _rvis). Returns their ids."""
+    kept = _ids(con, f"SELECT id FROM recipes WHERE household_id=?1 AND id IN "
+                     f"(SELECT recipe_id FROM {RECIPE_USERS} WHERE household_id<>?1)", (hid,))
+    a = json.dumps(kept)
+    con.execute(f"INSERT OR IGNORE INTO recipe_use(recipe_id, household_id) SELECT recipe_id, household_id FROM {RECIPE_USERS} "
+                f"WHERE household_id<>? AND recipe_id {IN_LIST}", (hid, a))
+    con.execute(f"UPDATE recipes SET household_id=NULL, library=0 WHERE id {IN_LIST}", (a,))
+    # A household that only logged one can't open it any more: its diary keeps the name, as with the ones that go.
+    con.execute("UPDATE diary SET text=CASE WHEN COALESCE(text,'')='' THEN (SELECT r.title FROM recipes r WHERE "
+                f"r.id=diary.recipe_id) ELSE text END, recipe_id=NULL WHERE recipe_id {IN_LIST} AND NOT EXISTS "
+                "(SELECT 1 FROM recipe_use u JOIN profiles p ON p.household_id=u.household_id "
+                "WHERE u.recipe_id=diary.recipe_id AND p.id=diary.profile_id)", (a,))
+    return kept
+
+
 def _erase_household(con, hid: int) -> tuple[list[str], set]:
-    """A household nobody can sign in to any more: its people, everything it has, its recipes and photos."""
+    """A household and all that is its: people, kitchen, lists, plan, notes, foods, recipes and photos."""
     if hid == 1:
         raise RuntimeError("household 1 is never erased")
     h = one(con.execute("SELECT share_grocery FROM households WHERE id=?", (hid,)))
     if h["share_grocery"]:  # its planned meals are off: what they put on the owner's list comes off it (as delete_plan)
+        was = _SCOPE.set(_scope_for(hid))  # for _unshop: the grocery list its meals went on
         for i in _ids(con, "SELECT id FROM plan WHERE household_id=? AND made_at IS NULL", (hid,)):
             _unshop(con, i)
+        _SCOPE.reset(was)
     people = "(SELECT id FROM profiles WHERE household_id=?)"
-    mine = json.dumps(_ids(con, "SELECT id FROM recipes WHERE household_id=?", (hid,)))
+    # Its recipes, and those of households removed before that only this one still used.
+    mine = json.dumps(_ids(con, "SELECT id FROM recipes WHERE household_id=?1 OR (household_id IS NULL AND library=0 AND id NOT IN "
+                                f"(SELECT recipe_id FROM {RECIPE_USERS} WHERE household_id<>?1))", (hid,)))
     # Other households' rows about its recipes stay as plain text. repeat_id too, or _repeats_due would wait for these for ever.
     con.execute("UPDATE plan SET note=(SELECT r.title FROM recipes r WHERE r.id=plan.recipe_id) || "
                 "CASE WHEN COALESCE(note,'')='' THEN '' ELSE ': ' || note END, recipe_id=NULL, repeat_id=NULL "
@@ -1846,22 +1902,55 @@ def _erase_household(con, hid: int) -> tuple[list[str], set]:
     for pid in _ids(con, "SELECT id FROM profiles WHERE household_id=?", (hid,)):
         f, r = _erase_person(con, pid)
         files, recount = files + f, recount | r
-    # Its own photos, and those found online for its recipes, except one another household's recipe (a copy) also shows:
-    # that stays, with that recipe.
-    online = (json.dumps(_ids(con, f"SELECT id FROM photos WHERE household_id IS NULL AND recipe_id {IN_LIST}", (mine,))),)
-    con.execute(f"DELETE FROM photo_votes WHERE photo_id {IN_LIST}", online)
-    con.execute("UPDATE photos SET recipe_id=(SELECT MIN(r.id) FROM recipes r WHERE r.cover_photo_id=photos.id "
-                f"AND r.household_id IS NOT ?) WHERE id {IN_LIST}", (hid, *online))
-    steps = "SELECT s.photo_id FROM steps s JOIN recipes r ON r.id=s.recipe_id WHERE s.photo_id IS NOT NULL AND r.household_id"
+    # Its own photos, and those found online for its recipes and their steps, unless another recipe shows them too.
+    steps = "SELECT photo_id FROM steps WHERE photo_id IS NOT NULL AND recipe_id"
     f, r = _erase_photos(con, [
-        *_ids(con, "SELECT id FROM photos WHERE household_id=?", (hid,)),
-        *_ids(con, f"SELECT id FROM photos WHERE id {IN_LIST} AND recipe_id IS NULL", online),
-        *_ids(con, f"SELECT id FROM photos WHERE household_id IS NULL AND kind='step' AND id IN ({steps}=?1) "
-                   f"AND id NOT IN ({steps} IS NOT ?1)", (hid,))])
+        *_ids(con, "SELECT id FROM photos WHERE household_id=?", (hid,)), *_online_of(con, mine),
+        *_ids(con, f"SELECT id FROM photos WHERE household_id IS NULL AND kind='step' AND id IN ({steps} {IN_LIST}) "
+                   f"AND id NOT IN ({steps} NOT {IN_LIST})", (mine, mine))])
+    con.execute(f"DELETE FROM recipes WHERE id {IN_LIST}", (mine,))
     for t in _tables_with(con, "household_id"):
         con.execute(f"DELETE FROM {t} WHERE household_id=?", (hid,))
     con.execute("DELETE FROM households WHERE id=?", (hid,))
     return files + f, recount | r
+
+
+def _erased(files: list[str]) -> None:
+    """After the commit: the photo files, and nothing of it left readable in the write-ahead log."""
+    _unlink_photos(files)
+    try:
+        con = connect()
+        con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        con.close()
+    except sqlite3.Error:
+        pass
+
+
+def _remove_household(hid: int) -> int:
+    """The owner removes a household (Settings, or again after an older backup was put back, docs/setup.md): all of it goes,
+    except recipes other households use. Its people's accounts stay: they can join or start another. Returns how many recipes stay."""
+    with db(True) as con:
+        _other_household(con, hid)
+        people = [str(i) for i in _ids(con, "SELECT id FROM profiles WHERE household_id=?", (hid,))]
+        if one(con.execute("SELECT a.id FROM accounts a JOIN profiles p ON p.account_id=a.id WHERE p.household_id=? AND "
+                           f"a.email {IN_LIST}", (hid, json.dumps(sorted(OPERATOR_EMAILS))))):
+            raise HTTPException(409, "The account that runs this Meal Prep server is in that household, so it can't be removed.")
+        kept = _keep_used_recipes(con, hid)
+        files, recount = _erase_household(con, hid)  # with its own pictures of the kept ones
+        for rid in recount | set(kept):
+            _recompute_cover(con, rid)
+        for (k,) in con.execute("SELECT DISTINCT key FROM rate_limits").fetchall():
+            kind, _, who = k.partition(":")
+            if kind.endswith("-hh") and who == str(hid) or kind.endswith("-me") and who in people:
+                con.execute("DELETE FROM rate_limits WHERE key=?", (k,))
+    _erased(files)
+    print(f"[{now()}] household {hid} removed: people {', '.join(people) or '-'}, recipes kept for others {len(kept)}", flush=True)
+    for rid in kept:  # worked out without the foods that were only its own
+        try:
+            save_estimate(rid)
+        except Exception as e:  # only the number in the lists: opening the recipe works it out too
+            print(f"estimate for recipe {rid}: {e}", flush=True)
+    return len(kept)
 
 
 @app.get("/api/auth/delete", dependencies=auth_account, summary="What deleting your account would take with it")
@@ -1902,7 +1991,6 @@ def _delete_account(aid: int, pass_hash: Optional[str] = None, erase_household: 
             raise HTTPException(409, "Your household changed just now. Look again at what will be deleted.")
         pid, hid = (w["person"] or {}).get("id"), (w["household"] or {}).get("id")
         if pid:
-            _SCOPE.set(_scope_for(hid))  # for _unshop: the grocery list its meals went on
             files, recount = _erase_household(con, hid) if w["erases_household"] else _erase_person(con, pid)
             for rid in recount:
                 _recompute_cover(con, rid)
@@ -1919,14 +2007,8 @@ def _delete_account(aid: int, pass_hash: Optional[str] = None, erase_household: 
                     or kind.endswith("-email") and who == a["email"] or pid and kind.endswith("-me") and who == str(pid)
                     or w["erases_household"] and kind.endswith("-hh") and who == str(hid)):
                 con.execute("DELETE FROM rate_limits WHERE key=?", (k,))
-    _unlink_photos(files)
     mailer.forget(a["email"], DATA_DIR)
-    try:  # don't leave the old pages in the write-ahead log until it happens to be overwritten
-        con = connect()
-        con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-        con.close()
-    except sqlite3.Error:
-        pass
+    _erased(files)
     # Numbers only: whoever puts back an older backup finds here which accounts to delete again (docs/setup.md).
     print(f"[{now()}] account {aid} deleted: person {pid or '-'}, household {hid or '-'}"
           f"{' erased' if w['erases_household'] else ''}", flush=True)
@@ -2244,7 +2326,7 @@ def _full_recipe(con, rid: int) -> dict:
     if _HH.get() is not None:  # a request (background estimates only need the ingredients)
         pv, pa = _pvis()
         r["photos"] = rows(con.execute(f"SELECT * FROM photos p WHERE recipe_id=? AND {pv} ORDER BY id", (rid, *pa)))
-        r["mine"] = r["household_id"] in rgroup()
+        r["mine"] = _may_change(r["household_id"])
         r["favorite"] = int(bool(con.execute("SELECT 1 FROM recipe_fav WHERE household_id=? AND recipe_id=?",
                                              (rh(), rid)).fetchone()))
     return r
@@ -2278,7 +2360,7 @@ def list_recipes(q: str = "", category: str = ""):
     with db() as con:
         out, favs = rows(con.execute(sql, args)), _favs(con)
     for r in out:
-        r["favorite"], r["mine"] = int(r["id"] in favs), r["household_id"] in rgroup()
+        r["favorite"], r["mine"] = int(r["id"] in favs), _may_change(r["household_id"])
         with_estimate(r)
     out.sort(key=lambda r: -r["favorite"])  # stable: favourites first, then by title
     return out
@@ -2362,6 +2444,7 @@ def copy_recipe(rid: int):
             data["title"] = f"{r['title']} (my version)"
         data["created_at"] = data["updated_at"] = now()
         new = _insert(con, "recipes", data)
+        _uses(con, r)
         _recipe_children(con, new, {"ingredients": r["ingredients"], "steps": r["steps"]})
         for k in EST_COLS.values():
             con.execute(f"UPDATE recipes SET {k}=? WHERE id=?", (r.get(k), new))
@@ -2374,11 +2457,14 @@ def delete_recipe(rid: int):
         r = _own_recipe(con, rid)
         if one(con.execute("SELECT id FROM plan WHERE recipe_id=? AND household_id<>?", (rid, hh()))):
             raise HTTPException(409, "Another household has this recipe in their meal plan, so it can't be deleted.")
-        # its found-online photos stay, in that household's own gallery
-        con.execute("UPDATE photos SET household_id=? WHERE recipe_id=? AND household_id IS NULL", (r["household_id"], rid))
+        files: list[str] = []
+        if r["household_id"] is None:  # its household is gone: nobody's gallery would show its found-online photos
+            files, _ = _erase_photos(con, _online_of(con, json.dumps([rid])))
+        else:  # they stay, in that household's own gallery
+            con.execute("UPDATE photos SET household_id=? WHERE recipe_id=? AND household_id IS NULL", (r["household_id"], rid))
         con.execute("DELETE FROM recipes WHERE id=?", (rid,))
         gone = _sweep_step_media(con)
-    _unlink_photos(gone)
+    _unlink_photos(files + gone)
     return {"ok": True}
 
 
@@ -4290,7 +4376,9 @@ def _plan_meal(con, body: dict, lines: Optional[dict] = None, me: Optional[int] 
     """me = who plans it: without `mods` in the body the meal starts with their changes (_start_mods), which it then keeps."""
     data = _plan_data(body)
     if data.get("recipe_id"):
-        _seen_recipe(con, data["recipe_id"])
+        r = _seen_recipe(con, data["recipe_id"])
+        if r["household_id"] is None:  # the operator's household plans one that only the operator saw: now it uses it too
+            _uses(con, r)
     if body.get("leftover_id"):
         return _plan_leftover(con, data, int(body["leftover_id"]))
     if data.get("recipe_id"):
@@ -5609,7 +5697,7 @@ def _changeable_photo(con, pid: int) -> Optional[dict]:
         owners = {r[0] for r in con.execute(
             "SELECT household_id FROM recipes WHERE id=?1 OR (?1 IS NULL AND id IN (SELECT recipe_id FROM steps WHERE photo_id=?2))",
             (p["recipe_id"], pid))}
-        if owners and owners <= set(rgroup()):
+        if owners and all(_may_change(o) for o in owners):
             return p
     raise HTTPException(404, "photo not found")
 
@@ -6024,39 +6112,10 @@ def household_rename(hid: int, body: dict):
 
 
 @app.post("/api/households/{hid}/delete", dependencies=auth,
-          summary="Owner (with ADMIN_PIN): remove a household and its data (its recipes stay, as the owner's)")
+          summary="Owner (with ADMIN_PIN): remove a household and its data (kept = its recipes that stay for households that use them)")
 def household_delete(hid: int, body: dict):
     _owner(body)
-    with db(True) as con:
-        _other_household(con, hid)
-        people = "SELECT id FROM profiles WHERE household_id=?"
-        gone = _diary_photos(con, f"SELECT photo_id FROM diary WHERE profile_id IN ({people})", (hid,))
-        voted = [r[0] for r in con.execute(  # its people's votes go with them: recount those covers after
-            f"SELECT DISTINCT p.recipe_id FROM photo_votes v JOIN photos p ON p.id=v.photo_id "
-            f"WHERE v.profile_id IN ({people})", (hid,))]
-        for t in ("profiles", "plan", "fridge", "grocery", "notes"):  # diary/weights/plan_use cascade
-            con.execute(f"DELETE FROM {t} WHERE household_id=?", (hid,))
-        con.execute("DELETE FROM item_pref WHERE household_id=?", (hid,))
-        con.execute("DELETE FROM item_use WHERE household_id=?", (hid,))
-        con.execute("DELETE FROM plan_repeat WHERE household_id=?", (hid,))
-        con.execute("DELETE FROM recipe_fav WHERE household_id=?", (hid,))
-        con.execute("DELETE FROM foods WHERE household_id=?", (hid,))
-        for t in ("prices", *PRICE_KEYED):
-            con.execute(f"DELETE FROM {t} WHERE household_id=?", (hid,))
-        # Its recipes stay in the shared library (others may have planned them); covers and step
-        # pictures go with them. Its other photos go.
-        con.execute("UPDATE recipes SET household_id=1 WHERE household_id=?", (hid,))
-        # Shared photos stay too (others may have voted for them).
-        keep = ("kind='step' OR shared=1 OR id IN "
-                "(SELECT cover_photo_id FROM recipes WHERE cover_photo_id IS NOT NULL)")
-        old = rows(con.execute(f"SELECT id, filename FROM photos WHERE household_id=? AND NOT ({keep})", (hid,)))
-        con.execute(f"DELETE FROM photos WHERE household_id=? AND NOT ({keep})", (hid,))
-        con.execute("UPDATE photos SET household_id=1 WHERE household_id=?", (hid,))
-        con.execute("DELETE FROM households WHERE id=?", (hid,))
-        for rid in voted:
-            _recompute_cover(con, rid)
-    _unlink_photos(gone + [o["filename"] for o in old])
-    return {"ok": True}
+    return {"ok": True, "kept": _remove_household(hid)}
 
 
 @app.post("/api/profiles/{pid}/move", dependencies=auth,

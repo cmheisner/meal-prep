@@ -831,7 +831,10 @@ async function viewJoin(main) {
     return;
   }
   if (!me) return joinAccount(main);
-  if (!me.profile) return joinHousehold(main, me);
+  if (!me.profile) {
+    if (S.get('profileId')) { S.set('profileId', null); dropCopies(); } // its household was removed: nothing of it stays here
+    return joinHousehold(main, me);
+  }
   signInAccount(me);
   if (await needsVerify()) return joinVerify(main, me);
   await loadProfiles().catch(() => {});
@@ -3149,7 +3152,7 @@ async function viewRecipe(main, [id, sub]) {
   // This cooking's changes (skip/swap/extras) start as the person's usual and what they always use
   if (mine) { state.cookMods[id] = had ? addAlways(state.cookMods[id], mine) : mine; delete state.cookStale[id]; }
   // Recipes are shared by every household; only the one that added a recipe can change it.
-  if (sub === 'edit' && !r.mine) { toast('This recipe belongs to another household. Use Copy to make your own version.', 3500); location.hash = `#/recipe/${r.id}`; return; }
+  if (sub === 'edit' && !r.mine) { toast('This recipe isn\'t your household\'s. Use Copy to edit to make your own version.', 3500); location.hash = `#/recipe/${r.id}`; return; }
   if (sub === 'edit') return recipeEditor(main, r);
   const base = Number(r.servings) || 1;
   const want = state.recipeScale[r.id] || base;
@@ -3193,7 +3196,7 @@ async function viewRecipe(main, [id, sub]) {
   const t = totalMin(r);
   const tags = (r.tags || '').split(',').map((x) => x.trim()).filter(Boolean);
   main.innerHTML = topbar(esc(r.title), r.mine ? `<a class="btn sm" href="#/recipe/${r.id}/edit">${icon('edit')}Edit</a>`
-    : `<button class="btn sm" id="rcopy" title="Shared by another household: make your own copy to change it">${icon('copy')}Copy to edit</button>`) + `
+    : `<button class="btn sm" id="rcopy" title="Not your household's: make your own copy to change it">${icon('copy')}Copy to edit</button>`) + `
     ${r.description ? `<p class="rdesc">${descLine(r.description)}</p>` : ''}
     <div class="rhead">
       ${catPill(r.category)}${goodFor(r).map((m) => `<span class="tag">${m}</span>`).join('')}${r.meal_prep ? `<span class="tag warm">${icon('box')}meal-prep friendly</span>` : ''}
@@ -3234,13 +3237,13 @@ async function viewRecipe(main, [id, sub]) {
         ${r.steps.length ? '' : `<div class="card"><h2>Steps</h2>${r.mine ? `<p class="muted"><a href="#/recipe/${r.id}/edit">Add the steps</a> or import them from a link.</p>` : '<p class="muted">No steps yet.</p>'}</div>`}
         ${equipmentCard(r)}
         ${r.notes ? `<div class="card"><h2>Notes</h2>${md(r.notes)}</div>` : ''}
-        ${r.can_library && r.mine ? `<div class="card stack"><label class="row" style="gap:8px;align-items:flex-start;flex-wrap:nowrap"><input type="checkbox" id="lib" ${r.library ? 'checked' : ''}><span><b>In the starter library</b><br><small class="muted">Every household can see it. Off: only your household sees it.</small></span></label></div>` : ''}
+        ${r.can_library && r.mine ? `<div class="card stack"><label class="row" style="gap:8px;align-items:flex-start;flex-wrap:nowrap"><input type="checkbox" id="lib" ${r.library ? 'checked' : ''}><span><b>In the starter library</b><br><small class="muted">Every household can see it. Off: only ${r.household_id ? 'your household sees it' : 'the households that planned or copied it. The one that added it was removed'}.</small></span></label></div>` : ''}
         ${r.reheat ? `<div class="card"><h2>Leftovers</h2>${md(r.reheat)}</div>` : ''}
         ${r.source ? `<div class="card"><h2>Source</h2>${/^https?:/.test(r.source) ? `<a href="${esc(r.source)}" target="_blank" rel="noopener" class="srclink">${esc(r.source.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, ''))}</a>` : esc(r.source)}</div>` : ''}
       </div>
     </div>`;
   if ($('#lib', main)) $('#lib', main).onchange = async (e) => {
-    try { await PUT(`/api/recipes/${r.id}`, { library: e.target.checked }); toast(e.target.checked ? 'In the starter library' : 'Only your household sees it now'); }
+    try { await PUT(`/api/recipes/${r.id}`, { library: e.target.checked }); toast(e.target.checked ? 'In the starter library' : r.household_id ? 'Only your household sees it now' : 'Only the households that use it see it now'); }
     catch (err) { e.target.checked = !e.target.checked; fail(err); }
   };
   const setScale = (v) => { state.recipeScale[r.id] = Math.max(0.5, v); render(); };
@@ -3961,7 +3964,7 @@ function ingSheet(r, k) {
       <label class="f"><span>Unit</span>${unitSelect(i.unit, { id: 'iun' })}</label></div>
       <label class="f"><span>Item</span><input type="text" id="ii" value="${esc(name)}"></label>
       <label class="f"><span>Prep / note</span><input type="text" id="ipr" value="${esc(i.prep || '')}" placeholder="e.g. chopped, optional"></label>`
-    : '<p class="muted" style="margin:0;font-size:.85rem">This recipe is shared by another household. Use "Copy to edit" to change its ingredients.</p>'}
+    : '<p class="muted" style="margin:0;font-size:.85rem">This recipe isn\'t your household\'s. Use "Copy to edit" to change its ingredients.</p>'}
     <div class="row"><span class="spacer"></span><button class="btn" data-close>${r.mine ? 'Cancel' : 'Close'}</button>${r.mine ? `<button class="btn primary" id="is">${icon('check')}Save</button>` : ''}</div></div>`,
   { onClose: () => { if (changed) render(); } });
   itemPics(s, name, () => { changed = true; });
@@ -6100,10 +6103,32 @@ async function manageHouseholds() {
         } catch (err) { fail(err); }
       };
     } else if (d) {
-      const h = byId(d.dataset.hdel);
-      if (!(await confirmSheet(`Remove ${h.name} and all its data (people, diaries, kitchen, grocery list, plan, notes, photos)? Recipes it added stay, as yours.`, 'Remove'))) return;
-      try { await POST(`/api/households/${h.id}/delete`, { pin: a.pin }); d.closest('li').remove(); toast(`Removed ${h.name}`); } catch (err) { fail(err); }
+      removeHousehold(byId(d.dataset.hdel), a.pin, () => d.closest('li').remove());
     }
+  };
+}
+// Remove a household: what goes and what stays, in the words of _remove_household (server/app.py).
+function removeHousehold(h, pin, done) {
+  const ul = (l) => `<ul style="margin:4px 0 0;padding-left:20px">${l.filter(Boolean).map((x) => `<li>${x}</li>`).join('')}</ul>`;
+  const lists = [['kitchen', 'kitchen'], ['grocery', 'grocery list and prices']], shared = lists.filter(([k]) => h['share_' + k]).map(([, t]) => t);
+  const s = sheet(`<h2>Remove ${esc(h.name)}?</h2><div class="stack">
+    <div><b>This is deleted for good:</b>${ul([
+    h.people ? `${h.people === 1 ? 'Its person' : `Its ${h.people} people`}, with ${h.people === 1 ? 'a' : 'their'} food ${h.people === 1 ? 'diary' : 'diaries'}, weights and details` : '',
+    `Its ${lists.filter(([k]) => !h['share_' + k]).map(([, t]) => t + ', ').join('')}meal plan, notes and foods`,
+    'Its recipes and all its photos'])}</div>
+    <div><b>This stays:</b>${ul([
+    'Recipes of theirs that another household has planned or copied. That household can still open them, without the photos this one added. Only you can change them.',
+    shared.length ? `The ${shared.join(' and ')} it shares with you: ${shared.length > 1 || shared[0] !== 'kitchen' ? 'they are' : 'it is'} yours` : '',
+    h.has_account ? 'Their email sign-ins. They can join another household or start a new one.' : ''])}</div>
+    <p style="margin:0"><b>It can't be undone.</b> <span class="muted">Copies stay in the nightly backups for a while, then they are gone too.</span></p>
+    <div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary danger" id="hr-ok">Remove</button></div></div>`);
+  $('#hr-ok', s.el).onclick = async (e) => {
+    e.target.disabled = true;
+    try {
+      const { kept } = await POST(`/api/households/${h.id}/delete`, { pin });
+      s.close(); done();
+      toast(`Removed ${h.name}.${kept ? ` ${kept === 1 ? '1 recipe stays' : `${kept} recipes stay`} for the households that use ${kept === 1 ? 'it' : 'them'}.` : ''}`, 4000);
+    } catch (err) { e.target.disabled = false; fail(err); }
   };
 }
 // camera=false lets the phone offer the gallery too (a receipt screenshot), not only the camera; 'gallery' skips the camera.

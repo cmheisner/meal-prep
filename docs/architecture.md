@@ -28,7 +28,7 @@ and `recipes` carry `household_id` (`HH_TABLES`): `_insert` always stamps the re
 only touches its rows, `_own()` returns 404 for another household's row. Diary and weights belong through the
 profile; `plan_use` through plan + fridge; `item_pref` and `recipe_fav` are keyed by household. Recipes are
 private to their household and its recipe-sharing group (`rgroup()`), except the starter library (`recipes.library`
-= 1), which everyone reads: `_rvis()` is the SQL for "may see", `_seen_recipe()` 404s any other (list, ideas,
+= 1), which everyone reads, and the ones of a removed household that this one uses (below): `_rvis()` is the SQL for "may see", `_seen_recipe()` 404s any other (list, ideas,
 categories, opening, copy, plan, shop, made, diary, photos, scan matching). The owner's recipes became the library
 once (meta `recipe_library`); after that the owner (`_library_keeper()`: the operator's account) ticks "In the starter library" on a recipe. `_own_recipe()` (409) guards
 changes, `/copy` makes an editable copy. Photos: `household_id` NULL = found online, `shared` = 1 = its household shares
@@ -136,6 +136,7 @@ Deleting an account ("deleting an account" in `app.py`): `GET /api/auth/delete` 
   Nothing moves to household 1. Rows it kept on the owner's shared kitchen or grocery list are household 1's and stay, except what
   its unmade planned meals had put on the list. Other households keep their rows: a planned meal or diary entry keeps the
   recipe's name as text, copies stay without its photos, photos they had put on its recipes go back to their own gallery (and `_sweep_unlinked` then takes them).
+  Recipes of households removed before (next part) that only this one still used go too.
 - Never (409): household 1's last person who can sign in, and an email in `OPERATOR_EMAILS`.
 - Tables are found by column (`profile_id`, `household_id`, `account_id`: `_tables_with`), so a new one is covered by
   itself. A new column that points at a person, photo, recipe or food under another name must be handled there and added to
@@ -146,8 +147,19 @@ Deleting an account ("deleting an account" in `app.py`): `GET /api/auth/delete` 
 - `gone_files` (filled by triggers on `photos`) lists photo files deleted on purpose in the last 90 days, for the backup;
   a new photo never gets the id of a deleted one, because browsers keep a photo for a day.
 
+Removing a household (`POST /api/households/{id}/delete`, the owner, Settings → Manage households): `_remove_household`, with the same
+`_erase_household` and the same guarantees (one transaction, files after it commits, `gone_files`, a log line with ids), but:
+- Recipes that another household has planned (`plan`, `plan_repeat`) or copied stay (`_keep_used_recipes`): `recipes.household_id` NULL, out of the
+  starter library, without the removed household's pictures; ones found online and other households' own stay on them. `recipe_use`
+  (recipe, household) says who can read such a recipe; copying another household's recipe adds a row there, planning is looked up at the
+  removal. Only the operator can change or delete one (`_may_change`), and sees them all. Copies made before 2026-12-29 weren't noted.
+- A household that only logged one is treated as when an account is deleted: the diary keeps the name and loses the link.
+- When the last household that uses one goes, the recipe goes (unless the owner put it in the starter library).
+- The people's accounts stay. Their devices get 412 `no_household`, drop their copies, and can join or start a household.
+- Never household 1 (404), nor the one an `OPERATOR_EMAILS` account is in (409).
+
 Tables: `profiles`, `weight_log`, `water_log`, `recipes`, `ingredients` (qty text, unit, item, prep, section,
-`is_alt` for "OR" substitutes), `steps`, `photos`, `grocery`, `diary`, `plan`, `foods` (calorie
+`is_alt` for "OR" substitutes), `steps`, `recipe_use` (who can read a removed household's recipe), `photos`, `grocery`, `diary`, `plan`, `foods` (calorie
 reference table), `notes`, `fridge` (bought food: location fridge/freezer/pantry, purchased_at,
 expires_at, expires_manual, frozen_at, kind, `meal` = homemade meal vs bought item, `package` = how it was bought: '' fresh, bag, frozen, can, jar, box), `autophoto` (which recipes the photo finder tried),
 `item_pref` (usual kind per item group, see Item kinds), `swap_always` (what a person always uses per swap group, see Ready swaps).
@@ -775,7 +787,7 @@ Fonts: Nunito (`--font`) and Fredoka (`--serif`, the display face) are self-host
 
 No test suite; scripts in `tools/`, each on its own scratch server (`scratch_server.py`: never the live port or data, nothing sent out).
 Run them with an empty scratch folder after a change in their area; each prints what it checked and exits 1 on a problem:
-- `delete_check.py`: deleting accounts. Fills every table, then compares everything left, row by row and file by file.
+- `delete_check.py`: deleting accounts, and the owner removing a household. Fills every table, then compares everything left, row by row and file by file.
 - `mail_check.py`: the mailer against a made-up mail server that fails in every way, and every flow with a code.
 - `backup_check.py`: `backup.py` with rclone on local folders, with lost, empty and half-empty photo folders.
 - `content_check.py`: a recipe taken out of the starter library, no TheMealDB lookups, `swap.py` and `gen.py --redo-marked`

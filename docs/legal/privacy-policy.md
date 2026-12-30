@@ -91,6 +91,10 @@ its recipes, photos, kitchen, grocery lists and plans are deleted too. If others
 keeps what belongs to all of you (recipes, their photos, food pictures, lists and plans), without your name.
 Delete anything you don't want to leave there first.
 
+The person who runs the service can remove a whole household. Its diaries, weight logs, kitchen, plan, notes, photos and
+recipes are then deleted the same way, and lists it shared with the owner's household stay with that household. A recipe
+that another household has planned or copied stays for them, without your photos or names. Your sign-in stays until you delete your account.
+
 Our server's log of requests (time, IP address, page asked for) is kept for [SET BEFORE RELEASE: number] days.
 
 ## Your choices and rights
