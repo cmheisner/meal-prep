@@ -2234,7 +2234,7 @@ function foodQtySheet(f, { title, verb = 'Add', withLoc = false, loc = '', from 
     <div class="grid2"><label class="f"><span>Size</span><select id="fq-s">${sizes.map((z) => `<option>${esc(z)}</option>`).join('')}<option value="each">Each (count)</option><option value="">Other amount…</option></select></label>
       <div class="f"><span>How many</span><div class="stepper wide"><button type="button" id="fq-m" aria-label="Fewer">−</button><input type="number" id="fq-c" inputmode="decimal" min="0" step="1" value="1" aria-label="How many"><button type="button" id="fq-p" aria-label="More">+</button></div></div></div>
     <div class="f" id="fq-ow" hidden><span>Amount</span>${amtField('', { id: 'fq-o' })}</div>
-    <label class="f"><span>Description</span><input type="text" id="fq-d" placeholder="e.g. Prego three cheese"></label>
+    <label class="f"><span>Note</span><input type="text" id="fq-d" placeholder="e.g. Prego three cheese"></label>
     ${withLoc ? `<div class="grid2"><label class="f"><span>Where</span><select id="fq-l"><option value="">Auto</option>${LOCS.map(([k, l]) => `<option value="${k}" ${k === loc ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="f"><span>Packaging</span><select id="fq-k"><option value="">Auto</option>${PKGS.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></label></div>` : ''}
     <div class="muted" id="fq-x"></div>
@@ -2290,7 +2290,7 @@ function mealSheet({ name = '', recipe_id = null, n = 4, loc = '', unit = 'conta
     <div class="grid2"><div class="f"><span>${unit === 'serving' ? 'Servings' : 'Containers'}</span><div class="stepper"><button type="button" id="ml-m">−</button>${stepInp('ml-c', unit === 'serving' ? 'Servings' : 'Containers')}<button type="button" id="ml-p">+</button></div></div>
       <div class="f"><span>Where</span><div class="seg" id="ml-l">${LOCS.filter(([k]) => k !== 'pantry').map(([k, l]) => `<button type="button" data-l="${k}" class="${k === loc ? 'on' : ''}">${l}</button>`).join('')}</div></div></div>
     <div class="f"><span>How is it put away?</span><div class="seg wrap" id="ml-st">${Reheat.STORED.map(([k, l]) => `<button type="button" data-st="${k}">${l}</button>`).join('')}</div><small class="muted">Used for the thaw and reheat steps.</small></div>
-    <label class="f"><span>Description</span><input type="text" id="ml-d" placeholder="e.g. 2 cups each, extra spicy"></label>
+    <label class="f"><span>Note</span><input type="text" id="ml-d" placeholder="e.g. 2 cups each, extra spicy"></label>
     <small class="muted">Use-by dates for cooked food: about 4 days in the fridge, 3 months frozen.</small>
     <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn" id="ml-plan">${icon('cal')}Save &amp; plan a day</button><button type="button" class="btn primary" id="ml-go">Add</button></div></div>`, { from, pid: 0 });
   const el = s.el;
@@ -4375,7 +4375,7 @@ async function whoAte(q, { slot = '', more = {}, from = null } = {}) {
     <div class="who" id="wa-lo">${row('l', 'Leftovers', had0 ? `${numText(had0)} kept already` : 'Go in your kitchen')}</div>
     <div class="stack" id="wa-kit"><div class="seg" id="wa-loc">${[['fridge', 'Fridge'], ['freezer', 'Freezer']].map(([k, l]) => `<button type="button" data-l="${k}">${l}</button>`).join('')}</div>
       <details class="mods"><summary><span class="grow"><b>How is it put away?</b> <span class="muted">(optional)</span></span>${icon('down')}</summary><div class="stack"><div class="seg wrap" id="wa-st">${Reheat.STORED.map(([k, l]) => `<button type="button" data-st="${k}">${l}</button>`).join('')}</div>
-        <label class="f"><span>Description</span><input type="text" id="wa-d" placeholder="e.g. with a little sauce, no pasta"></label></div></details></div>
+        <label class="f"><span>Note</span><input type="text" id="wa-d" placeholder="e.g. with a little sauce, no pasta"></label></div></details></div>
     <p class="banner" id="wa-say" role="status" hidden></p>
     <div class="row"><button type="button" class="btn sm" id="wa-plan">${icon('cal')}Save &amp; plan a day</button><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" id="wa-go">Made it</button></div>`, { from, pid: 0 });
   const el = s.el, get = (k) => (k === 'g' ? guests : k === 'l' ? left() : n[k]);
@@ -5813,7 +5813,7 @@ function groceryEdit(it, prefs = {}, price = null, from = null) {
       <label class="row" id="e-ul" style="gap:8px;margin-top:8px"><input type="checkbox" id="e-u"><span id="e-ut"></span></label></div>
     <div class="grid2"><div class="f"><span>Qty</span>${amtField(it.qty, { id: 'e-q' })}</div>
     <label class="f"><span>Aisle</span><select id="e-a">${[...new Set([...AISLES, it.aisle])].map((a) => `<option ${a === it.aisle ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></label></div>
-    <label class="f"><span>Description</span><input type="text" id="e-no" value="${esc(it.note)}" placeholder="e.g. Prego three cheese"></label>
+    <label class="f"><span>Note</span><input type="text" id="e-no" value="${esc(it.note)}" placeholder="e.g. Prego three cheese"></label>
     ${it.checked ? '' : '<div id="e-st"></div>'}
     ${nutriField()}
     <div class="row"><button class="btn danger" id="e-d">${icon('trash')}Remove</button><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="e-s">Save</button></div></div>`, { from });
@@ -6185,7 +6185,7 @@ function fridgeEdit(it, from) {
     <div class="grid2"><label class="f"><span>Bought</span><input type="date" id="fe-b" value="${esc((it.purchased_at || '').slice(0, 10))}"></label>${it.location === 'freezer' ? `<label class="f"><span>Frozen</span><input type="date" id="fe-fz" value="${esc((it.frozen_at || '').slice(0, 10))}"></label>` : ''}</div>
     ${opensRow(it)}
     <label class="f"><span>Use by</span><input type="date" id="fe-x" value="${esc(it.expires_at)}"><small class="muted">Worked out for you${it.kind ? ` (${esc(it.kind)})` : ''}. Changing the bought date works it out again; change this only if you know better.</small></label>
-    <label class="f"><span>Description</span><input type="text" id="fe-no" value="${esc(it.note)}" placeholder="e.g. Prego three cheese"></label>
+    <label class="f"><span>Note</span><input type="text" id="fe-no" value="${esc(it.note)}" placeholder="e.g. Prego three cheese"></label>
     <div class="row"><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="fe-s">Save</button></div></div>`, { from });
   fridgeDesc(s, it);
   let meal = it.meal ? 1 : 0, pkg = it.package || 'fresh', stored = it.stored || '', loc = it.location;

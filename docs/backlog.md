@@ -20,9 +20,7 @@ deleted, except recipes other households planned or copied. Left:
 ## 3. A description on every item
 
 **Done 2026-12-29**: recipes and foods have one, imports fill it, and every recipe in the library has one. Foods are left empty
-unless someone writes one. Left:
-
-- In the kitchen and grocery sheets the note field is also called "Description": rename one of them.
+unless someone writes one.
 
 ## 4. Pre-release: paid setup (do in the pre-release phase)
 
@@ -170,7 +168,5 @@ Decided (2026-12-17): this is a rule for every feature, not a one-off. Build it 
 ## 9. Short, simple cooking instructions
 
 **Done 2026-12-29**: at most 25 words a step, also on import and paste; the editor marks a longer one. The long recipes
-were rewritten. Left:
-
-- Some desserts and drinks have a chill or cooling step without a time, and a few recipes and beers have no saved times.
+were rewritten, and every recipe has a time.
 

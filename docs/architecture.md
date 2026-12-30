@@ -313,7 +313,7 @@ matches ingredients). In the app `descLine(text, cut)` draws it: whole, in two l
 `GET /api/fridge` (`meal` rows only: on any other row `recipe_id` is what it was bought for) and `GET /api/plan` send their recipe's as
 `recipe_description` (null when the household may not see the recipe), and `rowDesc` looks up that of the food any other row surely is
 (`surelyFood`: the same name, or `catalogFits`). Their `note` is something
-else, though its field is also labelled Description.
+else; its field is labelled Note.
 
 Food catalog (`foods`): the recipe sheet's 66 foods plus ~6,900 generic foods from USDA
 FoodData Central SR Legacy (public domain), loaded by `importer/import_usda.py`. The importer

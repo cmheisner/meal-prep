@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-29: Note, and the missing times
+
+- The note field of kitchen and grocery items, cooked meals and leftovers is called **Note** (it said Description, as a food's own description does).
+- Recipes (data only): 35 recipes got the times they were missing, and 19 of them now say how long to chill, cool or set.
+- Cache v180.
+
 ## 2026-12-29: Backlog brought up to date
 
 - `backlog.md`: what is built is cut down to what is left of it.
