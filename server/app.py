@@ -4340,7 +4340,7 @@ def _amount(v, most: float = 200) -> float:
 
 
 def _cooked(con, plan_id, recipe_id, servings) -> tuple[Optional[dict], dict, float]:
-    """(the planned meal or None, the recipe, how many servings were made)"""
+    """(the planned meal or None, the recipe, how many servings were made: the plan's, unless another number is given)"""
     p = _own(con, "plan", plan_id, "plan") if plan_id else None
     if p and (p["leftover"] or not p["recipe_id"]) or not p and not recipe_id:
         raise HTTPException(400, "Which recipe?")
@@ -4348,7 +4348,7 @@ def _cooked(con, plan_id, recipe_id, servings) -> tuple[Optional[dict], dict, fl
         r = _seen_recipe(con, p["recipe_id"] if p else recipe_id)
     except (TypeError, ValueError, OverflowError):
         raise HTTPException(400, "Which recipe?")
-    return p, r, _amount((p["servings"] if p else servings) or r["servings"] or 1)
+    return p, r, _amount(servings or p and p["servings"] or r["servings"] or 1)
 
 
 @app.get("/api/made/who", dependencies=auth,
@@ -4356,7 +4356,8 @@ def _cooked(con, plan_id, recipe_id, servings) -> tuple[Optional[dict], dict, fl
 def made_who(request: Request, plan_id: Optional[int] = None, recipe_id: Optional[int] = None,
              servings: Optional[float] = None, day: str = ""):
     """The cook starts at 1; the others at what they had last time, 1 when that isn't known or they keep their diary to
-    themselves; nobody at more than what is left of it. logged = it is in their diary that day already (they start at 0)."""
+    themselves; nobody at more than what is left of it. logged = the servings of it in their diary that day already: they start
+    at those, and the app sends only what comes on top."""
     me, out = _require_me(request), []
     with db_snap() as con:
         p, r, made = _cooked(con, plan_id, recipe_id, servings)
@@ -4365,17 +4366,17 @@ def made_who(request: Request, plan_id: Optional[int] = None, recipe_id: Optiona
         day = min(_iso_day(day), p["date"][:10]) if p else _iso_day(day)
         seen, left = set(_visible(con, "diary")), made
         for q in rows(con.execute("SELECT id, name, account_id FROM profiles WHERE household_id=? ORDER BY id<>?, id", (hh(), me))):
-            last = logged = None
+            last, logged = None, 0
             if q["id"] in seen:
                 last = one(con.execute("SELECT servings FROM diary WHERE profile_id=? AND recipe_id=? ORDER BY date DESC, id DESC "
                                        "LIMIT 1", (q["id"], r["id"])))
-                logged = one(con.execute("SELECT id FROM diary WHERE profile_id=? AND recipe_id=? AND date=?",
-                                         (q["id"], r["id"], day)))
-            n = 0.0 if logged else 1.0 if q["id"] == me or not last else max(0.5, round(float(last["servings"] or 1) * 2) / 2)
+                logged = round(con.execute("SELECT COALESCE(SUM(servings), 0) FROM diary WHERE profile_id=? AND recipe_id=? AND date=?",
+                                           (q["id"], r["id"], day)).fetchone()[0], 2)
+            n = logged or (1.0 if q["id"] == me or not last else max(0.5, round(float(last["servings"] or 1) * 2) / 2))
             n = min(n, left)
             left = round(left - n, 2)
             out.append({"id": q["id"], "name": q["name"], "me": q["id"] == me, "app": q["account_id"] is not None,
-                        "servings": n, "logged": bool(logged)})
+                        "servings": n, "logged": logged})
     return {"title": r["title"], "servings": made, "date": day, "people": out}
 
 

@@ -12,6 +12,7 @@ import sys
 import threading
 import time
 import urllib.parse
+from fractions import Fraction
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -361,11 +362,12 @@ def who_ate(s, w):
     s.ok("POST", "/api/diary", {"date": "2026-01-04", "slot": "Dinner", "recipe_id": rid, "servings": 3}, b)
     e = s.ok("POST", "/api/diary", {"date": TODAY, "slot": "Dinner", "recipe_id": rid, "servings": 3}, b)["id"]
     r = ask(servings=9)
-    same("what they had last time, in halves; not of someone who keeps their diary to themselves", (row(r, kid), row(r, ben)), ((1.5, False), (1, False)))
+    same("what they had last time, in halves; not of someone who keeps their diary to themselves", (row(r, kid), row(r, ben)), ((1.5, 0), (1, 0)))
     s.ok("PUT", f"/api/profiles/{ben}", {"share_diary": 1}, b)
-    same("of someone who shares it, and has logged it today", row(ask(servings=9), ben), (0, True))
+    same("of someone who shares it, and has logged it today", row(ask(servings=9), ben), (3, 3))
+    same("more than was made", row(ask(servings=2), ben), (1, 3))
     s.ok("DELETE", f"/api/diary/{e}", tok=b)
-    same("of someone who shares it", row(ask(servings=9), ben), (3, False))
+    same("of someone who shares it", row(ask(servings=9), ben), (3, 0))
     s.ok("PUT", f"/api/profiles/{ben}", {"share_diary": 0}, b)
 
     s.ok("POST", "/api/fridge", {"name": "zzbeef", "qty": "3 lb"}, a)
@@ -512,6 +514,7 @@ def planned(s, w):
     row = lambda i: query(s, "SELECT * FROM plan WHERE id=?", i)[0]
     r = s.ok("GET", f"/api/made/who?plan_id={x}&day={TODAY}", tok=a)
     same("the servings of the plan", (r["servings"], r["title"]), (4, "Zz stew"))
+    same("or of the recipe page, when they were changed there", s.ok("GET", f"/api/made/who?plan_id={x}&servings=2.5", tok=a)["servings"], 2.5)
     two = []
     th = [threading.Thread(target=lambda t, k: two.append((k, s.ok("POST", "/api/made", {"key": f"planned-{k}", "plan_id": x, "date": TODAY, "who": [{"id": me(s, t), "servings": 1}], "leftovers": {"servings": 3}}, t))), args=(t, k))
           for t, k in ((a, "ann"), (b, "ben"))]
@@ -526,6 +529,13 @@ def planned(s, w):
     s.ok("POST", "/api/made/undo", {"undo": {"made": r["id"]}}, tok)
     same("taken back, with what the plan had set aside", changed(start, state(s, *ALL)), [])
     same("(it had some)", len(query(s, "SELECT id FROM plan_use WHERE plan_id=?", x)) > 0, True)
+    beef = lambda: float(sum(Fraction(n) for f in s.ok("GET", "/api/fridge", tok=a) if f["name"] == "zzbeef" for n in f["qty"].split()[:-1]))
+    had = beef()
+    r = s.ok("POST", "/api/made", {"key": "planned-fewer", "plan_id": x, "servings": 2, "date": TODAY, "who": []}, a)
+    fewer = beef(); s.ok("POST", "/api/made/undo", {"undo": {"made": r["id"]}}, a)
+    r = s.ok("POST", "/api/made", {"key": "planned-all", "plan_id": x, "date": TODAY, "who": []}, a)
+    every = beef(); s.ok("POST", "/api/made/undo", {"undo": {"made": r["id"]}}, a)
+    same("half the servings made: half of it used, and Undo gives it back", (had > fewer, had - every, changed(start, state(s, *ALL))), (True, 2 * (had - fewer), []))
     # with the page's own changes, and for a day that has passed
     r = s.ok("POST", "/api/made", {"key": "planned-exact", "plan_id": x, "date": TODAY, "mods": {}, "exact": True, "who": [{"id": ann, "servings": 2}]}, a)
     same("made exactly as written", next(e["mods"] for e in entries(s, a, ann) if e["recipe_id"] == rid), "")

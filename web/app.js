@@ -42,6 +42,7 @@ const AISLES = ['Produce', 'Meat & Seafood', 'Dairy & Eggs', 'Bakery & Bread', '
 
 const P = 'M'; // svg path shorthand guard
 const ICONS = {
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5"/>',
   tag: '<path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
   home: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
   book: '<path d="M4 4.5A2.5 2.5 0 0 1 6.5 2H20v17H6.5A2.5 2.5 0 0 0 4 21.5z"/><path d="M4 21.5A2.5 2.5 0 0 1 6.5 19H20v3H6.5"/>',
@@ -143,6 +144,8 @@ async function rawFetch(base, path, opts = {}) {
     if (res.status === 401 && bearer && bearer === S.get('authToken') && /^sign in/i.test(msg) && !opts.noSignOut && !state.leaving) { signOut(); setTimeout(() => { location.hash = '#/join'; }, 0); msg = 'Signed out. Sign in again.'; }
     // Signed in, but not in a household yet (or the email isn't confirmed): the Join page finishes that.
     if (res.status === 412 && !opts.noSignOut) setTimeout(() => { location.hash = '#/join'; }, 0);
+    // About someone who got their own account, was removed, or stopped sharing: the page still shows how it was.
+    if ([404, 409].includes(res.status) && /has their own account|isn't in your household any more|keeps their .* private/.test(msg)) setTimeout(peopleChanged, 0);
     throw new ApiError(msg, res.status, false);
   }
   if (opts.blob) return res.blob();
@@ -302,11 +305,11 @@ function parseNum(t) {
 function numText(v) { const s = fmtNum(v); return Math.abs(parseNum(s) - v) < 0.005 ? s : String(Math.round(v * 100) / 100); }
 // The number between a stepper's − and + can be typed too ("1.5" or "1 1/2").
 const stepInp = (id, label) => `<input type="text" class="stp" id="${id}" inputmode="decimal" autocomplete="off" aria-label="${label}">`;
-// Returns show(), which the − and + buttons call. on = 'change' waits until the typing is finished.
-function typedStep(input, get, set, on = 'input') {
+// Returns show(), which the − and + buttons call. on = 'change' waits until the typing is finished. zero: 0 is an answer too.
+function typedStep(input, get, set, on = 'input', zero = false) {
   const show = () => { input.value = numText(get()); };
   input.onfocus = () => input.select();
-  input.addEventListener(on, () => { const v = parseNum(input.value.replace(',', '.')); if (v > 0 && v < 1000) set(v); });
+  input.addEventListener(on, () => { const v = parseNum(input.value.replace(',', '.')); if ((v > 0 || (zero && v === 0)) && v < 1000) set(v); });
   input.addEventListener('blur', show);
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); input.blur(); } });
   show();
@@ -344,13 +347,17 @@ function toast(msg, ms = 2400, action = null, to = null) {
 function goPage(to) {
   if (layers.some((l) => l.sticky)) return topLayer().away(true);
   const was = location.hash;
-  if (to.startsWith?.('#/diary')) viewPid = null; // it was logged for this device's own person
+  if (to.startsWith?.('#/diary')) viewPid = null; // it was logged for this device's own person (else diaryPage gives a function)
   if (typeof to === 'function') to(); else location.hash = to;
   if (location.hash !== was) return; // the sheets close with the page they belong to
   [...layers].reverse().forEach((l) => l.close());
   render(); window.scrollTo(0, 0);
 }
-const diaryPage = (day) => (!day || day === todayISO() ? '#/diary' : `#/diary/${day}`);
+const diaryPage = (day, pid = 0) => {
+  const to = !day || day === todayISO() ? '#/diary' : `#/diary/${day}`;
+  if (isMe(pid)) return to;
+  return viewedId() === pid && location.hash === to ? null : () => { viewPid = pid; location.hash = to; }; // null: it's on screen
+};
 function fail(e) { console.error(e); toast(e.message || String(e), 3500); }
 // Undo for a toast: run() puts it back on the server, then the page shows it.
 const undoBtn = (run) => ({ label: 'Undo', run: async () => { try { await run(); toast('Undone'); refresh(); } catch (e) { fail(e); } } });
@@ -456,7 +463,7 @@ const TEXT_FIELDS = 'input:not([type]), input[type=text], input[type=search], in
 // underneath, out of sight, exactly as it was left: what was typed, ticked and picked is still there on the way back.
 const layers = [];
 const topLayer = () => layers[layers.length - 1] || null;
-function openLayer(scrim, { sticky = false, from = null, onClose = null, shot = from ? from.shot : null } = {}) {
+function openLayer(scrim, { sticky = false, from = null, onClose = null, shot = from ? from.shot : null, pid = pidOf(from, shot) } = {}) {
   if (from && !from.open) from = null; // it was closed while this one was loading
   const drop = (x) => {
     x.open = false; layers.splice(layers.indexOf(x), 1); x.scrim.remove();
@@ -466,7 +473,7 @@ function openLayer(scrim, { sticky = false, from = null, onClose = null, shot = 
   const settle = () => { state.modal = layers.length > 0; syncHistory(); };
   const paintBack = () => { const b = scrim.querySelector('.sheet-bar > [data-back]'); if (b) b.hidden = !(l.step || l.from); };
   const l = {
-    scrim, el: scrim.firstElementChild, sticky, from, onClose, shot, child: null, step: null, deep: 0, open: true, hash: location.hash, onBack: null,
+    pid, scrim, el: scrim.firstElementChild, sticky, from, onClose, shot, child: null, step: null, deep: 0, open: true, hash: location.hash, onBack: null,
     // Cancel, or finished: this sheet goes, and so does every sheet it came from. close(true) skips its own onClose.
     close(quiet) {
       if (!l.open) return;
@@ -551,13 +558,16 @@ window.addEventListener('hashchange', () => layers.filter((l) => !l.sticky && l.
 // A sheet over the page. from: the sheet it was opened from as the next step; that one is hidden, and Back returns to
 // it. Leave it out for a question on top of a sheet (Remove? PIN?), which stays in sight under it.
 // sticky: only its own buttons close it (no tap outside, Escape or phone Back), for sheets holding work that would be
-// lost, like a photo scan review. shot: the picture it is about (newShot), passed on to the sheets it opens. Returns { el, close, back, leave, setBack, onBack } (see openLayer).
-function sheet(html, { wide = false, cls = '', onClose = null, sticky = false, from = null, shot } = {}) {
+// lost, like a photo scan review. shot: the picture it is about (newShot), passed on to the sheets it opens. pid: the person
+// without the app whose diary it is about; also passed on, and said on top of every one of those sheets (0: not about a
+// diary). Returns { el, close, back, leave, setBack, onBack } (see openLayer).
+function sheet(html, { wide = false, cls = '', onClose = null, sticky = false, from = null, shot, pid } = {}) {
   const scrim = document.createElement('div');
   scrim.className = 'scrim' + (sticky ? ' sticky' : '');
   scrim.innerHTML = `<div class="sheet ${wide ? 'wide' : ''} ${cls}" role="dialog" aria-modal="true"><div class="sheet-body">${html}</div></div>`;
   sheetBar(scrim.firstElementChild);
-  const s = openLayer(scrim, { sticky, from, onClose, shot });
+  const s = openLayer(scrim, { sticky, from, onClose, shot, pid });
+  if (!isMe(s.pid)) $('.sheet-body', s.el).insertAdjacentHTML('afterbegin', whoseLine(s.pid));
   scrim.addEventListener('click', (e) => {
     if (e.target.closest('[data-back]')) s.back();
     else if (e.target.closest('[data-close]')) {
@@ -597,15 +607,38 @@ function profileId() {
   return state.profiles.some((p) => p.id === id) ? id : null;
 }
 const currentProfile = () => state.profiles.find((p) => p.id === profileId()) || null;
-// The name chips only LOOK at another person's diary/health (in memory, view only); logging,
-// editing and deleting always act as this device's own person.
+// People without the app (Settings, People): a name nobody signs in as. Everyone in the household keeps the diary, weights
+// and details for them, until an invite hands all of it to that person's own account. The server checks it on every write.
+const personOf = (pid) => state.profiles.find((p) => p.id === pid) || null;
+const noApp = (p) => !!p && p.has_account === false && p.id !== profileId();
+// pid = whose diary something is about; none (or 0) is this device's own person.
+const isMe = (pid) => !pid || pid === profileId();
+const pidOf = (from, shot) => shot?.pid || from?.pid || 0;
+const whose = (pid) => (isMe(pid) ? 'your' : `${personOf(pid)?.name || 'their'}'s`);
+const forWho = (pid) => (isMe(pid) ? '' : ` for ${personOf(pid)?.name || 'them'}`);
+const whoseLine = (pid) => `<p class="whose">${icon('user')}<b>${esc(personOf(pid)?.name || '')}'s diary</b></p>`;
+// Whose diary a sheet writes in. Asked once, when it opens, and kept: never looked up again when it saves. Null, with a
+// message, when it can't be written in.
+function writeFor(pid) {
+  const me = profileId();
+  if (!me) { toast('Add a person in Health first'); return null; }
+  if (isMe(pid)) return me;
+  const p = personOf(pid);
+  if (noApp(p)) return pid;
+  toast(p ? `${p.name} has their own account now, so only they can log for themselves.` : 'That person isn\'t in your household any more.', 4000);
+  return null;
+}
+// The name chips look at another person's diary and health (in memory). What is logged there goes in it only for people
+// without the app; for the others the page is view only, and logging is always for this device's own person.
 let viewPid = null;
-// The people this device's person can look at: themselves, and anyone who shares their diary, weight or
-// details with the household (Settings → Privacy; all off by default).
-const lookable = () => state.profiles.filter((p) => p.id === profileId() || p.share_diary || p.share_weight || p.share_profile);
+// The people this device's person can look at: themselves, those without the app, and anyone who shares their diary, weight
+// or details with the household (Settings → Privacy; all off by default).
+const lookable = () => state.profiles.filter((p) => p.id === profileId() || noApp(p) || p.share_diary || p.share_weight || p.share_profile);
 const viewedId = () => (lookable().some((p) => p.id === viewPid) && viewPid !== profileId() ? viewPid : profileId());
 const viewedProfile = () => state.profiles.find((p) => p.id === viewedId()) || null;
 const viewingOther = () => viewedId() !== profileId();
+// The person without the app whose diary is on screen: what is added from there (also with the +) is theirs. 0: your own.
+const diaryOf = () => (/^#\/(diary|health)\b|^#?\/?$/.test(location.hash) && noApp(viewedProfile()) ? viewedId() : 0);
 function profileChips() {
   if (lookable().length < 2) return '';
   const pick = `<label class="whopick"><select class="chip on" data-who aria-label="Whose day to look at">${lookable().map((p) => `<option value="${p.id}" ${p.id === viewedId() ? 'selected' : ''}>${esc(p.name)}${p.id === profileId() ? ' (you)' : ''}</option>`).join('')}</select>${icon('down')}</label>`;
@@ -613,6 +646,7 @@ function profileChips() {
 }
 function viewingBanner() {
   const v = viewingOther() && viewedProfile();
+  if (noApp(v)) return `<p class="banner row" style="margin-top:10px;gap:8px;flex-wrap:nowrap"><span class="grow">This is <b>${esc(v.name)}</b>'s page. Food you log here goes in their diary.</span><button class="btn sm" data-viewme>Back to me</button></p>`;
   return v ?`<p class="banner row" style="margin-top:10px;gap:8px"><span class="grow">Viewing <b>${esc(v.name)}</b> (view only). Anything you log goes in your own diary.</span>
     <button class="btn sm" data-viewme>Back to me</button></p>` : '';
 }
@@ -629,7 +663,25 @@ function bindProfileChips(root) {
   $$('[data-who]', root).forEach((s) => s.onchange = () => { const id = Number(s.value); viewPid = id === profileId() ? null : id; render(); });
   $$('[data-viewme]', root).forEach((b) => b.onclick = () => { viewPid = null; render(); });
 }
-async function loadProfiles() { state.profiles = await GET('/api/profiles'); return state.profiles; }
+async function loadProfiles() {
+  const was = state.profiles.length ? state.profiles : S.get('cache./api/profiles', []);
+  state.profiles = await GET('/api/profiles');
+  for (const p of was) if (p.has_account === false && personOf(p.id)?.has_account !== false) forgetPerson(p.id);
+  return state.profiles;
+}
+// Someone without the app has their own account now, or was removed: this device keeps no copy of what it could see of them.
+function forgetPerson(pid) {
+  for (const k of Object.keys(localStorage)) if (k.startsWith('mp.cache.') && new RegExp(`profile_id=${pid}(?!\\d)|/profiles/${pid}/`).test(k)) localStorage.removeItem(k);
+  if (viewPid === pid) viewPid = null;
+  bg.jobs = bg.jobs.filter((j) => (j.pid || j.shot?.pid) !== pid); bgPaint();
+  photoCache.clear();
+}
+let peopleAsked = 0;
+async function peopleChanged() {
+  if (Date.now() - peopleAsked < 3000) return; // never in a circle
+  peopleAsked = Date.now();
+  try { await loadProfiles(); refresh(); } catch { /* offline */ }
+}
 function md(text) {
   // tiny markdown: ## headings, - bullets, paragraphs, links
   const out = []; let list = false;
@@ -716,14 +768,14 @@ function addBadge(n = state.addCount || 0) {
 // The + in the middle of the tab bar (Add in the sidebar): everything that can be added, from one place.
 const tile = (id, label, ic, cls = '') => `<button type="button" class="tile ${cls}" id="${id}">${icon(ic)}${label}</button>`;
 function addMenu() {
-  const today = todayISO();
-  const s = sheet(`<h2 class="sr">Add</h2><div id="ad-wait"></div><div class="tiles"><div class="snaprow">${tile('ad-snap', 'Snap', 'camera', 'snap')}<button type="button" class="tile" id="ad-gal" aria-label="Choose from your photos">${icon('image')}Photos</button></div>${tile('ad-food', 'Food', 'fork', 'food')}${tile('ad-water', 'Water', 'drop', 'water')}${tile('ad-recipe', 'Recipe', 'book', 'recipe')}${tile('ad-plan', 'Plan a meal', 'cal', 'meal')}${tile('ad-groc', 'Groceries', 'cart')}${tile('ad-kit', 'Kitchen', 'fridge')}${tile('ad-rec', 'Receipt', 'receipt', 'recipe')}${tile('ad-ready', 'Ready-made meal', 'box', 'span2')}</div>
+  const today = todayISO(), pid = diaryOf(), first = pid ? esc(personOf(pid).name.split(' ')[0]) : '';
+  const s = sheet(`<h2 class="sr">Add</h2><div id="ad-wait"></div><div class="tiles"><div class="snaprow">${tile('ad-snap', 'Snap', 'camera', 'snap')}<button type="button" class="tile" id="ad-gal" aria-label="Choose from your photos">${icon('image')}Photos</button></div>${tile('ad-food', pid ? `Food for ${first}` : 'Food', 'fork', 'food')}${tile('ad-water', 'Water', 'drop', 'water')}${tile('ad-recipe', 'Recipe', 'book', 'recipe')}${tile('ad-plan', 'Plan a meal', 'cal', 'meal')}${tile('ad-groc', 'Groceries', 'cart')}${tile('ad-kit', 'Kitchen', 'fridge')}${tile('ad-rec', 'Receipt', 'receipt', 'recipe')}${tile('ad-ready', 'Ready-made meal', 'box', 'span2')}</div>
     <div class="row end"><button type="button" class="btn" data-close>Cancel</button></div>`);
   const on = (id, run) => { $('#ad-' + id, s.el).onclick = run; };
-  on('snap', () => snapNow(s));
-  on('gal', () => snapNow(s, 'gallery'));
+  on('snap', () => snapNow(s, true, pid));
+  on('gal', () => snapNow(s, 'gallery', pid));
   s.onBack = () => lateRow(s); lateRow(s);
-  on('food', () => logSheet({ date: today, from: s }));
+  on('food', () => logSheet({ date: today, pid, from: s }));
   on('water', () => waterSheet({ date: today, from: s }));
   on('recipe', () => addRecipeSheet({ from: s }));
   on('plan', () => planSheet({ date: today, from: s }));
@@ -792,7 +844,7 @@ async function poll() {
     updateBadges(v);
     if (state.version !== null && version !== state.version) {
       if (state.editing || state.modal || state.dragging || document.activeElement.matches('input,textarea,select')) return; // later, once that is done
-      const y = window.scrollY; await render(); window.scrollTo(0, y);
+      const y = window.scrollY; await loadProfiles().catch(() => {}); await render(); window.scrollTo(0, y);
     }
     state.version = version;
   } catch { /* offline: banner already shown */ }
@@ -916,16 +968,28 @@ function joinAccount(main) {
 async function accountSignedIn(main, r, msg) {
   signInAccount(r);
   if (!r.profile) return joinHousehold(main, r);
+  if (S.get('inviteCode') && !msg) msg = `Welcome back, ${r.profile.name}! You're in a household already, so the invite wasn't used.`;
+  S.set('inviteCode', null);
   if (await needsVerify()) return joinVerify(main, r);
   await loadProfiles().catch(() => {});
   toast(msg || `Welcome back, ${r.profile.name}!`, 3500);
   location.hash = '#/diary';
 }
-// A signed-in account with no person yet: join a household with an invite code, or start one.
-function joinHousehold(main, me, name0 = '') {
-  const code = S.get('inviteCode') || '';
+// A signed-in account with no person yet: join a household with an invite code, or start one. An invite made for someone
+// without the app is asked about first (joinAs).
+async function joinHousehold(main, me, name0 = '', ask = true) {
+  const code = S.get('inviteCode') || '', post = (path, body) => api(path, { method: 'POST', body, noSignOut: true });
+  let bad = '';
+  const seq = renderSeq;
+  if (code && ask) {
+    main.innerHTML = '<div class="join stack"><p class="muted"><span class="spinner"></span></p></div>';
+    try { const inv = await post('/api/invites/look', { code }); if (inv.person) return joinAs(main, me, inv, code); }
+    catch (e) { if (e.status === 404) bad = e.message; }
+    if (seq !== renderSeq) return; // gone to another page meanwhile
+  }
   main.innerHTML = `<div class="join stack"><h1>Almost there</h1>
     <p class="muted">Signed in as <b>${esc(me.account.email)}</b>. Now pick your household: the people you share a kitchen, grocery list and meal plan with.</p>
+    ${bad ? `<p class="banner" style="margin:0">${esc(bad)}</p>` : ''}
     <form class="card stack" id="h-form">
       <label class="f"><span>Your name</span><input type="text" name="name" autocomplete="given-name" maxlength="60" value="${esc(name0)}" required><small class="muted">What the others in your household see.</small></label>
       <label class="row" style="gap:8px;align-items:flex-start;flex-wrap:nowrap"><input type="radio" name="hh" value="join" required><span><b>Join a household</b><br><small class="muted">The one of the person who invited you: you share their kitchen, grocery list and meal plan.</small></span></label>
@@ -944,23 +1008,54 @@ function joinHousehold(main, me, name0 = '') {
   form.onchange = upd; upd();
   $('#h-out', main).onclick = () => accountSignOut();
   $('#h-del', main).onclick = () => deleteAccountSheet();
-  form.onsubmit = async (e) => {
-    e.preventDefault();
+  const go = async (other = false) => { // other: not the person without the app who has that name
     const name = form.name.value.trim();
     if (!name) return;
-    const join = form.hh.value === 'join';
+    const join = form.hh.value === 'join', typed = form.code.value.trim();
     $('#h-go', main).disabled = true; // a second tap would start a second household
     try {
-      const r = join ? await POST('/api/invites/join', { code: form.code.value.trim(), name }) : await POST('/api/household', { name });
+      if (join && typed !== code) { // typed in: it may be one made for someone, too
+        const inv = await post('/api/invites/look', { code: typed });
+        if (inv.person) { S.set('inviteCode', typed); return joinAs(main, me, inv, typed); }
+      }
+      const r = join ? await post('/api/invites/join', { code: typed, name, ...(other ? { new: true } : {}) }) : await POST('/api/household', { name });
       S.set('inviteCode', null);
       await accountSignedIn(main, r, join ? `Welcome to ${r.household.name}, ${r.profile.name}!` : `Welcome, ${r.profile.name}! Fill in your details on Health for your calorie targets.`);
     } catch (err) {
       $('#h-go', main).disabled = false;
+      const same = join && err.status === 412 && err.message !== 'verify_email';
+      if (same || (join && err.status === 409 && /without the app/.test(err.message))) { // someone here has that name
+        const s = sheet(`<h2>Is that you?</h2><p>${esc(err.message)}</p><div class="row end"><button class="btn" data-close>${same ? 'Cancel' : 'Close'}</button>${same ? '<button class="btn primary" id="sn-ok">I\'m someone else</button>' : ''}</div>`);
+        if (same) $('#sn-ok', s.el).onclick = () => { s.close(); go(true); };
+        return;
+      }
       if (err.message !== 'verify_email') return fail(err);
       // The first household is the owner's, who proves the address first: a code, then back here.
       try { await POST('/api/auth/verify/send', {}); joinVerify(main, me, name); } catch (e2) { fail(e2); }
     }
   };
+  form.onsubmit = (e) => { e.preventDefault(); go(); };
+}
+// An invite made for one person without the app: joining as them brings the diary that was kept for them.
+function joinAs(main, me, inv, code) {
+  const who = esc(inv.person);
+  main.innerHTML = `<div class="join stack"><h1>Hi ${who}!</h1>
+    <p class="muted">Signed in as <b>${esc(me.account.email)}</b>.</p>
+    <div class="card stack"><p style="margin:0">This invite is for <b>${who}</b> in <b>${esc(inv.household || 'a household')}</b>. The food diary, weights and details kept for ${who} come with it.</p>
+      <p style="margin:0">From now on only you can see or change them. You can share them in Settings.</p>
+      <p class="muted" style="margin:0">You share the household's kitchen, grocery list and meal plan.</p>
+      <button class="btn primary" id="ja-go">Join as ${who}</button><button class="btn" id="ja-no">I'm not ${who}</button></div>
+    <div class="row"><button class="linkbtn" id="h-out">Sign out</button><button class="linkbtn" id="h-del">Delete my account</button></div></div>`;
+  $('#h-out', main).onclick = () => accountSignOut();
+  $('#h-del', main).onclick = () => deleteAccountSheet();
+  $('#ja-no', main).onclick = () => { S.set('inviteCode', null); joinHousehold(main, me); toast(`Then that invite isn't for you. Ask for your own, or start your own household.`, 6000); };
+  $('#ja-go', main).onclick = (e) => { e.target.disabled = true; once('join', async () => {
+    try {
+      const r = await api('/api/invites/join', { method: 'POST', body: { code }, noSignOut: true });
+      S.set('inviteCode', null);
+      await accountSignedIn(main, r, `Welcome to ${r.household.name}, ${r.profile.name}! Your diary is yours now.`);
+    } catch (err) { e.target.disabled = false; fail(err); if ([404, 409].includes(err.status)) joinHousehold(main, me); }
+  }); };
 }
 // When the PC asks for confirmed emails (REQUIRE_EMAIL_VERIFY=1), or this is its owner on a new server (owner: the name
 // they typed): a 6-digit code by email.
@@ -1092,7 +1187,8 @@ function viewSettings(main) {
     ${hasWater() ? `<div class="card stack" id="wset"><h2>Water</h2><p class="muted" style="margin:0">${currentProfile().water_on ? `On: the goal is ${ozText(currentProfile().water_goal_oz || (currentProfile().stats || {}).water_oz || 64)} oz a day.` : 'Off.'} Only you see it.</p>
       <div><button class="btn" id="w-set">${currentProfile().water_on ? 'Change or turn off' : 'Turn on'}</button></div></div>` : ''}
     ${currentProfile() ? '<div class="card stack" id="always" hidden><h2>What I always use</h2><div id="al-l"></div></div>' : ''}
-    ${currentProfile() ? `<div class="card stack"><h2>Invite someone<span class="muted" id="hh-name" style="font-weight:400;font-size:.9rem"></span></h2><p class="muted">Send this link to one person. It holds a code that lets them join your household, to share your kitchen, grocery list and plan; it works once, for 7 days. They can start their own household instead. For your own other device, open the link there and sign in with your email.</p>
+    ${currentProfile() ? '<div class="card stack" id="people"><h2>People</h2><ul class="list ppl" id="pp-l"></ul><div><button class="btn" id="pp-add"></button></div></div>' : ''}
+    ${currentProfile() ? `<div class="card stack"><h2>Invite someone<span class="muted" id="hh-name" style="font-weight:400;font-size:.9rem"></span></h2><p class="muted">Send this link to one person. It holds a code that lets them join your household, to share your kitchen, grocery list and plan; it works once, for 7 days. They can start their own household instead. For your own other device, open the link there and sign in with your email.<span id="hh-names" hidden> For someone listed under People without the app, use the Invite button there: it brings their diary.</span></p>
       <p class="muted" id="hh-shared" style="margin:0" hidden></p>
       <label class="row" style="gap:8px"><input type="checkbox" id="inv-scan"> Let them use photo scanning (needs the owner PIN)</label>
       <div class="row"><button class="btn primary" id="share">${icon('upload')}Share invite link</button><button class="btn" id="copy-inv">${icon('copy')}Copy</button></div></div>` : ''}
@@ -1143,7 +1239,7 @@ function viewSettings(main) {
   if ($('#scan-off')) $('#scan-off').onclick = () => { S.set('scanToken', null); toast('Photo scanning is off here'); render(); };
   $('#scan-man').onclick = manageScanDevices;
   $('#scan-what').onclick = () => scanNotice(false);
-  if (currentProfile()) bindAccountCard(main);
+  if (currentProfile()) { bindAccountCard(main); bindPeople(main); }
   api('/api/household', { nocache: true }).then((h) => {
     if ($('#hh-name')) $('#hh-name').textContent = h.name ? ` · ${h.name}` : '';
     if ((h.shared || []).length && $('#hh-shared')) {
@@ -1225,6 +1321,100 @@ function bindAccountCard(main) {
   $('#ac-email-ch', main).onclick = () => changeEmailSheet(() => api('/api/auth/me', { nocache: true }).then(showMe).catch(() => {}));
   $('#ac-dev', main).onclick = manageAccountDevices;
   $('#ac-del', main).onclick = () => deleteAccountSheet();
+}
+// Settings → People: who is in the household, and those without the app (a name, whose diary everyone here can keep).
+function bindPeople(main) {
+  const box = $('#pp-l', main);
+  let open = {}; // person → their open invites
+  $('#pp-add', main).innerHTML = `${icon('plus')}Add person`;
+  $('#pp-add', main).onclick = () => personSheet();
+  const draw = () => {
+    if (!box.isConnected) return;
+    box.innerHTML = state.profiles.map((p) => `<li data-p="${p.id}" ${noApp(p) ? `tabindex="0" role="button" aria-label="${esc(p.name)}, without the app"` : ''}><div class="grow"><b>${esc(p.name)}</b><div class="sub">${isMe(p.id) ? 'You' : noApp(p) ? `Without the app${open[p.id] ? ' · invited' : ''}` : 'Has the app'}</div></div>${
+      noApp(p) ? `<button type="button" class="btn sm" data-inv>${icon('upload')}Invite</button>${DOTS}` : ''}</li>`).join('');
+    $('#hh-names', main).hidden = !state.profiles.some(noApp);
+  };
+  draw();
+  if (state.profiles.some(noApp)) api('/api/household/invites', { nocache: true }).then((l) => { open = {}; l.forEach((i) => { if (i.profile_id) (open[i.profile_id] ||= []).push(i.id); }); draw(); }).catch(() => {});
+  box.onkeydown = (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[data-p]')) { e.preventDefault(); e.target.click(); } };
+  box.onclick = (e) => {
+    const p = personOf(Number(e.target.closest('[data-p]')?.dataset.p));
+    if (!noApp(p)) return;
+    if (e.target.closest('[data-inv]')) return personInvite(p);
+    const inv = open[p.id];
+    actionSheet(p.name, 'Without the app. Everyone in your household can see and change this diary.', [
+      { icon: 'diary', label: 'Food diary', run: () => { viewPid = p.id; location.hash = '#/diary'; } },
+      { icon: 'heart', label: 'Weight and targets', run: () => { viewPid = p.id; location.hash = '#/health'; } },
+      { icon: 'edit', label: 'Rename', next: true, run: (s) => renamePerson(p, s) },
+      { icon: 'upload', label: 'Invite', next: true, run: (s) => personInvite(p, s) },
+      inv && { icon: 'x', label: 'Cancel the invite', run: async () => {
+        try { for (const id of inv) await DEL(`/api/household/invites/${id}`).catch((err) => { if (err.status !== 404) throw err; }); toast('That link doesn\'t work any more'); refresh(); } catch (err) { fail(err); }
+      } },
+      { icon: 'trash', label: 'Remove', danger: true, next: true, run: (s) => removePerson(p, s, !!inv) },
+    ]);
+  };
+}
+// Add person: a name is all it takes. Height, weight and goal are only for calorie targets, so they stay closed.
+function personSheet() {
+  const num = (name, hint, step) => `<input type="number" step="${step}" inputmode="decimal" min="0" name="${name}" placeholder="${hint}" aria-label="${hint}">`;
+  const s = sheet(`<h2>Add person</h2><form class="stack" id="pn-f">
+      <p class="muted" style="margin:0">Someone who doesn't use the app. Everyone in your household can see their diary and log for them.</p>
+      <label class="f"><span>Name</span><input type="text" name="name" maxlength="60" autocomplete="off" required></label>
+      <details class="mods"><summary><span class="grow"><b>Height, weight and goal</b> <span class="muted">(optional)</span></span>${icon('down')}</summary><p class="muted" style="margin:0 0 8px">Only for their own calorie target, which is worked out for adults. You can clear it any time.</p>
+        <div class="grid2"><div class="f"><span>Height</span><div class="row" style="flex-wrap:nowrap">${num('ft', 'ft', 1)}${num('in', 'in', 0.5)}</div></div>
+          <label class="f"><span>Weight (lb)</span>${num('weight_lb', 'lb', 0.1)}</label><label class="f"><span>Goal weight (lb)</span>${num('goal_weight_lb', 'lb', 0.1)}</label></div></details>
+    </form><div class="row end"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary" type="submit" form="pn-f">Add</button></div>`);
+  const f = $('#pn-f', s.el);
+  f.onsubmit = (e) => { e.preventDefault(); once('person', async () => {
+    const v = (k) => (f[k].value === '' ? null : Number(f[k].value)), name = f.name.value.trim();
+    if (!name) return;
+    const feet = v('ft'), inch = v('in');
+    const more = { height_in: feet == null && inch == null ? null : (feet || 0) * 12 + (inch || 0), weight_lb: v('weight_lb'), goal_weight_lb: v('goal_weight_lb') };
+    try {
+      const r = await POST('/api/profiles', { name, ...Object.fromEntries(Object.entries(more).filter(([, x]) => x)) });
+      await loadProfiles(); s.close();
+      toast(`${name} added`, 6000, null, diaryPage('', r.id)); refresh();
+    } catch (err) { fail(err); }
+  }); };
+}
+function renamePerson(p, from) {
+  const s = sheet(`<h2>Rename ${esc(p.name)}</h2><form id="rn-f"><label class="f"><span>Name</span><input type="text" name="name" maxlength="60" autocomplete="off" value="${esc(p.name)}" required></label></form>
+    <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary" type="submit" form="rn-f">Save</button></div>`, { from });
+  const f = $('#rn-f', s.el);
+  f.onsubmit = async (e) => {
+    e.preventDefault(); const name = f.name.value.trim(); if (!name) return;
+    try { await PUT(`/api/profiles/${p.id}`, { name }); await loadProfiles(); s.close(); toast('Saved'); refresh(); } catch (err) { fail(err); }
+  };
+}
+async function removePerson(p, from, invited) {
+  const days = await api('/api/auth/delete', { nocache: true }).then((w) => w.backup_days, () => 0);
+  const s = sheet(`<h2>Remove ${esc(p.name)}?</h2><div class="stack">
+    <div><b>This is deleted for good:</b><ul style="margin:4px 0 0;padding-left:20px"><li>Their food diary and its pictures</li><li>Their weights, height and goal</li><li>Their usual changes to recipes</li>${invited ? '<li>Their invite: the link stops working</li>' : ''}</ul></div>
+    <p style="margin:0"><b>It can't be undone.</b> <span class="muted">Copies stay in the nightly backups for up to about ${days || 30} days. Recipes, the plan and the kitchen stay as they are.</span></p>
+    <div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary danger" id="rp-ok">Remove</button></div></div>`, { from });
+  $('#rp-ok', s.el).onclick = () => once('person', async () => {
+    try { await DEL(`/api/profiles/${p.id}`); await loadProfiles(); s.close(); toast(`${p.name} removed`); refresh(); } catch (err) { fail(err); }
+  });
+}
+// The invite that hands a person's diary to them. The code is made when the link is first shared or copied, one per sheet.
+function personInvite(p, from = null) {
+  const s = sheet(`<h2>Invite ${esc(p.name)}</h2><div class="stack">
+    <p style="margin:0">Send this link to <b>${esc(p.name)} only</b>. Whoever opens it makes an account and gets this diary.</p>
+    <p class="muted" style="margin:0">From then on it's theirs alone: nobody else here can see or change it, unless they share it. The link works once, for 7 days.</p>
+    <div class="row end"><button class="btn" data-close>Close</button><button class="btn" id="pi-c">${icon('copy')}Copy the link</button>${navigator.share ? `<button class="btn primary" id="pi-s">${icon('upload')}Share the link</button>` : ''}</div></div>`, { from, onClose: () => { if (code) refresh(); } });
+  let code = '';
+  if (!navigator.share) $('#pi-c', s.el).classList.add('primary');
+  const link = async () => { code = code || (await POST('/api/household/invites', { profile_id: p.id })).code; return inviteURL(code); };
+  const copy = async () => {
+    let url; try { url = await link(); } catch (e) { return fail(e); }
+    try { await navigator.clipboard.writeText(url); toast(`Link copied. Send it to ${p.name} only.`, 3500); } catch { prompt('Copy this link', url); }
+  };
+  $('#pi-c', s.el).onclick = () => once('invite', copy);
+  if ($('#pi-s', s.el)) $('#pi-s', s.el).onclick = () => once('invite', async () => {
+    let url; try { url = await link(); } catch (e) { return fail(e); }
+    try { await navigator.share({ title: 'Meal Prep', text: `${p.name}, open this link to make your Meal Prep account. Your food diary comes with it.`, url }); }
+    catch (e) { if (e.name !== 'AbortError') await copy(); }
+  });
 }
 // Delete my account: the PC says first what goes and what stays (GET /api/auth/delete), then the password does it.
 async function deleteAccountSheet(from = null) {
@@ -1385,7 +1575,7 @@ function calorieCard(p, entries, { cheer = false } = {}) {
   const n = (v) => Math.round(v).toLocaleString();
   if (!st || !st.complete) {
     return `<div class="card kcal-card row" style="gap:16px"><div class="ring"><div><span><b>${n(t.kcal)}</b><small>kcal</small></span></div></div>
-      <div class="grow"><p>${p ? esc(p.name) + "'s" : 'Your'} daily goal shows up once height and weight are filled in.</p><a class="btn sm" href="#/health">${icon('heart')}Set up my goal</a></div></div>`;
+      <div class="grow"><p>${p ? esc(p.name) + "'s" : 'Your'} daily goal shows up once height and weight are filled in.</p><a class="btn sm" href="#/health">${icon('heart')}Set up ${noApp(p) ? 'a' : 'my'} goal</a></div></div>`;
   }
   const pct = Math.min(100, (t.kcal / st.target_kcal) * 100);
   const left = st.target_kcal - t.kcal;
@@ -1629,6 +1819,7 @@ function photoViewer(e, photoId, canEdit) {
   const root = document.createElement('div');
   root.className = 'scrim pviewer';
   root.setAttribute('role', 'dialog'); root.setAttribute('aria-modal', 'true'); root.setAttribute('aria-label', 'Picture of ' + name);
+  const pid = isMe(e.profile_id) || !canEdit ? 0 : e.profile_id;
   root.innerHTML = `<div class="pv-stage"><img class="pv-img" alt="${esc(name)}" draggable="false"></div>
     <div class="pv-bar"><div class="pv-cap"><b>${esc(name)}</b><span id="pv-what"></span></div><div id="pv-acts"></div></div>`;
   const onResize = () => { clamp(); paint(); };
@@ -1666,7 +1857,8 @@ function photoViewer(e, photoId, canEdit) {
   // The same bar as on the sheets (sheetBar), drawn again as what can be done changes.
   const bar = () => {
     const wait = pending();
-    $('#pv-what', root).textContent = file ? 'New photo, not saved yet' : turn % 4 ? 'Turned, not saved yet' : own ? 'Your photo' : e.recipe_id ? 'Recipe picture' : 'Food picture';
+    $('#pv-what', root).textContent = file ? 'New photo, not saved yet' : turn % 4 ? 'Turned, not saved yet' : own ? (pid ? '' : 'Your photo') : e.recipe_id ? 'Recipe picture' : 'Food picture';
+    if (pid) $('#pv-what', root).textContent = [`${whose(pid)} diary`, $('#pv-what', root).textContent].filter(Boolean).join(' · ');
     const extra = wait ? btn('pv-turn', 'Turn', 'rotate') : !canEdit ? (e.recipe_id ? btn('pv-recipe', 'View recipe', 'book') : '')
       : own ? btn('pv-new', 'Replace', 'camera') + btn('pv-turn', 'Turn', 'rotate') + btn('pv-del', 'Remove', 'trash', 'danger') : btn('pv-new', 'Use my own photo', 'camera');
     acts.innerHTML = `<div class="sheet-extra">${extra}</div><div class="sheet-bar"><button type="button" class="btn" data-back hidden>${icon('left')}Back</button>${wait ? btn('pv-save', 'Save', 'check', 'primary sb-main') : ''}<button type="button" class="btn" data-close>${wait ? 'Cancel' : 'Close'}</button></div>`;
@@ -1858,7 +2050,7 @@ function entrySheet(e) {
     <div class="stack" id="de-amt"></div>
     <div class="grid2">${num('kcal', 'Calories')}${num('protein_g', 'Protein (g)')}${num('carbs_g', 'Carbs (g)')}${num('fat_g', 'Fat (g)')}${num('sugar_g', 'Sugar (g)')}${num('added_sugar_g', 'Added sugar (g)')}</div>
     <label class="f"><span>Note</span><input type="text" id="de-note" value="${esc(e.note)}"></label>
-    <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" id="de-save">Save</button></div></div>`);
+    <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" id="de-save">Save</button></div></div>`, { pid: isMe(e.profile_id) ? 0 : e.profile_id });
   hydratePhotos(s.el);
   const pic = entryPhotoPick(s);
   entryAmount(s, e);
@@ -1869,7 +2061,7 @@ function entrySheet(e) {
     $('#de-rl', s.el).onclick = async () => {
       const f = await pickPhoto(false); if (!f) return;
       s.close();
-      labelRead({ labelFile: f, entryId: e.id, date: e.date, name: justFood(e.text), note: e.note });
+      labelRead({ labelFile: f, entryId: e.id, date: e.date, name: justFood(e.text), note: e.note, pid: s.pid });
     };
   }
   $('#de-save', s.el).onclick = async (ev) => {
@@ -2057,7 +2249,7 @@ function foodQtySheet(f, { title, verb = 'Add', withLoc = false, loc = '', from 
     ${withLoc ? `<div class="grid2"><label class="f"><span>Where</span><select id="fq-l"><option value="">Auto</option>${LOCS.map(([k, l]) => `<option value="${k}" ${k === loc ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="f"><span>Packaging</span><select id="fq-k"><option value="">Auto</option>${PKGS.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></label></div>` : ''}
     <div class="muted" id="fq-x"></div>
-    <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" id="fq-go">${esc(verb)}</button></div></div>`, { from });
+    <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" id="fq-go">${esc(verb)}</button></div></div>`, { from, pid: 0 });
   const el = s.el, size = $('#fq-s', el);
   const qty = () => {
     const z = size.value === '' ? amtValue(other) : size.value;
@@ -2098,20 +2290,20 @@ function foodQtySheet(f, { title, verb = 'Add', withLoc = false, loc = '', from 
 
 // A homemade meal for My kitchen (a pot of chili frozen in containers). Each container is one
 // count, so "Ate one" on the row can take them out one at a time.
-// After cooking (made: true) it counts servings and asks "Any leftovers?"; Plan a day then puts them on the plan.
+// (What is left after cooking is asked in Who ate it: whoAte.)
 // saved(row id, name, where): the sheet it came from stays (a picture that can be used for more); without it they all close.
-function mealSheet({ name = '', recipe_id = null, n = 4, loc = '', made = false, unit = made ? 'serving' : 'container', intro = '', from = null, saved = null }) {
+function mealSheet({ name = '', recipe_id = null, n = 4, loc = '', unit = 'container', intro = '', from = null, saved = null }) {
   loc = loc === 'freezer' ? 'freezer' : 'fridge';
   let stored = '';
-  const s = sheet(`<h2>${made ? 'Any leftovers?' : 'Add a meal to my kitchen'}</h2><div class="stack">
+  const s = sheet(`<h2>Add a meal to my kitchen</h2><div class="stack">
     ${intro ? `<p class="muted" style="margin:0">${intro}</p>` : ''}
     <label class="f"><span>Meal</span><input type="text" id="ml-n" value="${esc(name)}" placeholder="e.g. Chili"></label>
-    <div class="grid2"><div class="f"><span>${made ? 'Servings saved' : unit === 'serving' ? 'Servings' : 'Containers'}</span><div class="stepper"><button type="button" id="ml-m">−</button>${stepInp('ml-c', unit === 'serving' ? 'Servings' : 'Containers')}<button type="button" id="ml-p">+</button></div></div>
+    <div class="grid2"><div class="f"><span>${unit === 'serving' ? 'Servings' : 'Containers'}</span><div class="stepper"><button type="button" id="ml-m">−</button>${stepInp('ml-c', unit === 'serving' ? 'Servings' : 'Containers')}<button type="button" id="ml-p">+</button></div></div>
       <div class="f"><span>Where</span><div class="seg" id="ml-l">${LOCS.filter(([k]) => k !== 'pantry').map(([k, l]) => `<button type="button" data-l="${k}" class="${k === loc ? 'on' : ''}">${l}</button>`).join('')}</div></div></div>
     <div class="f"><span>How is it put away?</span><div class="seg wrap" id="ml-st">${Reheat.STORED.map(([k, l]) => `<button type="button" data-st="${k}">${l}</button>`).join('')}</div><small class="muted">Used for the thaw and reheat steps.</small></div>
-    <label class="f"><span>Description</span><input type="text" id="ml-d" placeholder="${made ? 'e.g. with a little sauce, no pasta' : 'e.g. 2 cups each, extra spicy'}"></label>
+    <label class="f"><span>Description</span><input type="text" id="ml-d" placeholder="e.g. 2 cups each, extra spicy"></label>
     <small class="muted">Use-by dates for cooked food: about 4 days in the fridge, 3 months frozen.</small>
-    <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn" id="ml-plan">${icon('cal')}Save &amp; plan a day</button><button type="button" class="btn primary" id="ml-go">${made ? 'Save' : 'Add'}</button></div></div>`, { from });
+    <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn" id="ml-plan">${icon('cal')}Save &amp; plan a day</button><button type="button" class="btn primary" id="ml-go">Add</button></div></div>`, { from, pid: 0 });
   const el = s.el;
   $('#ml-st', el).onclick = (e) => { const b = e.target.closest('[data-st]'); if (!b) return; stored = stored === b.dataset.st ? '' : b.dataset.st; $$('[data-st]', el).forEach((x) => x.classList.toggle('on', x.dataset.st === stored)); };
   n = Math.max(1, Math.round(n) || 1);
@@ -2157,7 +2349,7 @@ function readySheet({ loc = 'fridge', date = '', from: parent = null, shot: p = 
     <div class="grid2"><div class="f"><span>Where</span><div class="seg" id="rd-l">${LOCS.filter(([k]) => k !== 'pantry').map(([k, l]) => `<button type="button" data-l="${k}" class="${k === loc ? 'on' : ''}">${l}</button>`).join('')}</div></div>
       <label class="f"><span>Use by <small class="muted">(optional)</small></span><input type="date" id="rd-x"></label></div>
     <small class="muted" id="rd-hint"></small>
-    <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn" id="rd-plan">${icon('cal')}Add &amp; plan days</button><button type="button" class="btn primary" id="rd-go">Add</button></div></div>`, { from: parent });
+    <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn" id="rd-plan">${icon('cal')}Add &amp; plan days</button><button type="button" class="btn primary" id="rd-go">Add</button></div></div>`, { from: parent, pid: 0 });
   const el = s.el;
   if (p) isOwner().then((o) => { $('#rd-tiel', el).textContent = `Use it as the meal’s picture (${o ? 'everyone sees it' : 'only your household sees it'})`; });
   const paintFrom = () => {
@@ -2264,10 +2456,10 @@ async function scheduleSheet({ ids = null, start = '' } = {}) {
     <ul class="list" id="sc-l">${lines.map((x, i) => { const e = expInfo(x.it); return `<li data-i="${i}" style="display:block">
       <div class="row" style="gap:8px"><b class="grow">${esc(x.it.name)}</b>${e.text ? `<span class="exp exp-${e.cls}">${e.text}</span>` : ''}</div>
       <div class="row" style="gap:6px;flex-wrap:nowrap;margin-top:6px"><select data-d aria-label="Day" style="flex:2;min-width:0">${dayOpts(x.d)}</select><select data-s aria-label="Meal" style="flex:1;min-width:0">${SLOTS.map((sl) => `<option ${sl === x.sl ? 'selected' : ''}>${sl}</option>`).join('')}</select>
-        <input type="number" data-n min="1" max="${free(x.it)}" value="${x.n}" aria-label="How many" title="How many" style="width:58px;flex:none"></div></li>`; }).join('')}</ul>
+        <input type="number" data-n min="0.5" step="0.5" max="${free(x.it)}" value="${x.n}" aria-label="How many" title="How many" style="width:58px;flex:none"></div></li>`; }).join('')}</ul>
     <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" id="sc-go">Plan them</button></div></div>`);
   $('#sc-go', s.el).onclick = async () => {
-    const picks = $$('#sc-l [data-i]', s.el).map((li) => ({ ...lines[li.dataset.i], d: $('[data-d]', li).value, sl: $('[data-s]', li).value, n: Math.max(1, Number($('[data-n]', li).value) || 1) })).filter((x) => x.d);
+    const picks = $$('#sc-l [data-i]', s.el).map((li) => ({ ...lines[li.dataset.i], d: $('[data-d]', li).value, sl: $('[data-s]', li).value, n: Math.max(0.5, Number($('[data-n]', li).value) || 1) })).filter((x) => x.d);
     if (!picks.length) return toast('Pick a day for at least one meal');
     for (const it of meals) {
       const n = picks.filter((x) => x.it === it).reduce((t, x) => t + x.n, 0);
@@ -2284,16 +2476,16 @@ async function scheduleSheet({ ids = null, start = '' } = {}) {
   };
 }
 
-// "3 containers" -> 3 (and the words after it), so a meal can be eaten one container at a time.
+// "3 containers" -> 3 (and the words after it), so a meal can be eaten one container at a time. "2 1/2 servings" -> 2.5.
 function countOf(qty) {
-  const m = /^\s*(\d+)\s*(.*)$/.exec(qty || '');
-  return m ? { n: Number(m[1]), rest: m[2] } : null;
+  const m = /^\s*(\d+\s+\d+\/\d+|\d+\/\d+|\d+(?:\.\d+)?)\s*(.*)$/.exec(qty || ''), n = m && parseNum(m[1]);
+  return n >= 0 && n < 1e4 ? { n, rest: m[2] } : null;
 }
 function withCount(c, n) {
   let w = c.rest;
-  if (n === 1) w = w.replace(/^(\w+?)(e?s)\b/, (all, stem, suf) => (/(ch|sh|x|ss)$/.test(stem) && suf === 'es' ? stem : stem + (suf === 'es' ? 'e' : '')));
-  else if (c.n === 1 && w && !/s\b/.test(w.split(' ')[0])) w = w.replace(/^(\w+)/, '$1s');
-  return `${n}${w ? ' ' + w : ''}`;
+  if (n <= 1) w = w.replace(/^(\w+?)(e?s)\b/, (all, stem, suf) => (/(ch|sh|x|ss)$/.test(stem) && suf === 'es' ? stem : stem + (suf === 'es' ? 'e' : '')));
+  else if (c.n <= 1 && w && !/s\b/.test(w.split(' ')[0])) w = w.replace(/^(\w+)/, '$1s');
+  return `${numText(n)}${w ? ' ' + w : ''}`;
 }
 
 // Spacing-blind title match: 'cheesesteak eggrolls' finds 'Cheese Steak Egg Rolls'. Every typed word (or all of
@@ -2334,8 +2526,8 @@ async function uploadEntryPhoto(file, { tie = true, recipe_id = null, item = '',
 // Front picture + label picture (Nutrition label, on a typed entry with a picture). Ask only what it is and when, log it at once with the front picture and no
 // calories yet, and read the label in the background (bgRead): "Check it" then fills the calories in.
 async function labelQuick(front, labelFile, { date, slot, from }) {
-  const pid = profileId();
-  if (!pid) return toast('Add a person in Health first');
+  const pid = writeFor(pidOf(from));
+  if (!pid) return;
   // Names to pick from: ready-made meals in the kitchen (Factor, CookUnity...) and recipe titles. Best effort.
   const [fr, rc] = await Promise.all([GET('/api/fridge').catch(() => []), GET('/api/recipes').catch(() => [])]);
   const names = [...new Set([...fr.filter((x) => x.meal).map((x) => x.name), ...rc.map((x) => x.title)])].filter(Boolean).slice(0, 300);
@@ -2346,7 +2538,7 @@ async function labelQuick(front, labelFile, { date, slot, from }) {
       <div class="grid2"><label class="f"><span>Meal</span><select id="lq-slot">${SLOTS.map((x) => `<option ${x === (slot || usualSlot(null, {})) ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
         <label class="f"><span>Date</span><input type="date" id="lq-date" value="${date}"></label></div>
       <label class="usualchk" style="margin:0"><input type="checkbox" id="lq-tie" checked><span>Use the picture as this food’s picture (${owner ? 'everyone sees it' : 'only your household sees it'})</span></label>
-      <small class="muted">It goes in your diary now. The label is read in the background, so keep using the app. When it’s done, tap Check it to fill in the calories.</small>
+      <small class="muted">It goes in ${esc(whose(pid))} diary now. The label is read in the background, so keep using the app. When it’s done, tap Check it to fill in the calories.</small>
       <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" id="lq-go">Log it</button></div></div>`,
   { from, onClose: () => URL.revokeObjectURL(shot) });
   const el = s.el;
@@ -2362,14 +2554,14 @@ async function labelQuick(front, labelFile, { date, slot, from }) {
       const { id } = await POST('/api/diary', { profile_id: pid, date: day, slot: meal, text: name, photo_id });
       s.close(); shotUsed(s.shot);
       pendSet(id, { name });
-      labelRead({ labelFile, entryId: id, date: day, name });
+      labelRead({ labelFile, entryId: id, date: day, name, pid });
       render();
     } catch (e) { btn.disabled = false; fail(e); }
   };
 }
 // Read a label photo for a logged entry in the background; Check it opens labelCheck.
 function labelRead(ctx) {
-  bgRead({ kind: 'label', title: `${ctx.name} label`, entryId: ctx.entryId, run: (p) => Label.readLabel(ctx.labelFile, p, (up) => { ctx.labelFile = up; }),
+  bgRead({ kind: 'label', title: `${ctx.name} label`, entryId: ctx.entryId, pid: ctx.pid, run: (p) => Label.readLabel(ctx.labelFile, p, (up) => { ctx.labelFile = up; }),
     review: (r) => labelCheck(r, ctx), onFail: (e) => fail(e) });
 }
 // The check sheet: what was read, fixable, with How many servings. Save puts the food on the food list and the
@@ -2378,7 +2570,8 @@ function labelRead(ctx) {
 // With use (the label of something the scan found: p.of is that picture) nothing is logged either: the food goes on the food
 // list and use(food, numbers for the servings, amount) gets the rest. more = { name, use, note }.
 const labelShow = (p, more = {}) => (r, from) => labelCheck(r, { shot: p, from, ...more });
-function labelCheck(r, { labelFile, entryId, date = '', name = '', shot: p = null, from = null, use = null, note = '' }) {
+function labelCheck(r, { labelFile, entryId, date = '', name = '', shot: p = null, from = null, use = null, note = '', pid = pidOf(from, p && (p.of || p)) }) {
+  if (pid && !writeFor(pid)) return;
   const shot = p ? shotUrl(p) : URL.createObjectURL(labelFile);
   const nf = ([k, l, u]) => `<label class="f"><span>${l}${u ? ' ' + u : ''}</span><input type="number" inputmode="decimal" step="any" min="0" data-k="${k}" value="${r[k] ?? ''}"></label>`;
   const s = sheet(`<h2>Food from a label</h2>
@@ -2394,12 +2587,12 @@ function labelCheck(r, { labelFile, entryId, date = '', name = '', shot: p = nul
       <label class="f"><span>Servings you had</span><input type="number" inputmode="decimal" step="0.25" min="0.25" id="lm-sv" value="1">${note ? `<small class="muted">In your picture: ${esc(note)}</small>` : ''}</label>
       ${p && !use ? `<div class="grid2"><label class="f"><span>Meal</span><select id="lm-slot">${SLOTS.map((x) => `<option ${x === (p.slot || timeSlot()) ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
         <label class="f"><span>Date</span><input type="date" id="lm-date" value="${p.date || todayISO()}"></label></div>` : ''}
-      <small class="muted">Saved to the food list so you can find it again; ${use ? 'your meal' : 'your diary entry'} gets the numbers for the servings you had.</small>
+      <small class="muted">Saved to the food list so you can find it again; ${use ? 'your meal' : 'the diary entry'} gets the numbers for the servings you had.</small>
       ${r.text ? `<details><summary class="muted">What the reader saw</summary><pre style="white-space:pre-wrap;font-size:12px">${esc(r.text)}</pre></details>` : ''}
       <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn" id="lm-again">${icon('camera')}Retake label</button>${p && !use ? `<button type="button" class="btn sm" id="lm-food">${icon('fork')}Save food</button>` : ''}<button type="button" class="btn primary" id="lm-go">${use ? 'Use these' : p ? 'Log it' : 'Save'}</button></div></div>`,
-  { from, shot: p && (p.of || p), onClose: () => p || URL.revokeObjectURL(shot) });
+  { from, pid, shot: p && (p.of || p), onClose: () => p || URL.revokeObjectURL(shot) });
   const el = s.el, v = (id) => $('#' + id, el).value.trim();
-  $('#lm-again', el).onclick = () => pickPhoto(false).then(async (f) => { if (f && p) { await shotSwap(p, f); s.leave(); readPhoto(p, 'label', from, labelShow(p, { name: v('lm-n') || name, use, note }), use && (() => {})); } else if (f) { s.close(); labelRead({ labelFile: f, entryId, date, name: v('lm-n') || name, note }); } });
+  $('#lm-again', el).onclick = () => pickPhoto(false).then(async (f) => { if (f && p) { await shotSwap(p, f); s.leave(); readPhoto(p, 'label', from, labelShow(p, { name: v('lm-n') || name, use, note }), use && (() => {})); } else if (f) { s.close(); labelRead({ labelFile: f, entryId, date, name: v('lm-n') || name, note, pid }); } });
   const save = async (ev, log) => {
     const food = v('lm-n');
     if (!food) { toast('Give the food a name'); $('#lm-n', el).focus(); return; }
@@ -2415,14 +2608,14 @@ function labelCheck(r, { labelFile, entryId, date = '', name = '', shot: p = nul
       if (use) { use(food, put, amount); return s.leave(); }
       if (p) {
         const day = $('#lm-date', el).value || todayISO();
-        const e = log && await POST('/api/diary', { profile_id: profileId(), date: day, slot: $('#lm-slot', el).value, ...put });
+        const e = log && await POST('/api/diary', { profile_id: pid || profileId(), date: day, slot: $('#lm-slot', el).value, ...put });
         s.close(); shotUsed(p);
-        toast(e ? `${food} logged` : `${food} is on the food list`, e ? 6000 : 3500, e ? undoBtn(async () => { await DEL(`/api/diary/${e.id}`); shotUsed(p, false); }) : null, e ? diaryPage(day) : null);
+        toast(e ? `${food} logged${forWho(pid)}` : `${food} is on the food list`, e ? 6000 : 3500, e ? undoBtn(async () => { await DEL(`/api/diary/${e.id}`); shotUsed(p, false); }) : null, e ? diaryPage(day, pid) : null);
         return refresh();
       }
       await PUT(`/api/diary/${entryId}`, put);
     } catch (e) { btn.disabled = false; return fail(e); }
-    pendDel(entryId); s.close(); toast(`Added ${food} to your diary`, 2400, null, diaryPage(date)); render();
+    pendDel(entryId); s.close(); toast(`Added ${food} to ${whose(pid)} diary`, 2400, null, diaryPage(date, pid)); render();
   };
   $('#lm-go', el).onclick = (ev) => save(ev, true);
   if ($('#lm-food', el)) $('#lm-food', el).onclick = (ev) => save(ev, false);
@@ -2452,10 +2645,30 @@ async function startCooking(r, servings, mods, slot) {
 // cooking = opened by "Make it now": recipes only, with Cooking it picked.
 // kitchen = a kitchen row's id: opens on how much of it is being eaten, which then comes off the kitchen.
 // from = the sheet it was opened from, for Back.
+// What somebody else in the household made today and said this person had (Who ate it): logged in one tap, on top of Log
+// food, until it's logged, dismissed or the day is over.
+function madeOffers(s) {
+  const box = $('#l-offers', s.el);
+  api('/api/made/offers', { nocache: true }).then((l) => {
+    if (!s.open) return;
+    box.innerHTML = l.map((o) => `<div class="offer" data-o="${o.id}"><div class="grow"><b>${esc(o.cook)} made ${esc(o.title)}${o.date === todayISO() ? ' today' : ''}</b><div class="sub">${esc(o.slot)} · ${numText(o.servings)} serving${o.servings <= 1 ? '' : 's'}</div></div>
+      <div class="row"><button type="button" class="btn sm" data-no>Didn't have it</button><button type="button" class="btn sm primary" data-yes>${icon('check')}Log it</button></div></div>`).join('');
+    box.onclick = (e) => { const b = e.target.closest('button'), o = b && l.find((x) => x.id === Number(b.closest('[data-o]').dataset.o)); if (!o) return;
+      once('offer', async () => {
+        try {
+          if ('no' in b.dataset) { await DEL(`/api/made/offers/${o.id}`); b.closest('[data-o]').remove(); return; }
+          const r = await POST(`/api/made/offers/${o.id}/log`);
+          s.close(); toast(`${o.title} logged`, 6000, undoBtn(() => DEL(`/api/diary/${r.id}`)), diaryPage(o.date)); render();
+        } catch (err) { fail(err); }
+      }); };
+  }).catch(() => {}); // offline, or nothing
+}
 // shot = the picture it came with (newShot), for "Something else".
-async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0, photo, kitchen: kit0, from, shot: p }) {
-  const pid = profileId();
-  if (!pid) return toast('Add a person in Health first');
+// pid = whose diary: this device's own person, or somebody without the app.
+async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0, photo, kitchen: kit0, from, shot: p, pid: pid0 = pidOf(from, p) }) {
+  const pid = writeFor(pid0);
+  if (!pid) return;
+  const mine = isMe(pid), person = personOf(pid);
   // A tapped meal card (or a planned meal's slot) or one the person picks wins; otherwise usualSlot().
   let slotFixed = !!slot;
   const quick = !recipe && !custom && !cooking && !food0 && !photo && !kit0;
@@ -2464,16 +2677,16 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
   slot = slot || usualSlot(recipe, last);
   const pic = custom?.photo || photo?.file || null;
   const shot = pic ? URL.createObjectURL(pic) : '';
-  const title = cooking ? 'What are you making?' : `Log food for ${currentProfile().name}`;
+  const title = cooking ? 'What are you making?' : `Log food for ${person.name}`;
   const s = sheet(`<h2 id="l-title">${quick ? 'Food' : esc(title)}</h2>
     ${shot ? `<img class="bigphoto" src="${shot}" alt="Your picture" style="margin-bottom:8px;max-height:150px;object-fit:cover">
       <label class="usualchk" id="l-tie" style="margin:0 0 8px" hidden><input type="checkbox" id="l-tie-c" checked><span></span></label>` : ''}
     <div class="stack" id="l-when" style="margin:4px 0 10px" hidden><div class="chips filt wrap" id="l-slots" role="group" aria-label="Meal"><span class="muted chips-l">Put it under</span>${SLOTS.map((x) => `<button type="button" class="chip" data-s="${x}">${x}</button>`).join('')}</div>
       <select id="l-slot" hidden>${SLOTS.map((x) => `<option ${x === slot ? 'selected' : ''}>${x}</option>`).join('')}</select>
       <label class="f"><span>Date</span><input type="date" id="l-date" value="${date}"></label></div>
-    <div id="l-body"></div>
+    ${quick && mine ? '<div id="l-offers" hidden></div>' : ''}<div id="l-body"></div>
     <div class="row"><span class="m-kc grow" id="l-kc"></span><button class="btn sm" id="l-other" hidden></button>${custom && pic ? `<button type="button" class="btn sm" id="l-lab" title="Take a picture of its Nutrition Facts, and the numbers fill in">${icon('camera')}Its label</button>` : ''}${elseBtn(p, from)}
-      ${quick ? `<button type="button" class="btn sm qx" id="l-up">${icon('image')}Upload</button><button type="button" class="btn sm qx" id="l-type">${icon('edit')}Type it in</button>${date === todayISO() ? `<button type="button" class="btn sm qx" id="l-make">${icon('chef')}Make it now</button>` : ''}` : ''}<button class="btn" data-close>Cancel</button><button class="btn primary" id="l-go" hidden>Log it</button></div>`, { from, shot: p, onClose: () => shot && URL.revokeObjectURL(shot) });
+      ${quick ? `<button type="button" class="btn sm qx" id="l-up">${icon('image')}Upload</button><button type="button" class="btn sm qx" id="l-type">${icon('edit')}Type it in</button>${mine && date === todayISO() ? `<button type="button" class="btn sm qx" id="l-make">${icon('chef')}Make it now</button>` : ''}` : ''}<button class="btn" data-close>Cancel</button><button class="btn primary" id="l-go" hidden>Log it</button></div>`, { from, shot: p, pid: mine ? 0 : pid, onClose: () => shot && URL.revokeObjectURL(shot) });
   elseWire(s, p);
   if ($('#l-lab', s.el)) $('#l-lab', s.el).onclick = () => pickPhoto(false).then((label) => { if (label) labelQuick(pic, label, { date: $('#l-date', s.el).value, slot: $('#l-slot', s.el).value, from: s }); });
   // One search over everything ('search'), then what was picked: 'recipe', 'food' or 'custom' (typed in).
@@ -2495,7 +2708,9 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
     other.hidden = trail.length > 0 || step === 'search'; // opened on something already picked: another can be
     other.textContent = step === 'custom' ? 'Search instead' : 'Pick something else';
     s.setBack(trail.length ? goBack : null, trail.length);
+    if ($('#l-offers', s.el)) $('#l-offers', s.el).hidden = step !== 'search' || nutri;
   };
+  if (quick && mine) madeOffers(s);
   // The + Food sheet scrolls as a whole (the usual ones are above the list), the others keep the list in its own box.
   const scroller = () => (quick ? body.closest('.sheet-body') : $('#res', body));
   const keep = () => trail.push({ nodes: [...body.childNodes], top: scroller()?.scrollTop || 0, ready, rest, resuggest, run: main, label: goBtn.textContent, kc: $('#l-kc', s.el).innerHTML,
@@ -2526,10 +2741,10 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
       const r = await POST('/api/diary', { profile_id: pid, date: $('#l-date', s.el).value, slot: $('#l-slot', s.el).value, ...payload });
       s.close(); shotUsed(s.shot);
       const k = r.kitchen; // eaten from the kitchen: Undo deletes the entry, which puts it back
-      if (k) toast(k.gone ? `Logged. That was the last of the ${k.name}` : `Logged. ${k.left} left in your kitchen`, 6000, { label: 'Undo', run: async () => {
+      if (k) toast(`Logged${forWho(pid)}. ${k.gone ? `That was the last of the ${k.name}` : `${k.left} left in your kitchen`}`, 6000, { label: 'Undo', run: async () => {
         try { await DEL(`/api/diary/${r.id}`); shotUsed(s.shot, false); toast('Undone: back in your kitchen'); refresh(); } catch (e) { fail(e); }
-      } }, diaryPage($('#l-date', s.el).value));
-      else toast(`${name || payload.text || (chosen && chosen.title) || 'Food'} logged`, 6000, undoBtn(async () => { await DEL(`/api/diary/${r.id}`); shotUsed(s.shot, false); }), diaryPage($('#l-date', s.el).value));
+      } }, diaryPage($('#l-date', s.el).value, pid));
+      else toast(`${name || payload.text || (chosen && chosen.title) || 'Food'} logged${forWho(pid)}`, 6000, undoBtn(async () => { await DEL(`/api/diary/${r.id}`); shotUsed(s.shot, false); }), diaryPage($('#l-date', s.el).value, pid));
       refresh();
     } catch (e) { fail(e); }
   };
@@ -2576,14 +2791,14 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
         const r = chosen; let sv = 1, total = null;
         const kcal = r.kcal_per_serving ?? r.est_kcal; // estimated from the ingredients when none is typed in
         // Changes: what this person usually does to the recipe, or what cook mode was told
-        if (mods === undefined) { const m = await getUsual(r.id); if (stale()) return; mods = m; }
+        if (mods === undefined) { const m = await getUsual(r.id, pid); if (stale()) return; mods = m; }
         if (!r.ingredients) { try { Object.assign(r, await GET(`/api/recipes/${r.id}`)); } catch { /* offline: no editor */ } }
-        const per = currentProfile().stats.per_meal;
+        const per = (person.stats || {}).per_meal;
         // Already made (the usual) logs what was eaten; Cooking it (today only) counts the batch being made.
-        const planned = toCook(await todaysPlan(), r.id);
+        const planned = mine && toCook(await todaysPlan(), r.id);
         if (stale()) return;
         let batch = Number(planned?.servings || state.recipeScale[r.id] || r.servings) || 1;
-        const isToday = () => $('#l-date', s.el).value === todayISO();
+        const isToday = () => mine && $('#l-date', s.el).value === todayISO(); // Cooking it is for whoever cooks
         const cooks = () => cook && isToday();
         const count = () => (cooks() ? batch : sv);
         body.innerHTML = `<div class="stack"><h3 style="margin:0">${esc(r.title)}</h3>
@@ -2591,7 +2806,7 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
           <p class="muted" id="l-cooknote" style="margin:0">Goes on today’s plan<span id="l-opens"> and opens the steps</span>. When it’s ready, tap <b>Log it</b> to add it to your diary.</p>
           <div class="banner" id="l-sugg" style="margin:0" hidden></div>
           <div class="modserv"><div class="grow"><b id="l-svl"></b><div class="sub muted" id="l-what"></div></div><div class="stepper"><button id="m" aria-label="Less">−</button>${stepInp('sv', 'Servings eaten')}<button id="p" aria-label="More">+</button></div></div>
-          ${r.ingredients && r.ingredients.length ? `<details class="mods" id="l-mods" ${modsEmpty(mods) ? '' : 'open'}><summary><span class="grow"><b>Change ingredients</b><span class="sub" id="l-msum">${esc(modsSummary(mods))}</span></span>${icon('down')}</summary><div id="l-mbox"></div>${usualBox(r)}</details>` : ''}</div>`;
+          ${r.ingredients && r.ingredients.length ? `<details class="mods" id="l-mods" ${modsEmpty(mods) ? '' : 'open'}><summary><span class="grow"><b>Change ingredients</b><span class="sub" id="l-msum">${esc(modsSummary(mods))}</span></span>${icon('down')}</summary><div id="l-mbox"></div>${usualBox(r, pid)}</details>` : ''}</div>`;
         // Only this banner depends on the Meal picker, so switching meals keeps the servings and changes.
         resuggest = () => {
           const bslot = $('#l-slot', s.el).value; // Drinks has no budget, so no suggestion there
@@ -2607,7 +2822,7 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
           $('#l-kc', s.el).innerHTML = cooks() ? '' : total && total.kcal != null ? `<b>${t}${round(total.kcal)} kcal</b> with your changes`
             : kcal ? `<b>${t}${round(sv * kcal)} kcal</b>` : 'No calories set for this recipe yet';
         };
-        const ed = $('#l-mbox', body) ? modsEditor($('#l-mbox', body), r, mods, { getServings: () => sv, kcalEl: document.createElement('span'), // the footer shows the total
+        const ed = $('#l-mbox', body) ? modsEditor($('#l-mbox', body), r, mods, { pid, getServings: () => sv, kcalEl: document.createElement('span'), // the footer shows the total
           onChange: (m, t) => { total = modsEmpty(m) ? null : t; $('#l-msum', body).textContent = modsSummary(m); upd(); } }) : null;
         const set = (v) => { if (cooks()) batch = v; else sv = v; upd(); ed?.refresh(); };
         const show = typedStep($('#sv', body), count, set);
@@ -2616,7 +2831,7 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
         $('#p', body).onclick = () => { set(cooks() ? (batch < 1 ? 1 : Math.floor(batch) + 1) : sv + 0.25); show(); };
         foot(async () => {
           const m = ed ? ed.mods : modsOf(mods);
-          if (ed && $('.m-usual', body).checked) await saveUsual(r.id, m);
+          if (ed && $('.m-usual', body).checked) await saveUsual(r.id, m, pid);
           if (!cooks()) return save({ recipe_id: r.id, servings: sv, mods: m });
           const meal = $('#l-slot', s.el).value;
           s.close(); startCooking(r, batch, m, meal);
@@ -2879,7 +3094,7 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
     if (quick && !nutri) {
       // The sheet stays under the camera until there is a picture: a cancelled camera never answers.
       const shoot = (camera, run) => () => pickPhoto(camera).then((file) => { if (file) run(file); });
-      const opts = { date, slot: slotFixed ? slot : undefined };
+      const opts = { date, slot: slotFixed ? slot : undefined, pid: s.pid };
       $('[data-cam]', body).onclick = shoot(true, (file) => foodPhoto(newShot(file, { ...opts, diary: true }), s));
       $('#l-up', s.el).onclick = shoot('gallery', (file) => { const p = newShot(file, { ...opts, diary: true }); readPhoto(p, 'shot', s, uploadShow(p)); });
       $('#l-type', s.el).onclick = () => pick('custom', () => { typedName = capFirst(q.trim()); });
@@ -3229,7 +3444,7 @@ async function viewRecipe(main, [id, sub]) {
           <p class="hint modhint">${modsEmpty(cm) ? '' : `This time: <b>${esc(modsSummary(cm))}</b> `}<button class="linkbtn" id="chg">${modsEmpty(cm) ? 'Skip or swap something' : 'Change'}</button></p>` : ''}
           <ul class="ing">${ingHTML || '<li class="muted">No ingredients yet.</li>'}</ul>
           <div class="actions">
-            <button class="btn primary" id="togroc">${icon('cart')}Add to grocery list</button><button class="btn" id="toplan">${icon('cal')}Plan it</button><button class="btn" id="made" title="Take what it used out of the kitchen">${icon('check')}Made it</button><button class="btn" id="tolog">${icon('diary')}Log it</button><button class="btn" id="tokit" title="Made a batch: put the portions in my kitchen">${icon('snow')}Keep some</button></div>
+            <button class="btn primary" id="togroc">${icon('cart')}Add to grocery list</button><button class="btn" id="toplan">${icon('cal')}Plan it</button><button class="btn" id="made" title="Log who ate it, and take what it used out of the kitchen">${icon('check')}Made it</button><button class="btn" id="tolog">${icon('diary')}Log it</button><button class="btn" id="tokit" title="Made a batch: put the portions in my kitchen">${icon('snow')}Keep some</button></div>
         </div>
       </div>
       <div class="stack">
@@ -3237,13 +3452,13 @@ async function viewRecipe(main, [id, sub]) {
         ${r.steps.length ? '' : `<div class="card"><h2>Steps</h2>${r.mine ? `<p class="muted"><a href="#/recipe/${r.id}/edit">Add the steps</a> or import them from a link.</p>` : '<p class="muted">No steps yet.</p>'}</div>`}
         ${equipmentCard(r)}
         ${r.notes ? `<div class="card"><h2>Notes</h2>${md(r.notes)}</div>` : ''}
-        ${r.can_library && r.mine ? `<div class="card stack"><label class="row" style="gap:8px;align-items:flex-start;flex-wrap:nowrap"><input type="checkbox" id="lib" ${r.library ? 'checked' : ''}><span><b>In the starter library</b><br><small class="muted">Every household can see it. Off: only ${r.household_id ? 'your household sees it' : 'the households that planned or copied it. The one that added it was removed'}.</small></span></label></div>` : ''}
+        ${r.can_library && r.mine ? `<div class="card stack"><label class="row" style="gap:8px;align-items:flex-start;flex-wrap:nowrap"><input type="checkbox" id="lib" ${r.library ? 'checked' : ''}><span><b>In the starter library</b><br><small class="muted">Every household can see it. Off: only ${r.household_id ? 'your household sees it, and the ones that have it on their plan' : 'the households that planned or copied it. The one that added it was removed'}.</small></span></label></div>` : ''}
         ${r.reheat ? `<div class="card"><h2>Leftovers</h2>${md(r.reheat)}</div>` : ''}
         ${r.source ? `<div class="card"><h2>Source</h2>${/^https?:/.test(r.source) ? `<a href="${esc(r.source)}" target="_blank" rel="noopener" class="srclink">${esc(r.source.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, ''))}</a>` : esc(r.source)}</div>` : ''}
       </div>
     </div>`;
   if ($('#lib', main)) $('#lib', main).onchange = async (e) => {
-    try { await PUT(`/api/recipes/${r.id}`, { library: e.target.checked }); toast(e.target.checked ? 'In the starter library' : r.household_id ? 'Only your household sees it now' : 'Only the households that use it see it now'); }
+    try { await PUT(`/api/recipes/${r.id}`, { library: e.target.checked }); toast(e.target.checked ? 'In the starter library' : r.household_id ? 'Only your household sees it now, and the ones that have it on their plan' : 'Only the households that use it see it now'); }
     catch (err) { e.target.checked = !e.target.checked; fail(err); }
   };
   const setScale = (v) => { state.recipeScale[r.id] = Math.max(0.5, v); render(); };
@@ -3270,7 +3485,7 @@ async function viewRecipe(main, [id, sub]) {
   };
   if ($('#ungot')) $('#ungot').onclick = () => { got.clear(); render(); };
   $('#togroc').onclick = () => addRecipeToGrocery(r, want, state.cookMods[r.id]);
-  $('#made').onclick = () => madeRecipe(r, want, state.cookMods[r.id]);
+  $('#made').onclick = () => once('made', () => madeRecipe(r, want, state.cookMods[r.id]));
   $('#tolog').onclick = () => logSheet({ date: todayISO(), slot: cookSlotOf(r.id), recipe: r, mods: state.cookMods[r.id] });
   if ($('#chg')) $('#chg').onclick = () => changeSheet(r, want, () => render());
   $('#toplan').onclick = () => planSheet({ date: todayISO(), recipe: r, mods: state.cookMods[r.id] });
@@ -3302,10 +3517,9 @@ function modsSummary(m) {
   return [...m.skip.map((k) => 'no ' + k), ...Object.entries(m.swap).map(([k, s]) => ingKey(s.item) === k ? `${amtText(s)} ${k}` : `${s.item} for ${k}`),
     ...m.add.map((a) => '+ ' + [amtText(a), a.item].filter(Boolean).join(' '))].join(' · ');
 }
-async function getUsual(rid) {
-  const pid = profileId();
+async function getUsual(rid, pid = profileId()) {
   if (!pid) return {};
-  try { return (await Promise.all([api(`/api/recipes/${rid}/usual?profile_id=${pid}`, { nocache: true }), loadAlways()]))[0].mods || {}; } catch { return {}; }
+  try { return (await Promise.all([api(`/api/recipes/${rid}/usual?profile_id=${pid}`, { nocache: true }), isMe(pid) && loadAlways()]))[0].mods || {}; } catch { return {}; }
 }
 // A serving of a recipe with these changes: the numbers it changes, or null
 async function modTotal(rid, mods) {
@@ -3314,10 +3528,10 @@ async function modTotal(rid, mods) {
     return total?.kcal == null ? null : Object.fromEntries(Object.entries(total).filter(([, v]) => v != null));
   } catch { return null; } // offline
 }
-async function saveUsual(rid, mods) {
-  try { await PUT(`/api/recipes/${rid}/usual`, { profile_id: profileId(), mods: modsOf(mods) }); toast('Saved as your usual'); } catch (e) { fail(e); }
+async function saveUsual(rid, mods, pid = profileId()) {
+  try { await PUT(`/api/recipes/${rid}/usual`, { profile_id: pid || profileId(), mods: modsOf(mods) }); toast(`Saved as ${whose(pid)} usual`); } catch (e) { fail(e); }
 }
-const usualBox = (r, on = false) => `<label class="usualchk"><input type="checkbox" class="m-usual" ${on ? 'checked' : ''}> Make these my usual for ${esc(r.title)}</label>`;
+const usualBox = (r, pid = 0) => `<label class="usualchk"><input type="checkbox" class="m-usual"> Make these ${isMe(pid) ? 'my' : esc(whose(pid))} usual for ${esc(r.title)}</label>`;
 
 // Ready choices (r.choices, from the server): one tap swaps the milk for oat milk. The same buttons on the recipe page and in
 // the editor below. What a person always uses ({ group: { choice, label } }) is asked for once; a PC server from before has none.
@@ -3348,8 +3562,8 @@ function addAlways(mods, mine) {
 const choiceOf = (r, k, sw) => (sw?.pick && r.choices?.[k]?.choices.find((c) => c.pick === sw.pick)) || null;
 const alwaysPick = (r, k) => { const g = r.choices?.[k], a = g && state.always?.[g.group]; return a && g.choices.some((c) => c.key === a.choice) ? `${g.group}/${a.choice}` : ''; };
 // Changes m: this choice instead ('' = the recipe's own, also when they always use something else).
-function pickChoice(r, m, k, pick) {
-  const c = pick && r.choices[k].choices.find((x) => x.pick === pick), al = alwaysPick(r, k) || (m.swap[k]?.always ? m.swap[k].pick : '');
+function pickChoice(r, m, k, pick, mine = true) {
+  const c = pick && r.choices[k].choices.find((x) => x.pick === pick), al = (mine && alwaysPick(r, k)) || (m.swap[k]?.always ? m.swap[k].pick : '');
   delete m.swap[k]; m.own = m.own.filter((x) => x !== k); m.skip = m.skip.filter((x) => x !== k);
   if (c) m.swap[k] = { item: c.item, qty: c.qty, unit: c.unit, food_id: c.food_id, pick: c.pick, ...(al === c.pick ? { always: 1 } : {}) };
   else if (al) m.own.push(k);
@@ -3363,8 +3577,8 @@ async function setAlways(r, m, k) {
 }
 const canAlways = (r, k) => !!profileId() && !!state.always && r.choices[k].group !== 'egg';
 // The buttons: the recipe's own first, each with what it does to the calories. more = all of them, under their headings.
-function choiceChips(r, k, sw, f = 1, more = false) {
-  const g = r.choices[k], cur = choiceOf(r, k, sw), list = Swaps.shown(g, [cur?.pick, alwaysPick(r, k)]);
+function choiceChips(r, k, sw, f = 1, more = false, mine = true) {
+  const g = r.choices[k], cur = choiceOf(r, k, sw), list = Swaps.shown(g, [cur?.pick, mine ? alwaysPick(r, k) : '']);
   const chip = (pick, label, sub, on) => `<button type="button" class="chip pick ${on ? 'on' : ''}" data-pick="${esc(pick)}" aria-pressed="${on}"><span>${esc(label)}</span>${sub}</button>`;
   const one = (c) => chip(c.pick, c.label, `<small>${c.qty ? `${esc(scaleQty(c.qty, f))} ${esc(c.unit)} · ` : ''}${Swaps.diff(c.kcal)}</small>`, c === cur);
   const own = chip('', g.own_label, '<small>in the recipe</small>', !sw);
@@ -3397,9 +3611,10 @@ function swapSheet(r, k, f, onPick) {
 // The editor: each ingredient can be skipped or swapped, extras added at the bottom; a live calorie line.
 // getServings() says how many servings the numbers are for; onChange(mods, total) after each change.
 // kcalEl: where the calorie line goes (a sheet's footer keeps it in view); else it sits under the list.
+// pid: whose changes. For somebody without the app what this device's person always uses plays no part.
 const modName = (item) => { const p = String(item || '').match(/^(.*?)\s*(\(.*\))\s*$/); return p && p[1] ? `${esc(p[1])} <span class="mnote">${esc(p[2])}</span>` : esc(item); };
-function modsEditor(box, r, mods, { getServings = () => 1, onChange = () => {}, kcalEl = null, opened = null } = {}) {
-  const m = modsOf(mods);
+function modsEditor(box, r, mods, { getServings = () => 1, onChange = () => {}, kcalEl = null, opened = null, pid = 0 } = {}) {
+  const m = modsOf(mods), mine = isMe(pid);
   const ings = r.ingredients.filter((i) => !i.is_alt && ingKey(i.item));
   let open = opened, amtOpen = null, swaps = null, more = false, t, seq = 0; // amtOpen: the key (or 'x3' for an extra) whose amount is being changed
   const sameAs = (k) => m.swap[k] && !m.swap[k].pick && ingKey(m.swap[k].item) === k; // a "swap" for itself = just a new amount
@@ -3430,8 +3645,8 @@ function modsEditor(box, r, mods, { getServings = () => 1, onChange = () => {}, 
       const k = ingKey(i.item), sk = m.skip.includes(k), same = sameAs(k), sw = same ? null : m.swap[k], ch = choiceOf(r, k, sw);
       const amt = m.swap[k] ? amtText(m.swap[k]) || amtText(i) : amtText(i);
       return `<li data-mk="${esc(k)}" class="${sk ? 'skipped' : sw ? 'swapped' : same ? 'resized' : ''}"><div class="grow"><span class="mname">${sw ? `<s>${esc(k)}</s> → <b>${esc(sw.item)}</b>` : modName(i.item)}</span>${sk ? (amt ? `<span class="mamt">${esc(amt)}</span>` : '') + '<span class="mamt mout">left out</span>' : amtPill(k, amt, same && amt !== amtText(i) ? amtText(i) : '')}${ch && sw.always ? '<span class="tag kind">Always</span>' : ''}${ch?.note ? `<span class="swnote">${esc(ch.note)}</span>` : ''}</div>
-        <div class="mact">${sk ? '' : `${ch && !sw.always && canAlways(r, k) ? '<button type="button" class="btn sm" data-malways>Always use this</button>' : ''}<button type="button" class="btn sm ${open === k ? 'on' : ''}" data-mswap>${sw ? 'Undo swap' : 'Swap'}</button>`}<button type="button" class="btn sm ${sk ? 'primary' : ''}" data-mskip>${sk ? 'Put back' : 'Skip'}</button></div>
-        ${open === k ? `<div class="swappick">${r.choices?.[k] ? choiceChips(r, k, m.swap[k], 1, more) : ''}${kitchen(k).length ? `<div class="modsec">From my kitchen</div><div class="chips">${kitchen(k).map((f) => `<button type="button" class="chip" data-mfr="${f.id}">${esc(f.name)}${f.qty ? ` <span class="muted">${esc(f.qty)}</span>` : ''}</button>`).join('')}</div>` : ''}
+        <div class="mact">${sk ? '' : `${mine && ch && !sw.always && canAlways(r, k) ? '<button type="button" class="btn sm" data-malways>Always use this</button>' : ''}<button type="button" class="btn sm ${open === k ? 'on' : ''}" data-mswap>${sw ? 'Undo swap' : 'Swap'}</button>`}<button type="button" class="btn sm ${sk ? 'primary' : ''}" data-mskip>${sk ? 'Put back' : 'Skip'}</button></div>
+        ${open === k ? `<div class="swappick">${r.choices?.[k] ? choiceChips(r, k, m.swap[k], 1, more, mine) : ''}${kitchen(k).length ? `<div class="modsec">From my kitchen</div><div class="chips">${kitchen(k).map((f) => `<button type="button" class="chip" data-mfr="${f.id}">${esc(f.name)}${f.qty ? ` <span class="muted">${esc(f.qty)}</span>` : ''}</button>`).join('')}</div>` : ''}
           <div class="modadd"><input type="text" class="m-sw-n" placeholder="Use instead: light mayo, turkey bacon">${amtField(amt, { cls: 'm-sw-a' })}<button type="button" class="btn sm primary" data-muse>Use</button></div></div>` : ''}</li>`;
     }).join('')}${m.add.map((a, j) => `<li class="extra"><div class="grow"><span class="mname">+ ${esc(a.item)}</span>${amtPill('x' + j, amtText(a), '')}<span class="mamt mx">extra</span></div><div class="mact"><button type="button" class="btn sm" title="Take it off" data-mxdel="${j}">Remove</button></div></li>`).join('')}</ul>
       <div class="modsec">Add an extra</div>
@@ -3480,14 +3695,14 @@ function modsEditor(box, r, mods, { getServings = () => 1, onChange = () => {}, 
     if (!k) return;
     if (e.target.closest('[data-more]')) { more = true; return draw(); }
     const pb = e.target.closest('[data-pick]');
-    if (pb) { pickChoice(r, m, k, pb.dataset.pick); open = null; return draw(); }
+    if (pb) { pickChoice(r, m, k, pb.dataset.pick, mine); open = null; return draw(); }
     if (e.target.closest('[data-malways]')) { if (await setAlways(r, m, k)) draw(); return; }
     if (e.target.closest('[data-mskip]')) {
       if (m.skip.includes(k)) m.skip = m.skip.filter((x) => x !== k); else { m.skip.push(k); delete m.swap[k]; m.own = m.own.filter((x) => x !== k); if (open === k) open = null; if (amtOpen === k) amtOpen = null; }
       return draw();
     }
     if (e.target.closest('[data-mswap]')) {
-      if (m.swap[k] && !sameAs(k)) { if (r.choices?.[k]) pickChoice(r, m, k, ''); else delete m.swap[k]; return draw(); }
+      if (m.swap[k] && !sameAs(k)) { if (r.choices?.[k]) pickChoice(r, m, k, '', mine); else delete m.swap[k]; return draw(); }
       open = open === k ? null : k; amtOpen = null; more = false;
       return openUp();
     }
@@ -3510,7 +3725,7 @@ function modsEditor(box, r, mods, { getServings = () => 1, onChange = () => {}, 
   };
   openUp();
   if (opened) $(`[data-mk="${CSS.escape(opened)}"]`, box)?.scrollIntoView({ block: 'center' });
-  if (!state.always && r.choices) loadAlways().then(() => { if (state.always && Object.keys(m.swap).length && !amtOpen && !open) draw(); });
+  if (mine && !state.always && r.choices) loadAlways().then(() => { if (state.always && Object.keys(m.swap).length && !amtOpen && !open) draw(); });
   return { get mods() { return modsOf(m); }, refresh: preview };
 }
 // Change a recipe for this cooking (recipe page and cook mode). onDone(mods) after Done.
@@ -3534,13 +3749,14 @@ async function editMealSheet(e) {
   let r;
   try { r = await GET(`/api/recipes/${e.recipe_id}`); } catch (err) { return err.status === 404 ? entrySheet(e) : fail(err); } // 404: the recipe was deleted
   let sv = Number(e.servings) || 1;
+  const pid = isMe(e.profile_id) ? 0 : e.profile_id;
   const s = sheet(`<h2 style="margin-bottom:8px">${esc(r.title)}</h2><p style="margin-top:0"><button type="button" class="btn sm" id="em-view">${icon('book')}View recipe</button></p>
-    <div class="stack" style="margin-bottom:10px">${entryPhoto(e)}${e.photo_id && !(r.photos || []).some((p) => p.id === e.photo_id && p.shared)
+    <div class="stack" style="margin-bottom:10px">${entryPhoto(e)}${!pid && e.photo_id && !(r.photos || []).some((p) => p.id === e.photo_id && p.shared)
       ? `<button type="button" class="btn sm" id="em-share" style="align-self:flex-start">${icon('upload')}Share this photo on the recipe</button>` : ''}${slotPick(e)}</div>
     <div class="modserv"><div class="grow"><b>Servings eaten</b><div class="sub muted" id="em-what"></div></div><div class="stepper"><button id="em-m" aria-label="Less">−</button>${stepInp('em-sv', 'Servings eaten')}<button id="em-p" aria-label="More">+</button></div></div>
-    <div id="em-box"></div>${usualBox(r)}
-    <div class="row end"><span class="m-kc" id="em-kc"></span><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="em-save">Save</button></div>`, { wide: true });
-  const ed = modsEditor($('#em-box', s.el), r, e.mods, { getServings: () => sv, kcalEl: $('#em-kc', s.el) });
+    <div id="em-box"></div>${usualBox(r, pid)}
+    <div class="row end"><span class="m-kc" id="em-kc"></span><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="em-save">Save</button></div>`, { wide: true, pid });
+  const ed = modsEditor($('#em-box', s.el), r, e.mods, { pid, getServings: () => sv, kcalEl: $('#em-kc', s.el) });
   const what = () => { $('#em-what', s.el).textContent = servingNote(sv, r.serving_size, r.servings); };
   what();
   const show = typedStep($('#em-sv', s.el), () => sv, (v) => { sv = v; what(); ed.refresh(); });
@@ -3565,7 +3781,7 @@ async function editMealSheet(e) {
     try {
       if (pic.picked) body.photo_id = await pic.upload(r.title);
       if (Object.keys(body).length) await PUT(`/api/diary/${e.id}`, body);
-      if ($('.m-usual', s.el).checked) await saveUsual(r.id, ed.mods);
+      if ($('.m-usual', s.el).checked) await saveUsual(r.id, ed.mods, pid);
       s.close(); toast('Updated'); render();
     } catch (err) { btn.disabled = false; fail(err); }
   };
@@ -3674,9 +3890,9 @@ function cookMode(r, f, want) {
         <h2>All done. Enjoy!</h2>
         <div class="ck-stats">${stat(`${n}/${n}`, n === 1 ? 'step' : 'steps')}${took >= 1 && took <= 480 ? stat(minsLabel(took), 'cooking') : ''}${stat(fmtNum(want), want === 1 ? 'serving' : 'servings')}</div>
         ${phs.length > 1 ? `<div class="ck-phases">${phs.map(([k, l], j) => `<span class="tag ph-${k}" style="--i:${j}">${icon('check')}${l}</span>`).join('')}</div>` : ''}
-        <p class="muted">Mark it made to take what it used out of your kitchen, or log what you ate.</p>
+        <p class="muted">Made it logs who ate it, and takes what it used out of your kitchen.</p>
         <div class="row" style="justify-content:center"><button class="btn primary" id="ck-made">${icon('check')}Made it</button><button class="btn" id="ck-log">${icon('diary')}Log it</button><button class="btn" id="ck-kit">${icon('snow')}Keep some</button></div></div>`;
-      $('#ck-made', s.el).onclick = () => { s.close(); madeRecipe(r, want, state.cookMods[r.id]); };
+      $('#ck-made', s.el).onclick = () => once('made', () => madeRecipe(r, want, state.cookMods[r.id], s));
       $('#ck-log', s.el).onclick = () => logSheet({ date: todayISO(), slot: cookSlotOf(r.id), recipe: r, mods: state.cookMods[r.id], from: s });
       $('#ck-kit', s.el).onclick = () => mealSheet({ name: r.title, recipe_id: r.id, n: want, loc: 'freezer', from: s });
       state.cookStep[r.id] = 0; delete state.cookStart[r.id];
@@ -4129,28 +4345,105 @@ function madeToast(res) {
   toast(n ? `Made it. Took ${n} item${n === 1 ? '' : 's'} out of the kitchen` : 'Made it. Nothing to take out of the kitchen', 6000,
     res.undo ? { label: 'Undo', run: async () => { try { await POST('/api/made/undo', { undo: res.undo }); toast('Put back'); render(); } catch (e) { fail(e); } } } : null, '#/fridge');
 }
-async function madePlan(x) {
+// Leftovers, every-day meals, drinks and plain notes are done in one tap. A meal that was cooked asks who ate it (whoAte).
+const madeAtOnce = (x) => !!(x.leftover || x.repeat_id || !x.recipe_id || isDrink(x));
+async function madePlan(x, from = null) {
   try {
-    const res = await POST(`/api/plan/${x.id}/made`); madeToast(res); render();
-    if (!res.already && !x.leftover && !x.repeat_id && x.recipe_id && !isDrink(x)) leftoversSheet(x.recipe_id, x.recipe_title, x.servings);
+    if (!madeAtOnce(x)) return await whoAte({ plan_id: x.id }, { slot: x.slot, from });
+    const res = await POST(`/api/plan/${x.id}/made`); if (from) from.close(); madeToast(res); render();
   } catch (e) { fail(e); }
 }
-// Just cooked: save what wasn't eaten as a kitchen meal (servings), ready to plan as leftovers.
-function leftoversSheet(recipe_id, title, servings) {
-  const people = Math.max(1, (state.profiles || []).length);
-  const n = Math.round((Number(servings) || 0) - people);
-  if (n < 1) return; // all eaten tonight; a meal can still be added in My kitchen
-  mealSheet({ name: title || '', recipe_id, n, made: true, intro: `Made ${fmtNum(Number(servings) || 0)} serving${servings == 1 ? '' : 's'}? Save what's left for another day. Cancel if nothing is left.` });
+// Made it, and who ate it (GET and POST /api/made): what everybody had goes in their diary, except for people with the app,
+// who get it offered (Log food, on top) and log it themselves. Guests only count. What is left goes in the kitchen as one
+// meal. Alone, with one serving, there's nothing to ask. Nothing is marked as made before the button.
+// q: { plan_id } or { recipe_id, servings }. more: what else goes along (mods, exact).
+const madeKeys = {}; // one key per Made it, kept until the PC answers: tried again, it can't log or use anything twice
+async function whoAte(q, { slot = '', more = {}, from = null } = {}) {
+  const w = await api(`/api/made/who?${new URLSearchParams({ ...q, day: todayISO() })}`, { nocache: true });
+  if (w.already) { if (from) from.close(); toast('Already marked as made'); return render(); }
+  const made = w.servings, alone = w.people.length < 2, r2 = (v) => Math.round(v * 100) / 100;
+  const what = JSON.stringify([q, w.date]), key = madeKeys[what] ||= [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, '0')).join('');
+  const n = Object.fromEntries(w.people.map((p) => [p.id, p.servings])), had = Object.fromEntries(w.people.map((p) => [p.id, p.logged || 0]));
+  const more1 = (id) => Math.max(0, r2(n[id] - had[id])); // what isn't in their diary yet
+  let guests = 0, kept = null, loc = 'fridge', stored = ''; // kept: the leftovers, once changed by hand
+  const eaten = () => Object.values(n).reduce((a, b) => a + b, 0) + guests;
+  const left = () => kept ?? Math.max(0, r2(made - eaten()));
+  const send = async (leftovers = {}) => {
+    const a = await POST('/api/made', { key, ...q, ...more, date: todayISO(), slot, who: w.people.map((p) => ({ id: p.id, servings: more1(p.id) })), guests, leftovers });
+    delete madeKeys[what];
+    return a;
+  };
+  if (alone && made <= 1) { const a = await send(); if (from) from.close(); madeSaid(a); return render(); }
+  const row = (k, name, sub) => `<div class="whorow" data-w="${k}"><div class="grow"><b>${esc(name)}</b><div class="sub">${sub}</div></div><div class="stepper"><button type="button" data-d="-1" aria-label="Less for ${esc(name)}">−</button>${stepInp(`wa-${k}`, `Servings, ${esc(name)}`)}<button type="button" data-d="1" aria-label="More for ${esc(name)}">+</button></div></div>`;
+  const under = (p) => { // what the number does: in whose diary it goes, or has gone already
+    const to = p.me ? 'your diary' : p.app ? 'their diary' : `${esc(p.name)}'s diary`, x = more1(p.id);
+    if (!had[p.id]) return p.app && !p.me ? 'Asked in the app' : `Goes in ${to}`;
+    return !x ? `Already in ${to}` : p.app && !p.me ? `Asked for ${numText(x)} more in the app` : `${numText(x)} more goes in ${to}`;
+  };
+  const s = sheet(`<h2>Who ate it?</h2><p class="muted whotop">${esc(w.title)} · ${numText(made)} serving${made === 1 ? '' : 's'}${slot ? ` · ${esc(slot)}` : ''}${w.date !== todayISO() ? ` · ${fmtDay(w.date)}` : ''}</p>
+    <div class="who">${w.people.map((p) => row(p.id, p.me ? 'You' : p.name, under(p))).join('')}${alone ? '' : row('g', 'Guests', 'Only counted')}</div>
+    ${alone ? `<div style="margin-top:8px"><button type="button" class="btn sm" id="wa-g">${icon('plus')}Guests</button></div>` : ''}
+    <div class="who" id="wa-lo">${row('l', 'Leftovers', 'Go in your kitchen')}</div>
+    <div class="stack" id="wa-kit"><div class="seg" id="wa-loc">${[['fridge', 'Fridge'], ['freezer', 'Freezer']].map(([k, l]) => `<button type="button" data-l="${k}">${l}</button>`).join('')}</div>
+      <details class="mods"><summary><span class="grow"><b>How is it put away?</b> <span class="muted">(optional)</span></span>${icon('down')}</summary><div class="stack"><div class="seg wrap" id="wa-st">${Reheat.STORED.map(([k, l]) => `<button type="button" data-st="${k}">${l}</button>`).join('')}</div>
+        <label class="f"><span>Description</span><input type="text" id="wa-d" placeholder="e.g. with a little sauce, no pasta"></label></div></details></div>
+    <p class="banner" id="wa-say" role="status" hidden></p>
+    <div class="row"><button type="button" class="btn sm" id="wa-plan">${icon('cal')}Save &amp; plan a day</button><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" id="wa-go">Made it</button></div>`, { from, pid: 0 });
+  const el = s.el, get = (k) => (k === 'g' ? guests : k === 'l' ? left() : n[k]);
+  const set = (k, v) => { v = Math.max(0, r2(v)); if (k === 'g') guests = v; else if (k === 'l') kept = v; else n[k] = v; upd(k); };
+  const shows = {};
+  const wire = (box) => { const k = box.dataset.w, inp = $('input', box);
+    shows[k] = typedStep(inp, () => get(k), (v) => set(k, v), 'input', true);
+    box.onclick = (e) => { const b = e.target.closest('[data-d]'); if (!b) return; const v = get(k); // to the next half: 1.33 goes to 1½ or 1
+      set(k, b.dataset.d > 0 ? Math.floor(v * 2 + 1.001) / 2 : Math.ceil(v * 2 - 1.001) / 2); shows[k](); }; };
+  const upd = (typing) => {
+    const all = r2(eaten() + left());
+    if (typing !== 'l' && shows.l) shows.l();
+    $('#wa-kit', el).hidden = $('#wa-plan', el).hidden = !left();
+    $('#wa-say', el).hidden = all <= made + 0.01;
+    $('#wa-say', el).textContent = `That's ${numText(all)} of the ${numText(made)} serving${made === 1 ? '' : 's'}.`;
+    $$('#wa-loc [data-l]', el).forEach((b) => b.classList.toggle('on', b.dataset.l === loc));
+    $$('.whorow', el).forEach((x) => x.classList.toggle('none', !get(x.dataset.w)));
+    for (const p of w.people) if (had[p.id]) $(`[data-w="${p.id}"] .sub`, el).innerHTML = under(p);
+  };
+  $$('.whorow', el).forEach(wire); upd();
+  if (alone) $('#wa-g', el).onclick = (e) => { e.target.closest('div').remove(); $('.who', el).insertAdjacentHTML('beforeend', row('g', 'Guests', 'Only counted')); wire($('[data-w="g"]', el)); set('g', 1); shows.g(); };
+  $('#wa-loc', el).onclick = (e) => { const b = e.target.closest('[data-l]'); if (b) { loc = b.dataset.l; upd(); } };
+  $('#wa-st', el).onclick = (e) => { const b = e.target.closest('[data-st]'); if (!b) return; stored = stored === b.dataset.st ? '' : b.dataset.st; $$('[data-st]', el).forEach((x) => x.classList.toggle('on', x.dataset.st === stored)); };
+  const go = (plan) => once('made', async () => {
+    try {
+      const a = await send(left() ? { servings: left(), location: loc, stored, note: $('#wa-d', el).value.trim() } : {});
+      s.close(); madeSaid(a); render();
+      if (plan && a.left) planSheet({ date: addDays(todayISO(), 1), leftoverId: a.left.id });
+    } catch (e) { fail(e); }
+  });
+  $('#wa-go', el).onclick = () => go(false);
+  $('#wa-plan', el).onclick = () => go(true);
 }
-async function madeRecipe(r, servings, mods) {
+// What a Made it did, in the PC's words (a second try gets the first one's answer).
+function madeSaid(a) {
+  if (a.already) return toast('Already marked as made');
+  const list = (l) => l.join(', ').replace(/, (?=[^,]*$)/, ' and '), me = a.logged.some((x) => x.me);
+  const who = list([...(me ? ['you'] : []), ...a.logged.filter((x) => !x.me).map((x) => x.name)]);
+  const did = [who && `logged for ${who}`, a.left && `${a.left.qty} in the ${a.left.location}`, a.used && `${a.used} item${a.used === 1 ? '' : 's'} out of the kitchen`].filter(Boolean);
+  toast(`Made it${did.length ? `: ${did.join(', ')}` : ''}`, 7000, { label: 'Undo', run: async () => {
+    try { const u = await POST('/api/made/undo', { undo: { made: a.id } }); toast(u.kept?.length ? `Put back, except ${list(u.kept)}: changed since` : 'Put back', u.kept?.length ? 6000 : 2400); refresh(); } catch (e) { fail(e); }
+  } }, me ? diaryPage(a.date) : '#/fridge');
+}
+async function madeRecipe(r, servings, mods, from = null) {
   try {
     // Planned for today and not made yet: mark that one, so its set-aside fridge stock is what gets used.
     const today = await api(`/api/plan?start=${todayISO()}&end=${todayISO()}`, { nocache: true });
     const p = today.find((x) => x.recipe_id === r.id && !x.made_at && !x.leftover); // eating leftovers isn't cooking it
     // Changed by hand here: exactly these changes. Else a meal that was planned with changes keeps those.
-    const res = p ? await POST(`/api/plan/${p.id}/made`, state.cookTouched[r.id] ? { mods, exact: true } : modsEmpty(p.mods) ? { mods } : {}) : await POST(`/api/recipes/${r.id}/made`, { servings, mods });
+    const more = !p ? { mods: modsOf(mods) } : state.cookTouched[r.id] ? { mods, exact: true } : modsEmpty(p.mods) ? { mods } : {};
+    // Another number of servings set on the page than was planned: that is what was cooked.
+    const other = p && state.recipeScale[r.id] && state.recipeScale[r.id] !== Number(p.servings);
+    if (!isDrink(r) && !(p && p.repeat_id)) return await whoAte(p ? { plan_id: p.id, ...(other ? { servings } : {}) } : { recipe_id: r.id, servings }, { more, from,
+      slot: p ? p.slot : cookSlotOf(r.id) || usualSlot(r, await lastSlots(profileId())) });
+    const res = p ? await POST(`/api/plan/${p.id}/made`, more) : await POST(`/api/recipes/${r.id}/made`, { servings, mods });
+    if (from) from.close();
     madeToast(res);
-    if (!res.already && !isDrink(r) && !(p && p.repeat_id)) leftoversSheet(r.id, r.title, p ? p.servings : servings);
   } catch (e) { fail(e); }
 }
 
@@ -4537,7 +4830,7 @@ function pickRecipe({ title = 'Plan a meal', q = '', first = null, photo = null,
     ${searchBox('pr-q', 'Search', q, !url)}
     <div class="qrows" id="pr-l"><p class="muted"><span class="spinner"></span></p></div>
     <div class="row"><button type="button" class="btn sm qx" id="pr-link">${icon('link')}Link</button><button type="button" class="btn sm qx" id="pr-write">${icon('edit')}Write it</button>${url ? '' : `<button type="button" class="btn sm qx" id="pr-ready">${icon('box')}Ready to eat</button>`}<button type="button" class="btn" data-close>Cancel</button></div>`,
-  { from, shot, onClose: () => url && URL.revokeObjectURL(url) });
+  { from, shot, pid: 0, onClose: () => url && URL.revokeObjectURL(url) });
   elseWire(s, shot);
   const box = $('#pr-q', s.el), list = $('#pr-l', s.el), plan = pick ? null : { date };
   let all = null, guess = !!q; // guess: the name came with the picture, so near ones count too
@@ -6190,10 +6483,12 @@ async function scanImage(file, max = 1568) {
   } catch { return file; }
 }
 // The photo scan (AI, on the PC): the picture shrunk, sent with what it should look for. Returns { res, blob }.
-async function scanCall(file, mode, day, blob) {
+// pid: the person without the app it is about, so the scan goes by their usual changes and not this person's.
+async function scanCall(file, mode, day, blob, pid) {
   blob = blob || await scanImage(file);
   const fd = new FormData();
   fd.append('file', blob, 'photo.jpg'); fd.append('mode', mode); fd.append('day', day || todayISO());
+  if (pid) fd.append('profile_id', pid);
   try { return { res: await api('/api/scan', { method: 'POST', body: fd, timeout: 90000 }), blob }; } catch (e) {
     if (e.status === 401) { S.set('scanToken', null); render(); } // turned off by the owner
     throw e;
@@ -6202,7 +6497,7 @@ async function scanCall(file, mode, day, blob) {
 // ------------------------------------------------------------------ SNAP: one picture, and what it is
 // A picture on its way through the app: { file, got: { choice: what was read }, jobs: { choice: still being read }, asked (it
 // went through "What is it?"), late (its id while it's kept for later), logged (its diary entry), and from where it was
-// taken: date, slot, to, diary }. What was read is kept with it, so going Back and tapping the same choice again never reads
+// taken: date, slot, to, diary, pid (whose diary, when that isn't this device's person) }. What was read is kept with it, so going Back and tapping the same choice again never reads
 // or pays twice. The sheets it goes through carry it (sheet's shot), so what is saved from any of them can say it was used.
 const newShot = (file, more = {}) => ({ file, got: {}, jobs: {}, ...more });
 const shotSmall = (p) => (p.small = p.small || scanImage(p.file)); // a promise
@@ -6224,7 +6519,7 @@ const isMeal = (r) => !!(r && r.kind === 'meal' && r.meal), isFood = (r) => !!(r
 // got: where the picture keeps its answers. The scan (auto, meal, groceries) is the paid AI: an answer also counts for
 // "Identify it", and for what it turned out to be.
 const readScan = (mode) => async (p, tick, got) => {
-  const { res } = await scanCall(p.file, mode, p.day || p.date, await shotSmall(p));
+  const { res } = await scanCall(p.file, mode, p.day || p.date, await shotSmall(p), p.pid);
   if (isMeal(res)) got.auto = got.meal = res; else if (isFood(res)) got.auto = got.groceries = res;
   return res;
 };
@@ -6280,7 +6575,7 @@ function readPhoto(p, kind, from, show, failed = null) {
 
 // Snap: the camera (or the photos) opens right in the tap, and the menu stays until there is a picture (a cancelled camera
 // never answers).
-function snapNow(from, camera = true) { pickPhoto(camera).then((file) => { if (file) whatSheet(newShot(file), from); }); }
+function snapNow(from, camera = true, pid = 0) { pickPhoto(camera).then((file) => { if (file) whatSheet(newShot(file, { pid }), from); }); }
 // "What is it?": what to do with a picture. The AI runs only after Identify it and Groceries, which are there only where
 // the scan is on for this device; elsewhere it's typed in, with the picture.
 function whatSheet(p, from = null) {
@@ -6348,8 +6643,8 @@ const scanShow = (p) => (res, from) => {
 // the recipe and the leftovers. The second row is for something you made: a new recipe with this picture, the picture on a
 // recipe you have, or the food in the kitchen. It stays open after each (New recipe goes to the editor), so one picture can do several.
 function mealResult(p, m, from) {
-  const pid = profileId();
-  if (!pid) return toast('Add a person in Health first');
+  const pid = writeFor(pidOf(from, p));
+  if (!pid) return;
   const e = p.edit = p.edit && p.edit.m === m ? p.edit : { m, name: m.recipe_title || m.description || 'Meal', recipe_id: m.recipe_id || null, slot: p.slot || timeSlot() };
   // The meal it's usually had at, when the scan knows the recipe.
   const known = p.slot || !m.recipe_id ? null : lastSlots(pid).then((x) => { if (x[m.recipe_id]) e.slot = x[m.recipe_id]; if (s.open) paint(); });
@@ -6461,19 +6756,19 @@ const mealNumbers = (m) => ({ ...Object.fromEntries(['kcal', 'protein_g', 'carbs
 // The meal in the diary with its picture (private: not in the gallery), and what was left over in the kitchen. All of it or
 // nothing; Undo takes all of it back.
 async function logMeal(p, m, entry, left) {
-  const fd = new FormData();
+  const fd = new FormData(), pid = p.pid || profileId();
   fd.append('file', await shotSmall(p), 'meal.jpg'); fd.append('kind', 'meal'); fd.append('caption', entry.text);
   const ph = await api('/api/photos', { method: 'POST', body: fd, timeout: 60000 });
   let r = null, lo = null;
   try {
-    r = await POST('/api/diary', { profile_id: profileId(), note: m.portion_note || '', photo_id: ph.id, ...entry, ...(entry.recipe_id && m.mods && !m.label ? { mods: m.mods } : {}) });
+    r = await POST('/api/diary', { profile_id: pid, note: m.portion_note || '', photo_id: ph.id, ...entry, ...(entry.recipe_id && m.mods && !m.label ? { mods: m.mods } : {}) });
     if (left) lo = await POST('/api/fridge', { ...left, location: 'fridge', meal: true });
   } catch (e) { await DEL(r ? `/api/diary/${r.id}` : `/api/photos/${ph.id}`).catch(() => {}); throw e; }
   p.logged = r.id; p.paint?.(); shotUsed(p);
-  toast(`${entry.text} logged${lo ? ', leftovers in the kitchen' : ''}`, 6000, undoBtn(async () => {
+  toast(`${entry.text} logged${forWho(pid)}${lo ? ', leftovers in the kitchen' : ''}`, 6000, undoBtn(async () => {
     await DEL(`/api/diary/${r.id}`); p.logged = 0; p.paint?.(); shotUnused(p);
     if (lo) await DEL(`/api/fridge/${lo.id}`);
-  }), diaryPage(entry.date));
+  }), diaryPage(entry.date, pid));
   refresh();
 }
 // My photo: the picture for a recipe (this household's), a food (this household's; everyone's when the owner uploads it) or
@@ -6482,7 +6777,7 @@ function photoOfSheet(p, from) {
   const s = sheet(`<div class="planhead"><img class="qpic lg" src="${shotUrl(p)}" alt="Your picture"><h2 class="grow">Photo of</h2></div>
     ${searchBox('ph-q', 'Recipe, food or meal')}<div class="qrows" id="ph-l"><p class="muted"><span class="spinner"></span></p></div>
     <div class="row end"><button type="button" class="btn" data-close>Cancel</button></div>`, { from, shot: p });
-  const box = $('#ph-q', s.el), list = $('#ph-l', s.el), pid = profileId(), today = todayISO();
+  const box = $('#ph-q', s.el), list = $('#ph-l', s.el), pid = s.pid || profileId(), today = todayISO();
   let meals = [], recipes = [], foods = [], shown = [], ready = false, seq = 0, wait = 0;
   const day = (d) => (d === today ? 'Today' : d === addDays(today, -1) ? 'Yesterday' : fmtDay(d, { month: 'short', day: 'numeric' }));
   const put = async (text, up, undo) => {
@@ -6497,7 +6792,7 @@ function photoOfSheet(p, from) {
     try { await PUT(`/api/diary/${e.id}`, { photo_id: id }); } catch (err) { await DEL(`/api/photos/${id}`).catch(() => {}); throw err; }
     s.close(); shotUsed(p);
     // the picture it had is gone from the PC, so that can't be undone
-    toast('Picture added', e.photo_id ? 2400 : 6000, e.photo_id ? null : undoBtn(async () => { await PUT(`/api/diary/${e.id}`, { photo_id: null }); shotUsed(p, false); }), diaryPage(e.date));
+    toast('Picture added', e.photo_id ? 2400 : 6000, e.photo_id ? null : undoBtn(async () => { await PUT(`/api/diary/${e.id}`, { photo_id: null }); shotUsed(p, false); }), diaryPage(e.date, pid));
     refresh();
   };
   const ofFood = (name) => async () => {
@@ -6556,7 +6851,7 @@ async function lateLoad() {
     if (who !== lateMe()) return;
     const other = all.filter((x) => x.who !== who);
     if (other.length) await lateStore((o) => other.forEach((x) => o.delete(x.id)));
-    later.list = all.filter((x) => x.who === who).map((x) => newShot(new File([x.data], 'photo.jpg', { type: x.type }), { late: x.id, at: x.at, got: x.got || {}, asked: true }));
+    later.list = all.filter((x) => x.who === who).map((x) => newShot(new File([x.data], 'photo.jpg', { type: x.type }), { late: x.id, at: x.at, got: x.got || {}, asked: true, pid: x.pid || 0 }));
   } catch (e) { console.warn('no photos kept for later here', e); }
   lateCount();
 }
@@ -6564,13 +6859,13 @@ function lateClear() { later.list = []; lateCount(); return lateStore((o) => o.c
 // Bigger than the scan needs: a receipt or a label still has to be readable.
 async function lateKeep(p) {
   const pic = await scanImage(p.file, 2600), who = lateMe(), at = p.at || Date.now();
-  p.late = await lateAdd(pic, who, at, p.got);
+  p.late = await lateAdd(pic, who, at, p.got, p.pid);
   p.at = at;
   if (who === lateMe()) { later.list.push(p); later.list.sort((a, b) => a.at - b.at); lateCount(); }
 }
-async function lateAdd(pic, who, at, got) {
+async function lateAdd(pic, who, at, got, pid = 0) {
   const data = await pic.arrayBuffer();
-  return lateStore((o) => o.add({ who, at, type: pic.type || 'image/jpeg', data, got: plain(got) }));
+  return lateStore((o) => o.add({ who, at, type: pic.type || 'image/jpeg', data, got: plain(got), pid }));
 }
 const plain = (x) => JSON.parse(JSON.stringify(x));
 async function lateDrop(p) {
@@ -6731,7 +7026,7 @@ function scanGrocerySheet(items, blob, opts) {
     ${cart.length ? `<h3 style="margin:14px 0 4px">In your cart (${cart.length})</h3>
       <p class="muted" style="margin-top:0">Ticked ones are on this receipt, so they come off your grocery list and only the receipt's line goes in the kitchen. Unticked ones stay in your cart.</p>
       <ul class="list">${cart.map(cartRow).join('')}</ul>` : ''}
-    <div class="row" style="margin-top:12px">${p && !opts.receipt ? `<button class="btn sm" id="sc-meal">It's a meal</button>` : ''}${elseBtn(p, opts.from)}<span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="sc-add">Add to kitchen</button></div>`, { wide: true, sticky: true, from: opts.from, shot: p });
+    <div class="row" style="margin-top:12px">${p && !opts.receipt ? `<button class="btn sm" id="sc-meal">It's a meal</button>` : ''}${elseBtn(p, opts.from)}<span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="sc-add">Add to kitchen</button></div>`, { wide: true, sticky: true, from: opts.from, shot: p, pid: 0 });
   s.found = true; elseWire(s, p);
   const upd = () => {
     $$('.scanrow', s.el).forEach((li) => {
@@ -6798,14 +7093,15 @@ function scanGrocerySheet(items, blob, opts) {
 }
 // After a food diary picture went to the kitchen: log some of it now. The amount eaten comes off the kitchen
 // (logSheet's kitchen step). With one item the picture goes with it, as that food's picture.
-function eatOffer(items, { date, slot }, blob) {
+function eatOffer(items, { date, slot, shot }, blob) {
+  const pid = pidOf(null, shot);
   const s = sheet(`<h2>Eating some now?</h2>
     <p class="muted" style="margin-top:0">${items.length === 1 ? 'It’s' : 'They’re'} in your kitchen. Pick what you’re having and how much, and that much comes off what’s in the kitchen.</p>
     <ul class="list">${items.map((x) => `<li data-k="${x.id}" style="cursor:pointer"><div class="grow">${esc(x.name)}${x.qty ? `<div class="sub">${esc(x.qty)}</div>` : ''}</div><span class="btn sm primary">Log some</span></li>`).join('')}</ul>
-    <div class="row end" style="margin-top:12px"><button class="btn" data-close>Close</button></div>`);
+    <div class="row end" style="margin-top:12px"><button class="btn" data-close>Close</button></div>`, { pid });
   $('.list', s.el).onclick = (e) => {
     const li = e.target.closest('[data-k]'); if (!li) return;
-    logSheet({ date: date || todayISO(), slot, kitchen: Number(li.dataset.k), photo: blob && items.length === 1 ? { file: blob } : undefined, from: s });
+    logSheet({ date: date || todayISO(), slot, kitchen: Number(li.dataset.k), photo: blob && items.length === 1 ? { file: blob } : undefined, from: s, pid });
   };
 }
 // Details of a meal the scan recognised (mealResult's e: its name, recipe and meal so far): how much, when, the recipe link and
@@ -6814,7 +7110,7 @@ const FROM_LABEL = 'From the label, for the servings you had.';
 function scanMealSheet(p, m, e, from) {
   const num = (id, label, v, exact) => `<label class="f"><span>${label}</span><input type="number" step="any" min="0" id="${id}" value="${v == null ? '' : exact ? v : round(v)}"></label>`;
   const link = !!e.recipe_id;
-  const s = sheet(`<h2>Log this meal for ${esc(currentProfile().name)}</h2>
+  const s = sheet(`<h2>Log this meal for ${esc((personOf(p.pid) || currentProfile()).name)}</h2>
     <div class="stack" style="margin-top:10px">
       <label class="f"><span>What it is</span><input type="text" id="sm-t" value="${esc(link ? m.description || e.name : e.name + (m.amt || ''))}"></label>
       ${m.recipe_id ? `<p style="margin:0">Looks like <a href="#/recipe/${m.recipe_id}">${esc(m.recipe_title)}</a>. <label style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="sm-r" ${link ? 'checked' : ''}> link it</label></p>` : ''}
@@ -6958,7 +7254,7 @@ async function viewPlan(main) {
     const made = async () => { await madePlan(x); render(); };
     const remove = async () => { await unplanMeal(x, false); render(); };
     itemGestures(el, { right: x.made_at ? null : made, left: remove, tap: () => said(x, actionSheet(x.recipe_title || x.note || 'Meal', `${esc(x.slot)} · ${fmtDay(x.date)} · ${fmtNum(x.servings)} serving${x.servings == 1 ? '' : 's'}`, [
-      !x.made_at && { icon: 'check', label: x.leftover ? 'Ate it' : 'Made it', run: made },
+      !x.made_at && (madeAtOnce(x) ? { icon: 'check', label: x.leftover ? 'Ate it' : 'Made it', run: made } : { icon: 'check', label: 'Made it', next: true, run: (s) => once('made', () => madePlan(x, s)) }),
       x.leftover && !x.made_at && { icon: 'flame', label: 'How to thaw and reheat', next: true, run: (s) => reheatPlan(x, s) },
       x.date <= today && (x.recipe_id || x.note) && profileId() && !logged(x) && { icon: 'plus', label: 'Log it', next: true, run: (s) => logPlanned(x, s) },
       x.recipe_id && { icon: 'book', label: 'Open recipe', run: () => { location.hash = `#/recipe/${x.recipe_id}`; } },
@@ -7045,7 +7341,7 @@ function planRecipe({ date, recipe: r, mods, from }) {
       <label class="switch"><input type="checkbox" id="p-rep"><i></i><span>Every day <small class="muted">from this day on, like a morning coffee</small></span></label></div>
     <div class="daychips" id="p-days" role="group" aria-label="Day"></div>
     <div id="p-need"></div>
-    <div class="row"><button type="button" class="btn sm" id="p-lo" hidden></button><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" id="p-go">Plan it</button></div>`, { from });
+    <div class="row"><button type="button" class="btn sm" id="p-lo" hidden></button><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" id="p-go">Plan it</button></div>`, { from, pid: 0 });
   const need = $('#p-need', s.el), more = $('#p-more', s.el), go = $('#p-go', s.el);
   const body = () => ({ date, slot, recipe_id: r.id, servings: n, ...(rep ? { repeat: 'daily' } : {}), ...(mods ? { mods } : {}) });
   const label = () => { more.innerHTML = `${fmtNum(n)} serving${n <= 1 ? '' : 's'}, ${slot.toLowerCase()}${rep ? ', every day' : ''}${icon('down')}`; };
@@ -7134,7 +7430,7 @@ function planReady({ date, recipe, leftoverId, from }) {
     <div class="grid2" style="margin:12px 0 4px"><label class="f"><span>Meal</span><select id="p-s">${SLOTS.map((x) => `<option ${x === planSlot(recipe) ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
       <label class="f"><span>How many</span><input type="number" id="p-n" step="0.5" min="0.5" value="${Math.max(1, (state.profiles || []).length)}"></label></div>
     <ul class="list picklist" id="p-lores"><li class="muted">Loading...</li></ul>
-    <div class="row end"><button class="btn" data-close>Cancel</button></div>`, { from });
+    <div class="row end"><button class="btn" data-close>Cancel</button></div>`, { from, pid: 0 });
   dayPicker($('#p-days', s.el), date, (d) => { date = d; });
   let nTyped = false;
   $('#p-n', s.el).oninput = () => { nTyped = true; };
@@ -7249,9 +7545,9 @@ async function viewDiary(main, [routeDay] = []) {
   const today = todayISO();
   const day = /^\d{4}-\d\d-\d\d$/.test(routeDay || '') ? routeDay : today;
   const isToday = day === today;
-  const pid = viewedId(), other = viewingOther();
-  const p = viewedProfile();
-  if (other && p && !p.share_diary) {
+  const pid = viewedId(), p = viewedProfile();
+  const other = viewingOther(), canEdit = !other || noApp(p); // everyone here keeps the diary of someone without the app
+  if (!canEdit && p && !p.share_diary) {
     main.innerHTML = topbar('Food diary') + profileChips() + `<div class="card" style="margin-top:12px"><p class="muted" style="margin:0">${esc(p.name)} keeps their food diary to themselves. They can share it in Settings → Privacy.</p></div>`;
     bindProfileChips(main);
     return;
@@ -7273,17 +7569,17 @@ async function viewDiary(main, [routeDay] = []) {
       ${sub ? `<span>${sub}</span>` : ''}${isToday ? '' : '<button class="btn sm" id="dt">Back to today</button>'}</div>
     ${viewingBanner()}
     <div class="${ideas.length ? 'cols' : 'stack'}">
-      <div class="stack">${calorieCard(p, entries, { cheer: isToday && !other })}${water && water.on ? waterCard(water) : ''}${diaryDay(entries, p, isToday, !other, pics)}</div>
+      <div class="stack">${calorieCard(p, entries, { cheer: isToday && !other })}${water && water.on ? waterCard(water) : ''}${diaryDay(entries, p, isToday, canEdit, pics)}</div>
       ${ideas.length ? `<div><div class="card" id="ideabox"><div class="section-title" style="margin-top:0"><h2><span aria-hidden="true">✨</span> Ideas</h2>${ideaArrows()}</div>
         <div style="margin-bottom:10px">${newChip()}</div>${noIdeas()}<div class="rgrid" id="ideas">${ideaCards()}</div></div></div>` : ''}
     </div>`;
-  bindProfileChips(main); bindDiary(main, !other);
+  bindProfileChips(main); bindDiary(main, canEdit);
   const go = (d) => { location.hash = d === todayISO() ? '#/diary' : '#/diary/' + d; };
   $('#dp').onclick = () => go(addDays(day, -1)); $('#dn').onclick = () => go(addDays(day, 1));
   $('#dd').onchange = (e) => e.target.value && go(e.target.value);
   if ($('#dt')) $('#dt').onclick = () => go(todayISO());
   if ($('#w-8', main)) { $('#w-8', main).onclick = () => drink(day, 8); $('#w-more', main).onclick = () => waterSheet({ date: day }); }
-  $$('[data-logslot]', main).forEach((b) => b.onclick = () => logSheet({ date: day, slot: b.dataset.logslot }));
+  $$('[data-logslot]', main).forEach((b) => b.onclick = () => logSheet({ date: day, slot: b.dataset.logslot, pid: other ? pid : 0 }));
   bindIdeas();
 }
 function historyChart(byDay, from, to, target) {
@@ -7326,7 +7622,7 @@ function recommendPace(v) {
 const ACTIVITIES = [['sedentary', 'Mostly sitting'], ['light', 'Light (1-3 workouts/wk)'], ['moderate', 'Moderate (3-5/wk)'], ['active', 'Active (6-7/wk)'], ['very_active', 'Very active / physical job']];
 async function viewHealth(main) {
   await loadProfiles();
-  const p = viewedProfile(), other = viewingOther();
+  const p = viewedProfile(), kept = noApp(p), other = viewingOther() && !kept; // kept: the household keeps it for them
   if (!p) { main.innerHTML = topbar('Health') + '<div class="empty">Sign in first.</div>'; return; }
   const st = p.stats || {};
   const weights = other && !p.share_weight ? [] : await GET(`/api/profiles/${p.id}/weights`);
@@ -7336,8 +7632,8 @@ async function viewHealth(main) {
   const summary = [ht, p.weight_lb && `${p.weight_lb} lb`, p.goal_weight_lb && `goal ${p.goal_weight_lb} lb`, p.goal_rate_lb_week && p.goal_weight_lb && `${p.goal_rate_lb_week} lb / week`, act].filter(Boolean).join(' · ');
   const todayW = weights.filter((w) => w.date === todayISO()).at(-1);
   main.innerHTML = topbar('Health') + `${profileChips()}
-    <div class="card row" style="margin-top:12px;align-items:center"><div style="flex:1;min-width:0"><h2 style="margin:0">${esc(p.name)}</h2><div class="muted" style="font-size:.9rem">${esc(summary) || 'No details yet'}</div></div>
-      ${other && !p.share_profile ? '' : `<button class="btn" id="edit-me">${icon('edit')}${other ? 'See details' : 'Edit my details'}</button>`}</div>
+    <div class="card row" style="margin-top:12px;align-items:center"><div style="flex:1;min-width:0"><h2 style="margin:0">${esc(p.name)}</h2><div class="muted" style="font-size:.9rem">${esc(summary) || (kept ? 'No details. None are needed.' : 'No details yet')}</div></div>
+      ${other && !p.share_profile ? '' : `<button class="btn" id="edit-me">${icon('edit')}${other ? 'See details' : kept ? 'Edit details' : 'Edit my details'}</button>`}</div>
     <div class="cols" style="margin-top:16px">
         <div class="card" id="targets">${targetsCard(p, other)}</div>
         <div class="card"><div class="section-title" style="margin-top:0"><h2>Weight</h2></div>
@@ -7382,23 +7678,23 @@ async function last30(box, p) {
 }
 // Daily targets (backlog item 8): the person picks how they're worked out, and only "My own numbers" needs exact
 // details. stats.mode is the server's answer (an unset choice is "own" once height and weight are in, else "standard").
-const TARGET_MODES = [['standard', 'Standard day'], ['general', 'General profile'], ['own', 'My own numbers']];
+const TARGET_MODES = [['standard', 'Standard day'], ['general', 'General profile'], ['own', 'My own numbers']]; // (someone without the app: Own numbers)
 const AGE_BANDS = ['18-34', '35-54', '55+'];
 function targetsCard(p, other) {
   if (other && !p.share_profile) return `<h2>Daily targets</h2><p class="muted">${esc(p.name)} keeps their details and targets to themselves.</p>`;
-  const st = p.stats || {}, mode = st.mode || 'own', water = (!other && p.water_on && p.water_goal_oz) || st.water_oz; // their own goal, else by weight
+  const kept = noApp(p), st = p.stats || {}, mode = st.mode || 'own', water = (!other && p.water_on && p.water_goal_oz) || st.water_oz; // their own goal, else by weight
   const kv = (v, label) => (v == null ? '' : `<div><b>${v}</b><span>${label}</span></div>`);
-  const pick = other ? '' : `<div class="seg" id="t-mode" style="margin:8px 0 10px">${TARGET_MODES.map(([k, l]) => `<button type="button" data-tm="${k}" class="${mode === k ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+  const pick = other ? '' : `<div class="seg" id="t-mode" style="margin:8px 0 10px">${TARGET_MODES.map(([k, l]) => `<button type="button" data-tm="${k}" class="${mode === k ? 'on' : ''}">${kept && k === 'own' ? 'Own numbers' : l}</button>`).join('')}</div>`;
   const why = {
-    standard: 'The Daily Values on US food labels: a 2,000 kcal day. Nothing about you is needed.',
+    standard: `The Daily Values on US food labels: a 2,000 kcal day. Nothing about ${kept ? 'them' : 'you'} is needed.`,
     general: `Typical US height and weight for ${st.sex === 'male' ? 'men' : st.sex === 'female' ? 'women' : 'adults'} aged ${esc(st.age_band || '35-54')} (CDC), moderately active, keeping weight steady. No exact numbers needed.`,
-    own: 'Worked out from your own details.',
+    own: `Worked out from ${kept ? 'their' : 'your'} own details.`,
   }[mode];
   const general = mode === 'general' && !other ? `<div class="grid2" style="margin-bottom:10px">
       <label class="f"><span>Sex</span><select id="t-sex"><option value="">Prefer not to say</option><option value="female" ${p.sex === 'female' ? 'selected' : ''}>Female</option><option value="male" ${p.sex === 'male' ? 'selected' : ''}>Male</option></select></label>
       <label class="f"><span>Age</span><select id="t-age">${AGE_BANDS.map((b) => `<option value="${b}" ${(p.age_band || '35-54') === b ? 'selected' : ''}>${b}</option>`).join('')}</select></label></div>` : '';
   if (!st.complete) {
-    return `<h2>Daily targets</h2>${pick}<p class="muted">Still needed: <b>${[!p.height_in && 'height', !p.weight_lb && 'current weight'].filter(Boolean).join(' and ') || 'height and weight'}</b>. ${other ? '' : 'Press Edit my details, fill it in and Save to see calorie and portion targets, or pick Standard day or General profile.'}</p>`;
+    return `<h2>Daily targets</h2>${pick}<p class="muted">Still needed: <b>${[!p.height_in && 'height', !p.weight_lb && 'current weight'].filter(Boolean).join(' and ') || 'height and weight'}</b>. ${other ? '' : kept ? 'Press Edit details to fill it in, or pick Standard day or General profile.' : 'Press Edit my details, fill it in and Save to see calorie and portion targets, or pick Standard day or General profile.'}</p>`;
   }
   return `<h2>Daily targets</h2>${pick}<p class="muted" style="margin-top:0;font-size:.85rem">${why}</p>${general}
     <div class="kv">${kv(st.target_kcal, `kcal / day${mode === 'own' ? ` to ${st.direction < 0 ? 'lose' : st.direction > 0 ? 'gain' : 'maintain'}` : ''}`)}
@@ -7421,10 +7717,13 @@ function bindTargets(main, p, other) {
     if (e.target.id === 't-age') save({ age_band: e.target.value });
   };
 }
+// Yours, or (kept) the ones the household keeps for someone without the app: those can all be cleared again.
 function detailsSheet(p, other) {
+  const kept = noApp(p);
   const ft = p.height_in ? Math.floor(p.height_in / 12) : '', inch = p.height_in ? Math.round((p.height_in % 12) * 10) / 10 : '';
   const s = sheet(`<form class="stack" id="hf"><fieldset ${other ? 'disabled' : ''} style="border:0;padding:0;margin:0;min-width:0" class="stack">
         <h2>${esc(p.name)}'s details</h2>
+        ${kept ? '<p class="muted" style="margin:0">Only for calorie targets, which are worked out for adults. All of it is optional.</p>' : ''}
         <div class="grid2"><label class="f"><span>Name</span><input type="text" name="name" value="${esc(p.name)}"></label>
           <label class="f"><span>Sex (for the BMR formula)</span><select name="sex"><option value="">Prefer not to say</option><option value="female" ${p.sex === 'female' ? 'selected' : ''}>Female</option><option value="male" ${p.sex === 'male' ? 'selected' : ''}>Male</option></select></label>
           <label class="f"><span>Birthday (optional)</span><input type="date" name="birthdate" value="${esc(p.birthdate)}"></label>
@@ -7435,7 +7734,7 @@ function detailsSheet(p, other) {
           <label class="f"><span>Activity</span><select name="activity">${ACTIVITIES.map(([v, l]) => `<option value="${v}" ${p.activity === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         </div>
         </fieldset>
-        ${other ? '' : '<div><button type="button" class="btn ghost danger" id="dp">Delete my account</button></div>'}
+        ${other ? '' : kept ? '<div><button type="button" class="btn danger" id="d-clear">Clear these details</button></div>' : '<div><button type="button" class="btn ghost danger" id="dp">Delete my account</button></div>'}
       </form>
       <div class="row end">${other ? '<button class="btn" data-close>Close</button>' : '<button class="btn" data-close>Cancel</button><button class="btn primary" type="submit" form="hf">Save</button>'}</div>`, { wide: true });
   const hf = $('#hf', s.el);
@@ -7474,6 +7773,10 @@ function detailsSheet(p, other) {
     } catch (err) { fail(err); }
   };
   if ($('#dp', s.el)) $('#dp', s.el).onclick = () => deleteAccountSheet(s);
+  if ($('#d-clear', s.el)) $('#d-clear', s.el).onclick = async () => {
+    if (!await confirmSheet(`Clear ${p.name}'s height, weights, goal, birthday and sex? Their food diary stays.`, 'Clear')) return;
+    try { await DEL(`/api/profiles/${p.id}/details`); s.close(); toast('Cleared'); refresh(); } catch (err) { fail(err); }
+  };
 }
 function weightChart(ws, goal) {
   if (ws.length < 2) return `<p class="muted">${ws.length ? `Logged ${ws[0].weight_lb} lb on ${fmtDay(ws[0].date)}. ` : ''}Weigh yourself every few days and log it below to see a trend.</p>`;

@@ -1509,3 +1509,18 @@ h2.whath { margin: 12px 0 10px; }
 .ck-note { display: flex; gap: 10px; align-items: flex-start; margin: 0; padding: 10px 14px; border-radius: 14px; border: 1.5px solid var(--accent-2); background: color-mix(in srgb, var(--accent-2) 14%, var(--surface)); font-size: 1.02rem; line-height: 1.4; }
 .ck-note svg { width: 20px; height: 20px; flex: none; margin-top: 2px; color: var(--accent); }
 .allist li { padding: 8px 0; }
+
+/* People: whose diary a sheet is about, Settings → People, Who ate it, and what somebody else made (Log food) */
+.whose { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; padding: 7px 14px; border-radius: 12px; background: var(--warm-soft); border: 1px solid color-mix(in srgb, var(--warm) 35%, var(--line)); }
+.whose svg { width: 18px; height: 18px; flex: none; }
+.whose b { min-width: 0; overflow-wrap: anywhere; }
+.ppl li { min-height: 60px; } .ppl li[role] { cursor: pointer; } .ppl li > .btn { flex: none; } .ppl .grow { min-width: 0; overflow-wrap: anywhere; }
+.whotop { margin: -4px 0 6px; }
+.whorow { display: flex; align-items: center; gap: 12px; padding: 9px 2px; border-bottom: 1px solid var(--line); }
+.whorow .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; } .whorow .sub { font-size: .82rem; color: var(--ink-2); }
+.whorow .stepper { flex: none; } .whorow .stepper input.stp { width: 46px; }
+.whorow.none b { color: var(--ink-2); font-weight: 600; }
+#wa-lo .whorow { border-bottom: 0; } #wa-kit { gap: 10px; margin-bottom: 4px; } #wa-kit[hidden] { display: none; } #wa-kit > .seg { align-self: flex-start; }
+#wa-say { margin: 10px 0 0; }
+.offer { margin: 0 0 12px; padding: 12px 14px; border-radius: 16px; border: 1.5px solid var(--edge); background: var(--accent-soft); }
+.offer .grow { overflow-wrap: anywhere; } .offer .sub { font-size: .85rem; color: var(--ink-2); } .offer .row { margin-top: 10px; gap: 8px; } .offer .btn { flex: 1; justify-content: center; }
