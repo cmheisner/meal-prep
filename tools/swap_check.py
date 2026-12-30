@@ -278,6 +278,8 @@ def always(s):
     same("usually the recipe's own", s.ok("GET", usual + str(pa), tok=a)["mods"], {"own": ["whole milk"]})
     same("... logged", log(a, pa)["mods"] or "", "")
     same("... as others see it", s.ok("GET", usual + str(pa), tok=b), {"mods": {}})
+    theirs = lambda t: [json.loads(u["mods"] or "{}") for u in s.ok("GET", "/api/export", tok=t)["recipe_usual"] if u["profile_id"] == pa]
+    same("... and as they download it", (theirs(a), theirs(b)), ([{"own": ["whole milk"]}], [{}]))
     s.ok("PUT", f"/api/recipes/{rid}/usual", {"mods": {"swap": {"whole milk": {**pick_of(s, a, rid, "whole milk", "oat"), "always": 1}}}}, a)
     same("what always gives isn't kept as the usual", query(s, "SELECT * FROM recipe_usual"), [])
 

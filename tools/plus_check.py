@@ -752,7 +752,8 @@ def link_shapes():
                 c.recv(4000)
                 c.sendall(first)
                 time.sleep(0 if first else 2)
-                while more:
+                end = time.monotonic() + 4
+                while more and time.monotonic() < end:
                     c.sendall(more)
                     time.sleep(every)
             except OSError:
@@ -760,10 +761,17 @@ def link_shapes():
             finally:
                 c.close()
 
+        class Taken(socket.socket):  # as a real one: it takes the connection over, and the old socket is nothing any more
+            def do_handshake(self):
+                pass
+
         class Plain:
-            def wrap_socket(self, sock, server_hostname):
+            def wrap_socket(self, sock, server_hostname, **_):
                 names.append(server_hostname)
-                return sock
+                wait = sock.gettimeout()
+                new = Taken(fileno=sock.detach())
+                new.settimeout(wait)
+                return new
         names, served = [], []
         places._tls, port, addresses = Plain(), srv.getsockname()[1], places._addresses
         socket.create_connection = lambda a, **k: real[1](("127.0.0.1", port), **k)

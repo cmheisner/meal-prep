@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-29: A security and data check of the whole server
+
+- **My kitchen and Plan open again** when a meal in the kitchen has no amount.
+- A slow or odd website can't keep the server busy any more: every request to another site ends in time, and a recipe link only ever goes to the public address that was checked. Pages and recipe texts are read in a time that only grows with their length.
+- Numbers and days that aren't any, and texts that are far too long, are refused with a message. One bad value no longer keeps a page from opening.
+- A picture from someone's food diary can't be made a recipe's cover by somebody else. The download of your data no longer shows what others in your household always use.
+- Wrong passwords and PINs are counted strictly, also when many come in at once.
+- A new invite link for an added household replaces the one before it.
+- A meal that repeats every day starts within a year from today. Undo in the kitchen only gives a row a number it can have had.
+- Amounts like "1/0 cup" no longer stop the grocery list.
+- Tools: `limits_check.py` is new. `plus_check.py`, `sign_in_check.py`, `swap_check.py`, `isolation_check.py` and `recipeparse_check.js` check the above.
+- Cache v179. Server change: pull and restart `MealPrepAPI`.
+
 ## 2026-12-29: Scan a barcode
 
 - **Scan barcode** in the + menu: hold a product in front of the camera, use a photo you have, or type the number under the bars. A picture from **Snap** has **Barcode** under "What is it?" too.

@@ -21,6 +21,11 @@ open). The same response carries the nav badge counts (`grocery_open`, `fridge_a
 badges stay right even when only the date moved. CORS allows `ALLOWED_ORIGINS` only.
 New columns on existing tables go through `_add_column` (`CREATE TABLE IF NOT EXISTS` doesn't
 alter a live table).
+What comes in is checked in two places, so a route doesn't have to: `_check_request` (part of `require_auth`) refuses numbers that aren't one
+or don't fit the database, and texts over `LONG_TEXT`, or over `SHORT_TEXT` for the short fields (`SHORT_KEYS`: names, amounts, units...),
+because patterns run over those while everybody else waits; `_check_values` (in `_insert` and `_update`) wants a number in a number column and a
+day in a day column (`DAY_COLS`). Both answer 400. `Answer` is the last net: a stored number that isn't one goes out as null. An Undo gets a
+removed row's number back only when it can have been one (`_old_id`), and a meal that repeats starts within a year from today.
 
 Households: `households` (id 1 = the owner's). `require_auth` (async, so the values reach the endpoint's worker thread; see
 Accounts) turns the sign-in into a household and sets the `_HH` context var; `hh()` reads it and fails closed. `profiles`, `grocery`, `fridge`, `plan`, `notes`
@@ -36,7 +41,8 @@ changes, `/copy` makes an editable copy. Photos: `household_id` NULL = found onl
 it (`profile_id` = who). `_pvis()` is the SQL for "may see", used by every route that lists, serves or takes a photo id
 (`_seen_photo`): its household's own; food pictures that are found online or shared; and what belongs to a recipe the
 request may see: its cover, its steps' pictures, its found-online or shared photos. So a private recipe's pictures are as
-private as the recipe, and `steps[].photo_id` / `cover_photo_id` only take a photo the household sees itself. The gallery (`GET /api/photos`)
+private as the recipe, and `steps[].photo_id` / `cover_photo_id` only take a photo the household sees itself (a cover never a diary's picture:
+`_check_cover`; whose diary it is can share it, which makes it an ordinary one). The gallery (`GET /api/photos`)
 lists every picture the household added (recipe, food and step pictures, no clips) and those found online for recipes it may
 see. `kind='meal'` = a diary photo (private: seen only by the person it belongs to and by who may read the diary that has it, by its id too; deleted with the
 entry). In a diary it belongs to that diary's person, whoever took it (`_photo_owner`). `?kind=personal` includes meal and step pictures. On meal, step and food pictures only the caption can be changed,
@@ -45,7 +51,7 @@ Every picture is for something: `POST /api/photos` wants a visible recipe or an 
 saved), `PUT` moves one between recipes but never to none, and `_sweep_unlinked` (at start, then daily) deletes what
 nothing links to after a day, except household 1's and ones found online. See Item pictures and Photo votes. Household admin
 endpoints need the operator's account plus `ADMIN_PIN` (`_owner`); the first person of an added household gets an invite code
-(`household_add`, and `/api/households/{id}/invite` for a new one while nobody there has an account).
+(`household_add`, and `/api/households/{id}/invite` for a new one while nobody there has an account; only the newest code works).
 Sharing with the owner: `households.share_kitchen/share_grocery/share_recipes`. `require_auth` also sets `_SCOPE`
 (`_scope_for`): `kh()` / `gh()` are 1 when the household shares its kitchen / grocery list, else `hh()`, and every
 fridge / grocery / `item_pref` query uses them (`_insert`/`_update`/`_own` pick the scope by table). So shared rows
@@ -102,7 +108,9 @@ Accounts, the only way in: `accounts` (email lowercased + PBKDF2 hash, 600,000 r
 redone at the next sign-in), `auth_sessions` (SHA-256 of a
 random token sent as `Authorization: Bearer`, 180 days, slides once an hour), `auth_codes` (6-digit reset / email
 codes: 15 minutes, 5 tries, one per purpose), `rate_limits` (key + time: sign-up, sign-in, forgot, join, PIN and the
-limits per household; a table so several servers could share it) and `invites`. `profiles.account_id` (unique) says which account signs in as a
+limits per household; a table so several servers could share it) and `invites`. A try at a password or the PIN is counted before it is
+looked at (`_rate_take`) and taken back when it was right, so tries that come in together can't pass on the same count. `_ip` is the address
+cloudflared names (believed only from this PC); an IPv6 one counts by its /64. `profiles.account_id` (unique) says which account signs in as a
 person; NULL = a person without the app (above). `require_auth` (every data route, `auth`) resolves Bearer → account
 → person → household into `_ACCT`/`_ME`/`_HH` (and `_OPERATOR`); 401 = sign in, 412 `no_household` / `verify_email` = signed in but not
 ready (`require_account`, `auth_account`, is enough for the account and household-setup routes). `/api/auth/*`: `signup`, `login`,
@@ -571,7 +579,8 @@ only at "; stir...", ", then stir..." (not after if/when/once) or "350 F. Bake",
 or moved, only a full stop and a capital added at a cut. `splitDraft` does an import's steps (in `draftRecipe`), `parseRecipeText`
 and `splitSteps` pasted ones. After Save, `POST /api/recipes/{id}/photo-url` downloads the page's picture, sets
 `cover_photo_id` and marks `autophoto` so the finder leaves it. Fetches go only to public http(s) hosts
-(every redirect hop is checked, so a link can't reach the home network), no gzip, 4 MB page cap. Sites
+(every redirect hop is checked and connected to as checked, so a link can't reach the home network), no gzip, 4 MB page cap, 40 seconds in all.
+A page is read with plain searches (`_tags`), never with one pattern over all of it: Python's `re` holds up every other request while it runs. Sites
 that block bots (403) get a message pointing to "Paste the recipe text". The manifest's `share_target`
 opens `./?url=` (or a link inside `text`), which boot turns into `#/recipe/new` with the import running.
 Units (`server/units.py`, mirrored by `fixIng`/`canonUnit`/`unitFor` in `web/app.js`; keep the two in step): `UNITS` is the one list, stored singular or plural by amount (`unit_for`). `norm_ing(qty, unit)` returns qty, a known unit (or a size like "15 oz can" / "4 oz each", which `_grams` weighs) and the extra words, which callers put in prep/note (`note_with`); `norm_text` does a grocery/kitchen amount, term by term on " + ". Applied in `_recipe_children`, `_grocery_add`, `update_grocery`, `_stock`, `_fridge_edit`; `_fmt_term`/`merge_qty` write canonical words; `_units_migrate` cleaned the saved data once (meta `units_v1`). In the app `amtField` (number + unit dropdown, sends the saved text back untouched if not changed) is used wherever an amount is typed; there are no free-typed units.
@@ -843,6 +852,9 @@ A camera button calls `pickPhoto(true)` directly in the tap, before any await, o
 Fonts: Nunito (`--font`) and Fredoka (`--serif`, the display face) are self-hosted in `web/fonts`. Theme follows the system unless Settings → Look sets
 `mp.theme` (light/dark → `html[data-theme]`). Category colours come from `catClass()` + `--c-*` vars.
 
+Every request to another site (recipe pages and pictures, Google Maps, USDA, Open Food Facts, Commons) runs inside a `Deadline`
+(`server/deadline.py`): a socket's own timeout only measures silence, this ends the whole request in time however slowly the answer comes.
+
 ## Tests
 
 No test suite; scripts in `tools/`, each on its own scratch server (`scratch_server.py`: never the live port or data, nothing sent out).
@@ -870,6 +882,8 @@ Run them with an empty scratch folder after a change in their area; each prints 
   change what a person with an account keeps private: every GET route of the app is asked, so a new one is covered by itself.
 - `barcode_check.py`: every form of a number, missing and impossible values, saving and finding it again in one household only, Open Food Facts failing in every
   way (a stand-in, `--serve <port>` runs it alone), and the limits.
+- `limits_check.py`: what one request may do to everybody else: sites that answer slowly or are really this PC, pages and texts made to be slow
+  to read, numbers and days that aren't any, an Undo with made-up numbers, a meal that repeats since long ago, many wrong tries at once.
 - `people_check.py`: people without the app (who may write, before and after a claim, also with requests under way), their invites, and Made it with
   Who ate it: sent twice, two people at once, Undo after somebody changed something, and the kitchen, plan and grocery list back as they were.
 

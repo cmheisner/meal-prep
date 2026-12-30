@@ -260,6 +260,8 @@ def operator(s):
     same("gives an invite code, and no key", sorted(h), ["code", "id", "name"])
     again = s.ok("POST", f"/api/households/{h['id']}/invite", PIN, OWNER)
     same("so does a new link while nobody is in it", sorted(again), ["code", "id"])
+    late = s.signup("late@example.com")
+    same("the one before it opens nothing any more", s.call("POST", "/api/invites/join", {"code": h["code"], "name": "Late"}, late)[0], 404)
     tess = s.join_with(again["code"], "tess@example.com", "Tess")
     same("its first person joins it", s.ok("GET", "/api/household", tok=tess), {"id": h["id"], "name": "The Tests", "owner": False, "shared": ["grocery"],
                                                                                  "shared_with": "Olive's household"})

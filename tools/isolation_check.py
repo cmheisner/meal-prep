@@ -266,6 +266,12 @@ def check_housemate(tag, A, rid, leaks):
         s, body = call(m, p, b, tok=A)
         if s < 400 and (m, p) != ("DELETE", f"/api/made/offers/{oid}"):  # (answers ok for one that isn't there; Cat's must stay)
             leaks.append(f"a housemate could {m} {p}: {s} {body[:100]}")
+    ok("PUT", f"/api/profiles/{cat}", {"share_diary": 1})  # while Cat shares the diary A sees its picture, but can't keep it
+    seen = call("GET", f"/api/photos/{pic}/file", tok=A)[0]
+    s, _ = call("PUT", f"/api/recipes/{rid}", {"cover_photo_id": pic}, tok=A)
+    ok("PUT", f"/api/profiles/{cat}", {"share_diary": 0})
+    if seen != 200 or s != 404 or call("GET", f"/api/photos/{pic}/file", tok=A)[0] == 200:
+        leaks.append(f"a housemate could make Cat's meal photo a recipe's cover, and keep it that way (seen {seen}, cover {s})")
     now = mine()
     leaks.extend(f"a housemate changed Cat's {p}: {was[p]} -> {now[p]}" for p in pages if was[p] != now[p])
 

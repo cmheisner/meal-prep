@@ -2468,7 +2468,7 @@ async function scheduleSheet({ ids = null, start = '' } = {}) {
 // "3 containers" -> 3 (and the words after it), so a meal can be eaten one container at a time. "2 1/2 servings" -> 2.5.
 function countOf(qty) {
   const m = /^\s*(\d+\s+\d+\/\d+|\d+\/\d+|\d+(?:\.\d+)?)\s*(.*)$/.exec(qty || ''), n = m && parseNum(m[1]);
-  return n >= 0 && n < 1e4 ? { n, rest: m[2] } : null;
+  return m && n >= 0 && n < 1e4 ? { n, rest: m[2] } : null; // (null >= 0 is true)
 }
 function withCount(c, n) {
   let w = c.rest;
@@ -7779,7 +7779,7 @@ async function last30(box, p) {
   if (!box.isConnected) return;
   const byDay = {}; hist.forEach((e) => (byDay[e.date] = (byDay[e.date] || 0) + (+e.kcal || 0)));
   box.innerHTML = `<h2><span aria-hidden="true">📅</span> Last 30 days</h2>${historyChart(byDay, from, today, p.stats && p.stats.target_kcal)}
-    <ul class="list" style="margin-top:8px">${Object.keys(byDay).sort().reverse().slice(0, 14).map((d) => `<li data-day="${d}" style="cursor:pointer"><span class="grow">${fmtDay(d)}</span><b>${round(byDay[d]).toLocaleString()}</b><span class="muted">kcal</span>${GO}</li>`).join('') || '<li class="muted">Nothing yet. Your days will show up here.</li>'}</ul>`;
+    <ul class="list" style="margin-top:8px">${Object.keys(byDay).sort().reverse().slice(0, 14).map((d) => `<li data-day="${esc(d)}" style="cursor:pointer"><span class="grow">${fmtDay(d)}</span><b>${round(byDay[d]).toLocaleString()}</b><span class="muted">kcal</span>${GO}</li>`).join('') || '<li class="muted">Nothing yet. Your days will show up here.</li>'}</ul>`;
   box.hidden = false;
   $$('[data-day]', box).forEach((li) => li.onclick = () => { location.hash = li.dataset.day === todayISO() ? '#/diary' : '#/diary/' + li.dataset.day; });
 }

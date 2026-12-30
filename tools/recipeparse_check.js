@@ -127,5 +127,13 @@ same('cut after a sentence', R.shortText(wordy.repeat(4)), wordy.repeat(2).trim(
 same('cut after a word', R.shortText('word '.repeat(60)), 'word '.repeat(39) + 'word…');
 same('not cut at an abbreviation', R.shortText('Boil it for approx. ' + '9 or so '.repeat(30)).length > 190, true);
 
+// ---- how much is left of a kitchen meal (web/app.js, which can't be loaded here): any text may be typed there
+const app = require('fs').readFileSync(path.join(__dirname, '..', 'web', 'app.js'), 'utf8').replace(/\r/g, '');
+const countOf = new Function(['parseNum', 'countOf'].map((f) => app.match(new RegExp(`^function ${f}\\([^]*?^}`, 'm'))[0]).join('\n') + '\nreturn countOf;')();
+for (const [q, want] of [['3 containers', { n: 3, rest: 'containers' }], ['2 1/2 servings', { n: 2.5, rest: 'servings' }], ['0', { n: 0, rest: '' }], ['', null], [null, null], ['some', null], ['half a pan', null]]) {
+  let got; try { got = countOf(q); } catch (e) { got = e.message; }
+  same(`left of "${q}"`, got, want);
+}
+
 console.log(bad ? `${bad} of ${n} wrong` : `Long steps are cut without losing a word, and ingredient lines come out clean (${n} comparisons).`);
 process.exit(bad ? 1 : 0);

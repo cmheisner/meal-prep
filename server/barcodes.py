@@ -14,6 +14,7 @@ import urllib.error
 import urllib.request
 
 from server import online_foods
+from server.deadline import Deadline, opener
 
 # OFF_BASE: for tools/barcode_check.py, which puts a stand-in here
 OFF_PRODUCT_URL = (os.environ.get("OFF_BASE") or "https://world.openfoodfacts.org") + "/api/v2/product/"
@@ -64,20 +65,15 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-_open = urllib.request.build_opener(_NoRedirect).open
-
-
 def _fetch(code: str) -> dict | None:
     """The product as Open Food Facts has it; None when it has none. OSError or ValueError when it doesn't answer properly."""
     short = code[5:] if code.startswith("00000") else code
     req = urllib.request.Request(f"{OFF_PRODUCT_URL}{short}?fields={FIELDS}", headers={"User-Agent": online_foods.UA})
-    end, got = time.monotonic() + SECONDS, b""
     try:
-        with _open(req, timeout=6) as r:
-            while part := r.read1(65536):
-                got += part
-                if len(got) > MAX_BYTES or time.monotonic() > end:
-                    raise ValueError("too big or too slow")
+        with Deadline(SECONDS) as d, opener(d, _NoRedirect).open(req, timeout=6) as r:
+            got = r.read(MAX_BYTES + 1)
+            if len(got) > MAX_BYTES:
+                raise ValueError("too big")
     except urllib.error.HTTPError as e:
         if e.code == 404:
             return None
