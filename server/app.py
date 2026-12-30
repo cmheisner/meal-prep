@@ -1,9 +1,8 @@
 """
 Meal Prep API: recipes, grocery list, food diary, meal plan, photos, health stats.
 
-Same pattern as SmartCamper: FastAPI on the home PC, X-API-Key header auth,
-exposed to the internet through a cloudflared quick tunnel whose URL is
-published to a GitHub Gist (see scripts/windows/).
+FastAPI on the home PC, exposed to the internet through a cloudflared quick tunnel whose URL is
+published to a GitHub Gist (see scripts/windows/). People sign in with an account (email + password).
 
 Run from the repo root:
     python -m uvicorn server.app:app --host 0.0.0.0 --port 8770
@@ -31,10 +30,9 @@ from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Upload
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
-from fastapi.security.api_key import APIKeyHeader
 from fastapi.staticfiles import StaticFiles
 
-from server import images, mailer, online_foods, packages, places, recipe_import, seed_foods, shelf_life, sugar, swaps, units, vision
+from server import images, mailer, online_foods, packages, passwords, places, recipe_import, seed_foods, shelf_life, sugar, swaps, units, vision
 from server.foodwords import DESCRIPTORS, clean_item, item_key
 from server.foodwords import words as _words
 
@@ -49,14 +47,10 @@ ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = Path(os.environ.get("MEALPREP_DATA_DIR", ROOT / "data"))
 DB_PATH = DATA_DIR / "mealprep.db"
 PHOTO_DIR = DATA_DIR / "photos"
-API_KEY = os.environ.get("API_KEY", "")
 ADMIN_PIN = os.environ.get("ADMIN_PIN", "").strip()  # approves devices for photo scanning
-# Accounts (email + password). LEGACY_AUTH keeps the old household key + per-person token working while
-# people link an account; it is switched off (and the code removed) once everyone has.
-LEGACY_AUTH = os.environ.get("LEGACY_AUTH", "1").strip() != "0" and bool(API_KEY)
 OPERATOR_EMAILS = {e.strip().lower() for e in os.environ.get("OPERATOR_EMAILS", "").split(",") if e.strip()}
 REQUIRE_EMAIL_VERIFY = os.environ.get("REQUIRE_EMAIL_VERIFY", "0").strip() == "1"
-# Who may make a new account: 'invite' = with an invite code (or, while LEGACY_AUTH, a household's key), 'open' = anyone.
+# Who may make a new account: 'invite' = with an invite code, 'open' = anyone. The very first one is the operator's (_signup_invite).
 SIGNUP = "open" if os.environ.get("SIGNUP", "").strip().lower() == "open" else "invite"
 API_DOCS = os.environ.get("API_DOCS", "").strip() == "1"  # /docs, /redoc and /openapi.json: off unless asked for
 
@@ -88,10 +82,11 @@ DATA_DIR.mkdir(parents=True, exist_ok=True)
 PHOTO_DIR.mkdir(parents=True, exist_ok=True)
 
 _lock = threading.Lock()
-# The account and the person (profile) making this request, set by the auth dependencies. Both None on the
-# legacy key path (the person is then found from X-Person-Token, see _me) and in background work.
+# The account and the person (profile) making this request, set by the auth dependencies. None in background work.
 _ACCT: contextvars.ContextVar[Optional[int]] = contextvars.ContextVar("account", default=None)
 _ME: contextvars.ContextVar[Optional[int]] = contextvars.ContextVar("me", default=None)
+# Is it an operator's account: one in OPERATOR_EMAILS with its email confirmed (a squatter can't confirm it)?
+_OPERATOR: contextvars.ContextVar[bool] = contextvars.ContextVar("operator", default=False)
 PROFILE_COLS = {"name", "sex", "birthdate", "height_in", "weight_lb", "goal_weight_lb",
                 "goal_rate_lb_week", "activity", "color", "target_mode", "age_band",
                 "share_diary", "share_weight", "share_profile", "water_on", "water_goal_oz"}
@@ -106,7 +101,7 @@ SCHEMA = """
 PRAGMA journal_mode=WAL;
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS households (
-  id INTEGER PRIMARY KEY, name TEXT NOT NULL, key_hash TEXT DEFAULT '', created_at TEXT
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, created_at TEXT
 );
 CREATE TABLE IF NOT EXISTS profiles (
   id INTEGER PRIMARY KEY, name TEXT NOT NULL, sex TEXT DEFAULT 'female',
@@ -206,10 +201,6 @@ CREATE TABLE IF NOT EXISTS autophoto (
 -- Photo files taken off on purpose (filled by the triggers in init_db): _sweep_gone_files removes a file that was in
 -- use at the time, server/backup.py takes them off the remote copy, and photo ids aren't given out again.
 CREATE TABLE IF NOT EXISTS gone_files (filename TEXT PRIMARY KEY, photo_id INTEGER, at TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS sessions (
-  token_hash TEXT PRIMARY KEY, profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
-  created_at TEXT, last_used TEXT
-);
 -- Accounts: the credential (email + password). A profile (a person in a household) points at one through
 -- profiles.account_id; NULL = a person without the app. See "accounts" below.
 CREATE TABLE IF NOT EXISTS accounts (
@@ -409,14 +400,13 @@ def _foods_migrate(con) -> None:
         con.execute("INSERT INTO meta(key, value) VALUES('foods_household', '1')")
 
 
-# Each household (its own key) has its own people, diaries, kitchen, grocery list, plan, notes,
-# photos, usual kinds and favourites. Recipes are one shared library: everyone can read and cook
-# them, only the household that added one can change it. Household 1 is the owner's (API_KEY).
+# Each household has its own people, diaries, kitchen, grocery list, plan, notes, photos, recipes, usual
+# kinds and favourites. Household 1 is the owner's.
 HH_TABLES = ("profiles", "grocery", "fridge", "plan", "notes", "recipes")
 
 
 def _households_migrate(con) -> None:
-    con.execute("INSERT OR IGNORE INTO households(id, name, key_hash, created_at) VALUES(1, 'Home', '', ?)", (now(),))
+    con.execute("INSERT OR IGNORE INTO households(id, name, created_at) VALUES(1, 'Home', ?)", (now(),))
     for t in (*HH_TABLES, "photos"):
         _add_column(con, t, "household_id", "INTEGER")
     old_pref = "household_id" not in {r["name"] for r in con.execute("PRAGMA table_info(item_pref)")}
@@ -440,8 +430,6 @@ def _households_migrate(con) -> None:
         con.execute("INSERT INTO meta(key, value) VALUES('households', '1')")
     for t in ("profiles", "grocery", "fridge", "plan", "notes"):
         con.execute(f"CREATE INDEX IF NOT EXISTS ix_{t}_hh ON {t}(household_id)")
-    # Each person signs in with their own password ('' = not set yet: the first sign-in sets it).
-    _add_column(con, "profiles", "pass_hash", "TEXT DEFAULT ''")
     # Lists a household shares with the owner's (household 1): one kitchen / grocery list for both,
     # and recipes either can change plus shared favourites. See _scope_for.
     for col in ("share_kitchen", "share_grocery", "share_recipes"):
@@ -513,6 +501,21 @@ def _units_migrate(con) -> None:
             if q != (r["qty"] or ""):
                 con.execute(f"UPDATE {t} SET qty=? WHERE id=?", (q, r["id"]))
     con.execute("INSERT INTO meta(key, value) VALUES('units_v1', '1')")
+
+
+def _forget_old_sign_in(con) -> bool:
+    """Before accounts there was a key per household, and a name, password and token per person. Nothing reads those any
+    more, so what is stored of them goes; the two empty columns stay (an older version of this server needs them). At every
+    start, because an older backup that is put back has them again. True when there was something."""
+    cleared = 0
+    for table, col in (("profiles", "pass_hash"), ("households", "key_hash")):
+        if col in {r["name"] for r in con.execute(f"PRAGMA table_info({table})")}:
+            cleared += con.execute(f"UPDATE {table} SET {col}='' WHERE COALESCE({col}, '')<>''").rowcount
+    cleared += con.execute("DELETE FROM rate_limits WHERE key LIKE 'legacy-login:%'").rowcount
+    if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='sessions'").fetchone():
+        con.execute("DROP TABLE sessions")
+        cleared += 1
+    return cleared > 0
 
 
 def init_db() -> None:
@@ -631,22 +634,17 @@ def init_db() -> None:
                     "VALUES('foods_version', '1') ON CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+1; END")
     seed_foods.seed(con)
     _sugar_foods(con)
-    if not con.execute("SELECT 1 FROM profiles LIMIT 1").fetchone():
-        # First run: people from DEFAULT_PROFILES in .env, e.g. "Alex:female,Jordan:male"
-        for entry in os.environ.get("DEFAULT_PROFILES", "Me:female").split(","):
-            name, _, sex = entry.strip().partition(":")
-            if name:
-                con.execute("INSERT INTO profiles(name, sex, household_id) VALUES(?, ?, 1)", (name, sex or "female"))
+    forgot = _forget_old_sign_in(con)
     con.commit()
+    if forgot:  # not in the write-ahead log either
+        con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        print("What was stored for the old sign-in (household keys, names with passwords) is cleared.", flush=True)
     con.close()
 
 
 init_db()
 
 # ---------------------------------------------------------------- auth / app
-
-_api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
-
 
 # The household making this request. Set by require_auth (async, so the value reaches the endpoint,
 # which runs in a worker thread with a copy of this context). hh() fails closed when it isn't set.
@@ -655,22 +653,6 @@ _HH: contextvars.ContextVar[Optional[int]] = contextvars.ContextVar("household",
 
 def _token_hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
-
-
-def _household_for(key: Optional[str]) -> Optional[int]:
-    """Legacy only: API_KEY = the owner's household (1); another household's key = that household.
-    Anything else is nobody: it fails closed (an empty API_KEY used to mean household 1)."""
-    if not (LEGACY_AUTH and key):
-        return None
-    if secrets.compare_digest(key, API_KEY):
-        return 1
-    con = connect()
-    try:
-        h = con.execute("SELECT id FROM households WHERE id<>1 AND key_hash<>'' AND key_hash=?",
-                        (_token_hash(key),)).fetchone()
-    finally:
-        con.close()
-    return h["id"] if h else None
 
 
 # Which household's rows a request uses for each shared list (see _scope_for).
@@ -702,7 +684,7 @@ def _session_account(token: str) -> Optional[dict]:
     th = _token_hash(token)
     with db() as con:
         r = one(con.execute(
-            "SELECT s.token_hash, s.last_used, a.id AS account_id, a.email_verified_at, p.id AS profile_id, "
+            "SELECT s.token_hash, s.last_used, a.id AS account_id, a.email, a.email_verified_at, p.id AS profile_id, "
             "p.household_id FROM auth_sessions s JOIN accounts a ON a.id=s.account_id "
             "LEFT JOIN profiles p ON p.account_id=a.id WHERE s.token_hash=? AND s.expires_at>?", (th, now())))
     if r and (r["last_used"] or "") < (datetime.now() - timedelta(hours=1)).isoformat(timespec="seconds"):
@@ -712,44 +694,38 @@ def _session_account(token: str) -> Optional[dict]:
     return r
 
 
-def _authenticate(request: Request, api_key: Optional[str], need_household: bool) -> None:
-    """Sets the request's account / person / household. 401 = sign in; 403 = a wrong household key (legacy);
-    412 'no_household' / 'verify_email' = signed in but not ready (only account routes allow that); 428 = this device
-    still has the old sign-in, which is off (the app goes to its sign-in page; right or wrong key, same answer)."""
+def _authenticate(request: Request, need_household: bool) -> None:
+    """Sets the request's account / person / household. 401 = sign in; 412 'no_household' / 'verify_email' = signed in but
+    not ready (only account routes allow that); 428 = this device still sends the sign-in from before accounts, a household
+    key or a person's token (right or wrong, same answer: the app goes to its sign-in page and says so)."""
     h = request.headers.get("authorization") or ""
-    if h[:7].lower() == "bearer ":
-        r = _session_account(h[7:].strip())
-        if not r:
-            raise HTTPException(401, "Sign in again.")
-        _ACCT.set(r["account_id"])
-        _ME.set(r["profile_id"])
-        _HH.set(r["household_id"])
-        if need_household:
-            if REQUIRE_EMAIL_VERIFY and not r["email_verified_at"]:
-                raise HTTPException(412, "verify_email")
-            if r["household_id"] is None:
-                raise HTTPException(412, "no_household")
-            _SCOPE.set(_scope_for(r["household_id"]))
-        return
-    if not api_key:
+    if h[:7].lower() != "bearer ":
+        if request.headers.get("x-api-key") or request.headers.get("x-person-token"):
+            raise HTTPException(428, "The old sign-in is turned off. Sign in with your email.")
         raise HTTPException(401, "Sign in.")
-    if not LEGACY_AUTH:
-        raise HTTPException(428, "The old sign-in is turned off. Sign in with your email.")
-    hid = _household_for(api_key)
-    if hid is None:
-        raise HTTPException(status_code=403, detail="Invalid or missing API key")
-    _HH.set(hid)
-    _SCOPE.set(_scope_for(hid))
+    r = _session_account(h[7:].strip())
+    if not r:
+        raise HTTPException(401, "Sign in again.")
+    _ACCT.set(r["account_id"])
+    _ME.set(r["profile_id"])
+    _OPERATOR.set(r["email"] in OPERATOR_EMAILS and bool(r["email_verified_at"]))
+    _HH.set(r["household_id"])
+    if need_household:
+        if REQUIRE_EMAIL_VERIFY and not r["email_verified_at"]:
+            raise HTTPException(412, "verify_email")
+        if r["household_id"] is None:
+            raise HTTPException(412, "no_household")
+        _SCOPE.set(_scope_for(r["household_id"]))
 
 
-async def require_auth(request: Request, api_key: Optional[str] = Depends(_api_key_header)):
-    """Every data route: a signed-in account that belongs to a household, else (while LEGACY_AUTH) the old key."""
-    _authenticate(request, api_key, True)
+async def require_auth(request: Request):
+    """Every data route: a signed-in account that belongs to a household."""
+    _authenticate(request, True)
 
 
-async def require_account(request: Request, api_key: Optional[str] = Depends(_api_key_header)):
+async def require_account(request: Request):
     """Account routes: a signed-in account is enough (it may not be in a household yet)."""
-    _authenticate(request, api_key, False)
+    _authenticate(request, False)
 
 
 def hh() -> int:
@@ -794,9 +770,6 @@ def _scope_of(table: str) -> int:
     return kh() if table == "fridge" else gh() if table == "grocery" else hh()
 
 
-if not LEGACY_AUTH:
-    print("Legacy household-key sign-in is off: only accounts can sign in.", flush=True)
-
 MAX_BODY = 4 * 1024 * 1024  # any request that isn't an upload
 MAX_SCAN = 5 * 1024 * 1024
 FORM_EXTRA = 256 * 1024  # room for an upload form's other fields
@@ -818,7 +791,7 @@ class BodyLimit:
         req = Request(scope)
         try:
             if up:
-                await run_in_threadpool(_authenticate, req, req.headers.get("x-api-key"), True)
+                await run_in_threadpool(_authenticate, req, True)
             size = req.headers.get("content-length") or "0"
             if not size.isdigit() or int(size) > limit:
                 raise HTTPException(413, msg)
@@ -844,7 +817,8 @@ app.add_middleware(  # added last, so it is outermost: the app can read a refusa
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
     allow_methods=["*"],
-    allow_headers=["Authorization", "X-API-Key", "X-Scan-Token", "X-Person-Token", "Content-Type"],
+    # the second and the last one are the old sign-in's: a page from before still sends them, and has to be able to read the 428
+    allow_headers=["Authorization", "X-API-Key", "X-Scan-Token", "Content-Type", "X-Person-Token"],
 )
 auth = [Depends(require_auth)]
 auth_account = [Depends(require_account)]
@@ -908,9 +882,8 @@ def _rvis(alias: str = "r") -> tuple[str, tuple]:
 
 
 def _library_keeper() -> bool:
-    """Who may put a recipe in the starter library: the operator account, or the owner's household on the old
-    key sign-in (as GET /api/household's owner flag)."""
-    return _is_operator(_ACCT.get()) if _ACCT.get() is not None else _HH.get() == 1
+    """Who keeps what everyone sees (the starter library, shared foods and their pictures): the operator."""
+    return _OPERATOR.get()
 
 
 def _seen_recipe(con, rid) -> dict:
@@ -923,7 +896,7 @@ def _seen_recipe(con, rid) -> dict:
 
 
 def _own_recipe(con, rid: int) -> dict:
-    """A recipe this household may change. 409, not 403: the app reads 403 as a wrong API key."""
+    """A recipe this household may change, or 409."""
     r = _seen_recipe(con, rid)
     if not r:
         raise HTTPException(404, "recipe not found")
@@ -971,7 +944,8 @@ def _check_cover(con, data: dict, old: Optional[dict] = None) -> None:
 
 @app.get("/health")
 def health():
-    return {"ok": True, "time": now(), "signup": SIGNUP}  # signup: does the New account form need an invite code?
+    with db() as con:  # signup: does the New account form need an invite code?
+        return {"ok": True, "time": now(), "signup": "open" if _first_account(con) else SIGNUP}
 
 
 @app.get("/api/version", dependencies=auth, summary="Change counter plus nav badge counts; clients poll this")
@@ -1112,63 +1086,18 @@ def _own_stats(p: dict) -> dict:
     return out
 
 
-# ---------------------------------------------------------------- people: sign-in
-# A person signs in with their name and their own password; the device gets a token (X-Person-Token,
-# only its hash is stored). Only that person can log to their diary, log weight or change their
-# profile; the household key alone can't act as anyone. 428 = "sign in" (401/403 mean other things
-# to the app). A person with no password yet (from before sign-in existed) sets it at first sign-in.
-
-MIN_PASSWORD = 4
-PBKDF2_ROUNDS = 600_000  # hashes made with fewer rounds still verify and are redone at the next sign-in
-
-
-def _hash_password(pw: str) -> str:
-    salt = secrets.token_bytes(16)
-    n = PBKDF2_ROUNDS
-    return f"pbkdf2${n}${salt.hex()}${hashlib.pbkdf2_hmac('sha256', pw.encode(), salt, n).hex()}"
-
-
-def _password_ok(pw: str, stored: str) -> bool:
-    try:
-        _, n, salt, want = stored.split("$")
-        got = hashlib.pbkdf2_hmac("sha256", pw.encode(), bytes.fromhex(salt), int(n)).hex()
-    except ValueError:
-        return False
-    return secrets.compare_digest(got, want)
-
-
-def _check_new_password(pw) -> str:
-    pw = str(pw or "")
-    if len(pw) < MIN_PASSWORD:
-        raise HTTPException(400, f"Pick a password of at least {MIN_PASSWORD} characters.")
-    return pw
-
-
-def _new_session(con, pid: int) -> str:
-    token = secrets.token_urlsafe(24)
-    con.execute("INSERT INTO sessions(token_hash, profile_id, created_at, last_used) VALUES(?,?,?,?)",
-                (_token_hash(token), pid, now(), now()))
-    return token
-
+# ---------------------------------------------------------------- people
 
 def _me(request: Request) -> Optional[int]:
-    """The signed-in person on this device (in this household), or None."""
-    if _ACCT.get() is not None:  # an account's request: the person is the account's profile
-        return _ME.get()
-    t = request.headers.get("X-Person-Token")
-    if not t:
-        return None
-    with db() as con:
-        r = one(con.execute("SELECT s.profile_id FROM sessions s JOIN profiles p ON p.id=s.profile_id "
-                            "WHERE s.token_hash=? AND p.household_id=?", (_token_hash(t), hh())))
-    return r["profile_id"] if r else None
+    """The person making this request: the account's."""
+    return _ME.get()
 
 
 def _require_me(request: Request, pid=None) -> int:
-    """The signed-in person; with pid, it must be them (you can only act as yourself)."""
+    """The person making this request; with pid, it must be them (you can only act as yourself)."""
     me = _me(request)
     if me is None:
-        raise HTTPException(428, "Sign in again.")
+        raise HTTPException(401, "Sign in again.")
     if pid is not None and int(pid) != me:
         raise HTTPException(409, "You can only change your own diary and details.")
     return me
@@ -1185,8 +1114,8 @@ def _public(p: dict, me: Optional[int]) -> dict:
         p["stats"] = compute_stats(p)
     if p["id"] != me:
         p = {k: v for k, v in p.items() if k not in WATER_COLS}
-    return {k: v for k, v in p.items() if k not in ("pass_hash", "account_id")} | {
-        "has_password": bool(p.get("pass_hash")), "has_account": bool(p.get("account_id"))}
+    # pass_hash: an empty column in databases from before accounts
+    return {k: v for k, v in p.items() if k not in ("pass_hash", "account_id")} | {"has_account": bool(p.get("account_id"))}
 
 
 def _visible(request: Request, what: str) -> list[int]:
@@ -1214,92 +1143,16 @@ def list_profiles(request: Request):
     return [_public(p, me) for p in ps]
 
 
-@app.get("/api/me", dependencies=auth, summary="Who is signed in on this device (404 if nobody)")
-def who_am_i(request: Request):
-    me = _me(request)
-    if me is None:
-        raise HTTPException(428, "Not signed in")
-    return {"id": me}
-
-
-@app.post("/api/profiles", dependencies=auth, summary="New person: name + password; signs them in")
-def create_profile(body: dict):
-    data = _water_fields(_clean(body, PROFILE_COLS))
-    data["name"] = (data.get("name") or "").strip()
-    if not data["name"]:
-        raise HTTPException(400, "name required")
-    pw = _check_new_password(body.get("password"))
-    with db(True) as con:
-        if one(con.execute("SELECT id FROM profiles WHERE household_id=? AND lower(trim(name))=lower(?)",
-                           (hh(), data["name"]))):
-            raise HTTPException(409, f"There's already a {data['name']} here. If that's you, sign in instead; "
-                                     "if not, add a last initial.")
-        data["pass_hash"] = _hash_password(pw)
-        data.setdefault("sex", "")  # not given (the table's default is 'female')
-        pid = _insert(con, "profiles", data)
-        return {"id": pid, "token": _new_session(con, pid)}
-
-
-@app.post("/api/login", dependencies=auth, summary="Sign in: name + password (a person with none sets it)")
-def login(body: dict):
-    name = str(body.get("name") or "").strip()
-    pw = str(body.get("password") or "")
-    key = f"legacy-login:{hh()}:{name.lower()}"
-    _rate_check(key, 5, 600, "Too many wrong passwords. Wait 10 minutes.")
-    with db(True) as con:
-        p = one(con.execute("SELECT id, name, pass_hash, account_id FROM profiles "
-                            "WHERE household_id=? AND lower(trim(name))=lower(?)", (hh(), name)))
-        if p and p["account_id"]:  # has an account: signs in with it, not with a household name
-            p = None
-        elif p and not p["pass_hash"]:  # first sign-in since passwords: this sets it
-            con.execute("UPDATE profiles SET pass_hash=? WHERE id=?", (_hash_password(_check_new_password(pw)), p["id"]))
-            return {"id": p["id"], "name": p["name"], "token": _new_session(con, p["id"]), "password_set": True}
-        if p and _password_ok(pw, p["pass_hash"]):
-            out = {"id": p["id"], "name": p["name"], "token": _new_session(con, p["id"])}
-        else:
-            out = None
-    if out:  # (not inside the write lock above: the rate helpers take it too)
-        _rate_clear(key)
-        return out
-    _rate_add(key)
-    time.sleep(1)
-    raise HTTPException(401, "That name and password don't match.")
-
-
-@app.post("/api/logout", dependencies=auth)
-def logout(request: Request):
-    t = request.headers.get("X-Person-Token")
-    if t:
-        with db(True) as con:
-            con.execute("DELETE FROM sessions WHERE token_hash=?", (_token_hash(t),))
-    return {"ok": True}
-
-
-@app.post("/api/password", dependencies=auth, summary="Change your own password (other devices are signed out)")
-def change_password(request: Request, body: dict):
-    me = _require_me(request)
-    new = _check_new_password(body.get("new"))
-    with db(True) as con:
-        p = _own(con, "profiles", me, "person")
-        if p["pass_hash"] and not _password_ok(str(body.get("old") or ""), p["pass_hash"]):
-            raise HTTPException(401, "Your current password is wrong.")
-        con.execute("UPDATE profiles SET pass_hash=? WHERE id=?", (_hash_password(new), me))
-        con.execute("DELETE FROM sessions WHERE profile_id=? AND token_hash<>?",
-                    (me, _token_hash(request.headers.get("X-Person-Token") or "")))
-    return {"ok": True}
-
-
 # ---------------------------------------------------------------- accounts
 # An account is an email + password. It signs in (POST /api/auth/login) and gets a random token, sent as
 # `Authorization: Bearer`; only its hash is stored (auth_sessions, 180 days sliding). A person (profile) belongs
 # to one household and points at its account through profiles.account_id; NULL = a person without the app.
 # An account with no person yet can reach only the account routes (require_account) until it starts or joins a
-# household. Passwords: PBKDF2-SHA256, 8+ characters. Forgotten password: a 6-digit code by email (server/mailer.py:
+# household. Passwords: server/passwords.py. Forgotten password: a 6-digit code by email (server/mailer.py:
 # mail.log until an SMTP service is set). Failed tries are counted in `rate_limits` (a table, so more than one
 # server could share it).
 
 EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]+\.[^@\s]{2,}$")
-ACCT_MIN_PASSWORD = 8
 CODE_MINUTES, CODE_TRIES, INVITE_DAYS, MAX_OPEN_INVITES = 15, 5, 7, 20
 _dummy_hash: list[str] = []
 
@@ -1402,20 +1255,11 @@ def _norm_email(v) -> str:
     return e
 
 
-def _check_account_password(pw) -> str:
+def _check_password(pw) -> str:
     pw = str(pw or "")
-    if len(pw) < ACCT_MIN_PASSWORD:
-        raise HTTPException(400, f"Pick a password of at least {ACCT_MIN_PASSWORD} characters.")
-    if len(pw) > 256:
-        raise HTTPException(400, "That password is too long (256 characters at most).")
+    if why := passwords.problem(pw):
+        raise HTTPException(400, why)
     return pw
-
-
-def _stale_hash(stored: str) -> bool:
-    try:
-        return int(stored.split("$")[1]) < PBKDF2_ROUNDS
-    except (ValueError, IndexError):
-        return True
 
 
 def _new_auth_session(con, aid: int, label: str = "") -> str:
@@ -1467,14 +1311,6 @@ def _mail_code(email: str, purpose: str, code: str) -> None:
                 f"minutes. If you didn't ask for it, ignore this message.", DATA_DIR)
 
 
-def _is_operator(aid) -> bool:
-    if aid is None:
-        return False
-    with db() as con:
-        r = one(con.execute("SELECT email, email_verified_at FROM accounts WHERE id=?", (aid,)))
-    return bool(r and r["email"] in OPERATOR_EMAILS and r["email_verified_at"])  # a squatter can't verify it
-
-
 def _account_json(con, aid: int) -> dict:
     a = one(con.execute("SELECT id, email, email_verified_at, scan_allowed FROM accounts WHERE id=?", (aid,)))
     p = one(con.execute("SELECT p.id, p.name, p.household_id, h.name AS household_name FROM profiles p "
@@ -1501,13 +1337,23 @@ def _open_invite(con, code: str, aid: int = 0) -> Optional[dict]:
                            "AND (account_id IS NULL OR account_id=?)", (_token_hash(code), now(), aid)))
 
 
+def _first_account(con) -> bool:
+    """A new server, where nobody can invite anybody yet."""
+    return not con.execute("SELECT 1 FROM accounts LIMIT 1").fetchone()
+
+
 def _signup_invite(request: Request, email: str, code: str) -> Optional[int]:
-    """The invite a new account signs up with, or None when it needs none (SIGNUP=open, or a household's key from an
-    old invite link). A bad, used or expired code gets the same answer as in POST /api/invites/join."""
+    """The invite a new account signs up with, or None when it needs none: SIGNUP=open, or the operator's on a new server
+    (someone else who takes that address first can't confirm it, so gets nothing: see household_create). A bad, used or
+    expired code gets the same answer as in POST /api/invites/join."""
     if not code:
-        if SIGNUP == "open" or _household_for(request.headers.get("x-api-key")) is not None:
+        with db() as con:
+            first = _first_account(con)
+        if SIGNUP == "open" or first and email in OPERATOR_EMAILS:
             return None
-        raise HTTPException(400, "A new account needs an invite code. Ask someone who uses Meal Prep to invite you.")
+        raise HTTPException(400, "This server is new: its first account is the owner's, with an email that is in OPERATOR_EMAILS "
+                                 "in the PC's .env." if first else
+                                 "A new account needs an invite code. Ask someone who uses Meal Prep to invite you.")
     ik = f"join-fail:{_ip(request)}"
     _rate_check(ik, 20, 3600, "Too many wrong invite codes. Try again in an hour.")
     with db() as con:
@@ -1528,16 +1374,16 @@ def _invites_done(con, aid: int) -> None:
     con.execute("UPDATE invites SET used_at=? WHERE account_id=? AND used_at IS NULL", (now(), aid))
 
 
-@app.post("/api/auth/signup", summary="Create an account (email + password, and an invite `code` unless SIGNUP=open); signs this device in")
+@app.post("/api/auth/signup", summary="Create an account (email + password, and an invite `code`: see _signup_invite); signs this device in")
 def auth_signup(request: Request, body: dict):
     """The invite becomes this account's (invites.account_id), so one code makes one account. It is used up when they
     join its household or start their own; if they stop before that, they sign in again and go on (7 more days)."""
     email = _norm_email(body.get("email"))
-    pw = _check_account_password(body.get("password"))
+    pw = _check_password(body.get("password"))
     inv = _signup_invite(request, email, str(body.get("code") or "").strip())
     _rate_hit(f"signup-ip:{_ip(request)}", 10, 3600, "Too many sign-ups from here. Try again in an hour.")
     _rate_hit(f"signup-email:{email}", 5, 3600)
-    ph = _hash_password(pw)  # slow: before taking the write lock
+    ph = passwords.make(pw)  # slow: before taking the write lock
     code = None
     with db_quiet() as con:
         try:
@@ -1567,18 +1413,18 @@ def auth_login(request: Request, body: dict):
     with db() as con:
         a = one(con.execute("SELECT id, pass_hash FROM accounts WHERE email=?", (email,)))
     if a:
-        ok = _password_ok(pw, a["pass_hash"])
+        ok = passwords.fits(pw, a["pass_hash"])
     else:  # same work for an unknown email, so timing doesn't say which emails exist
         if not _dummy_hash:
-            _dummy_hash.append(_hash_password("not a real password"))
-        _password_ok(pw, _dummy_hash[0])
+            _dummy_hash.append(passwords.make("not a real password"))
+        passwords.fits(pw, _dummy_hash[0])
         ok = False
     if not ok:
         _rate_add(ek)
         _rate_add(ik)
         raise HTTPException(401, "That email and password don't match.")
     _rate_clear(ek)
-    newh = _hash_password(pw) if _stale_hash(a["pass_hash"]) else None
+    newh = passwords.make(pw) if passwords.stale(a["pass_hash"]) else None
     with db_quiet() as con:
         if newh:
             con.execute("UPDATE accounts SET pass_hash=? WHERE id=?", (newh, a["id"]))
@@ -1625,10 +1471,10 @@ def auth_forgot(request: Request, body: dict):
 @app.post("/api/auth/reset", summary="Set a new password with the emailed code; signs out every other device")
 def auth_reset(request: Request, body: dict):
     email = _norm_email(body.get("email"))
-    pw = _check_account_password(body.get("password"))
+    pw = _check_password(body.get("password"))
     _rate_hit(f"reset-email:{email}", 10, 3600)
     _rate_hit(f"reset-ip:{_ip(request)}", 30, 3600)
-    ph = _hash_password(pw)
+    ph = passwords.make(pw)
     with db_quiet() as con:
         a = one(con.execute("SELECT id FROM accounts WHERE email=?", (email,)))
         ok = bool(a) and _use_code(con, a["id"], "reset", body.get("code"))
@@ -1647,13 +1493,13 @@ def auth_reset(request: Request, body: dict):
 @app.post("/api/auth/password", dependencies=auth_account, summary="Change the password (other devices are signed out)")
 def auth_password(request: Request, body: dict):
     aid = _need_account()
-    new = _check_account_password(body.get("new"))
+    new = _check_password(body.get("new"))
     _rate_hit(f"pw-account:{aid}", 10, 3600)
     with db() as con:
         a = one(con.execute("SELECT pass_hash FROM accounts WHERE id=?", (aid,)))
-    if not _password_ok(str(body.get("old") or "")[:256], a["pass_hash"]):
+    if not passwords.fits(str(body.get("old") or "")[:256], a["pass_hash"]):
         raise HTTPException(401, "Your current password is wrong.")
-    ph = _hash_password(new)
+    ph = passwords.make(new)
     with db_quiet() as con:
         con.execute("UPDATE accounts SET pass_hash=? WHERE id=?", (ph, aid))
         con.execute("DELETE FROM auth_sessions WHERE account_id=? AND token_hash<>?", (aid, _current_token_hash(request)))
@@ -1667,7 +1513,7 @@ def auth_email(body: dict):
     _rate_hit(f"email-account:{aid}", 10, 3600)
     with db() as con:
         a = one(con.execute("SELECT pass_hash FROM accounts WHERE id=?", (aid,)))
-    if not _password_ok(str(body.get("password") or "")[:256], a["pass_hash"]):
+    if not passwords.fits(str(body.get("password") or "")[:256], a["pass_hash"]):
         raise HTTPException(401, "Your password is wrong.")
     code = None
     with db_quiet() as con:
@@ -1740,49 +1586,19 @@ def auth_logout_all(request: Request, body: dict):
     return {"ok": True}
 
 
-@app.post("/api/auth/link", dependencies=auth,
-          summary="Moving over: a person signed in the old way (household key + name) gets an account")
-def auth_link(request: Request, body: dict):
-    if _ACCT.get() is not None:
-        raise HTTPException(409, "You already have an account.")
-    me = _require_me(request)
-    email = _norm_email(body.get("email"))
-    pw = _check_account_password(body.get("password"))
-    _rate_hit(f"signup-ip:{_ip(request)}", 10, 3600, "Too many sign-ups from here. Try again in an hour.")
-    ph = _hash_password(pw)
-    with db(True) as con:
-        p = _own(con, "profiles", me, "person")
-        if p["account_id"]:
-            raise HTTPException(409, "This person already has an account.")
-        try:
-            aid = con.execute("INSERT INTO accounts(email, pass_hash, created_at, last_login) VALUES(?,?,?,?)",
-                              (email, ph, now(), now())).lastrowid
-        except sqlite3.IntegrityError:
-            raise HTTPException(409, "That email already has an account.")
-        con.execute("UPDATE profiles SET account_id=?, pass_hash='account' WHERE id=?", (aid, me))
-        con.execute("DELETE FROM sessions WHERE profile_id=?", (me,))  # the old sign-in ends; the account replaces it
-        out = _signed_in(con, aid, request, body)
-        code = _make_code(con, aid, "verify") if REQUIRE_EMAIL_VERIFY else None
-    if code:
-        _mail_code(email, "verify", code)
-    return out
-
-
 # ---- households and invites
 
 def _claim_or_add_person(con, aid: int, hid: int, name: str, claim: Optional[int]) -> int:
     if claim:  # a person already in the household without the app: the account takes over their profile
-        cur = con.execute("UPDATE profiles SET account_id=?, pass_hash='account' WHERE id=? AND household_id=? "
-                          "AND account_id IS NULL", (aid, claim, hid))
+        cur = con.execute("UPDATE profiles SET account_id=? WHERE id=? AND household_id=? AND account_id IS NULL",
+                          (aid, claim, hid))
         if cur.rowcount != 1:
             raise HTTPException(409, "That person has already been claimed.")
-        con.execute("DELETE FROM sessions WHERE profile_id=?", (claim,))
         return claim
     if one(con.execute("SELECT id FROM profiles WHERE household_id=? AND lower(trim(name))=lower(?)", (hid, name))):
         raise HTTPException(409, f"There's already a {name} in this household. Add a last initial.")
     # sex '' = not given (the table's default is 'female'): the general profile then averages the two
-    return con.execute("INSERT INTO profiles(name, sex, pass_hash, household_id, account_id) VALUES(?,'',?,?,?)",
-                       (name, "account", hid, aid)).lastrowid
+    return con.execute("INSERT INTO profiles(name, sex, household_id, account_id) VALUES(?,'',?,?)", (name, hid, aid)).lastrowid
 
 
 def _default_household(name: str) -> str:
@@ -1796,7 +1612,7 @@ def _person_name(body: dict) -> str:
     return name
 
 
-@app.post("/api/household", dependencies=auth_account, summary="Start a household (you are its first person)")
+@app.post("/api/household", dependencies=auth_account, summary="Start a household (you are its first person). The operator's first one is household 1")
 def household_create(request: Request, body: dict):
     aid = _need_account()
     name = _person_name(body)
@@ -1804,9 +1620,20 @@ def household_create(request: Request, body: dict):
     with db(True) as con:
         if one(con.execute("SELECT id FROM profiles WHERE account_id=?", (aid,))):
             raise HTTPException(409, "You're already in a household.")
+        email = con.execute("SELECT email FROM accounts WHERE id=?", (aid,)).fetchone()["email"]
         hname = str(body.get("household_name") or "").strip()[:60] or _default_household(name)
-        hid = con.execute("INSERT INTO households(name, key_hash, created_at) VALUES(?, '', ?)", (hname, now())).lastrowid
-        _claim_or_add_person(con, aid, hid, name, None)
+        claim = None
+        if email in OPERATOR_EMAILS and not con.execute(
+                "SELECT 1 FROM profiles WHERE household_id=1 AND account_id IS NOT NULL").fetchone():
+            # Household 1 is the owner's and nobody can sign in to it: a new server, or people from before accounts.
+            if not _OPERATOR.get():
+                raise HTTPException(412, "verify_email")
+            hid = 1
+            con.execute("UPDATE households SET name=?1 WHERE id=1 AND (name='Home' OR ?2)", (hname, bool(body.get("household_name"))))
+            claim = con.execute("SELECT id FROM profiles WHERE household_id=1 AND lower(trim(name))=lower(?)", (name,)).fetchone()
+        else:
+            hid = _new_household(con, hname)
+        _claim_or_add_person(con, aid, hid, name, claim and claim["id"])
         _invites_done(con, aid)
         return _account_json(con, aid)
 
@@ -1923,9 +1750,7 @@ def _leaving(con, aid: int) -> dict:
         h = one(con.execute("SELECT * FROM households WHERE id=?", (hid,)))
         others = rows(con.execute("SELECT id, name, account_id FROM profiles WHERE household_id=? AND id<>? ORDER BY id",
                                   (hid, pid)))
-        # While the old sign-in works, a person without an account can sign in with their household's key.
-        by_key = LEGACY_AUTH and (hid == 1 or bool(h["key_hash"]))
-        stays = [o["name"] for o in others if o["account_id"] or by_key]
+        stays = [o["name"] for o in others if o["account_id"]]
         n = {"diary": con.execute("SELECT COUNT(*) FROM diary WHERE profile_id=?", (pid,)).fetchone()[0],
              "weights": con.execute("SELECT COUNT(*) FROM weight_log WHERE profile_id=?", (pid,)).fetchone()[0]}
         if not stays:
@@ -2053,7 +1878,7 @@ def auth_delete(request: Request, body: dict):
     _rate_hit(f"pw-account:{aid}", 10, 3600)  # one count with the password change: both guess the password
     with db() as con:
         a = one(con.execute("SELECT pass_hash FROM accounts WHERE id=?", (aid,)))
-    if not a or not _password_ok(str(body.get("password") or "")[:256], a["pass_hash"]):
+    if not a or not passwords.fits(str(body.get("password") or "")[:256], a["pass_hash"]):
         raise HTTPException(401, "Your password is wrong.")
     erased = _delete_account(aid, a["pass_hash"], bool(body.get("erase_household")), request.headers.get("X-Scan-Token"))
     return {"ok": True, "household_erased": erased}
@@ -2092,8 +1917,7 @@ def _delete_account(aid: int, pass_hash: Optional[str] = None, erase_household: 
             kind, _, who = k.partition(":")
             if (kind in ("pw-account", "email-account", "verify-send", "verify-try") and who == str(aid)
                     or kind.endswith("-email") and who == a["email"] or pid and kind.endswith("-me") and who == str(pid)
-                    or w["erases_household"] and (kind.endswith("-hh") and who == str(hid)
-                                                  or kind == "legacy-login" and who.startswith(f"{hid}:"))):
+                    or w["erases_household"] and kind.endswith("-hh") and who == str(hid)):
                 con.execute("DELETE FROM rate_limits WHERE key=?", (k,))
     _unlink_photos(files)
     mailer.forget(a["email"], DATA_DIR)
@@ -2157,23 +1981,6 @@ def update_profile(pid: int, body: dict, request: Request):
         if old and data.get("weight_lb") and float(data["weight_lb"]) != (old["weight_lb"] or 0):
             con.execute("INSERT INTO weight_log(profile_id,date,weight_lb) VALUES(?,?,?)",
                         (pid, date.today().isoformat(), float(data["weight_lb"])))
-    return {"ok": True}
-
-
-@app.delete("/api/profiles/{pid}", dependencies=auth)
-def delete_profile(pid: int, request: Request):
-    _require_me(request, pid)  # only yourself (the owner can remove a whole household)
-    if _ACCT.get() is not None:  # it would leave the account behind
-        raise HTTPException(409, "Use Delete my account in Settings, under You.")
-    with db(True) as con:
-        _own(con, "profiles", pid, "person")
-        gone = _diary_photos(con, "SELECT photo_id FROM diary WHERE profile_id=?", (pid,))
-        voted = [r[0] for r in con.execute("SELECT DISTINCT p.recipe_id FROM photo_votes v JOIN photos p "
-                                           "ON p.id=v.photo_id WHERE v.profile_id=?", (pid,))]
-        con.execute("DELETE FROM profiles WHERE id=?", (pid,))  # their votes go with them
-        for rid in voted:
-            _recompute_cover(con, rid)
-    _unlink_photos(gone)
     return {"ok": True}
 
 
@@ -6024,7 +5831,7 @@ def item_photos(name: str, request: Request):
 # ---------------------------------------------------------------- photo scanning
 # Scanning costs money (Claude API), so it is off unless the owner approves a device. Approving
 # needs ADMIN_PIN from the PC's .env and hands the device its own token (sent as X-Scan-Token);
-# only a hash is stored. The shared API key alone can't scan, and switching profiles doesn't help.
+# only a hash is stored.
 
 def _check_pin(pin) -> None:
     if not ADMIN_PIN:
@@ -6080,43 +5887,13 @@ def scan_device_revoke(did: int, body: dict):
 
 
 # ---------------------------------------------------------------- households
-# The owner (household 1, API_KEY, with ADMIN_PIN) adds households, and a new person can start their own
-# from any invite (no PIN, nothing shared). Each gets its own key, which goes in its invite link. Only
-# the key's hash is stored, so a lost key is replaced, not shown again.
-NEW_HOUSEHOLDS_PER_DAY = 10
+# Someone new starts their own (household_create), or the operator adds one (household_add) and passes its invite code on.
+
+def _new_household(con, name: str) -> int:
+    return con.execute("INSERT INTO households(name, created_at) VALUES(?,?)", (name[:60], now())).lastrowid
 
 
-def _new_household(con, name: str) -> tuple[int, str]:
-    key = secrets.token_urlsafe(24)
-    hid = con.execute("INSERT INTO households(name, key_hash, created_at) VALUES(?,?,?)",
-                      (name[:60], _token_hash(key), now())).lastrowid
-    return hid, key
-
-
-@app.post("/api/households/start", dependencies=auth,
-          summary="New person starting their own household: creates it and their profile; returns its key")
-def household_start(body: dict):
-    name = str(body.get("name") or "").strip()
-    if not name:
-        raise HTTPException(400, "name required")
-    pw_hash = _hash_password(_check_new_password(body.get("password")))
-    with db(True) as con:
-        # someone already here on a new device, leaving "Start my own" picked: don't make a second them
-        if one(con.execute("SELECT id FROM profiles WHERE household_id=? AND lower(trim(name))=lower(?)",
-                           (hh(), name))):
-            raise HTTPException(409, f"There's already a {name} here. If that's you, tap Sign in; "
-                                     "if not, add a last initial.")
-        since = (datetime.fromisoformat(now()) - timedelta(days=1)).isoformat()
-        if con.execute("SELECT COUNT(*) FROM households WHERE id<>1 AND created_at>?",
-                       (since,)).fetchone()[0] >= NEW_HOUSEHOLDS_PER_DAY:
-            raise HTTPException(429, "Too many new households today. Try again tomorrow.")
-        hid, key = _new_household(con, _default_household(name))
-        # not _insert: that stamps the inviting household
-        pid = con.execute("INSERT INTO profiles(name, sex, pass_hash, household_id) VALUES(?,'',?,?)",
-                          (name, pw_hash, hid)).lastrowid
-        return {"key": key, "household_id": hid, "id": pid, "token": _new_session(con, pid)}
-
-@app.get("/api/household", dependencies=auth, summary="Which household this key belongs to")
+@app.get("/api/household", dependencies=auth, summary="Your household")
 def my_household():
     with db() as con:
         h = one(con.execute("SELECT id, name, share_kitchen, share_grocery, share_recipes FROM households WHERE id=?",
@@ -6124,10 +5901,8 @@ def my_household():
         home = one(con.execute("SELECT name FROM households WHERE id=1")) or {"name": ""}
     h = h or {"id": hh(), "name": ""}
     shared = [k for k in SHARE_KEYS if h.pop(f"share_{k}", 0)] if hh() != 1 else []
-    # owner: may manage households (with the PIN). On an account that's the operator (OPERATOR_EMAILS), wherever
-    # they live, as _owner() checks; on the old key path it's the owner's household.
-    owner = _is_operator(_ACCT.get()) if _ACCT.get() is not None else hh() == 1
-    return {**h, "owner": owner, "shared": shared, "shared_with": home["name"] if shared else ""}
+    # owner: may manage households (with the PIN, as _owner checks): the operator, wherever they live
+    return {**h, "owner": _OPERATOR.get(), "shared": shared, "shared_with": home["name"] if shared else ""}
 
 
 # What a household can share with the owner's (household 1). Shared kitchen and grocery rows are
@@ -6181,13 +5956,9 @@ def _set_sharing(con, hid: int, body: dict) -> None:
 
 
 def _owner(body: dict) -> None:
-    """Operator actions: an operator account (OPERATOR_EMAILS, email verified) with the ADMIN_PIN; on the
-    legacy key path, the owner's household with the PIN. Being an operator opens no household's data."""
-    if _ACCT.get() is not None:
-        if not _is_operator(_ACCT.get()):
-            raise HTTPException(409, "Only the operator can do that.")
-    elif hh() != 1:
-        raise HTTPException(409, "Only the owner's household can manage households.")
+    """Operator actions: an operator's account with the ADMIN_PIN. Being an operator opens no household's data."""
+    if not _OPERATOR.get():
+        raise HTTPException(409, "Only the operator can do that.")
     _check_pin((body or {}).get("pin"))
 
 
@@ -6198,54 +5969,26 @@ def _other_household(con, hid: int) -> dict:
     return h
 
 
-@app.post("/api/households/list", dependencies=auth_account, summary="Owner (with ADMIN_PIN): all households")
+@app.post("/api/households/list", dependencies=auth_account, summary="Owner (with ADMIN_PIN): all households, without names")
 def households_list(body: dict):
     _owner(body)
     with db() as con:
-        hs = rows(con.execute("SELECT h.id, h.name, h.created_at, h.share_kitchen, h.share_grocery, h.share_recipes, "
-                              "h.key_hash<>'' AS key, "
-                              "(SELECT COUNT(*) FROM profiles p WHERE p.household_id=h.id) AS people "
-                              "FROM households h ORDER BY h.id"))
-        ps = rows(con.execute("SELECT id, name, household_id, pass_hash<>'' AS has_password FROM profiles ORDER BY id"))
-    for h in hs:  # key: are there devices that sign in with this household's old key?
-        h["key"] = LEGACY_AUTH and bool(h["key"])
-    if _ACCT.get() is not None:  # an operator account sees no household or person names
-        return [{k: v for k, v in h.items() if k != "name"} for h in hs]
-    for h in hs:
-        h["members"] = [{k: p[k] for k in ("id", "name", "has_password")} for p in ps if p["household_id"] == h["id"]]
-    return hs
-
-
-@app.post("/api/profiles/{pid}/reset-password", dependencies=auth,
-          summary="Owner (with ADMIN_PIN): forgotten password: clear it and sign them out; their next sign-in sets a new one")
-def reset_password(pid: int, body: dict):
-    _owner(body)
-    with db(True) as con:
-        if not one(con.execute("SELECT id FROM profiles WHERE id=?", (pid,))):
-            raise HTTPException(404, "person not found")
-        con.execute("UPDATE profiles SET pass_hash='' WHERE id=?", (pid,))
-        con.execute("DELETE FROM sessions WHERE profile_id=?", (pid,))
-    return {"ok": True}
+        return rows(con.execute("SELECT h.id, h.created_at, h.share_kitchen, h.share_grocery, h.share_recipes, "
+                                "(SELECT COUNT(*) FROM profiles p WHERE p.household_id=h.id) AS people "
+                                "FROM households h ORDER BY h.id"))
 
 
 @app.post("/api/households", dependencies=auth,
-          summary="Owner (with ADMIN_PIN): add a household; returns its key, or an invite code once the old keys are off")
+          summary="Owner (with ADMIN_PIN): add a household; returns an invite code for its first person")
 def household_add(body: dict):
     _owner(body)
     name = (body.get("name") or "").strip()[:60]
     if not name:
         raise HTTPException(400, "name required")
     with db(True) as con:
-        hid, key = _new_household(con, name)
+        hid = _new_household(con, name)
         _set_sharing(con, hid, _clean(body.get("share") or {}, set(SHARE_KEYS)))
-        way_in = {"key": key} if LEGACY_AUTH else _code_only(con, hid)
-    return {"id": hid, "name": name, **way_in}
-
-
-def _code_only(con, hid: int) -> dict:
-    """The way into a household once the old keys are off: an invite code for its first person, and no key."""
-    con.execute("UPDATE households SET key_hash='' WHERE id=?", (hid,))
-    return {"code": _new_invite(con, hid, None)["code"]}
+        return {"id": hid, "name": name, "code": _new_invite(con, hid, None)["code"]}
 
 
 @app.post("/api/households/{hid}/sharing", dependencies=auth,
@@ -6257,19 +6000,15 @@ def household_sharing(hid: int, body: dict):
     return {"ok": True}
 
 
-@app.post("/api/households/{hid}/key", dependencies=auth,
-          summary="Owner (with ADMIN_PIN): a new key for a household (the old one stops working); an invite code once keys are off")
-def household_new_key(hid: int, body: dict):
+@app.post("/api/households/{hid}/invite", dependencies=auth,
+          summary="Owner (with ADMIN_PIN): a new invite code for a household nobody can sign in to yet")
+def household_invite(hid: int, body: dict):
     _owner(body)
-    key = secrets.token_urlsafe(24)
     with db(True) as con:
         _other_household(con, hid)
-        if not LEGACY_AUTH:
-            if one(con.execute("SELECT id FROM profiles WHERE household_id=? AND account_id IS NOT NULL LIMIT 1", (hid,))):
-                raise HTTPException(409, "Its people invite others themselves, from their own Settings.")
-            return {"id": hid, **_code_only(con, hid)}
-        con.execute("UPDATE households SET key_hash=? WHERE id=?", (_token_hash(key), hid))
-    return {"id": hid, "key": key}
+        if one(con.execute("SELECT id FROM profiles WHERE household_id=? AND account_id IS NOT NULL LIMIT 1", (hid,))):
+            raise HTTPException(409, "Its people invite others themselves, from their own Settings.")
+        return {"id": hid, "code": _new_invite(con, hid, None)["code"]}
 
 
 @app.post("/api/households/{hid}/rename", dependencies=auth, summary="Owner (with ADMIN_PIN): rename a household")
@@ -6331,7 +6070,6 @@ def profile_move(pid: int, body: dict):
                            (to, p["name"]))):
             raise HTTPException(409, f"That household already has a {p['name']}.")
         con.execute("UPDATE profiles SET household_id=? WHERE id=?", (to, pid))
-        con.execute("DELETE FROM sessions WHERE profile_id=?", (pid,))  # they sign in again with the new link
         con.execute("UPDATE photos SET household_id=? WHERE kind='meal' AND id IN "
                     "(SELECT photo_id FROM diary WHERE profile_id=?)", (to, pid))
     return {"ok": True}
@@ -7222,6 +6960,13 @@ def export_all(request: Request):
         out = {t: rows(con.execute(q, a)) for t, (q, a) in queries.items()}
     out["profiles"] = [_public(p, me) for p in out["profiles"]]
     return out
+
+
+@app.api_route("/api/{path:path}", methods=["GET", "POST", "PUT", "DELETE"], include_in_schema=False, dependencies=auth_account)
+def no_such_route(path: str):
+    """Last, so for anything above that isn't there. Asks for the sign-in first: a page from before accounts that tries one
+    of the routes that are gone (/api/login) is told to sign in with its email, like everywhere else."""
+    raise HTTPException(404, "Not Found")
 
 
 # The same web UI is also served locally, e.g. http://<pc>:8770/app/ on the home Wi-Fi.

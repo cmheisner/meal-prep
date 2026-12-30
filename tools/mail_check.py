@@ -20,7 +20,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from scratch_server import KEY, OPERATOR, PASSWORD, QUIET, Scratch, report  # noqa: E402
+from scratch_server import OPERATOR, PASSWORD, QUIET, Scratch, report  # noqa: E402
 
 USER, APP_PASSWORD = "sender@example.com", "abcdefghijklmnop"
 problems: list[str] = []
@@ -243,9 +243,13 @@ def whole_flow(folder: Path, certs: Path, port: int):
     print("The code flow", flush=True)
     fake = FakeSMTP(certs)
     env = dict(SMTP_HOST="localhost", SMTP_PORT=fake.port, SMTP_USER=USER, SMTP_PASSWORD="abcd efgh ijkl mnop", SMTP_TLS="starttls",
-               SSL_CERT_FILE=certs / "ca.pem")
+               SSL_CERT_FILE=certs / "ca.pem", OPERATOR_EMAILS=f"first@example.com,{OPERATOR}")
     n = 0
     with Scratch(folder / "srv", port, **env) as s:
+        s.owner_email = "first@example.com"  # sets the server up, with a code by mail. OPERATOR has no account until later
+        s.owner(lambda: code_in(fake.wait(1)))
+        same("the first account confirms its address", [m["To"] for m in fake.mails], ["first@example.com"])
+        fake.mails.clear()
         ann = s.household("ann@example.com", "Ann")
         same("no confirmation asked: sign-up sends nothing", fake.wait(1, 1), None)
         login = lambda e, p: s.call("POST", "/api/auth/login", {"email": e, "password": p})[0]
@@ -295,10 +299,9 @@ def whole_flow(folder: Path, certs: Path, port: int):
         same("the corrected address gets one", m and m["To"], "cat@example.com")
         s.ok("POST", "/api/auth/verify", {"code": code_in(m)}, cat)
         same("then it opens", s.call("GET", "/api/version", tok=cat)[0], 200)
-        t = s.ok("POST", "/api/login", {"name": "Olive", "password": "oldpass"}, "key:" + KEY)["token"]
-        olive = s.ok("POST", "/api/auth/link", {"email": OPERATOR, "password": PASSWORD}, f"key:{KEY}:{t}")["token"]
+        olive = s.join(bob, OPERATOR, "Olive")
         m = fake.wait(n + 3)
-        same("moving over from the old sign-in sends one too", (m and m["To"], s.call("GET", "/api/version", tok=olive)[0]), (OPERATOR, 412))
+        same("an operator's address has to be confirmed too", (m and m["To"], s.call("GET", "/api/version", tok=olive)[0]), (OPERATOR, 412))
         s.ok("POST", "/api/auth/verify", {"code": code_in(m)}, olive)
         same("and that makes the operator", s.ok("GET", "/api/auth/me", tok=olive)["account"]["operator"], True)
         same("the password never went over an open line", fake.plain_login, False)

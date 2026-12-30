@@ -9,38 +9,30 @@ the foods it adds or changes, and the food pictures it uploads. Shared: the cata
 pictures the owner (household 1) uploads or that are found online; those only the owner can change. A new account
 needs an invite, and one invite makes one account.
 
-Run it against a scratch server only (it makes accounts and households; sign-ups are rate limited, so use a
-fresh data folder each time), never the live one on 8770. API_DOCS=1 is what turns /openapi.json on:
-    MEALPREP_DATA_DIR=<scratch> API_KEY=x API_DOCS=1 AUTO_PHOTOS=0 python3 -m uvicorn server.app:app --port 8771
-    python3 tools/isolation_check.py http://127.0.0.1:8771 x <scratch>
-The key signs the test accounts up and plays the owner. The scratch folder is optional: with it, a photo "found
-online" for a private recipe is checked too (the script marks one so in the scratch database).
+    venv\\Scripts\\python.exe tools\\isolation_check.py <empty scratch folder> [port, default 8771]
+
+It starts its own server (tools/scratch_server.py), with /openapi.json on.
 """
 import json
-import sqlite3
 import sys
 import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from pathlib import Path
 
-BASE = (sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8771").rstrip("/")
-KEY = sys.argv[2] if len(sys.argv) > 2 else ""
-DATA = sys.argv[3] if len(sys.argv) > 3 else ""
-OWNER = "key:" + KEY  # a `tok` that signs in as household 1
-PNG = bytes.fromhex("89504e470d0a1a0a0000000d4948445200000001000000010806000000" "1f15c4890000000d49444154789c6360606060000000050001a5f64540"
-                    "0000000049454e44ae426082")
+from scratch_server import OWNER, PNG, Scratch
+
+S: Scratch  # the server (main)
 
 
 def call(method, path, body=None, tok=None, data=None, ctype="application/json"):
     h = {"Content-Type": ctype}
-    if tok and tok.startswith("key:"):
-        h["X-API-Key"] = tok[4:]
-    elif tok:
-        h["Authorization"] = "Bearer " + tok
+    if tok:
+        h["Authorization"] = "Bearer " + (S.owner() if tok == OWNER else tok)
     if body is not None:
         data = json.dumps(body).encode()
-    req = urllib.request.Request(BASE + path, data=data, method=method, headers=h)
+    req = urllib.request.Request(S.base + path, data=data, method=method, headers=h)
     try:
         with urllib.request.urlopen(req, timeout=60) as r:
             return r.status, r.read().decode(errors="replace")
@@ -67,19 +59,15 @@ def upload(tok, **fields):
     return js(r)["id"]
 
 
-def signup(email, tok=None, **more):
-    return call("POST", "/api/auth/signup", {"email": email, "password": "longpassword1", **more}, tok=tok)
+def signup(email, **more):
+    return call("POST", "/api/auth/signup", {"email": email, "password": "longpassword1", **more})
 
 
 def account(tag, who):
-    s, r = signup(f"{who}{tag}@example.com", OWNER if KEY else None)
-    if s != 200:
-        sys.exit(f"sign-up failed ({s}): {r}. Give the server's API_KEY as the second argument, and use a fresh data "
-                 "folder (sign-ups are rate limited).")
-    tok = js(r)["token"]
+    tok = S.signup(f"{who}{tag}@example.com")
     s, r = call("POST", "/api/household", {"name": who.title()}, tok=tok)
     if s != 200:
-        sys.exit(f"starting a household failed ({s}): {r}. Use a fresh data folder.")
+        sys.exit(f"starting a household failed ({s}): {r}")
     return tok, js(r)["profile"]["id"]
 
 
@@ -133,22 +121,21 @@ def check_pictures(tag, M, A, B, arid, leaks):
         leaks.append("A doesn't see the food picture it uploaded")
     if default(B, f"{M} fig") or listed(B, f"{M} fig") or file(B, mine) == 200:
         leaks.append("B sees the food picture A uploaded")
-    if KEY:
-        n = f"zzplum {tag}"
-        shared = upload(OWNER, item=n)
-        own = upload(B, item=n)
-        if default(B, n) != own or listed(B, n) != [own, shared]:
-            leaks.append("B's own food picture isn't the one B sees first")
-        if default(A, n) != shared or listed(A, n) != [shared]:
-            leaks.append("B's food picture changed what A sees")
-        for m, p, b in [("DELETE", f"/api/photos/{shared}", None), ("PUT", f"/api/photos/{shared}", {"caption": "B"}),
-                        ("POST", "/api/items/photo", {"name": n}), ("POST", "/api/photos/autofill", {}),
-                        ("POST", f"/api/photos/{own}/share", {})]:
-            s, _ = call(m, p, b, tok=B)
-            if s < 400:
-                leaks.append(f"B could {m} {p} (a food picture everyone sees is the owner's to change): {s}")
-        if default(A, n) != shared:
-            leaks.append("B replaced a shared food picture")
+    n = f"zzplum {tag}"
+    shared = upload(OWNER, item=n)
+    own = upload(B, item=n)
+    if default(B, n) != own or listed(B, n) != [own, shared]:
+        leaks.append("B's own food picture isn't the one B sees first")
+    if default(A, n) != shared or listed(A, n) != [shared]:
+        leaks.append("B's food picture changed what A sees")
+    for m, p, b in [("DELETE", f"/api/photos/{shared}", None), ("PUT", f"/api/photos/{shared}", {"caption": "B"}),
+                    ("POST", "/api/items/photo", {"name": n}), ("POST", "/api/photos/autofill", {}),
+                    ("POST", f"/api/photos/{own}/share", {})]:
+        s, _ = call(m, p, b, tok=B)
+        if s < 400:
+            leaks.append(f"B could {m} {p} (a food picture everyone sees is the owner's to change): {s}")
+    if default(A, n) != shared:
+        leaks.append("B replaced a shared food picture")
 
     step, loose, cover = upload(A, kind="step", caption=M), upload(A, kind="step", caption=M), upload(A, recipe_id=arid, caption=M)
     call("PUT", f"/api/recipes/{arid}", {"cover_photo_id": cover, "steps": [{"text": M, "photo_id": step}]}, tok=A)
@@ -156,14 +143,13 @@ def check_pictures(tag, M, A, B, arid, leaks):
     if r["steps"][0].get("photo_id") != step or r.get("cover_photo_id") != cover or [file(A, i) for i in (step, loose, cover)] != [200] * 3:
         leaks.append("A doesn't see its own recipe's pictures")
     pics = {"step picture": step, "unused step picture": loose, "cover": cover}
-    if DATA:
-        pics["photo found online"] = found = upload(A, recipe_id=arid, caption=M)
-        con = sqlite3.connect(f"{DATA}/mealprep.db", timeout=30)
-        with con:
-            con.execute("UPDATE photos SET household_id=NULL, source_url='https://example.com/x' WHERE id=?", (found,))
-        con.close()
-        if file(A, found) != 200:
-            leaks.append("A doesn't see the photo found online for its recipe")
+    pics["photo found online"] = found = upload(A, recipe_id=arid, caption=M)
+    con = S.db()
+    with con:
+        con.execute("UPDATE photos SET household_id=NULL, source_url='https://example.com/x' WHERE id=?", (found,))
+    con.close()
+    if file(A, found) != 200:
+        leaks.append("A doesn't see the photo found online for its recipe")
     s, r = call("POST", "/api/recipes", {"title": "B's own"}, tok=B)
     brid = js(r)["id"]
     before = call("GET", f"/api/recipes/{arid}", tok=A)[1]
@@ -211,10 +197,8 @@ def check_signup(tag, A, leaks):
         leaks.append("a used invite let someone in")
 
 
-def main():
+def check():
     tag = uuid.uuid4().hex[:6]
-    if not (js(call("GET", "/openapi.json")[1]) or {}).get("paths"):
-        sys.exit("No /openapi.json: start the test server with API_DOCS=1.")
     M = "ZZA" + tag  # A's marker
     A, apid = account(tag, "alice")
     B, _ = account(tag, "bob")
@@ -266,11 +250,11 @@ def main():
         return out
 
     leaks = []
-    if KEY:
-        check_foods(tag, A, B, leaks)
+    check_foods(tag, A, B, leaks)
     check_pictures(tag, M, A, B, ids["rid"], leaks)
-    if (js(call("GET", "/health")[1]) or {}).get("signup") != "open":
-        check_signup(tag, A, leaks)
+    if js(call("GET", "/health")[1])["signup"] != "invite":
+        leaks.append("anyone can sign up")
+    check_signup(tag, A, leaks)
     before = a_snapshot()
     fill = {"rid": ids["rid"], "did": ids["did"], "fid": ids["fid"], "gid": ids["gid"], "nid": ids["nid"], "iid": ids["iid"]}
     query = {"/api/diary": f"?start=2026-01-05&end=2026-01-05&profile_id={apid}", "/api/plan": "?start=2026-01-01&end=2026-01-10",
@@ -305,7 +289,7 @@ def main():
               ("DELETE", f"/api/plan/{ids['pid']}", None),
               ("PUT", f"/api/profiles/{apid}", {"name": "B"}), ("POST", f"/api/profiles/{apid}/weights", {"date": "2026-01-04", "weight_lb": 999}),
               ("PUT", "/api/swaps/always", {"profile_id": apid, "group": "milk", "choice": "oat"}),
-              ("DELETE", f"/api/profiles/{apid}", None), ("DELETE", f"/api/household/invites/{ids['iid']}", None),
+              ("DELETE", f"/api/household/invites/{ids['iid']}", None),
               ("PUT", f"/api/recipes/{ids['rid']}", {"title": "B was here"}), ("DELETE", f"/api/recipes/{ids['rid']}", None),
               ("POST", "/api/prices/stores", {"name": M + " Mart", "remove": True}),
               ("POST", "/api/prices/stores", {"old": M + " Mart", "name": M + " Mart", "shared": 1}),
@@ -330,7 +314,17 @@ def main():
     print("LEAKS:" if leaks else "No household-private data reached the other household.")
     for x in leaks:
         print("  " + x)
-    sys.exit(1 if leaks else 0)
+    return 1 if leaks else 0
+
+
+def main():
+    global S
+    folder = Path(sys.argv[1] if len(sys.argv) > 1 else sys.exit(__doc__))
+    if folder.exists() and any(folder.iterdir()):
+        sys.exit("Use an empty folder.")
+    with Scratch(folder, int(sys.argv[2]) if len(sys.argv) > 2 else 8771) as S:
+        code = check()
+    sys.exit(code)
 
 
 if __name__ == "__main__":

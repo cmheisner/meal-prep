@@ -3,8 +3,7 @@
     venv\\Scripts\\python.exe tools\\sign_in.py          asks for your email and password (the password isn't kept)
     venv\\Scripts\\python.exe tools\\sign_in.py --out    signs the tools out
 
-Needed once, when the old household key (API_KEY) is turned off with LEGACY_AUTH=0; until then the tools use that key.
-Use the operator's account: only that one may change shared foods and the starter library. The sign-in shows as
+Needed once. Use the operator's account: only that one may change shared foods and the starter library. The sign-in shows as
 "PC tools" in Settings > You > Devices, where it can be ended too, and lasts 180 days after its last use. It is kept in
 data\\tool-sign-in.json, which is not in git or in the backup. --base http://localhost:8771 is for a test server.
 
@@ -67,12 +66,10 @@ def _keep(base: str, token: str | None) -> None:
 
 def headers(base: str = "") -> dict:
     """What to send with each request to the server at `base` (the live one unless given): this PC's sign-in for that very
-    server, else the old household key while it works."""
+    server."""
     token = _kept().get((base or base_url()).rstrip("/"))
     if token:
         return {"Authorization": "Bearer " + token}
-    if setting("API_KEY") and setting("LEGACY_AUTH", "1") != "0":
-        return {"X-API-Key": setting("API_KEY")}
     raise NotSignedIn("the tools on this PC aren't signed in. Run  venv\\Scripts\\python.exe tools\\sign_in.py  once.")
 
 

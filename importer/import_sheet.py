@@ -6,6 +6,7 @@ Import the "Meal Prep, Juicin'! Blendin' + Food Recipes" Google Sheet into the M
        python importer/import_sheet.py "Meal Prep....xlsx" --out data/seed.json
 3. Load into the running server:
        python importer/import_sheet.py "Meal Prep....xlsx" --api http://localhost:8770
+   with this PC's sign-in (tools/sign_in.py), so sign in once first.
 
 The sheet is hand-made and every tab has its own layout, so this parser knows
 each tab by name. The "my dimensions" tab is skipped on purpose.
@@ -352,7 +353,6 @@ def main() -> int:
     ap.add_argument("xlsx", type=Path)
     ap.add_argument("--out", type=Path, help="write parsed JSON here")
     ap.add_argument("--api", help="server URL, e.g. http://localhost:8770")
-    ap.add_argument("--key", default="", help="the old household key; without it, this PC's sign-in (tools/sign_in.py) or .env's API_KEY")
     a = ap.parse_args()
     data = parse_workbook(a.xlsx)
     print(f"parsed {len(data['recipes'])} recipes, {len(data['foods'])} foods, {len(data['notes'])} notes")
@@ -365,7 +365,7 @@ def main() -> int:
         from sign_in import NotSignedIn, headers
 
         try:
-            load(data, a.api, {"X-API-Key": a.key} if a.key else headers(a.api))
+            load(data, a.api, headers(a.api))
         except NotSignedIn as e:
             print(f"Nothing imported: {e}")
             return 1

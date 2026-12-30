@@ -2,8 +2,7 @@
 
 Run on the PC:  venv\\Scripts\\python.exe tools\\nutrition_audit.py
 
-Only calls GET endpoints on the local API, with this PC's own sign-in (tools\\sign_in.py), else API_KEY from .env while the
-old sign-in is on. (Opening a recipe lets the server refresh its cached estimate, the same as opening it in the app.) Prints:
+Only calls GET endpoints on the local API, with this PC's own sign-in (tools\\sign_in.py). (Opening a recipe lets the server refresh its cached estimate, the same as opening it in the app.) Prints:
 - recipes with no calories (none typed, no estimate)
 - recipes whose estimate leaves ingredients out (with the items)
 - recipes missing a serving size, or with calories typed but protein/carbs/fat empty
@@ -32,7 +31,7 @@ def make_get(base: str, head: dict):
             with urllib.request.urlopen(req, timeout=120) as r:
                 return json.loads(r.read().decode("utf-8"))
         except urllib.error.HTTPError as e:
-            if e.code in (401, 403, 412, 428):  # signed out, a wrong key, not in a household, the old key is off
+            if e.code in (401, 412):  # signed out, not in a household
                 raise Offline(f"The API refused this PC's sign-in (HTTP {e.code}). Run  venv\\Scripts\\python.exe tools\\sign_in.py")
             raise Offline(f"The API answered HTTP {e.code} for {path}.")
         except (urllib.error.URLError, ConnectionError, TimeoutError, OSError) as e:

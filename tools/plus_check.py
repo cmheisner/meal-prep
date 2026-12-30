@@ -20,11 +20,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from scratch_server import KEY, OPERATOR, PASSWORD, Scratch, report  # noqa: E402
+from scratch_server import OLD, OWNER, PASSWORD, Scratch, report  # noqa: E402
 
 from server import places  # noqa: E402  (no database in it)
 
-OWNER = "key:" + KEY
 MAPS_KEY = "AIza-made-up-key-for-the-check"
 FTID, FTID_ID = "0x6b12ae37b47f5b37:0x8eaddfcd1b32ca52", "ChIJN1t_tDeuEmsRUsoyG83frY4"  # from Google's own examples
 OTHER_ID = "ChIJgUbEo8cfqokR5lP9_Wh_DaM"
@@ -90,7 +89,7 @@ def snapshot(s) -> dict:
     try:
         out = {}
         for (t,) in con.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").fetchall():
-            if t not in ("rate_limits", "auth_sessions", "sessions"):
+            if t not in ("rate_limits", "auth_sessions"):
                 out[t] = sorted((json.dumps(dict(r), sort_keys=True) for r in con.execute(f"SELECT * FROM {t}")))
         out["meta"] = [r for r in out["meta"] if '"version"' not in r]
         return out
@@ -181,20 +180,14 @@ def water(s, ann, mate, ben):
         refused(s, f"{who} reads it", code, "GET", f"/api/water?profile_id={a}&date={day(0)}", tok=tok)
         refused(s, f"{who} adds to it", code, "POST", "/api/water", {"profile_id": a, "date": day(0), "oz": 8}, tok)
         refused(s, f"{who} takes some back", 404, "DELETE", f"/api/water/{one['id']}", tok=tok)
-    same("not signed in", [s.call("GET", "/api/water")[0], s.call("GET", "/api/water", tok=OWNER)[0]], [401, 428])
+    same("not signed in", [s.call("GET", "/api/water")[0], s.call("GET", "/api/water", tok=OLD)[0]], [401, 428])
     seen = {p["id"]: p for p in s.ok("GET", "/api/profiles", tok=mate)}
     same("a housemate sees her shared weight, not her water", (seen[a].get("weight_lb"), [k for k in seen[a] if "water" in k]), (150, []))
     same("she sees her own", [{p["id"]: p for p in s.ok("GET", "/api/profiles", tok=ann)}[a][k] for k in ("water_on", "water_goal_oz")], [1, None])
     same("her own export has it", len(s.ok("GET", "/api/export", tok=ann)["water_log"]), 2)
     ex = s.ok("GET", "/api/export", tok=mate)
     same("a housemate's doesn't", (ex["water_log"], [k for p in ex["profiles"] if p["id"] == a for k in p if "water" in k]), ([], []))
-    same("the old key's doesn't either", s.ok("GET", "/api/export", tok=OWNER)["water_log"], [])
-    pid = s.ok("POST", "/api/profiles", {"name": "Wat", "password": "oldpass", "water_on": 1, "water_goal_oz": 90}, OWNER)
-    old = f"{OWNER}:{pid['token']}"
-    same("someone on the old sign-in", get(old), {"on": True, "oz": 0, "goal_oz": 90})
-    s.ok("POST", "/api/water", {"date": day(0), "oz": 8}, old)
-    s.ok("DELETE", f"/api/profiles/{pid['id']}", tok=old)
-    same("goes with the person", query(s, "SELECT * FROM water_log WHERE profile_id=?", pid["id"]), [])
+    same("the owner's doesn't either", s.ok("GET", "/api/export", tok=OWNER)["water_log"], [])
 
 
 # ---- planning
@@ -604,8 +597,8 @@ def stores(s, ann, mate, ben):
     ex = s.ok("GET", "/api/export", tok=ann)["stores"]
     same("in the export", sorted(x["name"] for x in ex), ["Plain", "Till"])
     same("not without signing in", [s.call("GET", p)[0] for p in ("/api/stores/shared", "/api/places?q=rosa", "/api/prices")] +
-         [s.call("GET", p, tok=OWNER)[0] for p in ("/api/stores/shared", "/api/places?q=rosa")] +
-         [s.call("POST", "/api/places/link", {"url": "x"})[0], s.call("POST", "/api/places/link", {"url": "x"}, OWNER)[0]], [401] * 3 + [428] * 2 + [401, 428])
+         [s.call("GET", p, tok=OLD)[0] for p in ("/api/stores/shared", "/api/places?q=rosa")] +
+         [s.call("POST", "/api/places/link", {"url": "x"})[0], s.call("POST", "/api/places/link", {"url": "x"}, OLD)[0]], [401] * 3 + [428] * 2 + [401, 428])
 
 
 def maps_search(s, ann, ben):
@@ -816,21 +809,19 @@ def goes_away(s, ann, mate, ben):
     same("and what was counted for her", query(s, "SELECT * FROM rate_limits WHERE key LIKE ?", f"%-me:{a}"), [])
     s.ok("POST", "/api/auth/delete", {"password": PASSWORD, "erase_household": True}, mate)
     same("the household goes: nobody finds its store", s.ok("GET", "/api/stores/shared", tok=ben), [])
-    # the owner takes a household off (the old way), and moves a person
+    # the owner takes a household off, and moves a person of theirs to it before that
     r = s.ok("POST", "/api/households", {"pin": "1234", "name": "Keyed"}, OWNER)
-    key = "key:" + r["key"]
-    kay = s.ok("POST", "/api/profiles", {"name": "Kay", "password": "oldpass"}, key)
-    k = f"{key}:{kay['token']}"
-    s.ok("POST", "/api/water", {"date": day(0), "oz": 8}, k)
-    s.ok("POST", "/api/prices/stores", {"name": "Barn", "place_id": OTHER_ID, "shared": 1}, k)
+    kay = s.join_with(r["code"], "kay@example.com", "Kay")
+    joe = s.join(OWNER, "joe@example.com", "Joe")
+    kay_id, joe_id = (s.ok("GET", "/api/auth/me", tok=t)["profile"]["id"] for t in (kay, joe))
+    s.ok("POST", "/api/water", {"date": day(0), "oz": 8}, kay)
+    s.ok("POST", "/api/prices/stores", {"name": "Barn", "place_id": OTHER_ID, "shared": 1}, kay)
     same("shared by them", len(s.ok("GET", "/api/stores/shared", tok=ben)), 1)
-    joe = s.ok("POST", "/api/profiles", {"name": "Joe", "password": "oldpass"}, OWNER)
-    s.ok("POST", "/api/water", {"date": day(0), "oz": 24}, f"{OWNER}:{joe['token']}")
-    s.ok("POST", f"/api/profiles/{joe['id']}/move", {"pin": "1234", "household_id": r["id"]}, OWNER)
-    t = s.ok("POST", "/api/login", {"name": "Joe", "password": "oldpass"}, key)["token"]
-    same("water moves with the person", s.ok("GET", "/api/water", tok=f"{key}:{t}")["oz"], 24)
+    s.ok("POST", "/api/water", {"date": day(0), "oz": 24}, joe)
+    s.ok("POST", f"/api/profiles/{joe_id}/move", {"pin": "1234", "household_id": r["id"]}, OWNER)
+    same("water moves with the person, who stays signed in", (s.ok("GET", "/api/household", tok=joe)["id"], s.ok("GET", "/api/water", tok=joe)["oz"]), (r["id"], 24))
     s.ok("POST", f"/api/households/{r['id']}/delete", {"pin": "1234"}, OWNER)
-    same("a household taken off", (query(s, "SELECT * FROM water_log WHERE profile_id IN (?,?)", kay["id"], joe["id"]),
+    same("a household taken off", (query(s, "SELECT * FROM water_log WHERE profile_id IN (?,?)", kay_id, joe_id),
                                    query(s, "SELECT * FROM stores WHERE household_id=?", r["id"]), s.ok("GET", "/api/stores/shared", tok=ben)), ([], [], []))
 
 
@@ -843,8 +834,6 @@ def main():
     (folder / "places_stub.py").write_text(STUB, encoding="utf-8")
     (folder / "google.json").write_text("{}", encoding="utf-8")
     with Scratch(folder, int(sys.argv[2]) if len(sys.argv) > 2 else 8777, app="places_stub:app", PYTHONPATH=folder.resolve()) as s:
-        t = s.ok("POST", "/api/login", {"name": "Olive", "password": "oldpass"}, OWNER)["token"]
-        op = s.ok("POST", "/api/auth/link", {"email": OPERATOR, "password": PASSWORD}, f"{OWNER}:{t}")["token"]
         ann = s.household("ann@example.com", "Ann")
         mate, ben = s.join(ann, "mate@example.com", "Mate"), s.household("ben@example.com", "Ben")
         older_database(s, ann)
@@ -855,7 +844,7 @@ def main():
         kitchen(s, ann)
         shuffled(s, ann)
         stores(s, ann, mate, ben)
-        shared_lists(s, ben, op)
+        shared_lists(s, ben, OWNER)
         maps_search(s, ann, ben)
         maps_link(s, ann)
         goes_away(s, ann, mate, ben)

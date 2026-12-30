@@ -12,9 +12,8 @@ import sys
 from datetime import date, timedelta
 from pathlib import Path
 
-from scratch_server import KEY, ROOT, Scratch, report
+from scratch_server import OLD, OWNER, ROOT, Scratch, report
 
-OWNER = "key:" + KEY
 TODAY, TOMORROW = date.today().isoformat(), (date.today() + timedelta(days=1)).isoformat()
 problems: list[str] = []
 
@@ -255,7 +254,7 @@ def always(s):
     s.ok("PUT", f"/api/profiles/{pa}", {"share_diary": True}, a)
     same("seen by someone who may see the diary", s.ok("GET", usual + str(pa), tok=b), {"mods": {}})
     same("a recipe that doesn't offer it", s.ok("GET", f"/api/recipes/{R['soup']}/usual?profile_id={pa}", tok=a)["mods"], {})
-    same("the old sign-in without a person", s.call("GET", "/api/swaps/always", tok=OWNER)[0], 428)
+    same("the old sign-in", s.call("GET", "/api/swaps/always", tok=OLD)[0], 428)
 
     # logging, without `mods` (one tap) and with
     e = log(a, pa)

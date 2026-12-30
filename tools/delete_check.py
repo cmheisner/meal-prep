@@ -19,9 +19,8 @@ import threading
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from scratch_server import KEY, OPERATOR, PASSWORD, PNG, QUIET, ROOT, Scratch, report
+from scratch_server import OLD, OWNER, PASSWORD, PNG, QUIET, ROOT, Scratch, report
 
-OWNER = "key:" + KEY
 # Columns that point at another table without a foreign key. (Foreign keys are read from the schema.)
 POINTS = {("recipes", "cover_photo_id"): "photos", ("steps", "photo_id"): "photos", ("diary", "photo_id"): "photos",
           ("diary", "fridge_id"): "fridge", ("foods", "copy_of"): "foods", ("plan", "repeat_id"): "plan_repeat",
@@ -427,7 +426,7 @@ def household_goes(s, other: World, sharing: bool):
         s.ok("POST", f"/api/households/{b.hid}/sharing", {"pin": "1234", "share": {k: True for k in ("kitchen", "grocery", "recipes")}}, OWNER)
     con = s.db()
     with con:
-        kid = con.execute("INSERT INTO profiles(name, household_id, pass_hash) VALUES(?, ?, '')", (f"{mark}kid", b.hid)).lastrowid
+        kid = con.execute("INSERT INTO profiles(name, household_id) VALUES(?, ?)", (f"{mark}kid", b.hid)).lastrowid
         con.execute("INSERT INTO weight_log(profile_id, date, weight_lb) VALUES(?, '2026-01-01', 50)", (kid,))
         fill(con, s, b)
         make(con, s, "photos", b, kind="meal", recipe_id=None, profile_id=kid)
@@ -570,8 +569,8 @@ def owners_household(s, other: World):
             {"photos": {"profile_id", "shared"}, "invites": {"made_by"}})
     clean("household 1 member", s, m, False, ["MARKMAX", m.email])
     same("their food picture", after["photos"][(pic,)]["shared"], 0)
-    same("the old key deletes no account", [s.call(x, "/api/auth/delete", {"password": "x"}, OWNER)[0] for x in ("GET", "POST")], [401, 401])
-    same("an account can't half-delete itself", s.call("DELETE", f"/api/profiles/{other.pid}", tok=other.tok)[0], 409)
+    same("a device with the old sign-in deletes no account", [s.call(x, "/api/auth/delete", {"password": "x"}, OLD)[0] for x in ("GET", "POST")], [428, 428])
+    same("an account can't half-delete itself", s.call("DELETE", f"/api/profiles/{other.pid}", tok=other.tok)[0], 404)
 
 
 def odd_cases(s):
@@ -589,14 +588,12 @@ def odd_cases(s):
     got = [s.call("POST", "/api/auth/delete", {"password": "wrong"}, tok)[0] for _ in range(6)]
     got += [s.call("POST", "/api/auth/password", {"old": "wrong", "new": "somethinglong"}, tok)[0] for _ in range(4)]
     same("ten wrong passwords, then the right one", (got, s.call("POST", "/api/auth/delete", {"password": PASSWORD}, tok)[0]), ([401] * 10, 429))
-    # a household with its own old key: someone in it without an account can still sign in, until the old sign-in is off
-    r = s.ok("POST", "/api/households", {"pin": "1234", "name": "Keyed"}, OWNER)
-    key = "key:" + r["key"]
-    for n in ("Kay", "Kim"):
-        t = s.ok("POST", "/api/profiles", {"name": n, "password": "oldpass"}, key)["token"]
-    kim = s.ok("POST", "/api/auth/link", {"email": "kim@example.com", "password": PASSWORD}, f"{key}:{t}")["token"]
+    # someone in the household who has no account can't sign in, so they don't keep it going
+    kim = s.household("kim@example.com", "Kim")
+    con.execute("INSERT INTO profiles(name, household_id) VALUES('Kay', ?)", (s.ok("GET", "/api/household", tok=kim)["id"],))
+    con.commit()
     look = s.ok("GET", "/api/auth/delete", tok=kim)
-    same("old key: the household stays", (look["erases_household"], look["stays_for"]), (False, ["Kay"]))
+    same("a person without the app goes with it", (look["erases_household"], look["without_app"]), (True, ["Kay"]))
     # an older backup was put back: the owner deletes the account again, as docs/setup.md says
     zoe = s.household("zoe@example.com", "Zoe")
     me = s.ok("GET", "/api/auth/me", tok=zoe)
@@ -608,9 +605,7 @@ def odd_cases(s):
     same("nothing left of it", [con.execute(f"SELECT COUNT(*) FROM {t} WHERE id=?", (i,)).fetchone()[0] for t, i in (
         ("accounts", me["account"]["id"]), ("profiles", me["profile"]["id"]), ("households", me["household"]["id"]))], [0, 0, 0])
 
-    s.restart(LEGACY_AUTH="0", OPERATOR_EMAILS="nobody@example.com")
-    look = s.ok("GET", "/api/auth/delete", tok=kim)
-    same("old key off: it goes", (look["erases_household"], look["without_app"]), (True, ["Kay"]))
+    s.restart(OPERATOR_EMAILS="nobody@example.com")
     look = s.ok("GET", "/api/auth/delete", tok=s.op.tok)
     same("the last account of household 1", (bool(look["blocked"]), delete(s, s.op, erase_household=True)[0]), (True, 409))
     same("kim", delete(s, World(s, kim, "x"), erase_household=True)[0], 200)
@@ -623,14 +618,10 @@ def main():
     if folder.exists() and any(folder.iterdir()):
         sys.exit("Use an empty folder.")
     with Scratch(folder, int(sys.argv[2]) if len(sys.argv) > 2 else 8772) as s:
-        # the owner: the first person of household 1 moves from the old sign-in to an account, and confirms the address
-        t = s.ok("POST", "/api/login", {"name": "Olive", "password": "oldpass"}, OWNER)["token"]
-        op = s.ok("POST", "/api/auth/link", {"email": OPERATOR, "password": PASSWORD}, f"{OWNER}:{t}")["token"]
+        s.op = World(s, s.owner(), "OWNER")
         con = s.db()
         with con:
-            con.execute("UPDATE accounts SET email_verified_at='2026-01-01' WHERE email=?", (OPERATOR,))
-        s.op = World(s, op, "OWNER")
-        s.ok("POST", "/api/profiles", {"name": "Otto", "password": "oldpass"}, OWNER)  # someone still on the old sign-in
+            con.execute("INSERT INTO profiles(name, household_id) VALUES('Otto', 1)")  # someone without the app
         other = World(s, s.household("cleo@example.com", "Cleo"), "OTHERS")
         with con:
             fill(con, s, s.op)

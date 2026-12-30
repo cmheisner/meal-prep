@@ -20,9 +20,9 @@ ingredients out (`calc.missed`), no serving size, calories typed but macros empt
 household, and catalog foods by source. If it says the API can't be reached, the `MealPrepAPI` task is down: say
 so and stop.
 
-It uses this PC's own sign-in, or `API_KEY` from `.env` while the old household key still works (`LEGACY_AUTH`). If it
-says the PC isn't signed in or the sign-in was refused, ask the owner to run `venv\Scripts\python.exe tools\sign_in.py`
-in their own terminal, with the operator's account, and stop until then. Never ask for the password in the chat.
+It uses this PC's own sign-in. If it says the PC isn't signed in or the sign-in was refused, ask the owner to run
+`venv\Scripts\python.exe tools\sign_in.py` in their own terminal, with the operator's account, and stop until then.
+Never ask for the password in the chat.
 
 ## 2. Before changing anything
 

@@ -12,9 +12,8 @@ import sys
 from pathlib import Path
 
 from content_check import change, problems, query, same
-from scratch_server import KEY, ROOT, Scratch, report
+from scratch_server import OWNER, ROOT, Scratch, report
 
-OWNER = "key:" + KEY
 SOUP = "A thick zz lentil soup with lemon. One pot, and it keeps for days."
 LONG = ("A made-up stew that is long on purpose. It goes on about what is in it, where it came from and who likes it. "
         "This last sentence is the one that has to go, because with it the text is over the limit of two hundred.")

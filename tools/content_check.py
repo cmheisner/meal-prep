@@ -12,9 +12,8 @@ import sys
 import urllib.request
 from pathlib import Path
 
-from scratch_server import KEY, PNG, QUIET, ROOT, Scratch, report
+from scratch_server import OWNER, PNG, QUIET, ROOT, Scratch, report
 
-OWNER = "key:" + KEY
 MEALDB = "https://www.themealdb.com/images/"
 problems: list[str] = []
 

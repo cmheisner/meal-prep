@@ -1,12 +1,16 @@
 """A throwaway server for the checks in this folder: its own data folder and port, never the live one.
 
-    with Scratch(folder, 8771, LEGACY_AUTH="0") as s:
-        status, answer = s.call("POST", "/api/auth/signup", {...})
+    with Scratch(folder, 8771, KEEP_BACKUPS="7") as s:
+        status, answer = s.call("GET", "/api/household", tok=OWNER)
 
 Settings the real .env may hold are given empty, so it can't fill them in: no mail server, no remote, no paid API.
+
+To try something out by hand:  venv\\Scripts\\python.exe tools\\scratch_server.py <scratch folder> [port, default 8771]
+It says how to sign in, and runs until Ctrl+C.
 """
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -17,8 +21,9 @@ import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-KEY = "test-legacy"
 OPERATOR = "operator@example.com"
+OWNER = "owner"  # as a `tok`: the operator's account, Olive in household 1 (Scratch.owner makes it when it is first needed)
+OLD = "key:test-legacy"  # as a `tok`: what a device sends that still has the sign-in from before accounts
 PASSWORD = "longpassword1"
 # how the checks start other programs: no window, and out of the way of whatever the PC is being used for
 QUIET = {"creationflags": subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS} if os.name == "nt" else {}
@@ -31,14 +36,14 @@ def scratch_env(folder: Path, **more) -> dict:
     folder = Path(folder).resolve()
     if folder == ROOT or ROOT / "data" in (folder, *folder.parents):
         sys.exit("Give a scratch folder, not the real data folder.")
-    env = {**os.environ, "MEALPREP_DATA_DIR": str(folder), "API_KEY": KEY, "ADMIN_PIN": "1234", "OPERATOR_EMAILS": OPERATOR,
+    env = {**os.environ, "MEALPREP_DATA_DIR": str(folder), "ADMIN_PIN": "1234", "OPERATOR_EMAILS": OPERATOR,
            "AUTO_PHOTOS": "0", "API_DOCS": "1", "BACKUP_DIR": str(folder / "backups"), "RCLONE_CONFIG": str(folder / "rclone.conf"),
            "PYTHONUNBUFFERED": "1"}
+    # API_KEY and LEGACY_AUTH: settings of the old sign-in that a real .env can still have
     for k in ("ANTHROPIC_API_KEY", "GITHUB_TOKEN", "GIST_ID", "SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "SMTP_FROM",
-              "SMTP_PORT", "SMTP_TLS", "RCLONE_REMOTE", "LEGACY_AUTH", "REQUIRE_EMAIL_VERIFY", "SIGNUP", "KEEP_BACKUPS",
-              "ALLOWED_ORIGINS", "DEFAULT_PROFILES", "PHOTO_CAP_MB", "GOOGLE_MAPS_KEY", "FDC_API_KEY"):
+              "SMTP_PORT", "SMTP_TLS", "RCLONE_REMOTE", "API_KEY", "LEGACY_AUTH", "REQUIRE_EMAIL_VERIFY", "SIGNUP", "KEEP_BACKUPS",
+              "ALLOWED_ORIGINS", "PHOTO_CAP_MB", "GOOGLE_MAPS_KEY", "FDC_API_KEY"):
         env[k] = ""
-    env["DEFAULT_PROFILES"] = "Olive:female"
     del env["ALLOWED_ORIGINS"]
     return {**env, **{k: str(v) for k, v in more.items()}}
 
@@ -50,6 +55,7 @@ class Scratch:
             sys.exit("8770 is the live server's port.")
         self.folder, self.port, self.env = Path(folder).resolve(), int(port), scratch_env(Path(folder), **env)
         self.base, self.proc, self.app = f"http://127.0.0.1:{self.port}", None, app
+        self.owner_email, self._owner = OPERATOR, None
 
     def start(self):
         self.folder.mkdir(parents=True, exist_ok=True)
@@ -89,9 +95,11 @@ class Scratch:
         self.env.update({k: str(v) for k, v in env.items()})
         return self.start()
 
-    # ---- requests. tok: 'key:<household key>[:<person token>]' = the old sign-in, else an account's token.
+    # ---- requests. tok: an account's token, OWNER, or 'key:<key>[:<person token>]' = what a device from before accounts sends
     def call(self, method, path, body=None, tok=None, data=None, ctype="application/json", headers=None):
         h = {"Content-Type": ctype, **(headers or {})}
+        if tok == OWNER:
+            tok = self.owner()
         if tok and tok.startswith("key:"):
             _, h["X-API-Key"], *person = tok.split(":")
             if person:
@@ -125,12 +133,37 @@ class Scratch:
                        ctype=f"multipart/form-data; boundary={b}")["id"]
 
     # ---- people
+    def owner(self, read_code=None) -> str:
+        """The owner's token. The first time, a new server is set up as docs/setup.md says: the first account is the
+        operator's, needs no invite, confirms its address with the code (read_code: how to get it, else from mail.log), and
+        its household is number 1."""
+        if self._owner:
+            return self._owner
+        tok = self.ok("POST", "/api/auth/signup", {"email": self.owner_email, "password": PASSWORD})["token"]
+        self.ok("POST", "/api/auth/verify/send", {}, tok)
+        self.ok("POST", "/api/auth/verify", {"code": (read_code or self.mailed_code)()}, tok)
+        if self.ok("POST", "/api/household", {"name": "Olive"}, tok)["household"]["id"] != 1:
+            raise AssertionError("the owner's household isn't household 1")
+        self._owner = tok
+        return tok
+
+    def mailed_code(self) -> str:
+        """The last code in mail.log. The server writes it in the background, so it can take a moment."""
+        for _ in range(100):
+            log = self.folder / "mail.log"
+            codes = re.findall(r"\b(\d{6})\b", log.read_text(encoding="utf-8")) if log.exists() else []
+            if codes:
+                return codes[-1]
+            time.sleep(0.1)
+        raise AssertionError("no code in mail.log")
+
     def signup(self, email: str, **more) -> str:
-        """A new account (the household key stands in for an invite); its token."""
+        """A new account, with an invite from the owner's household unless `code` is given; its token."""
+        code = more.pop("code", None) or self.ok("POST", "/api/household/invites", {}, OWNER)["code"]
         with self.db() as con:  # sign-ups are limited per address
             con.execute("DELETE FROM rate_limits WHERE key LIKE 'signup-%' OR key LIKE 'hh-start-%'")
-        return self.ok("POST", "/api/auth/signup", {"email": email, "password": PASSWORD, **more},
-                       tok=None if more.get("code") else "key:" + KEY)["token"]
+        con.close()
+        return self.ok("POST", "/api/auth/signup", {"email": email, "password": PASSWORD, "code": code, **more})["token"]
 
     def household(self, email: str, name: str, **more) -> str:
         tok = self.signup(email)
@@ -139,7 +172,9 @@ class Scratch:
 
     def join(self, host: str, email: str, name: str) -> str:
         """A new account that joins `host`'s household with an invite from them."""
-        code = self.ok("POST", "/api/household/invites", {}, host)["code"]
+        return self.join_with(self.ok("POST", "/api/household/invites", {}, host)["code"], email, name)
+
+    def join_with(self, code: str, email: str, name: str) -> str:
         tok = self.signup(email, code=code)
         self.ok("POST", "/api/invites/join", {"code": code, "name": name}, tok)
         return tok
@@ -158,3 +193,21 @@ def report(problems: list[str], done: str) -> int:
         print("PROBLEM:", p)
     print(f"{len(problems)} problem(s)." if problems else done)
     return 1 if problems else 0
+
+
+def main():
+    if len(sys.argv) < 2:
+        sys.exit(__doc__)
+    with Scratch(sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 8771) as s:
+        status, _ = s.call("POST", "/api/auth/login", {"email": OPERATOR, "password": PASSWORD})
+        if status != 200:  # a new folder
+            s.owner()
+        print(f"http://localhost:{s.port}/app/  Email {OPERATOR}, password {PASSWORD}. Codes: {s.folder / 'mail.log'}. Ctrl+C stops it.", flush=True)
+        try:
+            s.proc.wait()
+        except KeyboardInterrupt:
+            pass
+
+
+if __name__ == "__main__":
+    main()
