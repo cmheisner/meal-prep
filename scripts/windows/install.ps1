@@ -68,6 +68,6 @@ Start-ScheduledTask -TaskName MealPrepTunnel
 Start-Sleep -Seconds 6
 try { Invoke-RestMethod http://localhost:8770/health | Out-Null; Write-Host "==> API is up: http://localhost:8770/app/" -ForegroundColor Green }
 catch { Write-Host "==> API did not answer yet; check Task Scheduler > MealPrepAPI" -ForegroundColor Yellow }
-Write-Host "Logs: data\server.log (API), data\tunnel.log (public URL appears within ~30s), data\backup.log"
+Write-Host "Logs: data\logs\server-<date>.log (API), data\tunnel.log (public URL appears within ~30s), data\backup.log"
 Write-Host "Next: make your account at http://localhost:8770/app/ (docs\setup.md, 1b)"
 Write-Host "Google Drive backup: fill GDRIVE_CLIENT_ID/SECRET in .env, then run scripts\windows\setup_drive.ps1"

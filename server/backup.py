@@ -8,15 +8,18 @@ Nightly backup of the Meal Prep database and photos, uploaded to Google Drive wi
    new photos are copied to <remote>photos/.
 3. Nothing outlives KEEP_BACKUPS days (default 30), because the app promises people that what they
    delete is gone from the backups by then. Database copies older than that are deleted, here and on
-   the remote, by the date in their name. A photo that was deleted here moves on the remote to
+   the remote, by the date in their name. The copies made by hand before a risky change (mealprep.pre-<what>.db, directly in
+   the data folder) go too, by the time they were last written to. A photo that was deleted here moves on the remote to
    photos-removed/<date>/ the next night, where it can still be fetched back, and that folder is
    deleted after the same time.
 
 A lost or half-empty photo folder must never empty the remote copy. So a photo that the database still
 has is never touched, one the server recorded as deleted (the gone_files table) goes at once, and any other
 that isn't here any more only while there are few of them (MAX_ODD); more than that and the script leaves
-them all, says so and exits with 2. In the same way old database copies stay when tonight's is less than half
+them all, says so and exits with 2. In the same way old database copies, also the ones made by hand, stay when tonight's is less than half
 the size of the largest one kept.
+
+It also deletes the server's logs that are past their time (serve.py does that too, while the server runs).
 
 Remotes are made once by scripts/windows/setup_drive.ps1. Output goes to data\\backup.log;
 the exit code is non-zero when anything failed (Task Scheduler shows it as Last Run Result).
@@ -238,11 +241,48 @@ def tidy_photos(exe: str, remote: str, db: Path, keep: int, anyway: bool) -> boo
     return ok
 
 
+def one_offs(keep: int) -> list[Path]:
+    """The copies made by hand (mealprep.pre-<what>.db, directly in the data folder) that are past their time. Their name has no
+    date, so the time they were last written to counts: copying a file or opening the database leaves that as it is. Not
+    the time the file was made: a new copy under an old name keeps the old one's."""
+    old = (datetime.now() - timedelta(days=keep)).timestamp()
+    return sorted(f for f in DATA_DIR.iterdir() if re.fullmatch(r"mealprep\.pre-[^/\\]+\.db", f.name)
+                  and f.is_file() and not f.is_symlink() and f.stat().st_mtime < old)
+
+
+def drop_one_offs(keep: int) -> bool:
+    ok = True
+    for f in one_offs(keep):
+        try:
+            made = datetime.fromtimestamp(f.stat().st_mtime)
+            f.unlink()
+            for x in ("-wal", "-shm"):  # only its own, and only once it is gone itself
+                f.with_name(f.name + x).unlink(missing_ok=True)
+            log(f"removed {f.name}, a copy made by hand on {made:%Y-%m-%d} (older than {keep} days)")
+        except OSError as e:
+            log(f"{f.name} is older than {keep} days but can't be removed ({type(e).__name__}): tried again tomorrow")
+            ok = False
+    return ok
+
+
+def tidy_logs() -> None:
+    try:
+        import serve
+
+        if gone := serve.tidy(DATA_DIR):
+            log(f"removed {len(gone)} server logs older than {serve.keep_days()} days")
+        # cloudflared keeps its log open and can't be told to forget: its old lines (pages asked for) are blanked in place
+        if (DATA_DIR / "cloudflared.log").is_file() and (n := serve.blank_old(DATA_DIR / "cloudflared.log", serve.keep_days())):
+            log(f"blanked the first {n} bytes of cloudflared.log, older than {serve.keep_days()} days")
+    except Exception as e:  # noqa: BLE001: the backup matters more
+        log(f"logs not tidied: {type(e).__name__}")
+
+
 def by_hand(keep: int, *folders: Path) -> None:
-    """Copies made by hand or by the tools (pre-*): this script doesn't know if they are still wanted, so it only says so."""
+    """Other copies made by hand or by the tools (pre-*): this script doesn't know if they are still wanted, so it only says so."""
     old = (datetime.now() - timedelta(days=keep)).timestamp()
     n = len({f.resolve() for d in folders if d.is_dir() for pat in ("pre-*", "mealprep.pre-*") for f in d.glob(pat)
-             if f.stat().st_mtime < old})
+             if f.stat().st_mtime < old and not re.search(r"\.db-(wal|shm)$", f.name)} - {f.resolve() for f in one_offs(keep)})
     if n:
         log(f"{n} copies made by hand (pre-*) are older than {keep} days and still hold what people deleted since: "
             f"remove the ones you don't need from {DATA_DIR} and its backups folder")
@@ -257,6 +297,8 @@ def too_small(size: int, copies: dict[str, int], since: str) -> bool:
 def check(remote: str, exe: str | None, keep: int) -> int:
     """--check: how things stand, changing nothing."""
     log(f"check only: nothing is copied, moved or removed. Copies are kept {keep} days.")
+    if old := one_offs(keep):
+        log(f"copies made by hand that would go: {', '.join(f.name for f in old)}")
     if not (remote and exe):
         log("no remote set, or rclone not found")
         return 1
@@ -314,7 +356,9 @@ def main(args: list[str]) -> int:
                 f.unlink(missing_ok=True)
         if old:
             log(f"removed {len(old)} local copies older than {keep} days")
+        ok = drop_one_offs(keep)
     by_hand(keep, DATA_DIR, DATA_DIR / "backups", base)
+    tidy_logs()
     try:
         import mailer
 

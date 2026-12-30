@@ -1,8 +1,11 @@
-# run_api.ps1 - Starts the Meal Prep API with output appended to data\server.log.
+# run_api.ps1 - Starts the Meal Prep API. Its log is data\logs\server-<date>.log, one file a day, each deleted after 30 days
+# (server\serve.py writes and deletes them). data\logs\start.txt has what Python itself says when it can't even start; it
+# is written over at every start.
 # Same pattern as SmartCamper's _api_service_wrapper.ps1. Run by the MealPrepAPI task.
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 Set-Location $root
-New-Item -ItemType Directory -Force -Path (Join-Path $root "data") | Out-Null
+$logs = Join-Path $root "data\logs"
+New-Item -ItemType Directory -Force -Path $logs | Out-Null
 $python = Join-Path $root "venv\Scripts\python.exe"
 if (-not (Test-Path $python)) { $python = "python" }
 $port = "8770"
@@ -22,9 +25,12 @@ Get-CimInstance Win32_Process -Filter "Name='python.exe'" |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 Start-Sleep -Seconds 1
 # Task Scheduler's restart-on-failure doesn't see uvicorn exiting, so restart it here.
-$log = Join-Path $root "data\server.log"
+$start = Join-Path $logs "start.txt"
+$cmd = @("-m", "server.serve", "uvicorn", "server.app:app", "--host", "0.0.0.0", "--port", $port)
 while ($true) {
-    & $python -m uvicorn server.app:app --host 0.0.0.0 --port $port >> $log 2>&1
-    "$(Get-Date -Format s)  server exited ($LASTEXITCODE); restarting in 10s" >> $log
+    # The catch is for a start.txt that can't be opened: then the server runs without it
+    try { & $python $cmd > $start 2>&1 } catch { & $python $cmd *> $null }
+    Add-Content -Path (Join-Path $logs "server-$(Get-Date -Format yyyy-MM-dd).log") -Encoding UTF8 -ErrorAction SilentlyContinue `
+        -Value "$(Get-Date -Format s)  server exited ($LASTEXITCODE); restarting in 10s"
     Start-Sleep -Seconds 10
 }

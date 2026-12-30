@@ -200,12 +200,72 @@ def main():
     old = (datetime.now() - timedelta(days=8)).isoformat(timespec="seconds")
     log.write_text(f"[{old}] TO old@example.com | code | 111111\n\nIt works for 15 minutes.\n[{datetime.now().isoformat(timespec='seconds')}] "
                    "TO new@example.com | code | 222222\n", encoding="utf-8")
-    f = p.data / "mealprep.pre-test.db"
+    f = p.data / "backups" / "pre-test.db"
+    f.parent.mkdir(exist_ok=True)
     f.write_text("x")
     os.utime(f, (0, 0))
     code, out = p.run()
     same("old codes leave mail.log", ("old@" in log.read_text(), "15 minutes" in log.read_text(), "new@" in log.read_text()), (False, False, True))
-    same("copies made by hand are mentioned, not removed", ("1 copies made by hand" in out, f.exists()), (True, True))
+    same("copies made by hand in the backups folder are mentioned, not removed", ("1 copies made by hand" in out, f.exists()), (True, True))
+    f.unlink()
+
+    print("Copies made by hand before a change (mealprep.pre-*.db)")
+    o = Place(folder / "c")
+    o.env["RCLONE_REMOTE"] = ""
+    o.add(2)
+    aged = lambda n: (datetime.now() - timedelta(days=n)).timestamp()
+
+    def put(name, n, folder=None):
+        x = (folder or o.data) / name
+        x.parent.mkdir(exist_ok=True)
+        x.write_text(name)
+        os.utime(x, (aged(n), aged(n)))
+
+    go = ["mealprep.pre-old.db", "mealprep.pre-31 days.db", "mealprep.pre-2026-01-01.db"]
+    side = ["mealprep.pre-old.db-wal", "mealprep.pre-old.db-shm"]
+    for n in go + side:
+        put(n, 31)
+    put("mealprep.pre-young.db-wal", 90)  # its copy stays, so it does
+    for n, age in (("mealprep.pre-young.db", 29), ("mealprep.pre-now.db", 0)):
+        put(n, age)
+    keep = ["mealprep.pre-.db", "mealprep.pre-x.db.txt", "mealprep.pre-x.sqlite", "xmealprep.pre-x.db", "mealprep.db.old", "mealprep-pre-x.db",
+            "mealprep.pre-x.db-wal", "MEALPREP.PRE-Y.DB", "notes.db", "gone.db-wal"]
+    for n in keep:
+        put(n, 400)
+    put("mealprep.pre-inside.db", 400, o.data / "drafts")
+    put("mealprep.pre-inside.db", 400, o.data / "backups")
+    put("mealprep.pre-photo.db", 400, o.data / "photos")
+    (o.data / "mealprep.pre-folder.db").mkdir()
+    os.utime(o.data / "mealprep.pre-folder.db", (0, 0))
+    os.utime(o.data / "mealprep.db", (0, 0))  # the live database, long untouched
+    here = lambda: sorted(str(x.relative_to(o.data)) for x in o.data.rglob("*") if x.name not in ("backup.log", "mealprep.db-wal", "mealprep.db-shm") and "logs" not in x.parts)
+    before = here()
+    o.env["RCLONE_REMOTE"] = o.remote.as_posix()
+    code, out = o.run("--check")
+    same("--check names them and removes nothing", ([n in out for n in go], "young" in out, here()), ([True] * 3, False, before))
+    o.env["KEEP_BACKUPS"] = "500"
+    o.run()
+    same("KEEP_BACKUPS says how long", here(), before)
+    o.env["KEEP_BACKUPS"] = "30"
+    code, out = o.run()
+    same("exactly those over 30 days are gone, with their own -wal and -shm", (code, sorted(set(before) - set(here())), sorted(set(here()) - set(before))),
+         (0, sorted(go + side), []))
+    same("and each is in the log", [f"removed {n}, a copy made by hand on" in (o.data / "backup.log").read_text(encoding="utf-8") for n in go], [True] * 3)
+    same("the database is as it was", o.sql("SELECT COUNT(*) FROM photos"), [(2,)])
+    put("mealprep.pre-old.db", 5)  # a new copy under an old name
+    o.run()
+    same("a new copy under an old name stays", (o.data / "mealprep.pre-old.db").exists(), True)
+    put("mealprep.pre-old.db", 40)
+    if os.name == "nt":
+        with open(o.data / "mealprep.pre-old.db"):
+            code, out = o.run()
+        same("one that is open stays, and it says so", (code, (o.data / "mealprep.pre-old.db").exists(), "tried again tomorrow" in out), (2, True, True))
+    last = next(f for f in (o.local / "db").glob("*.db"))
+    last.rename(o.local / "db" / stamp(3))
+    with open(o.local / "db" / stamp(3), "ab") as x:
+        x.write(b"0" * 9_000_000)  # as if the database had been far larger
+    code, out = o.run()
+    same("the database shrank: the copies stay, they may be what is needed", (code, (o.data / "mealprep.pre-old.db").exists()), (2, True))
     sys.exit(report(problems, "The backup does what it promises."))
 
 
