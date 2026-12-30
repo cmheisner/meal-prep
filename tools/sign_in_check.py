@@ -177,6 +177,21 @@ def old_database(s):
          [k for p in s.ok("GET", "/api/profiles", tok=OWNER) + s.ok("GET", "/api/export", tok=OWNER)["profiles"] for k in p if "pass" in k]), (1, []))
 
 
+def passwords_from_before(s):
+    """Made by the server as it was before server/passwords.py, for a made-up password: everyone's stored password looks like the first
+    one. The second has fewer rounds, and is redone when its owner signs in."""
+    print("Passwords stored by the older server", flush=True)
+    pw, salt = "made-before-2026-12-29", "000102030405060708090a0b0c0d0e0f"
+    s.signup("early@example.com")
+    for rounds, digest, stays in ((600000, "b3d5a4be145aeab35c669d34c8db0a3d18b605c9341ee3ed3fbd468ab9ddd8f3", True),
+                                  (1000, "0d84ab0b3e7a7c8eb455df95d62ce08084c942495eecd03f067d9c3b01802b3f", False)):
+        stored = f"pbkdf2${rounds}${salt}${digest}"
+        change(s, ("UPDATE accounts SET pass_hash=? WHERE email='early@example.com'", (stored,)))
+        login = lambda p: s.call("POST", "/api/auth/login", {"email": "early@example.com", "password": p})[0]
+        now_ = lambda: query(s, "SELECT pass_hash FROM accounts WHERE email='early@example.com'")[0]["pass_hash"]
+        same(f"{rounds} rounds", (login("x" + pw), login(pw), now_() == stored, now_().split("$")[1], login(pw)), (401, 200, stays, "600000", 200))
+
+
 def way_back_in(s):
     print("The owner forgot the password, and no mail comes", flush=True)
     os.environ["MEALPREP_DATA_DIR"] = str(s.folder)
@@ -296,6 +311,7 @@ def main():
         pc_tools(s)
         s.restart(API_KEY="", LEGACY_AUTH="")
         old_database(s)
+        passwords_from_before(s)
         way_back_in(s)
         operator(s)
     sys.exit(report(problems, "Signing in works, and nothing from before accounts opens anything."))
