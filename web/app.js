@@ -1025,7 +1025,7 @@ async function joinHousehold(main, me, name0 = '', ask = true) {
       $('#h-go', main).disabled = false;
       const same = join && err.status === 412 && err.message !== 'verify_email';
       if (same || (join && err.status === 409 && /without the app/.test(err.message))) { // someone here has that name
-        const s = sheet(`<h2>Is that you?</h2><p>${esc(err.message)}</p><div class="row end"><button class="btn" data-close>${same ? 'Cancel' : 'Close'}</button>${same ? '<button class="btn primary" id="sn-ok">I\'m someone else</button>' : ''}</div>`);
+        const s = sheet(`<h2>Is that you?</h2><p>${esc(err.message)}</p><div class="row end"><button class="btn" data-close>${same ? 'Cancel' : 'Close'}</button>${same ? '<button class="btn primary" id="sn-ok">Not me</button>' : ''}</div>`);
         if (same) $('#sn-ok', s.el).onclick = () => { s.close(); go(true); };
         return;
       }
@@ -1335,12 +1335,13 @@ function bindPeople(main) {
     $('#hh-names', main).hidden = !state.profiles.some(noApp);
   };
   draw();
-  if (state.profiles.some(noApp)) api('/api/household/invites', { nocache: true }).then((l) => { open = {}; l.forEach((i) => { if (i.profile_id) (open[i.profile_id] ||= []).push(i.id); }); draw(); }).catch(() => {});
+  const asked = state.profiles.some(noApp) && api('/api/household/invites', { nocache: true }).then((l) => { open = {}; l.forEach((i) => { if (i.profile_id) (open[i.profile_id] ||= []).push(i.id); }); draw(); }).catch(() => {});
   box.onkeydown = (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[data-p]')) { e.preventDefault(); e.target.click(); } };
-  box.onclick = (e) => {
+  box.onclick = async (e) => {
     const p = personOf(Number(e.target.closest('[data-p]')?.dataset.p));
     if (!noApp(p)) return;
     if (e.target.closest('[data-inv]')) return personInvite(p);
+    await Promise.race([asked, new Promise((ok) => setTimeout(ok, 1000))]); // is there an invite to cancel?
     const inv = open[p.id];
     actionSheet(p.name, 'Without the app. Everyone in your household can see and change this diary.', [
       { icon: 'diary', label: 'Food diary', run: () => { viewPid = p.id; location.hash = '#/diary'; } },
@@ -4410,7 +4411,7 @@ async function whoAte(q, { slot = '', more = {}, from = null } = {}) {
   if (alone) $('#wa-g', el).onclick = (e) => { e.target.closest('div').remove(); $('.who', el).insertAdjacentHTML('beforeend', row('g', 'Guests', 'Only counted')); wire($('[data-w="g"]', el)); set('g', 1); shows.g(); };
   $('#wa-loc', el).onclick = (e) => { const b = e.target.closest('[data-l]'); if (b) { loc = b.dataset.l; upd(); } };
   $('#wa-st', el).onclick = (e) => { const b = e.target.closest('[data-st]'); if (!b) return; stored = stored === b.dataset.st ? '' : b.dataset.st; $$('[data-st]', el).forEach((x) => x.classList.toggle('on', x.dataset.st === stored)); };
-  const go = (plan) => once('made', async () => {
+  const go = (plan) => once('who', async () => {
     try {
       const a = await send(left() ? { servings: left(), location: loc, stored, note: $('#wa-d', el).value.trim() } : {});
       s.close(); madeSaid(a); render();
