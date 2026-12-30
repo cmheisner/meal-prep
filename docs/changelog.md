@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-12-29: People without the app, and who ate it
+
+- Settings → **People**: add someone who doesn't use the app, with just a name. Everyone in the household can open their diary and log for them. Height, weight and goal are optional and can be cleared.
+- Food you add on their page goes in their diary, and every sheet says whose it is ("Sam's diary").
+- **Invite** next to their name makes a link for that person. They make an account and get the diary kept for them. From then on it is theirs alone: nobody else can see or change it unless they share it, also not on a page that was still open.
+- An invite can be cancelled there. If someone joins with an ordinary invite and has the same name, the app asks whether that's them.
+- Removing a person says what is deleted: diary, pictures, weights, details.
+- **Made it** now asks who ate it: servings for each person, guests, and the leftovers, worked out as you go. Yours goes in your diary, and so does that of people without the app, with everyone's own usual changes.
+- People with the app get the meal on top of **Food**: "Ann made chili today", one tap to log. It is gone once it's logged, dismissed, or the next morning.
+- Alone and one serving made: no question, it goes straight in your diary. Drinks, leftovers and every-day meals stay one tap.
+- **Undo** takes back all of it: diary, kitchen, leftovers, plan and list. What somebody changed since stays, and it says so.
+- Leftovers can be half servings now. A Made it that is sent twice counts once.
+- Fixed: when a recipe left the starter library, a household that had it as an every-day meal couldn't open its plan or kitchen. What is on your plan stays readable for you.
+- Meal photos are as private as the diary they are in, also for someone who has the picture's address.
+- Tools: `people_check.py` is new; `isolation_check.py` also checks what people in one household can see of each other.
+- Cache v176. Server change: pull and restart `MealPrepAPI`.
+
 ## 2026-12-29: Only the email sign-in, and removing a household
 
 - The old sign-in (a household key in the invite link, then a name and password) is gone from the app and the server. Everyone signs in with an email and password.

@@ -28,7 +28,8 @@ and `recipes` carry `household_id` (`HH_TABLES`): `_insert` always stamps the re
 only touches its rows, `_own()` returns 404 for another household's row. Diary and weights belong through the
 profile; `plan_use` through plan + fridge; `item_pref` and `recipe_fav` are keyed by household. Recipes are
 private to their household and its recipe-sharing group (`rgroup()`), except the starter library (`recipes.library`
-= 1), which everyone reads, and the ones of a removed household that this one uses (below): `_rvis()` is the SQL for "may see", `_seen_recipe()` 404s any other (list, ideas,
+= 1), which everyone reads, the ones of a removed household that this one uses (below), and what is on its own `plan` or `plan_repeat` (planned while it could be seen; taken out of the library or no longer
+shared since: the plan and the kitchen still read it, and nobody else does): `_rvis()` is the SQL for "may see", `_seen_recipe()` 404s any other (list, ideas,
 categories, opening, copy, plan, shop, made, diary, photos, scan matching). The owner's recipes became the library
 once (meta `recipe_library`); after that the owner (`_library_keeper()`: the operator's account) ticks "In the starter library" on a recipe. `_own_recipe()` (409) guards
 changes, `/copy` makes an editable copy. Photos: `household_id` NULL = found online, `shared` = 1 = its household shares
@@ -37,8 +38,8 @@ it (`profile_id` = who). `_pvis()` is the SQL for "may see", used by every route
 request may see: its cover, its steps' pictures, its found-online or shared photos. So a private recipe's pictures are as
 private as the recipe, and `steps[].photo_id` / `cover_photo_id` only take a photo the household sees itself. The gallery (`GET /api/photos`)
 lists every picture the household added (recipe, food and step pictures, no clips) and those found online for recipes it may
-see. `kind='meal'` = a diary photo (private: listed only for the person who took it or whose diary has it; deleted with the
-entry). `?kind=personal` includes meal and step pictures. On meal, step and food pictures only the caption can be changed,
+see. `kind='meal'` = a diary photo (private: seen only by the person it belongs to and by who may read the diary that has it, by its id too; deleted with the
+entry). In a diary it belongs to that diary's person, whoever took it (`_photo_owner`). `?kind=personal` includes meal and step pictures. On meal, step and food pictures only the caption can be changed,
 and deleting one clears the diary row or step that showed it.
 Every picture is for something: `POST /api/photos` wants a visible recipe or an item (meal and step pictures are linked when
 saved), `PUT` moves one between recipes but never to none, and `_sweep_unlinked` (at start, then daily) deletes what
@@ -67,30 +68,48 @@ because FastAPI reads a form to the end before the route's own check runs. Every
 (cloudflared also connects from this PC, so a request with its headers counts as remote).
 `GET /api/diary` rows carry the recipe's `recipe_servings` and `serving_size`, so the app can say what "1 serving" is.
 What another person in the household may see follows their own switches (`profiles.share_diary`, `share_weight`,
-`share_profile`, all 0 until they turn one on in Settings → Privacy): `_need_visible` answers 409 for another's
+`share_profile`, all 0 until they turn one on in Settings → Privacy) and on whether they have the app (next part): `_open_people` is the SQL for "may read", `_need_visible` answers 409 for another's
 diary, `last-slots`, usual changes and weights; `_public(p, me)` leaves out another's details (`PRIVATE_COLS`) and
 targets unless they share them; `/api/export` keeps to `_visible`. The app's name picker lists only those
 (`lookable()`).
 Water (`water_log`, one row per tap; `profiles.water_on`, off by default; `water_goal_oz`, NULL = by weight, `stats.water_oz`, else
 64) is nobody else's, whatever the switches say: `GET`/`POST /api/water` and `DELETE /api/water/{id}` only take the signed-in
 person (409 / 404), `_public` drops `WATER_COLS` for anyone else (a goal by weight would give the weight away), and the export has only your own.
-`_require_me(request, pid)` lets only that person write their diary, weights and profile (409 = someone else's). Reading another person's diary in
+`_require_me(request, pid)` = only that person (409 = someone else's): what they always use, water, votes. Reading another person's diary in
 the household is allowed (view only) when they share it. In the app, `mp.profileId` + `mp.authToken` are the device's person;
 `profileId()` is null (→ `#/join`) without a sign-in or if that person is gone. The name dropdown sets `viewPid` (memory
-only): `viewedId()` is shown, logging always uses `profileId()`.
+only): `viewedId()` is shown; for whom something is logged, see below.
+
+People without the app: a profile with `account_id` NULL. Nobody signs in as them, so everyone signed in in the same household keeps
+their diary, weights, details and usual changes. `_act_for(con, request, pid)` says whose this request may write: your own, or theirs
+(404 = not in your household, 409 = they have an account). It is asked inside the `db(True)` that writes, never before it: a claim may land in
+between. Used by adding, changing and deleting diary entries (also moving one to another person), `PUT /api/profiles/{pid}`, weights, usual changes,
+`DELETE /api/profiles/{pid}` and `/details`, and a photo scan (`profile_id`: with their usual changes). Not theirs to have: water and what one always uses.
+- `POST /api/profiles {name}` adds one (`MAX_NO_APP`, nothing but the name is needed), `DELETE /api/profiles/{pid}` removes one with all of theirs (`_erase_person`; your own
+  profile goes with your account), `DELETE /api/profiles/{pid}/details` clears height, weights, goal, birthday and sex and leaves the diary.
+  A profile id is never used again (meta `last_gone_person`): a page still open would log in a stranger's diary.
+- An invite with `profile_id` hands the person over (`_claim_or_add_person`): `account_id` set, every share switch off, the pictures in the
+  diary theirs, their other open invites gone. Reads ask in the same `db_snap()` as they read in, writes in their own transaction, so nothing under way gets by.
+  `POST /api/invites/look` says which household and person a code is for, before joining. The code is spent only by joining: an account that has a person already
+  gets 409 and the invite stays good. `GET /api/household/invites` lists the open ones, never the codes; `DELETE …/{id}` cancels one.
+- An ordinary invite with the name of a person without the app: 409 for the same name, 412 for the same first name; both say to ask for that
+  person's own invite. `new: true` after a 412 = somebody else.
+- In the app `pid` = whose diary (0 or none: your own). It is settled when a sheet, a picture (`newShot({ pid })`) or a background read starts, and kept: `sheet(…, { pid })`,
+  passed on to the sheets it opens (`pidOf(from, shot)`), with "Sam's diary" on top of each (`whoseLine`). `pid: 0` = a sheet that isn't about a diary. `writeFor(pid)` before anything
+  is saved. Food and Snap in the + are for the person whose page is open (`diaryOf()`). When someone gets an account or is removed, `forgetPerson` drops this device's copies and its jobs for them.
 
 Accounts, the only way in: `accounts` (email lowercased + PBKDF2 hash, 600,000 rounds, `server/passwords.py`; older hashes are
 redone at the next sign-in), `auth_sessions` (SHA-256 of a
 random token sent as `Authorization: Bearer`, 180 days, slides once an hour), `auth_codes` (6-digit reset / email
 codes: 15 minutes, 5 tries, one per purpose), `rate_limits` (key + time: sign-up, sign-in, forgot, join, PIN and the
 limits per household; a table so several servers could share it) and `invites`. `profiles.account_id` (unique) says which account signs in as a
-person; NULL = a person without the app (item 1). `require_auth` (every data route, `auth`) resolves Bearer → account
+person; NULL = a person without the app (above). `require_auth` (every data route, `auth`) resolves Bearer → account
 → person → household into `_ACCT`/`_ME`/`_HH` (and `_OPERATOR`); 401 = sign in, 412 `no_household` / `verify_email` = signed in but not
 ready (`require_account`, `auth_account`, is enough for the account and household-setup routes). `/api/auth/*`: `signup`, `login`,
 `logout`, `me`, `forgot` + `reset` (the code proves the mailbox, ends every session), `password`, `email`, `verify`,
 `sessions`, `logout-all`, `delete`. Households: `POST /api/household` (start one),
 `PUT` (rename), `/api/household/invites` (single-use 7-day codes, only the hash stored; with `profile_id` the joiner
-claims that person-without-the-app), `POST /api/invites/join`. Sign-up needs an invite (`SIGNUP=invite`, the default; `open` =
+claims that person without the app, see above), `POST /api/invites/look` and `/join`. Sign-up needs an invite (`SIGNUP=invite`, the default; `open` =
 anyone): `POST /api/auth/signup` takes the same `code`. The code then belongs to that account (`invites.account_id`), so one code makes one account, and is
 used up when they join that household or start their own; someone who stops in between signs in again and goes on
 (7 more days). A bad, used or expired code is always the same 404, counted per address. `/health` says `signup`, so
@@ -189,7 +208,18 @@ so "butter" never matches "peanut butter"), sets stock aside in `plan_use`, and 
 to the grocery list. Amounts are compared only when units agree (tsp/tbsp/cup and oz/lb/g convert);
 otherwise having the item counts as enough. "Made it" (`_consume`) subtracts or deletes the stock
 (pantry items with no amount stay), clears the meal's set-asides and sets `plan.made_at`; it
-returns the old rows for undo. It is not tied to diary logging, where two people would deduct twice.
+returns the old rows for undo. The kitchen is used once, by Made it, whoever ate.
+Who ate it: Made it on a meal that is cooked (not on a leftover, a drink, an every-day meal or a plain note: those keep `POST /api/plan/{id}/made` and `/api/recipes/{id}/made`, one tap) goes through
+`GET /api/made/who` (who is here, what each starts at: the cook 1, others what they had last time, or what is in their diary that day already) and `POST /api/made`, one transaction: `_consume` for the whole
+recipe; a diary entry for the cook (this time's changes) and for each person without the app (their usual changes, else this time's skips and swaps); a `made_offer` for people with the app, who log it
+themselves; one kitchen meal row with the leftovers, or none. Guests are only counted in the app, nothing is kept. `servings` with a `plan_id` = made another number than was planned. Who has the app is looked up then, not taken from the request.
+- `key` comes from the app, one per Made it: the same key again gives the first answer (`again`) and does nothing. A plan row that is made already answers `already`.
+- Day: the plan's, but never a later one than today; the app's today otherwise.
+- `made.did` = the rows it wrote with a hash of each. `POST /api/made/undo {undo: {made: id}}`, only for the one who tapped it and for `MADE_DAYS`: takes back what is still as it was; what somebody changed since stays, and
+  `kept` names it. The diary of someone who has got the app since stays theirs, and so does what somebody logged from an offer.
+- Offers: `GET /api/made/offers` (gone when it's logged in any way, dismissed, undone, or at `OFFER_ENDS` = 4 o'clock the next morning, so a late dinner can be logged after midnight), `POST …/{id}/log`
+  (their usual changes, else the cook's skips and swaps), `DELETE …/{id}`. In the app: `madeOffers`, on top of the Food sheet.
+- App: `whoAte(q, { slot, more, from })`. Leftovers = made − eaten − guests until they are changed by hand. Alone with one serving there is no sheet. `madeSaid(answer)` = the message with Undo.
 Trying a meal out: `POST /api/plan/preview` (same body as `POST /api/plan`) runs the very same code (`_plan_meal`, with `lines` to
 collect what it does per ingredient) inside `db_dry()`, which always rolls back and never bumps the version, so what it says is what
 planning does. `have` = taken from the kitchen; `buy` = short of (`qty`), with `list_qty` = what goes on the list for it and `why` =
@@ -217,7 +247,7 @@ row (qty = the servings in the row's own word, `_plan_leftover`); it is `shopped
 nothing goes on the grocery list. `plan_made` on it runs `_eat_leftover`: `_deduct` when the units agree and some is
 left, else the row goes; same undo shape as `_consume`. GET plan adds `source` (the kitchen row, gone once eaten) and
 `recipes.reheat`. `fridge.stored` (vacuum/container/bag/wrap, `STORED`) says how a meal was put away. The app: plan
-sheet Cook it / Leftovers, `leftoversSheet` (mealSheet in servings after Made it), `reheatSheet` with steps from
+sheet Cook it / Leftovers, the Leftovers row of Who ate it, `reheatSheet` with steps from
 `web/reheat.js` (`Reheat.guide`: keyword kinds × freezer × stored; `Reheat.sides`: starches often cooked fresh; Node
 test `require('./web/reheat.js').guide({name, location, stored})`). `madeRecipe` skips leftover plan rows.
 Ready-made meals (delivery boxes, food from family) are kitchen meal rows with `kind` = `READY_KIND` ('Ready-made
@@ -729,7 +759,7 @@ Settings → Invite someone) store the connection and open `#/join`; `code` is a
 A link without a code only connects a device (docs/setup.md); on a device that is signed in it does nothing.
 Sign-in: `mp.authToken` is the account's token, sent by `rawFetch` as `Authorization: Bearer`. `signedIn()` = there is one; the
 router sends a device without it to `#/join`. `viewJoin` asks `GET /api/auth/me` (`whoAmI`): signed in with a
-person → in; signed in with none → `joinHousehold` (invite code, or start one); else `joinAccount` (Sign in / New
+person → in; signed in with none → `joinHousehold` (invite code, or start one; `joinAs` when the invite was made for someone without the app); else `joinAccount` (Sign in / New
 account, Forgot password by emailed code). A 401 "Sign in…" signs the device
 out (`noSignOut` skips that); a 412 sends it to `#/join` (no household, or `verify_email` → `joinVerify`, where a mistyped
 email can be changed). Signing out also drops the cached answers (`dropCopies`). `deleteAccountSheet` (Settings → You, the join pages) shows the server's
@@ -775,7 +805,7 @@ A camera button calls `pickPhoto(true)` directly in the tap, before any await, o
   numbers × servings (`labelOf`, also on Details), which replace the scan's on `m` (`m.label`, `m.amt` = the amount added to the diary text).
   `scanShow` → `mealResult` (Log it = `logMeal`; Details = `scanMealSheet`), `scanGrocerySheet` or back to the question; `receiptShow`, `labelShow`, `listShow`, `uploadShow`; `photoOfSheet` = My photo. The picture buttons of the
   other sheets (`foodPhoto`, `foodsPhoto`, `recipeFromPhoto`, `receiptImport`) skip the question; `elseBtn`/`elseWire` = their "Something else". The scan runs only from those and from Identify it / Groceries.
-- Later: `later.list`, in IndexedDB `mealprep` / `later` (`{ who, at, type, data, got }`, 2600 px so text can still be read; `who` = profile id @ server). `lateLoad` runs from `drawNav` when the person changes and deletes anyone else's;
+- Later: `later.list`, in IndexedDB `mealprep` / `later` (`{ who, at, type, data, got, pid }`, 2600 px so text can still be read; `who` = profile id @ server). `lateLoad` runs from `drawNav` when the person changes and deletes anyone else's;
   `dropCopies` and `forgetDevice` clear it. Cancel on any sheet about a waiting picture removes it (`lateCancel`, with Undo); Back keeps it. The count is `addBadge(n)`.
 - Stores: `storesSheet(d, from)` (Prices → Stores & picks) and `addStoreSheet({ store, from })` (Stores on the grocery page too; with `store` it says where that one is). `GET /api/places?q=` with no text tells if the search is on;
   404/405 = an older PC, names only. A search result is saved by `place_id`, a pasted or shared one by the `maps_url` the PC gave. Links open only through `mapsLink()` (https, Google Maps hosts).
@@ -804,7 +834,10 @@ Run them with an empty scratch folder after a change in their area; each prints 
   headers get, the PC's tools, a database from before (cleared once, twice, and after an old backup is put back; nothing else
   changes), `set_password.py`, and the operator's rights.
 - `isolation_check.py`: one household can't read or change another's private rows, foods, food pictures and private recipes'
-  pictures, its foods don't change a library recipe's calories, and sign-up needs an unused invite.
+  pictures, its foods don't change a library recipe's calories, and sign-up needs an unused invite. Nor can somebody in the same household read or
+  change what a person with an account keeps private: every GET route of the app is asked, so a new one is covered by itself.
+- `people_check.py`: people without the app (who may write, before and after a claim, also with requests under way), their invites, and Made it with
+  Who ate it: sent twice, two people at once, Undo after somebody changed something, and the kitchen, plan and grocery list back as they were.
 
 To try something by hand: `tools/scratch_server.py <scratch folder>` runs such a server and says how to sign in. What was run at the start: every endpoint with `curl`, the sheet import twice (second run
 adds nothing), `backup.py` restore check, and a jsdom run of every route plus scale → grocery,

@@ -22,6 +22,15 @@ meal plans and notes.
 of an ingredient (for example oat milk). What you always use is never shown to others as such. A meal you plan
 for the household does show the changes it is planned with.
 
+**People without the app.** Someone in your household can add a person who doesn't use the app, such as a child: a name, and
+if they want, that person's food diary, weights, height and goals. Everyone in that household who has an account can see and
+change these. They can clear the details or remove the person at any time. When that person makes their own account with the invite made
+for them, all of it becomes theirs alone: nobody else in the household can see or change it, unless they turn on sharing. If someone
+added you and you don't want that, ask them to remove you, or write to [CONTACT EMAIL].
+
+**What you ate together.** When someone in your household marks a meal as made and says you had some, you are asked in the app
+whether to log it. Nothing goes in your diary unless you say so. The question is deleted after a few days. How many guests ate is not kept.
+
 **Photos.** Photos you add to recipes or diary entries are stored on our servers. Photos you send to
 **Scan a photo** are described below.
 
@@ -89,7 +98,8 @@ As long as your account exists. When you delete your account, your profile, diar
 are deleted right away, and leave our backups about 30 days later. If you are the last person in your household,
 its recipes, photos, kitchen, grocery lists and plans are deleted too. If others are still in it, the household
 keeps what belongs to all of you (recipes, their photos, food pictures, lists and plans), without your name.
-Delete anything you don't want to leave there first.
+Delete anything you don't want to leave there first. A person without the app stays while someone in the household still has an
+account. Removing that person deletes their diary, weights, details and meal photos in the same way.
 
 The person who runs the service can remove a whole household. Its diaries, weight logs, kitchen, plan, notes, photos and
 recipes are then deleted the same way, and lists it shared with the owner's household stay with that household. A recipe
@@ -107,8 +117,10 @@ Our server's log of requests (time, IP address, page asked for) is kept for [SET
 
 ## Children
 
-The app is not for children under 13 (under 16 in the EU), and we do not knowingly collect their
-information. If you believe a child has given us information, contact us and we will delete it.
+The app is not for children under 13 (under 16 in the EU): they can't make an account. A parent can keep a food diary for a
+child as a person without the app; only that household can see it, and the parent can delete it at any time. [LAWYER: check what this
+needs, for example a parent's consent.] We do not knowingly collect information from children themselves. If you believe a child
+has given us information, contact us and we will delete it.
 
 ## Security
 
