@@ -37,7 +37,7 @@ The first account is the owner's. Until it exists nobody else can make one.
 
 1. On the PC open http://localhost:8770/app/, tap **New account**, and use the email you put in `OPERATOR_EMAILS`.
 2. Type your name and tap **Start my household**. It asks for a 6-digit code, to be sure the address is yours. With a mail
-   service (2c) it is in your email; without one it is the last line of `data\mail.log`.
+   service (2c) it is in your email; without one it is at the end of `data\mail.log`.
 3. On your phone: open `https://cmheisner.github.io/meal-prep/`, tap **Set up by hand**, paste the gist link
    (`https://gist.github.com/<you>/<id>`), save, and sign in.
 4. Sign the PC's own tools in (recipe import, nutrition audit). It asks for your email and password and keeps only a
@@ -146,7 +146,7 @@ sign-in page, which says so. Nothing of anyone's is lost.
 3. If you no longer have that mailbox: get in with step 2, then Settings → You → **Change email**. For your own account, put the
    new address in `OPERATOR_EMAILS` too, restart MealPrepAPI, and confirm it in Settings → You.
 
-## Day to day## Day to day
+## Day to day
 
 | Task | How |
 |---|---|

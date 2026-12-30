@@ -753,6 +753,9 @@ def owner_removes(s, other: World):
     same("Cleo's copy of it stays", s.call("GET", f"/api/recipes/{copy}", tok=other.tok)[0], 200)
     s.ok("PUT", f"/api/recipes/{owners}", {"library": True}, OWNER)
     same("one in the starter library is everyone's", s.call("GET", f"/api/recipes/{owners}", tok=dot.tok)[0], 200)
+    with con:  # nobody plans that one any more: the next household to go (below) must not take it along
+        for t in ("plan", "plan_repeat", "recipe_use"):
+            con.execute(f"DELETE FROM {t} WHERE recipe_id=?", (owners,))
 
     # not the household the owner's account is in; and again after an older backup was put back, as docs/setup.md says
     s.restart(OPERATOR_EMAILS=f"{op.email},{dot.email}")
