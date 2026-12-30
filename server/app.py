@@ -2467,6 +2467,7 @@ def _daily_tidy() -> None:
             with db_quiet() as con:
                 _old_made(con)
                 con.execute("DELETE FROM auth_sessions WHERE expires_at<?", (now(),))
+                con.execute("DELETE FROM rate_limits WHERE at<?", (time.time() - 86400,))  # emails and IP addresses: also when nobody signs in
         except Exception as e:  # tried again tomorrow
             print(f"photo tidy failed: {e}", flush=True)
         time.sleep(86400)

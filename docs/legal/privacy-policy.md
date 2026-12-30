@@ -61,8 +61,8 @@ we keep it").
 
 **Technical data.** Our server writes down each request: its time, the IP address it came from and the page of the app that was
 asked for, sometimes with your number in our database, never with what you searched for, your email or a password. To stop
-people from guessing passwords and codes, the email address and IP address of sign-in and reset attempts are kept for about a day
-(and in the backups made that day). The app
+people from guessing passwords and codes, the email address and IP address of sign-in and reset attempts are kept for a day or two
+(and in the backups made then). The app
 sends no error reports. We do not use advertising IDs, there are no analytics, and we do not track you across other apps
 or websites.
 

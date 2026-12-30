@@ -867,6 +867,7 @@ def odd_cases(s):
     same("web page: cancelled", (len(ends()), s.call("GET", "/api/auth/delete", tok=web)[0], s.call("GET", "/api/auth/me", tok=tok)[0]), (1, 401, 200))
     web = s.ok("POST", "/api/auth/login", {**into, "brief": True})["token"]
     con.execute("UPDATE auth_sessions SET expires_at=? WHERE expires_at<?", (soon(-1), soon(31)))
+    con.executemany("INSERT INTO rate_limits(key, at) VALUES(?,?)", [("login-ip:made-up", time.time() - 90000), ("login-ip:made-up-now", time.time())])
     con.commit()
     same("web page: over by itself", (s.call("GET", "/api/auth/delete", tok=web)[0], len(s.ok("GET", "/api/auth/sessions", tok=tok))), (401, 1))
     s.restart()
@@ -875,6 +876,9 @@ def odd_cases(s):
             break
         time.sleep(0.1)
     same("web page: and nothing of it is kept", len(ends()), 1)
+    time.sleep(0.5)
+    same("who tried to sign in is forgotten after a day, also when nobody else tries", [r[0] for r in con.execute(
+        "SELECT key FROM rate_limits WHERE key LIKE 'login-ip:made-up%'")], ["login-ip:made-up-now"])
     web = s.ok("POST", "/api/auth/login", {**into, "brief": True})["token"]
     same("web page: deleted", s.call("POST", "/api/auth/delete", {"password": PASSWORD, "erase_household": True}, web), (200, {"ok": True, "household_erased": True}))
     same("web page: everyone is signed out, and it is gone", ([s.call("GET", "/api/auth/me", tok=t)[0] for t in (web, tok)], ends(),
