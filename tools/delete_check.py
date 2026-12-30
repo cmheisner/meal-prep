@@ -1,4 +1,4 @@
-"""Delete my account, and the owner removing a household: check that nothing of the person (or of the household) stays
+"""Delete my account, the owner removing a household, and removing a person without the app: check that nothing of the person (or of the household) stays
 behind but what is meant to, and that nobody else's data changes more than it has to.
 
     venv\\Scripts\\python.exe tools\\delete_check.py <empty scratch folder> [port, default 8772]
@@ -144,7 +144,7 @@ def make(con, s, t, w: World, mark=None, **over) -> int:
 
 def fill(con, s, w: World):
     """At least one row for this household and person in every table that has such a column."""
-    for t in ("recipes", "photos", "fridge", "grocery", "plan_repeat", "plan", "foods"):  # the ones others point at first
+    for t in ("recipes", "photos", "fridge", "grocery", "plan_repeat", "plan", "foods", "made"):  # the ones others point at first
         w.ids[t] = make(con, s, t, w, **({"copy_of": None} if t == "foods" else {}))
     for t in tables(con):
         have = [c["name"] for c in cols(con, t)]
@@ -204,7 +204,7 @@ def compare(what, before, after, pts, victim_ids, removed_ok, changed_ok):
             elif old != r:
                 diff = {c for c in r if r[c] != old[c]}
                 counts.setdefault(t, set()).update(diff)
-                if t == "meta" and k in (("version",), ("foods_version",)):  # both only count changes
+                if t == "meta" and k in (("version",), ("foods_version",), ("last_gone_person",)):  # they only count
                     continue
                 if any(old.get(c) in victim_ids[pts[(t, c)][0]] for c in old if pts.get((t, c), ("",))[0] in victim_ids
                        and c == "household_id" and t != "households"):
@@ -510,7 +510,8 @@ def household_goes(s, other: World, sharing: bool):
             lambda t, r: on_list(t, r) or net(t, r) or (t == "photo_votes" and sharing and r["photo_id"] in (want["pic"], b.ids["photos"])),
             {"plan": {"recipe_id", "repeat_id", "note"}, "diary": {"recipe_id", "text", "photo_id", "fridge_id", "fridge_qty", "fridge_row"},
              "photos": {"recipe_id", "shared", "profile_id"}, "recipes": {"cover_photo_id"}, "steps": {"photo_id"},
-             "invites": {"made_by"}, "grocery": {"recipe_id", *(("qty", "need") if sharing else ())}, "fridge": {"recipe_id"}, "foods": {"copy_of"}})
+             "invites": {"made_by"}, "grocery": {"recipe_id", *(("qty", "need") if sharing else ())}, "fridge": {"recipe_id"}, "foods": {"copy_of"},
+             "made": {"plan_id"}})
     # the title stays only as text: on what others planned and logged, and their own copies. Blank it to look for the rest
     con = s.db()
     kept = [(t, r[0]) for t, c in (("plan", "note"), ("diary", "text")) for r in con.execute(f"SELECT {c} FROM {t} WHERE {c} LIKE ?", (f"%{title}%",))]
@@ -684,7 +685,7 @@ def owner_removes(s, other: World):
             or (t == "photo_votes" and x["photo_id"] not in after["photos"].keys() | {pic}),
             {"recipes": {"household_id", "library", "cover_photo_id", *(c for c in before["recipes"][(planned,)] if c.startswith("est_"))},
              "diary": {"recipe_id", "text", "photo_id", "fridge_id", "fridge_qty", "fridge_row"}, "steps": {"photo_id"},
-             "invites": {"made_by"}, "grocery": {"recipe_id", "qty", "need"}, "fridge": {"recipe_id"}, "foods": {"copy_of"}})
+             "invites": {"made_by"}, "grocery": {"recipe_id", "qty", "need"}, "fridge": {"recipe_id"}, "foods": {"copy_of"}, "made": {"plan_id"}})
     clean("removed household", s, r, True, ["MARKREM"], account_goes=False)
     for i in stay:
         x = after["recipes"][(i,)]
@@ -793,7 +794,48 @@ def owners_household(s, other: World):
     clean("household 1 member", s, m, False, ["MARKMAX", m.email])
     same("their food picture", after["photos"][(pic,)]["shared"], 0)
     same("a device with the old sign-in deletes no account", [s.call(x, "/api/auth/delete", {"password": "x"}, OLD)[0] for x in ("GET", "POST")], [428, 428])
-    same("an account can't half-delete itself", s.call("DELETE", f"/api/profiles/{other.pid}", tok=other.tok)[0], 404)
+    s0, _ = snapshot(s)
+    same("an account can't half-delete itself", s.call("DELETE", f"/api/profiles/{other.pid}", tok=other.tok)[0], 409)
+    s1, _ = snapshot(s)
+    s0.pop("rate_limits"), s1.pop("rate_limits")
+    same("nor anything of itself", s0 == s1, True)
+
+
+def person_removed(s, other: World):
+    """Settings, People: someone in the household removes a person who doesn't have the app."""
+    print("A person without the app is removed", flush=True)
+    kid = s.ok("POST", "/api/profiles", {"name": "MARKKID name", "height_in": 50, "weight_lb": 61}, other.tok)["id"]
+    w = World(s, other.tok, "MARKKID")
+    w.ids = {**other.ids, "profiles": kid, "accounts": None}
+    # through the app
+    rid = s.ok("POST", "/api/recipes", {"title": "KEPT stew", "servings": 2, "ingredients": [{"item": "zzleek", "qty": "2"}]}, other.tok)["id"]
+    s.ok("POST", "/api/made", {"key": "delete-check-1", "recipe_id": rid, "servings": 2, "who": [{"id": other.pid, "servings": 1}, {"id": kid, "servings": 1}]}, other.tok)
+    pic = s.upload(other.tok, PNG + b"MARKKID-api", kind="meal")
+    s.ok("POST", "/api/diary", {"profile_id": kid, "date": "2026-02-03", "slot": "Lunch", "text": "MARKKID lunch", "photo_id": pic}, other.tok)
+    code = s.ok("POST", "/api/household/invites", {"profile_id": kid}, other.tok)["code"]
+    con = s.db()
+    with con:  # and a row in everything else
+        for t in tables(con):
+            if t not in ("profiles", "accounts") and "profile_id" in {c["name"] for c in cols(con, t)}:
+                make(con, s, t, w, **({"account_id": None} if t == "invites" else {"kind": "meal", "recipe_id": None} if t == "photos" else {}))
+                if not con.execute(f"SELECT 1 FROM {t} WHERE profile_id=?", (kid,)).fetchone():
+                    bad(f"setup: no row in {t} for the person")
+        recipe_pic = make(con, s, "photos", w, mark="KEPT-recipe", caption="", recipe_id=rid, shared=0)
+    con.close()
+    before, pts = snapshot(s)
+    same("only their own household", s.call("DELETE", f"/api/profiles/{kid}", tok=OWNER)[0], 404)
+    same("the removal", s.call("DELETE", f"/api/profiles/{kid}", tok=other.tok)[0], 200)
+    after, _ = snapshot(s)
+    compare("person", before, after, pts, {"profiles": {kid}}, lambda t, r: False,
+            {"photos": {"profile_id", "shared"}, "invites": {"made_by"}, "recipes": {"cover_photo_id"}})  # (votes counted again)
+    clean("person", s, w, False, ["MARKKID"], account_goes=False)
+    same("a recipe's picture stays, nobody's", after["photos"][(recipe_pic,)]["profile_id"], None)
+    same("their invite", s.call("POST", "/api/invites/look", {"code": code}, other.tok)[0], 404)
+    s.restart()
+    new = s.ok("POST", "/api/profiles", {"name": "Next"}, other.tok)["id"]
+    same("the next person: another id, and nothing of the old one", (new > kid, s.ok("GET", f"/api/diary?profile_id={new}&start=2000-01-01&end=2040-01-01", tok=other.tok),
+         s.ok("GET", f"/api/profiles/{new}/weights", tok=other.tok)), (True, [], []))
+    s.ok("DELETE", f"/api/profiles/{new}", tok=other.tok)
 
 
 def odd_cases(s):
@@ -855,6 +897,7 @@ def main():
         household_goes(s, other, sharing=True)
         owner_removes(s, other)
         owners_household(s, other)
+        person_removed(s, other)
         odd_cases(s)
     sys.exit(report(problems, "Nothing of them is left, and nobody else's data changed more than it had to."))
 

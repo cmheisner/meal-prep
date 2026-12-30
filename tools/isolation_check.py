@@ -4,6 +4,10 @@ Two new accounts each start a household. A makes a row in every household-privat
 random marker; B then calls every GET route the server lists (from /openapi.json) and tries to change or delete
 A's rows by id. It prints whatever of A's B could see or change, and exits 1 if anything private leaked.
 
+A's household also has Sam, a person without the app, whose diary A keeps: B must not get at that either. And Cat, who
+lives with A and has an account of their own: A does with Cat's ids everything B tries with A's, and must not see or change a
+thing (a housemate only shares the kitchen, the lists and the plan).
+
 Private to a household: its recipes (all but the starter library, library=1) with their step pictures and covers,
 the foods it adds or changes, and the food pictures it uploads. Shared: the catalog's own foods, and the food
 pictures the owner (household 1) uploads or that are found online; those only the owner can change. A new account
@@ -14,11 +18,13 @@ needs an invite, and one invite makes one account.
 It starts its own server (tools/scratch_server.py), with /openapi.json on.
 """
 import json
+import re
 import sys
 import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from datetime import date
 from pathlib import Path
 
 from scratch_server import OWNER, PNG, Scratch
@@ -197,6 +203,73 @@ def check_signup(tag, A, leaks):
         leaks.append("a used invite let someone in")
 
 
+def check_housemate(tag, A, rid, leaks):
+    """Cat has an account and lives with A: what is Cat's own, A neither sees nor changes, by any route."""
+    C = S.join(A, f"cat{tag}@example.com", "Cat")
+    cat = js(call("GET", "/api/auth/me", tok=C)[1])["profile"]["id"]
+    K = "ZZC" + tag
+    def ok(m, p, b=None):
+        s, r = call(m, p, b, tok=C)
+        return js(r) if s == 200 else sys.exit(f"setup: Cat's {m} {p} ({s}): {r[:150]}")
+
+    pic = upload(C, kind="meal", caption=K)
+    entry = ok("POST", "/api/diary", {"date": "2026-01-05", "slot": "Lunch", "text": K + " soup", "kcal": 345, "photo_id": pic})["id"]
+    ok("POST", "/api/diary", {"date": "2026-01-05", "slot": "Dinner", "recipe_id": rid, "servings": 1})
+    ok("POST", f"/api/profiles/{cat}/weights", {"date": "2026-01-05", "weight_lb": 187.63})
+    ok("PUT", f"/api/profiles/{cat}", {"height_in": 61.37, "goal_weight_lb": 176.51, "sex": "f", "birthdate": "1991-02-03", "water_on": 1})
+    ok("PUT", f"/api/recipes/{rid}/usual", {"mods": {"skip": [K.lower()]}})
+    ok("PUT", "/api/swaps/always", {"group": "milk", "choice": "oat"})
+    water = ok("POST", "/api/water", {"date": "2026-01-05", "oz": 47.3})["id"]
+    offer = js(call("POST", "/api/made", {"key": "housemate-check", "recipe_id": rid, "servings": 1, "who": [{"id": cat, "servings": 1}]}, tok=A)[1])
+    if offer.get("logged") or offer.get("offered") != ["Cat"]:
+        leaks.append(f"A's Made it logged something for Cat: {offer}")
+    oid = ok("GET", "/api/made/offers")[0]["id"]
+
+    span = "start=2026-01-01&end=2030-01-10"
+    pages = (f"/api/diary?{span}&profile_id={cat}", f"/api/profiles/{cat}/weights", "/api/profiles", f"/api/recipes/{rid}/usual?profile_id={cat}", "/api/swaps/always",
+             f"/api/water?date=2026-01-05&profile_id={cat}", "/api/made/offers", f"/api/photos/{pic}/file")
+    mine = lambda: {p: call("GET", p, tok=C) for p in pages}
+    was = mine()
+    fill = {"did": entry, "wid": water, "oid": oid, "rid": rid, "photo_id": pic}
+    secret = (K.lower(), "187.63", "61.37", "176.51", "1991-02-03", "47.3")
+    query = {"/api/diary": f"?{span}&profile_id={cat}", "/api/plan": f"?{span}", "/api/water": f"?profile_id={cat}&date=2026-01-05",
+             f"/api/recipes/{rid}/usual": f"?profile_id={cat}", "/api/made/who": f"?recipe_id={rid}&servings=1", "/api/foods": "?q=" + K,
+             "/api/ideas": "?limit=-1", "/api/swaps/always": f"?profile_id={cat}"}
+    tried = 0
+    for path, ops in sorted(js(call("GET", "/openapi.json")[1])["paths"].items()):
+        if not path.startswith("/api/") or "get" not in ops:
+            continue
+        p = path.replace("/profiles/{pid}", f"/profiles/{cat}").replace("/photos/{pid}", f"/photos/{pic}")
+        for k, v in fill.items():
+            p = p.replace("{" + k + "}", str(v))
+        if "{" in p:
+            continue
+        s, body = call("GET", p + query.get(p, ""), tok=A)
+        tried += 1
+        hit = next((m.group() for x in secret if (m := re.search(rf".{{0,60}}(?<!\d){re.escape(x)}(?!\d).{{0,20}}", body.lower()))), None)
+        if hit or (p.endswith(f"/photos/{pic}/file") and s == 200):
+            leaks.append(f"a housemate reads Cat's through GET {p} ({s}): {hit}")
+    if [s for s, _ in was.values()] != [200] * len(pages) or not all(any(x in str(body).lower() for _, body in was.values()) for x in secret):
+        leaks.append("setup: Cat can't see all of what Cat wrote")
+    if tried < 40:
+        leaks.append(f"setup: only {tried} pages were tried")
+    for m, p, b in [("POST", "/api/diary", {"profile_id": cat, "date": "2026-01-05", "text": "A"}), ("PUT", f"/api/diary/{entry}", {"text": "A"}),
+                    ("DELETE", f"/api/diary/{entry}", None), ("PUT", f"/api/profiles/{cat}", {"name": "A"}), ("PUT", f"/api/profiles/{cat}", {"share_diary": 1}),
+                    ("DELETE", f"/api/profiles/{cat}", None), ("DELETE", f"/api/profiles/{cat}/details", None),
+                    ("POST", f"/api/profiles/{cat}/weights", {"date": "2026-01-04", "weight_lb": 1}),
+                    ("PUT", f"/api/recipes/{rid}/usual", {"profile_id": cat, "mods": {"skip": ["a"]}}),
+                    ("PUT", "/api/swaps/always", {"profile_id": cat, "group": "milk", "choice": "soy"}),
+                    ("POST", "/api/water", {"profile_id": cat, "date": "2026-01-05", "oz": 8}), ("DELETE", f"/api/water/{water}", None),
+                    ("POST", f"/api/made/offers/{oid}/log", {}), ("DELETE", f"/api/made/offers/{oid}", None),
+                    ("POST", "/api/household/invites", {"profile_id": cat}), ("PUT", f"/api/photos/{pic}", {"caption": "A"}),
+                    ("DELETE", f"/api/photos/{pic}", None), ("POST", f"/api/photos/{pic}/share", {})]:
+        s, body = call(m, p, b, tok=A)
+        if s < 400 and (m, p) != ("DELETE", f"/api/made/offers/{oid}"):  # (answers ok for one that isn't there; Cat's must stay)
+            leaks.append(f"a housemate could {m} {p}: {s} {body[:100]}")
+    now = mine()
+    leaks.extend(f"a housemate changed Cat's {p}: {was[p]} -> {now[p]}" for p in pages if was[p] != now[p])
+
+
 def check():
     tag = uuid.uuid4().hex[:6]
     M = "ZZA" + tag  # A's marker
@@ -239,7 +312,7 @@ def check():
     ids["foodid"] = r and r.get("id")
 
     def a_snapshot():
-        out = {}
+        out = {}  # (what only A sees; Sam's is in sams())
         for p in ("/api/grocery", "/api/fridge", "/api/notes", "/api/plan?start=2026-01-01&end=2026-01-10",
                   f"/api/diary?start=2026-01-05&end=2026-01-05&profile_id={apid}", f"/api/profiles/{apid}/weights", "/api/profiles",
                   "/api/prices/stores", "/api/prices", "/api/household/invites", "/api/swaps/always", f"/api/recipes/{ids['rid']}",
@@ -249,7 +322,49 @@ def check():
                 sys.exit(f"setup: A can't read its own {p} ({s})")
         return out
 
+    # Sam has no account; Cat has one
+    sam = make("/api/profiles", {"name": M + " Sam", "goal_weight_lb": 144.4})["id"]
+    make(f"/api/profiles/{sam}/weights", {"date": "2026-01-05", "weight_lb": 155.5})
+    call("PUT", f"/api/recipes/{ids['rid']}/usual", {"profile_id": sam, "mods": {"skip": ["zzsamskips"]}}, tok=A)
+    r = make("/api/diary", {"profile_id": sam, "date": "2026-01-05", "slot": "Lunch", "text": M + " Sam's soup", "kcal": 300,
+                            "photo_id": upload(A, kind="meal", caption=M)})
+    sdid = r and r["id"]
+    siid = make("/api/household/invites", {"profile_id": sam})["id"]
+
+    def sams():
+        out = {}
+        for p in (f"/api/diary?start=2026-01-01&end=2026-01-10&profile_id={sam}", f"/api/profiles/{sam}/weights", "/api/profiles",
+                  "/api/household/invites", f"/api/recipes/{ids['rid']}/usual?profile_id={sam}"):
+            s, out[p] = call("GET", p, tok=A)
+            if s != 200:
+                sys.exit(f"setup: A can't read Sam's {p} ({s})")
+        return out
+
     leaks = []
+    was = sams()
+    if M not in was[f"/api/diary?start=2026-01-01&end=2026-01-10&profile_id={sam}"] or "155.5" not in was[f"/api/profiles/{sam}/weights"]:
+        leaks.append("setup: A can't see what it wrote for Sam")
+    today = str(date.today())
+    for m, p, b in [("GET", f"/api/diary?start=2026-01-01&end=2026-01-10&profile_id={sam}", None), ("GET", f"/api/profiles/{sam}/weights", None),
+                    ("POST", "/api/diary", {"profile_id": sam, "date": "2026-01-05", "text": "B"}), ("PUT", f"/api/diary/{sdid}", {"text": "B"}),
+                    ("DELETE", f"/api/diary/{sdid}", None), ("PUT", f"/api/profiles/{sam}", {"name": "B"}), ("DELETE", f"/api/profiles/{sam}", None),
+                    ("DELETE", f"/api/profiles/{sam}/details", None), ("POST", f"/api/profiles/{sam}/weights", {"date": "2026-01-04", "weight_lb": 1}),
+                    ("GET", f"/api/recipes/{ids['rid']}/usual?profile_id={sam}", None),
+                    ("PUT", f"/api/recipes/{ids['rid']}/usual", {"profile_id": sam, "mods": {"skip": ["b"]}}),
+                    ("POST", "/api/household/invites", {"profile_id": sam}), ("DELETE", f"/api/household/invites/{siid}", None)]:
+        s, body = call(m, p, b, tok=B)
+        if M in body or "155.5" in body or "zzsamskips" in body:
+            leaks.append(f"{m} {p}: B sees Sam's: {body[:120]}")
+        if s < 400 and body.strip() not in ("[]", "{}", '{"mods":null}', "null"):
+            leaks.append(f"{m} {p}: B gets an answer about Sam ({s}): {body[:120]}")
+    s, r = call("POST", "/api/recipes", {"title": "B's pie", "servings": 2}, tok=B)
+    s, _ = call("POST", "/api/made", {"key": "isolation-check", "recipe_id": js(r)["id"], "servings": 2, "date": today,
+                                      "who": [{"id": sam, "servings": 1}]}, tok=B)
+    if s < 400:
+        leaks.append(f"B's Made it wrote to Sam's diary: {s}")
+    if sams() != was:
+        leaks.append("B changed something of Sam's")
+
     check_foods(tag, A, B, leaks)
     check_pictures(tag, M, A, B, ids["rid"], leaks)
     if js(call("GET", "/health")[1])["signup"] != "invite":
@@ -310,6 +425,8 @@ def check():
     s, r = call("PUT", f"/api/foods/{ids['foodid']}", {"name": M + " food (edited by B)"}, tok=B)
     if s == 200:
         leaks.append("PUT /api/foods/{fid}: B edited a food A added")
+
+    check_housemate(tag, A, ids["rid"], leaks)
 
     print("LEAKS:" if leaks else "No household-private data reached the other household.")
     for x in leaks:

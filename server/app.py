@@ -96,6 +96,9 @@ WATER_COLS = {"water_on", "water_goal_oz"}  # only the person sees these, also w
 SHARE_COLS = ("share_diary", "share_weight", "share_profile")
 PRIVATE_COLS = {"sex", "birthdate", "height_in", "weight_lb", "goal_weight_lb", "goal_rate_lb_week", "activity",
                 "target_mode", "age_band"}
+# What the others in the household may change of a person without the app (_act_for). Sharing and water are for whoever
+# signs in as that person.
+NO_APP_COLS = PRIVATE_COLS | {"name", "color"}
 
 SCHEMA = """
 PRAGMA journal_mode=WAL;
@@ -277,6 +280,23 @@ CREATE TABLE IF NOT EXISTS receipt_names (
 CREATE TABLE IF NOT EXISTS price_pref (
   household_id INTEGER NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (household_id, key)
 );
+-- One tap on Made it (POST /api/made): the same key again does nothing twice, and `did` (JSON) is what Undo needs to take back
+-- what it did and nothing else. profile_id = who cooked; ids are never reused. Cleared after MADE_DAYS.
+CREATE TABLE IF NOT EXISTS made (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, household_id INTEGER NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+  key TEXT NOT NULL, profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  recipe_id INTEGER NOT NULL REFERENCES recipes(id) ON DELETE CASCADE, plan_id INTEGER REFERENCES plan(id) ON DELETE SET NULL,
+  date TEXT NOT NULL, slot TEXT DEFAULT '', mods TEXT DEFAULT '', did TEXT DEFAULT '', created_at TEXT, undone_at TEXT,
+  UNIQUE (household_id, key)
+);
+-- "Ann made chili today": what a person who has the app is offered to log themselves, until they do, dismiss it (gone_at)
+-- or the day is over.
+CREATE TABLE IF NOT EXISTS made_offer (
+  made_id INTEGER NOT NULL REFERENCES made(id) ON DELETE CASCADE,
+  profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  servings REAL NOT NULL, gone_at TEXT, PRIMARY KEY (made_id, profile_id)
+);
+CREATE INDEX IF NOT EXISTS ix_made_offer_profile ON made_offer(profile_id);
 CREATE INDEX IF NOT EXISTS ix_diary_profile_date ON diary(profile_id, date);
 CREATE INDEX IF NOT EXISTS ix_plan_date ON plan(date);
 """
@@ -313,12 +333,22 @@ def db(write: bool = False):
         con.close()
 
 
+@contextmanager
+def db_snap():
+    """Reads that belong together, such as "may they see this?" and the thing itself: all of the same moment."""
+    with db() as con:
+        con.execute("BEGIN")
+        yield con
+
+
 def _still_here(con) -> None:
-    """A write that was under way while the account was deleted must not leave rows behind for nobody."""
+    """A write that was under way while the account was deleted, or its person moved to another household, must not
+    leave rows behind."""
     aid, me = _ACCT.get(), _ME.get()
     if aid is not None and not con.execute(
             "SELECT 1 FROM accounts a WHERE a.id=?1 AND (?2 IS NULL OR EXISTS "
-            "(SELECT 1 FROM profiles p WHERE p.id=?2 AND p.account_id=a.id))", (aid, me)).fetchone():
+            "(SELECT 1 FROM profiles p WHERE p.id=?2 AND p.account_id=a.id AND p.household_id IS ?3))",
+            (aid, me, _HH.get())).fetchone():
         raise HTTPException(401, "Sign in again.")
 
 
@@ -601,6 +631,10 @@ def init_db() -> None:
         _add_column(con, "recipes", col, "REAL")
     _add_column(con, "recipes", "good_for", "TEXT DEFAULT ''")  # meals it suits: 'Breakfast,Lunch'
     _households_migrate(con)
+    # A diary picture is the person's whose diary it is in (_photo_owner), also one from before that was written down.
+    con.execute("UPDATE photos SET profile_id=(SELECT MIN(d.profile_id) FROM diary d WHERE d.photo_id=photos.id) "
+                "WHERE kind='meal' AND profile_id IS NULL AND (SELECT COUNT(DISTINCT d.profile_id) FROM diary d "
+                "WHERE d.photo_id=photos.id)=1")
     _foods_migrate(con)
     _add_column(con, "photos", "bytes", "INTEGER")  # the file's size, for a household's photo space (NULL = from before)
     _add_column(con, "invites", "account_id", "INTEGER")  # the account made with this code: nobody else can use it
@@ -638,6 +672,7 @@ def init_db() -> None:
     for event in ("INSERT", "UPDATE", "DELETE"):  # so _food_names knows when to read them again
         con.execute(f"CREATE TRIGGER IF NOT EXISTS foods_{event.lower()} AFTER {event} ON foods BEGIN INSERT INTO meta(key, value) "
                     "VALUES('foods_version', '1') ON CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+1; END")
+    con.execute("INSERT OR IGNORE INTO meta(key, value) VALUES('last_gone_person', '0')")  # see _new_person
     seed_foods.seed(con)
     _sugar_foods(con)
     forgot = _forget_old_sign_in(con)
@@ -883,11 +918,16 @@ def _own(con, table: str, id_, what: str = "item") -> dict:
 
 
 def _rvis(alias: str = "r") -> tuple[str, tuple]:
-    """SQL (and its arguments) for the recipes this request may see: the starter library, its own group's, and of those
-    whose household was removed (household_id NULL) the ones its household uses (the operator: all of them)."""
+    """SQL (and its arguments) for the recipes this request may see: the starter library, its own group's, of those whose
+    household was removed (household_id NULL) the ones its household uses (the operator: all of them), and what is on its
+    household's plan. A recipe can only be planned while it can be seen, so that last one is for what came out of the
+    library, or isn't shared any more, after it was planned: the plan and the kitchen still have to read it."""
     g = rgroup()
     return (f"({alias}.library=1 OR {alias}.household_id IN ({_in(g)}) OR ({alias}.household_id IS NULL AND "
-            f"(? OR {alias}.id IN (SELECT recipe_id FROM recipe_use WHERE household_id=?))))", (*g, int(_library_keeper()), hh()))
+            f"(? OR {alias}.id IN (SELECT recipe_id FROM recipe_use WHERE household_id=?))) "
+            f"OR {alias}.id IN (SELECT recipe_id FROM plan WHERE household_id=? AND recipe_id IS NOT NULL) "
+            f"OR {alias}.id IN (SELECT recipe_id FROM plan_repeat WHERE household_id=?))",
+            (*g, int(_library_keeper()), hh(), hh(), hh()))
 
 
 def _may_change(owner: Optional[int]) -> bool:
@@ -926,18 +966,29 @@ def _uses(con, r: dict) -> None:
         con.execute("INSERT OR IGNORE INTO recipe_use(recipe_id, household_id) VALUES(?,?)", (r["id"], hh()))
 
 
+def _open_people(what: str, alias: str = "p") -> tuple[str, tuple]:
+    """SQL (and its arguments) for the people of this household whose `what` (diary, weight, profile) this request may
+    read: the person asking, who shares it (SHARE_COLS), and who doesn't have the app (_act_for)."""
+    return (f"({alias}.household_id=? AND ({alias}.id=? OR {alias}.share_{what}=1 OR {alias}.account_id IS NULL))",
+            (hh(), _ME.get() or -1))
+
+
 # Photos: household_id NULL = found online, shared=1 = its household shares it with everyone.
 def _pvis() -> tuple[str, tuple]:
-    """SQL (and its arguments) for the photos p this request may see: its household's own; food pictures that are
-    found online or shared; and what belongs to a recipe it may see (_rvis): its cover, its steps' pictures, and its
-    photos that are found online or shared. A private recipe's pictures are as private as the recipe."""
+    """SQL (and its arguments) for the photos p this request may see: its household's own, a diary picture only when it is
+    theirs or in a diary they may read; food pictures that are found online or shared; and what belongs to a recipe it may
+    see (_rvis): its cover, its steps' pictures, and its photos that are found online or shared. A private recipe's
+    pictures are as private as the recipe."""
     rv, a = _rvis("v")
-    return ("(p.household_id=? OR (COALESCE(p.item_key,'')<>'' AND (p.household_id IS NULL OR p.shared=1)) "
+    op, oa = _open_people("diary", "q")
+    return ("((p.household_id=? AND (p.kind<>'meal' OR p.profile_id=? OR p.id IN (SELECT d.photo_id FROM diary d "
+            f"JOIN profiles q ON q.id=d.profile_id WHERE d.photo_id IS NOT NULL AND {op}))) "
+            "OR (COALESCE(p.item_key,'')<>'' AND (p.household_id IS NULL OR p.shared=1)) "
             f"OR p.id IN (SELECT v.cover_photo_id FROM recipes v WHERE v.cover_photo_id IS NOT NULL AND {rv}) "
             "OR (p.kind='step' AND p.id IN (SELECT s.photo_id FROM steps s JOIN recipes v ON v.id=s.recipe_id "
             f"WHERE s.photo_id IS NOT NULL AND {rv})) "
             "OR (COALESCE(p.item_key,'')='' AND p.kind NOT IN ('step','meal') AND (p.household_id IS NULL OR p.shared=1) "
-            f"AND p.recipe_id IN (SELECT v.id FROM recipes v WHERE {rv})))", (hh(), *a, *a, *a))
+            f"AND p.recipe_id IN (SELECT v.id FROM recipes v WHERE {rv})))", (hh(), _ME.get() or -1, *oa, *a, *a, *a))
 
 
 # The same for a photo p of a recipe r the query has already checked with _rvis (takes the household).
@@ -1114,8 +1165,27 @@ def _me(request: Request) -> Optional[int]:
     return _ME.get()
 
 
+def _act_for(con, request: Request, pid=None) -> int:
+    """Whose diary, weights and details this request may write: the asking person's own, and those of someone in the
+    household without the app (profiles.account_id NULL: nobody can sign in as them, so the others keep it for them).
+    From the moment an account has claimed that person (_claim_or_add_person) only that account may. Always asked inside
+    the db(True) that does the write: a claim can land between the request and its write."""
+    me = _require_me(request)
+    if pid in (None, "", me, str(me)):
+        return me
+    try:
+        p = one(con.execute("SELECT id, name, account_id FROM profiles WHERE id=? AND household_id=?", (int(pid), hh())))
+    except (TypeError, ValueError, OverflowError):
+        p = None
+    if not p:
+        raise HTTPException(404, "That person isn't in your household any more.")
+    if p["account_id"] is not None:
+        raise HTTPException(409, f"{p['name']} has their own account, so only they can change that.")
+    return p["id"]
+
+
 def _require_me(request: Request, pid=None) -> int:
-    """The person making this request; with pid, it must be them (you can only act as yourself)."""
+    """The person making this request; with pid, it must be them (for what nobody does for someone else: see _act_for)."""
     me = _me(request)
     if me is None:
         raise HTTPException(401, "Sign in again.")
@@ -1125,9 +1195,9 @@ def _require_me(request: Request, pid=None) -> int:
 
 
 def _public(p: dict, me: Optional[int]) -> dict:
-    """A person as the device's person (me) may see them: all of it for yourself, or when they share their
-    details; otherwise only the name, colour and what they share."""
-    if p["id"] != me and not p.get("share_profile"):
+    """A person as the device's person (me) may see them: all of it for yourself, when they share their details, or
+    when they don't have the app; otherwise only the name, colour and what they share."""
+    if p["id"] != me and not p.get("share_profile") and p.get("account_id") is not None:
         p = {k: v for k, v in p.items() if k not in PRIVATE_COLS}
         p["stats"] = {}
     else:
@@ -1139,20 +1209,17 @@ def _public(p: dict, me: Optional[int]) -> dict:
     return {k: v for k, v in p.items() if k not in ("pass_hash", "account_id")} | {"has_account": bool(p.get("account_id"))}
 
 
-def _visible(request: Request, what: str) -> list[int]:
-    """The people in this household whose `what` (diary, weight) this device's person may see: themselves, and
-    those who share it."""
-    me = _me(request)
-    with db() as con:
-        return [r[0] for r in con.execute(f"SELECT id FROM profiles WHERE household_id=? AND (id=? OR share_{what}=1)",
-                                          (hh(), me if me is not None else -1))]
+def _visible(con, what: str) -> list[int]:
+    """The people in this household whose `what` (diary, weight) this request may read (_open_people)."""
+    where, a = _open_people(what)
+    return [r[0] for r in con.execute(f"SELECT p.id FROM profiles p WHERE {where}", a)]
 
 
-def _need_visible(request: Request, pid: int, what: str, label: str) -> None:
-    """404 for someone not in this household; 409 when they keep it to themselves."""
-    with db() as con:
-        p = _own(con, "profiles", pid, "person")
-    if pid not in _visible(request, what):
+def _need_visible(con, pid: int, what: str, label: str) -> None:
+    """404 for someone not in this household; 409 when they keep it to themselves. Asked in the same db_snap() as what
+    is then read: somebody may be claiming that person right now."""
+    p = _own(con, "profiles", pid, "person")
+    if pid not in _visible(con, what):
         raise HTTPException(409, f"{p['name']} keeps their {label} private.")
 
 
@@ -1162,6 +1229,94 @@ def list_profiles(request: Request):
     with db() as con:
         ps = rows(con.execute("SELECT * FROM profiles WHERE household_id=? ORDER BY id", (hh(),)))
     return [_public(p, me) for p in ps]
+
+
+# People without the app: a name in the household, added by anyone in it, whose diary, weights and details the others keep
+# (_act_for). An invite with their profile_id hands all of it to an account (_claim_or_add_person); from then on it is as
+# private as anybody's.
+MAX_NO_APP = 20  # in one household
+DETAIL_NUMBERS = {"height_in": 120, "weight_lb": 1500, "goal_weight_lb": 1500, "goal_rate_lb_week": 10}  # at most
+
+
+def _person_fields(data: dict) -> dict:
+    """The name and details in a profile's data, checked. An empty number is none."""
+    if "name" in data:
+        data["name"] = str(data["name"] or "").strip()[:60]
+        if not data["name"]:
+            raise HTTPException(400, "A name is needed.")
+    for k, most in DETAIL_NUMBERS.items():
+        if k in data and data[k] in (None, ""):
+            data[k] = None
+        elif k in data:
+            try:
+                data[k] = float(data[k])
+            except (TypeError, ValueError):
+                data[k] = -1.0
+            if not (0 <= data[k] <= most):  # (not a number is neither)
+                raise HTTPException(400, "Check the height, weight and goal: they are plain numbers.")
+    if "target_mode" in data and data["target_mode"] not in ("", *TARGET_MODES):
+        raise HTTPException(400, "target_mode is standard, general or own")
+    if "age_band" in data and data["age_band"] not in ("", *AGE_BANDS):
+        raise HTTPException(400, "age_band is 18-34, 35-54 or 55+")
+    return data
+
+
+def _free_name(con, name: str, but: int = 0) -> None:
+    if one(con.execute("SELECT id FROM profiles WHERE household_id=? AND id<>? AND lower(trim(name))=lower(?)",
+                       (hh(), but, name))):
+        raise HTTPException(409, f"Someone here is already called {name}.")
+
+
+def _new_person(con, hid: int, name: str, aid: Optional[int] = None) -> int:
+    """A person in a household. Never the id of one who was removed: an app that still has that person open must not write
+    in the diary of the next one."""
+    top = con.execute("SELECT MAX(COALESCE((SELECT MAX(id) FROM profiles), 0), COALESCE((SELECT CAST(value AS INTEGER) "
+                      "FROM meta WHERE key='last_gone_person'), 0)) + 1").fetchone()[0]
+    # sex '' = not given (the table's default is 'female'): the general profile then averages the two
+    con.execute("INSERT INTO profiles(id, name, sex, household_id, account_id) VALUES(?,?,'',?,?)", (top, name, hid, aid))
+    return top
+
+
+@app.post("/api/profiles", dependencies=auth,
+          summary="Add a person without the app: a name; height_in, weight_lb and goal_weight_lb only if you want targets for them")
+def add_person(body: dict, request: Request):
+    _require_me(request)
+    data = _person_fields({"name": body.get("name"), **_clean(body, PRIVATE_COLS)})
+    with db(True) as con:
+        _free_name(con, data["name"])
+        if con.execute("SELECT COUNT(*) FROM profiles WHERE household_id=? AND account_id IS NULL",
+                       (hh(),)).fetchone()[0] >= MAX_NO_APP:
+            raise HTTPException(409, f"Up to {MAX_NO_APP} people without the app fit in a household.")
+        pid = _new_person(con, hh(), data["name"])
+        _update(con, "profiles", pid, data)
+        if data.get("weight_lb"):
+            con.execute("INSERT INTO weight_log(profile_id,date,weight_lb) VALUES(?,?,?)",
+                        (pid, date.today().isoformat(), data["weight_lb"]))
+    return {"id": pid}
+
+
+@app.delete("/api/profiles/{pid}", dependencies=auth,
+            summary="Remove a person without the app: their diary, weights, details, meal pictures and open invites")
+def remove_person(pid: int, request: Request):
+    if pid == _require_me(request):
+        raise HTTPException(409, "To remove yourself, delete your account.")
+    with db(True) as con:
+        files, recount = _erase_person(con, _act_for(con, request, pid))
+        for rid in recount:
+            _recompute_cover(con, rid)
+    _erased(files)
+    return {"ok": True}
+
+
+@app.delete("/api/profiles/{pid}/details", dependencies=auth,
+            summary="Forget what is known about a person: height, weights, goal, birthday, sex. The diary stays")
+def clear_details(pid: int, request: Request):
+    with db(True) as con:
+        pid = _act_for(con, request, pid)
+        con.execute("DELETE FROM weight_log WHERE profile_id=?", (pid,))
+        _update(con, "profiles", pid, {**dict.fromkeys(DETAIL_NUMBERS), "birthdate": None, "sex": "", "activity": "light",
+                                       "goal_rate_lb_week": 1.0, "target_mode": "", "age_band": ""})
+    return {"ok": True}
 
 
 # ---------------------------------------------------------------- accounts
@@ -1609,17 +1764,31 @@ def auth_logout_all(request: Request, body: dict):
 
 # ---- households and invites
 
-def _claim_or_add_person(con, aid: int, hid: int, name: str, claim: Optional[int]) -> int:
-    if claim:  # a person already in the household without the app: the account takes over their profile
-        cur = con.execute("UPDATE profiles SET account_id=? WHERE id=? AND household_id=? AND account_id IS NULL",
-                          (aid, claim, hid))
+def _claim_or_add_person(con, aid: int, hid: int, name: str, claim: Optional[int], new: bool = False, inv: int = 0) -> int:
+    """The account's person: `claim`, someone already in the household without the app, or a new one. new = they said they
+    aren't the person without the app whose name looks like theirs. inv = the invite that brought them."""
+    if claim:
+        # From here on what was kept for them is theirs alone: nothing is shared until they share it themselves, the
+        # pictures in their diary aren't whoever took them's any more, and no other invite opens their profile.
+        cur = con.execute("UPDATE profiles SET account_id=?, share_diary=0, share_weight=0, share_profile=0 "
+                          "WHERE id=? AND household_id=? AND account_id IS NULL", (aid, claim, hid))
         if cur.rowcount != 1:
             raise HTTPException(409, "That person has already been claimed.")
+        con.execute("UPDATE photos SET profile_id=?1 WHERE kind='meal' AND id IN (SELECT photo_id FROM diary WHERE profile_id=?1) "
+                    "AND id NOT IN (SELECT photo_id FROM diary WHERE profile_id<>?1 AND photo_id IS NOT NULL)", (claim,))
+        con.execute("DELETE FROM invites WHERE profile_id=? AND used_at IS NULL AND id<>?", (claim, inv))
         return claim
-    if one(con.execute("SELECT id FROM profiles WHERE household_id=? AND lower(trim(name))=lower(?)", (hid, name))):
-        raise HTTPException(409, f"There's already a {name} in this household. Add a last initial.")
-    # sex '' = not given (the table's default is 'female'): the general profile then averages the two
-    return con.execute("INSERT INTO profiles(name, sex, household_id, account_id) VALUES(?,'',?,?)", (name, hid, aid)).lastrowid
+    first = lambda s: (s.split() or [""])[0].lower()  # noqa: E731
+    for p in rows(con.execute("SELECT name, account_id FROM profiles WHERE household_id=? ORDER BY id", (hid,))):
+        same = p["name"].strip().lower() == name.lower()
+        if p["account_id"] is None and (same or not new and first(p["name"]) == first(name)):
+            who = (f"{p['name']} is already in this household, without the app. If that's you, ask for the invite made for "
+                   f"{p['name']}: it brings the diary kept for you.")
+            # 412: go on by saying you're someone else (new); 409: only with another name
+            raise HTTPException(409, f"{who} If not, add a last initial.") if same else HTTPException(412, who)
+        if same:
+            raise HTTPException(409, f"There's already a {name} in this household. Add a last initial.")
+    return _new_person(con, hid, name, aid)
 
 
 def _default_household(name: str) -> str:
@@ -1654,7 +1823,7 @@ def household_create(request: Request, body: dict):
             claim = con.execute("SELECT id FROM profiles WHERE household_id=1 AND lower(trim(name))=lower(?)", (name,)).fetchone()
         else:
             hid = _new_household(con, hname)
-        _claim_or_add_person(con, aid, hid, name, claim and claim["id"])
+        _claim_or_add_person(con, aid, hid, name, claim and claim["id"], True)
         _invites_done(con, aid)
         return _account_json(con, aid)
 
@@ -1712,8 +1881,25 @@ def invite_cancel(iid: int):
     return {"ok": True}
 
 
+@app.post("/api/invites/look", dependencies=auth_account,
+          summary="What an invite code opens, before joining: the household's name, and the person it was made for")
+def invite_look(request: Request, body: dict):
+    aid = _need_account()
+    ik = f"join-fail:{_ip(request)}"
+    _rate_check(ik, 20, 3600, "Too many wrong invite codes. Try again in an hour.")
+    with db() as con:
+        inv = _open_invite(con, str(body.get("code") or "").strip(), aid)
+        got = inv and one(con.execute("SELECT h.name AS household, p.name AS person FROM households h LEFT JOIN profiles p "
+                                      "ON p.id=? WHERE h.id=?", (inv["profile_id"], inv["household_id"])))
+    if not got:
+        _rate_add(ik)
+        raise HTTPException(404, BAD_INVITE)
+    return got
+
+
 @app.post("/api/invites/join", dependencies=auth_account,
-          summary="Join a household with an invite code (a name is needed unless the invite names a person)")
+          summary="Join a household with an invite code. A name is needed unless the invite names a person; new=true: not the "
+                  "person without the app with that first name")
 def invite_join(request: Request, body: dict):
     aid = _need_account()
     ik = f"join-fail:{_ip(request)}"
@@ -1731,7 +1917,7 @@ def invite_join(request: Request, body: dict):
         if one(con.execute("SELECT id FROM profiles WHERE account_id=?", (aid,))):
             raise HTTPException(409, "You're already in a household.")
         name = "" if inv["profile_id"] else _person_name(body)
-        _claim_or_add_person(con, aid, inv["household_id"], name, inv["profile_id"])
+        _claim_or_add_person(con, aid, inv["household_id"], name, inv["profile_id"], bool(body.get("new")), inv["id"])
         if con.execute("UPDATE invites SET used_at=? WHERE id=? AND used_at IS NULL", (now(), inv["id"])).rowcount != 1:
             raise HTTPException(409, "That invite was just used.")
         _invites_done(con, aid)
@@ -1832,6 +2018,7 @@ def _erase_person(con, pid: int) -> tuple[list[str], set]:
         if t != "photos":
             con.execute(f"DELETE FROM {t} WHERE profile_id=?", (pid,))
     con.execute("DELETE FROM profiles WHERE id=?", (pid,))
+    con.execute("UPDATE meta SET value=MAX(CAST(value AS INTEGER), ?) WHERE key='last_gone_person'", (pid,))  # see _new_person
     return files, recount | more
 
 
@@ -2045,25 +2232,31 @@ def operator_reset_code(body: dict):
 
 @app.put("/api/profiles/{pid}", dependencies=auth)
 def update_profile(pid: int, body: dict, request: Request):
-    _require_me(request, pid)
-    data = _water_fields(_clean(body, PROFILE_COLS))
-    if "target_mode" in data and data["target_mode"] not in ("", *TARGET_MODES):
-        raise HTTPException(400, "target_mode is standard, general or own")
-    if "age_band" in data and data["age_band"] not in ("", *AGE_BANDS):
-        raise HTTPException(400, "age_band is 18-34, 35-54 or 55+")
+    """Your own, or the name and details of someone without the app."""
+    data = _water_fields(_person_fields(_clean(body, PROFILE_COLS if pid == _require_me(request) else NO_APP_COLS)))
     for c in SHARE_COLS:
         if c in data:
             data[c] = 1 if data[c] else 0
     with db(True) as con:
+        _act_for(con, request, pid)
         old = _own(con, "profiles", pid, "person")
-        if data.get("name") and one(con.execute("SELECT id FROM profiles WHERE household_id=? AND id<>? AND "
-                                                "lower(trim(name))=lower(trim(?))", (hh(), pid, data["name"]))):
-            raise HTTPException(409, f"Someone here is already called {data['name']}.")
+        if "name" in data:
+            _free_name(con, data["name"], pid)
         _update(con, "profiles", pid, data)
         if old and data.get("weight_lb") and float(data["weight_lb"]) != (old["weight_lb"] or 0):
             con.execute("INSERT INTO weight_log(profile_id,date,weight_lb) VALUES(?,?,?)",
                         (pid, date.today().isoformat(), float(data["weight_lb"])))
     return {"ok": True}
+
+
+def _meal_photo_mine(con, p: dict) -> bool:
+    """May this request change diary picture p? One in a diary is that person's, whoever took it: only when every diary
+    that shows it is one this request may write (_act_for). One in no diary yet is whoever's who took it."""
+    who = rows(con.execute("SELECT q.id, q.household_id, q.account_id FROM diary d JOIN profiles q ON q.id=d.profile_id "
+                           "WHERE d.photo_id=?", (p["id"],)))
+    if not who:
+        return p["profile_id"] is not None and p["profile_id"] == _ME.get()
+    return all(q["household_id"] == hh() and (q["id"] == _ME.get() or q["account_id"] is None) for q in who)
 
 
 def _diary_photos(con, sql: str, args: tuple) -> list[str]:
@@ -2077,18 +2270,19 @@ def _diary_photos(con, sql: str, args: tuple) -> list[str]:
 
 @app.get("/api/profiles/{pid}/weights", dependencies=auth)
 def weights(pid: int, request: Request):
-    _need_visible(request, pid, "weight", "weight log")
-    with db() as con:
+    with db_snap() as con:
+        _need_visible(con, pid, "weight", "weight log")
         return rows(con.execute("SELECT * FROM weight_log WHERE profile_id=? ORDER BY date", (pid,)))
 
 
 @app.post("/api/profiles/{pid}/weights", dependencies=auth)
 def add_weight(pid: int, body: dict, request: Request):
-    _require_me(request, pid)
-    d = body.get("date") or date.today().isoformat()
-    w = float(body["weight_lb"])
+    d = _iso_day(body.get("date"))
+    w = _person_fields({"weight_lb": body.get("weight_lb")})["weight_lb"]
+    if not w:
+        raise HTTPException(400, "How much?")
     with db(True) as con:
-        _own(con, "profiles", pid, "person")
+        _act_for(con, request, pid)
         con.execute("INSERT INTO weight_log(profile_id,date,weight_lb) VALUES(?,?,?)", (pid, d, w))
         con.execute("UPDATE profiles SET weight_lb=? WHERE id=?", (w, pid))
     return {"ok": True}
@@ -2239,6 +2433,13 @@ _sweep_gone_files()
 mailer.prune(DATA_DIR)
 
 
+MADE_DAYS = 2  # how long a Made it can be taken back, and is known by its key (made_it)
+
+
+def _old_made(con) -> None:
+    con.execute("DELETE FROM made WHERE created_at<?", ((datetime.now() - timedelta(days=MADE_DAYS)).isoformat(timespec="seconds"),))
+
+
 def _sweep_unlinked() -> None:
     """Storage is for pictures of something: delete those no recipe, food, step or diary entry uses, a day after they
     were added. Not the owner's household's (1), and not ones found online."""
@@ -2257,6 +2458,8 @@ def _daily_tidy() -> None:
     while True:
         try:
             _sweep_unlinked()
+            with db_quiet() as con:
+                _old_made(con)
         except Exception as e:  # tried again tomorrow
             print(f"photo tidy failed: {e}", flush=True)
         time.sleep(86400)
@@ -2455,7 +2658,8 @@ def copy_recipe(rid: int):
 def delete_recipe(rid: int):
     with db(True) as con:
         r = _own_recipe(con, rid)
-        if one(con.execute("SELECT id FROM plan WHERE recipe_id=? AND household_id<>?", (rid, hh()))):
+        if one(con.execute("SELECT 1 AS n FROM plan WHERE recipe_id=?1 AND household_id<>?2 UNION "
+                           "SELECT 1 FROM plan_repeat WHERE recipe_id=?1 AND household_id<>?2", (rid, hh()))):
             raise HTTPException(409, "Another household has this recipe in their meal plan, so it can't be deleted.")
         files: list[str] = []
         if r["household_id"] is None:  # its household is gone: nobody's gallery would show its found-online photos
@@ -2979,15 +3183,41 @@ def _list_low(con, items: list[dict], list_it: bool = True) -> dict:
     return out
 
 
-def _list_used_up(con, gone: list[dict]) -> None:
-    """Kitchen rows a meal just used up: list the ones an every-day meal needs, when none of it is left."""
+def _list_used_up(con, gone: list[dict]) -> dict:
+    """Kitchen rows a meal just used up: list the ones an every-day meal needs, when none of it is left. Returns what that
+    did, for _undo_low."""
     if not gone or not one(con.execute("SELECT 1 FROM plan_repeat WHERE household_id=?", (hh(),))):
-        return
+        return {}
     daily = [clean_item(i["item"]) for rp in con.execute("SELECT recipe_id, mods FROM plan_repeat WHERE household_id=?", (hh(),))
              for i in _apply_mods(_full_recipe(con, rp[0]), rp[1])["ingredients"] if not i.get("is_alt")]
     left = rows(con.execute("SELECT name FROM fridge WHERE household_id=? AND meal=0", (kh(),)))
-    _list_low(con, [g for g in gone if any(same_food(g["name"], n) for n in daily)
-                    and not any(same_food(g["name"], x["name"]) for x in left)])
+    res = _list_low(con, [g for g in gone if any(same_food(g["name"], n) for n in daily)
+                          and not any(same_food(g["name"], x["name"]) for x in left)])
+    if not res["merged"]:
+        return {}
+    return {k: [{**x, "now": _hash(con, "grocery", x["id"])} for x in v]
+            for k, v in (("added", [{"id": i} for i in res["added"]]), ("merged", res["merged"]))}
+
+
+def _hash(con, table: str, rid) -> str:
+    """What a row looks like now, to tell later whether anybody changed it. '' = it isn't there."""
+    x = one(con.execute(f"SELECT * FROM {table} WHERE id=?", (rid,)))
+    return hashlib.sha256(json.dumps(x, sort_keys=True).encode()).hexdigest()[:16] if x else ""
+
+
+def _undo_low(con, low: dict) -> None:
+    """Take back what _list_used_up put on the grocery list, unless somebody changed that row since (ticked it, say)."""
+    for x in low.get("added") or []:
+        if x.get("now") and _hash(con, "grocery", x.get("id")) == x["now"]:
+            con.execute("DELETE FROM grocery WHERE id=? AND household_id=?", (x["id"], gh()))
+    for x in reversed(low.get("merged") or []):
+        if x.get("low"):  # not listed for running low any more
+            con.execute("UPDATE item_use SET listed='' WHERE household_id=? AND ikey=?", (kh(), str(x["low"])))
+            con.execute("DELETE FROM item_use WHERE household_id=? AND ikey=? AND same_a='' AND same_b='' "
+                        "AND g_per_tsp IS NULL AND size='' AND listed=''", (kh(), str(x["low"])))
+        elif x.get("now") and _hash(con, "grocery", x.get("id")) == x["now"]:
+            con.execute("UPDATE grocery SET qty=?, need=?, note=? WHERE id=? AND household_id=?",
+                        (x.get("qty") or "", x.get("need") or "", x.get("note") or "", x["id"], gh()))
 
 
 def _fmt_own(t: dict, amt: float) -> str:
@@ -3940,8 +4170,9 @@ def _consume(con, rid: int, servings: Optional[float], plan_id: Optional[int] = 
     if plan_id:
         con.execute("DELETE FROM plan_use WHERE plan_id=?", (plan_id,))
         con.execute("UPDATE plan SET made_at=? WHERE id=?", (now(), plan_id))
-    _list_used_up(con, gone)
-    return {"used": sorted(set(used)), "undo": {"plan_id": plan_id, "fridge": list(before.values()), "uses": uses}}
+    low = _list_used_up(con, gone)
+    return {"used": sorted(set(used)), "undo": {"plan_id": plan_id, "fridge": list(before.values()), "uses": uses,
+                                                **({"low": low} if low else {})}}
 
 
 @app.post("/api/recipes/{rid}/shop", dependencies=auth,
@@ -4001,8 +4232,8 @@ def recipe_swaps(rid: int):
 
 @app.get("/api/recipes/{rid}/usual", dependencies=auth, summary="A person's usual changes to this recipe")
 def get_usual(rid: int, profile_id: int, request: Request):
-    _need_visible(request, profile_id, "diary", "food diary")
-    with db() as con:
+    with db_snap() as con:
+        _need_visible(con, profile_id, "diary", "food diary")
         row = one(con.execute("SELECT mods FROM recipe_usual WHERE profile_id=? AND recipe_id=?", (profile_id, rid)))
         usual = _parse_mods(row and row["mods"])
         if _me(request) != profile_id:  # someone else's: what they always use is theirs alone
@@ -4011,11 +4242,11 @@ def get_usual(rid: int, profile_id: int, request: Request):
         return {"mods": _start_mods(con, profile_id, rid), "usual": usual}
 
 
-@app.put("/api/recipes/{rid}/usual", dependencies=auth, summary="Save (or clear, with no changes) my usual changes")
+@app.put("/api/recipes/{rid}/usual", dependencies=auth, summary="Save (or clear, with no changes) my usual changes, or those of someone without the app")
 def put_usual(rid: int, body: dict, request: Request):
-    pid = _require_me(request, body.get("profile_id") or None)
     m = _parse_mods(body.get("mods"))
     with db(True) as con:
+        pid = _act_for(con, request, body.get("profile_id"))
         r = _full_recipe(con, rid)
         # What only comes from an always choice isn't this recipe's usual, and "the recipe's own" says something only
         # where one would be used
@@ -4058,10 +4289,13 @@ def put_always(body: dict, request: Request):
         return {"always": _always_list(con, pid)}
 
 
-@app.post("/api/made/undo", dependencies=auth, summary="Undo 'made it': put the fridge rows and set-asides back")
-def made_undo(body: dict):
+@app.post("/api/made/undo", dependencies=auth,
+          summary="Undo 'made it': put the fridge rows and set-asides back; {made: id} takes back all that POST /api/made did")
+def made_undo(body: dict, request: Request):
     u = body.get("undo") or body
     with db(True) as con:
+        if u.get("made"):
+            return _undo_made(con, _require_me(request), u["made"])
         for f in u.get("fridge") or []:
             f = _clean(f, FRIDGE_COLS | {"id", "kind", "purchased_at", "expires_manual", "frozen_at", "aisle", "recipe_id"})
             if one(con.execute("SELECT id FROM fridge WHERE id=? AND household_id=?", (f["id"], kh()))):
@@ -4078,6 +4312,263 @@ def made_undo(body: dict):
             for x in u.get("uses") or []:
                 if one(con.execute("SELECT id FROM fridge WHERE id=? AND household_id=?", (x["fridge_id"], kh()))):
                     _insert(con, "plan_use", {"plan_id": pid, "fridge_id": x["fridge_id"], "qty": x.get("qty") or ""})
+        if isinstance(u.get("low"), dict):
+            _undo_low(con, u["low"])
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- made it: who ate it
+# Made it on a meal that is cooked asks who ate it (GET /api/made/who fills the sheet in) and does everything in one
+# transaction (POST /api/made): the kitchen loses the whole recipe once; the cook's servings and those of people without the
+# app go in their diaries; people with the app only get an offer to log it themselves (made_offer: nobody writes their
+# diary); guests' servings go nowhere; what is left becomes one kitchen meal. Whether somebody has the app is looked up
+# here, not taken from the request: they may have got it while the sheet was open.
+
+OFFER_ENDS = 4  # o'clock the next morning: a late dinner can still be logged after midnight
+SLOTS = ("Breakfast", "Lunch", "Dinner", "Snack", "Drinks")
+
+
+def _amount(v, most: float = 200) -> float:
+    """A number of servings from a request."""
+    try:
+        n = float(v) if not isinstance(v, bool) else -1.0
+    except (TypeError, ValueError):
+        n = -1.0
+    if not 0 <= n <= most:  # (not a number is neither)
+        raise HTTPException(400, "Check the servings.")
+    return round(n, 2)
+
+
+def _cooked(con, plan_id, recipe_id, servings) -> tuple[Optional[dict], dict, float]:
+    """(the planned meal or None, the recipe, how many servings were made)"""
+    p = _own(con, "plan", plan_id, "plan") if plan_id else None
+    if p and (p["leftover"] or not p["recipe_id"]) or not p and not recipe_id:
+        raise HTTPException(400, "Which recipe?")
+    try:
+        r = _seen_recipe(con, p["recipe_id"] if p else recipe_id)
+    except (TypeError, ValueError, OverflowError):
+        raise HTTPException(400, "Which recipe?")
+    return p, r, _amount((p["servings"] if p else servings) or r["servings"] or 1)
+
+
+@app.get("/api/made/who", dependencies=auth,
+         summary="For the Who ate it sheet: the household, the asking person first, with the servings each starts at")
+def made_who(request: Request, plan_id: Optional[int] = None, recipe_id: Optional[int] = None,
+             servings: Optional[float] = None, day: str = ""):
+    """The cook starts at 1; the others at what they had last time, 1 when that isn't known or they keep their diary to
+    themselves; nobody at more than what is left of it. logged = it is in their diary that day already (they start at 0)."""
+    me, out = _require_me(request), []
+    with db_snap() as con:
+        p, r, made = _cooked(con, plan_id, recipe_id, servings)
+        if p and p["made_at"]:
+            return {"already": True}
+        day = min(_iso_day(day), p["date"][:10]) if p else _iso_day(day)
+        seen, left = set(_visible(con, "diary")), made
+        for q in rows(con.execute("SELECT id, name, account_id FROM profiles WHERE household_id=? ORDER BY id<>?, id", (hh(), me))):
+            last = logged = None
+            if q["id"] in seen:
+                last = one(con.execute("SELECT servings FROM diary WHERE profile_id=? AND recipe_id=? ORDER BY date DESC, id DESC "
+                                       "LIMIT 1", (q["id"], r["id"])))
+                logged = one(con.execute("SELECT id FROM diary WHERE profile_id=? AND recipe_id=? AND date=?",
+                                         (q["id"], r["id"], day)))
+            n = 0.0 if logged else 1.0 if q["id"] == me or not last else max(0.5, round(float(last["servings"] or 1) * 2) / 2)
+            n = min(n, left)
+            left = round(left - n, 2)
+            out.append({"id": q["id"], "name": q["name"], "me": q["id"] == me, "app": q["account_id"] is not None,
+                        "servings": n, "logged": bool(logged)})
+    return {"title": r["title"], "servings": made, "date": day, "people": out}
+
+
+def _log_made(con, pid: int, day: str, slot: str, r: dict, n: float, mods) -> int:
+    """n servings of recipe r in a diary, as Log food puts them there."""
+    m = _mods_json(mods)
+    data = {"profile_id": pid, "date": day, "slot": slot, "recipe_id": r["id"], "servings": n, "mods": m, "text": r["title"],
+            "created_at": now(), **_recipe_nutrition(con, r["id"], n, m)}
+    _diary_sugar(con, data)
+    return _insert(con, "diary", data)
+
+
+def _made_answer(con, m: dict) -> dict:
+    """What a Made it did, in numbers and names the app can say."""
+    did = parseJSON(m["did"]) or {}
+    names = {q["id"]: q["name"] for q in rows(con.execute("SELECT id, name FROM profiles WHERE household_id=?", (hh(),)))}
+    return {"id": m["id"], "undone": bool(m["undone_at"]), "date": m["date"], "used": did.get("used", 0),
+            "logged": [{"id": x["p"], "name": names.get(x["p"], ""), "me": x["p"] == m["profile_id"], "servings": x["n"]}
+                       for x in did.get("logged", [])],
+            "offered": [names[o["profile_id"]] for o in rows(con.execute(
+                "SELECT profile_id FROM made_offer WHERE made_id=? ORDER BY profile_id", (m["id"],))) if o["profile_id"] in names],
+            "left": did.get("left")}
+
+
+@app.post("/api/made", dependencies=auth,
+          summary="Made it, and who ate it: {key, plan_id or recipe_id + servings, mods, exact, date, slot, who: [{id, servings}], "
+                  "guests, leftovers: {servings, location, stored, note}}. The same key again does nothing twice")
+def made_it(body: dict, request: Request):
+    me, key = _require_me(request), str(body.get("key") or "")
+    if not 8 <= len(key) <= 64:
+        raise HTTPException(400, "key needed")
+    lo = body.get("leftovers") if isinstance(body.get("leftovers"), dict) else {}
+    left = _amount(lo.get("servings") or 0)
+    _amount(body.get("guests") or 0)  # only asked to work out what is left: nothing about guests is kept
+    who: dict[int, float] = {}
+    for w in body.get("who") or []:
+        try:
+            pid = int(w["id"])
+        except (TypeError, ValueError, KeyError):
+            raise HTTPException(400, "Who?")
+        if pid in who:
+            raise HTTPException(400, "Somebody is in that list twice.")
+        who[pid] = _amount(w.get("servings"))
+    today = _iso_day(body.get("date"))
+    if today > (date.today() + timedelta(days=1)).isoformat():
+        raise HTTPException(400, "That day isn't here yet.")
+    with db(True) as con:
+        _old_made(con)
+        old = one(con.execute("SELECT * FROM made WHERE household_id=? AND key=?", (hh(), key)))
+        if old:
+            if old["profile_id"] != me:
+                raise HTTPException(409, "Try that again.")
+            return {**_made_answer(con, old), "again": True}
+        p, r, made = _cooked(con, body.get("plan_id"), body.get("recipe_id"), body.get("servings"))
+        if p and p["made_at"]:
+            return {"already": True}
+        people = {q["id"]: q for q in rows(con.execute("SELECT id, account_id FROM profiles WHERE household_id=?", (hh(),)))}
+        if set(who) - set(people):
+            raise HTTPException(409, "Somebody in that list isn't in your household any more. Try again.")
+        given = _parse_mods(body.get("mods"))
+        if p:
+            mods = body.get("mods") if given or body.get("exact") else p["mods"]
+        else:
+            mods = body.get("mods") if "mods" in body else _start_mods(con, me, r["id"])
+        mine = mods if not p or body.get("exact") or _parse_mods(mods) else _start_mods(con, me, r["id"])
+        pot = {k: v for k, v in _parse_mods(mods).items() if k in ("skip", "swap")}  # an extra is on the cook's own plate
+        res = _consume(con, r["id"], made, p and p["id"], mods, True)
+        u = res["undo"]
+        did: dict = {"used": len(res["used"]), "kitchen": kh(), "uses": u["uses"], "low": u.get("low") or {},
+                     "fridge": [{"was": f, "now": _hash(con, "fridge", f["id"])} for f in u["fridge"]],  # (before a new row can get a used-up one's id)
+                     "made_at": one(con.execute("SELECT made_at FROM plan WHERE id=?", (p["id"],)))["made_at"] if p else None,
+                     "logged": [], "left": None}
+        day = min(p["date"][:10], today) if p else today
+        slot = next((s for s in (p and p["slot"], body.get("slot")) if s in SLOTS), "Dinner")
+        mid = _insert(con, "made", {"household_id": hh(), "key": key, "profile_id": me, "recipe_id": r["id"], "plan_id": p and p["id"],
+                                    "date": day, "slot": slot, "mods": _mods_json(pot), "created_at": now()})
+        for pid, n in who.items():
+            if not n:
+                continue
+            if pid != me and people[pid]["account_id"] is not None:
+                con.execute("INSERT INTO made_offer(made_id, profile_id, servings) VALUES(?,?,?)", (mid, pid, n))
+                continue
+            did_ = _log_made(con, pid, day, slot, r, n, mine if pid == me else _start_mods(con, pid, r["id"]) or pot)
+            did["logged"].append({"d": did_, "p": pid, "n": n, "now": _hash(con, "diary", did_)})
+        if left:
+            fid = _stock(con, r["title"], f"{_fmt(left)} serving{'' if left <= 1 else 's'}", "", r["id"], str(lo.get("note") or "").strip()[:200],
+                         lo.get("location") if lo.get("location") in ("fridge", "freezer") else "fridge", True,
+                         stored=str(lo.get("stored") or ""))
+            f = one(con.execute("SELECT qty, location FROM fridge WHERE id=?", (fid,)))
+            did["left"] = {"id": fid, **f, "now": _hash(con, "fridge", fid)}
+        con.execute("UPDATE made SET did=? WHERE id=?", (json.dumps(did), mid))
+        return _made_answer(con, one(con.execute("SELECT * FROM made WHERE id=?", (mid,))))
+
+
+def _undo_made(con, me: int, mid) -> dict:
+    """Take back what a Made it of this person did: diary entries, offers, leftovers, kitchen, plan and grocery list. What
+    somebody changed since stays as it is now (`kept` says what, in words). Somebody with the app who logged it from the
+    offer keeps their entry, and nobody is told. Doing it twice does nothing more."""
+    m = one(con.execute("SELECT * FROM made WHERE id=? AND household_id=? AND profile_id=?", (mid, hh(), me)))
+    if not m:
+        raise HTTPException(404, "That can't be taken back any more.")
+    if m["undone_at"]:
+        return {"ok": True, "kept": []}
+    did, kept = parseJSON(m["did"]) or {}, []
+    for x in did.get("logged", []):
+        q = one(con.execute("SELECT name, account_id FROM profiles WHERE id=? AND household_id=?", (x["p"], hh())))
+        d = q and one(con.execute("SELECT profile_id, recipe_id FROM diary WHERE id=?", (x["d"],)))
+        if q and x["p"] != me and q["account_id"] is not None:
+            kept.append(f"{q['name']}'s diary")  # they have the app now: said without looking what is in it
+        elif not d or (d["profile_id"], d["recipe_id"]) != (x["p"], m["recipe_id"]):
+            pass  # taken out already
+        elif _hash(con, "diary", x["d"]) != x["now"]:
+            kept.append("your diary" if x["p"] == me else f"{q['name']}'s diary")
+        else:
+            con.execute("DELETE FROM diary WHERE id=?", (x["d"],))
+    con.execute("DELETE FROM made_offer WHERE made_id=?", (mid,))
+    same_kitchen, ids = did.get("kitchen") == kh(), {}
+    left = did.get("left")
+    if left and same_kitchen and (now_ := _hash(con, "fridge", left["id"])):
+        if now_ == left["now"] and not one(con.execute("SELECT id FROM plan_use WHERE fridge_id=?", (left["id"],))):
+            con.execute("DELETE FROM fridge WHERE id=? AND household_id=?", (left["id"], kh()))
+        elif one(con.execute("SELECT id FROM fridge WHERE id=? AND household_id=? AND meal=1 AND recipe_id=?",
+                             (left["id"], kh(), m["recipe_id"]))):
+            kept.append("the leftovers")
+    for f in did.get("fridge", []) if same_kitchen else []:
+        was, now_ = f["was"], _hash(con, "fridge", f["was"]["id"])
+        if was["recipe_id"] and not one(con.execute("SELECT id FROM recipes WHERE id=?", (was["recipe_id"],))):
+            was["recipe_id"] = None
+        if not f["now"]:  # it was used up: back, with a new id when another row has that one now
+            ids[was["id"]] = _insert(con, "fridge", was if not now_ else {k: v for k, v in was.items() if k != "id"})
+        elif now_ == f["now"]:
+            _update(con, "fridge", was["id"], {k: v for k, v in was.items() if k != "id"})
+        elif now_:
+            kept.append(was["name"])
+    p = one(con.execute("SELECT made_at FROM plan WHERE id=? AND household_id=?", (m["plan_id"], hh())))
+    if p and p["made_at"] and p["made_at"] == did.get("made_at"):
+        con.execute("UPDATE plan SET made_at=NULL WHERE id=?", (m["plan_id"],))
+        for x in did.get("uses", []):
+            fid = ids.get(x["fridge_id"], x["fridge_id"])
+            if one(con.execute("SELECT id FROM fridge WHERE id=? AND household_id=?", (fid, kh()))):
+                _insert(con, "plan_use", {"plan_id": m["plan_id"], "fridge_id": fid, "qty": x["qty"] or ""})
+    if same_kitchen:
+        _undo_low(con, did.get("low") or {})
+    con.execute("UPDATE made SET undone_at=?, did='' WHERE id=?", (now(), mid))
+    return {"ok": True, "kept": kept}
+
+
+def _offers(con, me: int, mid: Optional[int] = None) -> list[dict]:
+    """What others in the household made today that this person can log in one tap: not logged since, dismissed or taken
+    back, and only until the morning after (OFFER_ENDS)."""
+    rv, ra = _rvis()
+    out = []
+    for o in rows(con.execute(
+            "SELECT m.id, m.recipe_id, m.date, m.slot, m.mods, m.created_at, o.servings, c.name AS cook, r.title "
+            "FROM made_offer o JOIN made m ON m.id=o.made_id JOIN profiles c ON c.id=m.profile_id "
+            f"JOIN recipes r ON r.id=m.recipe_id AND {rv} WHERE o.profile_id=? AND o.gone_at IS NULL AND m.undone_at IS NULL "
+            "AND m.household_id=? AND (? IS NULL OR m.id=?) AND NOT EXISTS (SELECT 1 FROM diary d WHERE d.profile_id=o.profile_id "
+            "AND d.recipe_id=m.recipe_id AND d.date=m.date AND d.created_at>=m.created_at) ORDER BY m.id DESC",
+            (*ra, me, hh(), mid, mid))):
+        ends = date.fromisoformat(max(o["date"], o["created_at"][:10])) + timedelta(days=1)
+        if datetime.now() < datetime(ends.year, ends.month, ends.day, OFFER_ENDS):
+            out.append(o)
+    return out
+
+
+@app.get("/api/made/offers", dependencies=auth, summary="What somebody else here made today, for you to log in one tap")
+def offers(request: Request):
+    me = _require_me(request)
+    with db_snap() as con:
+        return [{k: o[k] for k in ("id", "recipe_id", "title", "cook", "servings", "date", "slot")} for o in _offers(con, me)]
+
+
+@app.post("/api/made/offers/{mid}/log", dependencies=auth, summary="Log what was offered in your own diary, with your usual changes")
+def offer_log(mid: int, request: Request):
+    me = _require_me(request)
+    with db(True) as con:
+        o = next(iter(_offers(con, me, mid)), None)
+        if not o:
+            d = one(con.execute("SELECT d.id FROM diary d JOIN made m ON m.id=? AND m.household_id=? AND d.recipe_id=m.recipe_id "
+                                "AND d.date=m.date AND d.created_at>=m.created_at JOIN made_offer o ON o.made_id=m.id AND "
+                                "o.profile_id=d.profile_id WHERE d.profile_id=? ORDER BY d.id LIMIT 1", (mid, hh(), me)))
+            if d:  # the same tap again
+                return {"id": d["id"], "already": True}
+            raise HTTPException(404, "That isn't there any more. You can still log it from the recipe.")
+        r = _seen_recipe(con, o["recipe_id"])
+        return {"id": _log_made(con, me, o["date"], o["slot"], r, o["servings"], _start_mods(con, me, r["id"]) or o["mods"])}
+
+
+@app.delete("/api/made/offers/{mid}", dependencies=auth, summary="Didn't have it: stop offering that")
+def offer_dismiss(mid: int, request: Request):
+    me = _require_me(request)
+    with db(True) as con:
+        con.execute("UPDATE made_offer SET gone_at=? WHERE made_id=? AND profile_id=? AND gone_at IS NULL", (now(), mid, me))
     return {"ok": True}
 
 
@@ -4090,9 +4581,9 @@ DIARY_COLS = {"profile_id", "date", "slot", "recipe_id", "text", "servings", "kc
 @app.get("/api/diary", dependencies=auth)
 def diary(profile_id: int, start: str, request: Request, end: str = ""):
     end = end or start
-    _need_visible(request, profile_id, "diary", "food diary")
     rv, ra = _rvis()
-    with db() as con:
+    with db_snap() as con:
+        _need_visible(con, profile_id, "diary", "food diary")
         return rows(con.execute(
             "SELECT d.*, r.title AS recipe_title, r.servings AS recipe_servings, r.serving_size "
             f"FROM diary d LEFT JOIN recipes r ON r.id=d.recipe_id AND {rv} "
@@ -4103,21 +4594,31 @@ def diary(profile_id: int, start: str, request: Request, end: str = ""):
 
 @app.get("/api/diary/last-slots", dependencies=auth, summary="The meal this person last logged each recipe under")
 def last_slots(profile_id: int, request: Request):
-    _need_visible(request, profile_id, "diary", "food diary")
-    with db() as con:
+    with db_snap() as con:
+        _need_visible(con, profile_id, "diary", "food diary")
         return {r["recipe_id"]: r["slot"] for r in con.execute(  # oldest first, so the newest entry wins
             "SELECT recipe_id, slot FROM diary WHERE profile_id=? AND recipe_id IS NOT NULL ORDER BY id", (profile_id,))}
 
 
 def _diary_checks(con, data: dict, old: Optional[dict] = None) -> None:
-    """The person must be in this household; a photo must be this household's; a recipe one it may see."""
+    """The person must be in this household; a photo must be this household's, and not in somebody else's diary; a recipe
+    one it may see."""
     if "profile_id" in data:
         _own(con, "profiles", data["profile_id"], "person")
     if data.get("recipe_id") and data["recipe_id"] != (old or {}).get("recipe_id"):
         _seen_recipe(con, data["recipe_id"])
-    if data.get("photo_id") and not one(con.execute("SELECT id FROM photos WHERE id=? AND household_id=?",
-                                                    (data["photo_id"], hh()))):
-        data["photo_id"] = None
+    if data.get("photo_id") and data["photo_id"] != (old or {}).get("photo_id"):
+        p = one(con.execute("SELECT * FROM photos WHERE id=? AND household_id=?", (data["photo_id"], hh())))
+        if not p or p["kind"] == "meal" and not _meal_photo_mine(con, p):
+            data["photo_id"] = (old or {}).get("photo_id")
+
+
+def _photo_owner(con, did: int) -> None:
+    """The meal photo of a diary entry is the person's whose diary it is in, not whoever's who took it (_pvis): when they
+    get an account, the one who logged it for them can't open it any more."""
+    con.execute("UPDATE photos SET profile_id=(SELECT profile_id FROM diary WHERE id=?1) WHERE kind='meal' "
+                "AND id=(SELECT photo_id FROM diary WHERE id=?1) AND NOT EXISTS (SELECT 1 FROM diary d WHERE d.photo_id=photos.id "
+                "AND d.profile_id<>(SELECT profile_id FROM diary WHERE id=?1))", (did,))
 
 
 def _own_diary(con, did: int) -> dict:
@@ -4214,11 +4715,12 @@ def _put_back(con, d: dict) -> Optional[str]:
 def add_diary(body: dict, request: Request):
     take = body.get("fridge") if isinstance(body.get("fridge"), dict) else None
     data = _clean(body, DIARY_COLS)
-    data["profile_id"] = _require_me(request, data.get("profile_id") or None)
+    _require_me(request)
     if "mods" in data:
         data["mods"] = _mods_json(data["mods"])
     if data.get("recipe_id") and data.get("kcal") in (None, ""):
-        with db() as con:
+        with db_snap() as con:
+            data["profile_id"] = _act_for(con, request, data.get("profile_id"))
             r = one(con.execute(f"SELECT title FROM recipes r WHERE id=? AND {_rvis()[0]}", (data["recipe_id"], *_rvis()[1])))
             if not r:
                 raise HTTPException(404, "recipe not found")
@@ -4229,9 +4731,11 @@ def add_diary(body: dict, request: Request):
                 data.setdefault("text", r["title"])
     data["created_at"] = now()
     with db(True) as con:
+        data["profile_id"] = _act_for(con, request, data.get("profile_id"))
         _diary_checks(con, data)
         _diary_sugar(con, data)
         did = _insert(con, "diary", data)
+        _photo_owner(con, did)
         kitchen = _eat_from_kitchen(con, did, take) if take else None
         return {"id": did, **({"kitchen": kitchen} if kitchen else {})}
 
@@ -4243,9 +4747,9 @@ def update_diary(did: int, body: dict, request: Request):
         data["mods"] = _mods_json(data["mods"])
     with db(True) as con:
         old = _own_diary(con, did)
-        _require_me(request, old["profile_id"])
+        _act_for(con, request, old["profile_id"])
         if "profile_id" in data:
-            _require_me(request, data["profile_id"])
+            data["profile_id"] = _act_for(con, request, data["profile_id"])
         _diary_checks(con, data, old)
         # new changes or servings on a recipe entry: work the calories out again from the recipe
         if old["recipe_id"] and ("mods" in data or "servings" in data) and "kcal" not in data:
@@ -4253,6 +4757,7 @@ def update_diary(did: int, body: dict, request: Request):
                                           data.get("mods", old.get("mods"))))
         _diary_sugar(con, data, old)
         _update(con, "diary", did, data)
+        _photo_owner(con, did)
         gone = []  # a replaced or removed meal photo goes, unless another entry uses it (a shared one isn't 'meal' any more)
         if "photo_id" in data and old.get("photo_id") not in (None, data["photo_id"]):
             gone = _diary_photos(con, "SELECT ?1 WHERE NOT EXISTS (SELECT 1 FROM diary WHERE photo_id=?1)",
@@ -4265,9 +4770,10 @@ def update_diary(did: int, body: dict, request: Request):
 def delete_diary(did: int, request: Request):
     with db(True) as con:
         d = _own_diary(con, did)
-        _require_me(request, d["profile_id"])
+        _act_for(con, request, d["profile_id"])
         back = _put_back(con, d)  # eaten from the kitchen: it goes back
-        gone = _diary_photos(con, "SELECT photo_id FROM diary WHERE id=?", (did,))
+        gone = _diary_photos(con, "SELECT photo_id FROM diary WHERE id=?1 AND photo_id NOT IN "
+                                  "(SELECT photo_id FROM diary WHERE id<>?1 AND photo_id IS NOT NULL)", (did,))
         con.execute("DELETE FROM diary WHERE id=?", (did,))
     _unlink_photos(gone)
     return {"ok": True, **({"kitchen": back} if back else {})}
@@ -4558,16 +5064,18 @@ def ideas(limit: int = 6, category: str = "", good_for: str = ""):
     """tier 1 = everything is in the kitchen (in full), 2 = at least half is (any amount), 3 = had before, 4 = never had (the app offers
     those as 'Try something new', and they come last). Mains and meal prep come before sides, desserts and
     drinks; among each, what was eaten or planned in the last week goes behind the rest, longest ago first. Water, ice,
-    salt, pepper and optional ingredients aren't counted."""
+    salt, pepper and optional ingredients aren't counted. Eaten = in a diary this person may read: what someone keeps to
+    themselves doesn't show here either."""
+    op, oa = _open_people("diary", "pr")
     sql = ("SELECT r.id, r.title, r.category, COALESCE(r.kcal_per_serving, r.est_kcal) AS kcal_per_serving, "
            "EXISTS (SELECT 1 FROM recipe_fav f WHERE f.recipe_id=r.id AND f.household_id=?) AS favorite, "
            "r.meal_prep, r.good_for, r.description, r.cover_photo_id, "
            f"(SELECT id FROM photos p WHERE p.recipe_id=r.id AND {RECIPE_PHOTO} ORDER BY p.id LIMIT 1) AS first_photo_id, "
            "(SELECT MAX(d.date) FROM diary d JOIN profiles pr ON pr.id=d.profile_id "
-           " WHERE d.recipe_id=r.id AND pr.household_id=?) AS last_eaten, "
+           f" WHERE d.recipe_id=r.id AND {op}) AS last_eaten, "
            "(SELECT MAX(date) FROM plan p WHERE p.recipe_id=r.id AND p.household_id=?) AS last_planned "
            "FROM recipes r WHERE r.category NOT IN ('Reference') AND " + _rvis()[0])
-    args: list = [rh(), hh(), hh(), hh(), *_rvis()[1]]
+    args: list = [rh(), hh(), *oa, hh(), *_rvis()[1]]
     if category:
         sql += " AND r.category=?"
         args.append(category)
@@ -4584,11 +5092,11 @@ def ideas(limit: int = 6, category: str = "", good_for: str = ""):
         for i in rows(con.execute("SELECT * FROM ingredients ORDER BY recipe_id, pos, id")):
             if not re.search(r"\boptional\b", f"{i['item']} {i['prep'] or ''}", re.I):
                 ingredients.setdefault(i["recipe_id"], []).append(i)
-        had: dict = {}  # recipe -> days this household ate or made it
+        had: dict = {}  # recipe -> days this household ate it (in the diaries they may read) or made it
         for x in con.execute("SELECT d.recipe_id, d.date FROM diary d JOIN profiles pr ON pr.id=d.profile_id "
-                             "WHERE pr.household_id=? AND d.recipe_id IS NOT NULL UNION "
+                             f"WHERE {op} AND d.recipe_id IS NOT NULL UNION "
                              "SELECT recipe_id, date FROM plan WHERE household_id=? AND made_at IS NOT NULL "
-                             "AND recipe_id IS NOT NULL", (hh(), hh())):
+                             "AND recipe_id IS NOT NULL", (*oa, hh())):
             had[x["recipe_id"]] = had.get(x["recipe_id"], 0) + 1
         for r in found:
             needs = [n for n in _needs({"ingredients": ingredients.get(r["id"], [])}, 1.0) if _counted(n)]
@@ -5683,7 +6191,7 @@ def _is_shared(p: dict) -> bool:
 def _changeable_photo(con, pid: int) -> Optional[dict]:
     """A photo this household may edit or remove: its own; or one found online for its own recipes (a step's picture:
     when no other household's recipe uses it). A food picture everyone sees is the library keeper's to change (409).
-    None if it's gone; 404 if it's someone else's."""
+    A diary picture is only for who may write that diary. None if it's gone; 404 if it's someone else's."""
     p = one(con.execute("SELECT * FROM photos WHERE id=?", (pid,)))
     if not p:
         return None
@@ -5691,7 +6199,7 @@ def _changeable_photo(con, pid: int) -> Optional[dict]:
         if not _library_keeper():
             raise HTTPException(409, KEEPER_PICTURE)
         return p
-    if p["household_id"] == hh():
+    if p["household_id"] == hh() and (p["kind"] != "meal" or _meal_photo_mine(con, p)):
         return p
     if p["household_id"] is None:
         owners = {r[0] for r in con.execute(
@@ -5739,7 +6247,10 @@ def photo_file(pid: int):
     path = PHOTO_DIR / Path(p["filename"]).name
     if not path.exists():
         raise HTTPException(404)
-    return FileResponse(path, media_type=p["content_type"], headers={"Cache-Control": "private, max-age=86400"})
+    # Kept by the browser for a day, but not a picture from someone else's diary: they may stop sharing it, or get the app.
+    theirs = p["kind"] == "meal" and p["profile_id"] != _ME.get()
+    return FileResponse(path, media_type=p["content_type"], headers={
+        "Cache-Control": "private, no-store" if theirs else "private, max-age=86400"})
 
 
 @app.delete("/api/photos/{pid}", dependencies=auth)
@@ -5862,7 +6373,8 @@ def share_photo(pid: int, body: dict, request: Request):
     on = bool(body.get("shared", True))
     with db(True) as con:
         p = one(con.execute("SELECT * FROM photos WHERE id=? AND household_id=?", (pid, hh())))
-        if not p:
+        # one from the diary only by who it is of: not even of someone without the app, whose name would go with it
+        if not p or p["kind"] == "meal" and (not _meal_photo_mine(con, p) or p["profile_id"] not in (None, _me(request))):
             raise HTTPException(404, "photo not found")
         if p["kind"] == "step":
             raise HTTPException(400, "A step's picture is seen by everyone who sees its recipe.")
@@ -6129,6 +6641,7 @@ def profile_move(pid: int, body: dict):
         if one(con.execute("SELECT id FROM profiles WHERE household_id=? AND lower(trim(name))=lower(trim(?))",
                            (to, p["name"]))):
             raise HTTPException(409, f"That household already has a {p['name']}.")
+        con.execute("DELETE FROM invites WHERE profile_id=? AND used_at IS NULL", (pid,))  # they open the old household
         con.execute("UPDATE profiles SET household_id=? WHERE id=?", (to, pid))
         con.execute("UPDATE photos SET household_id=? WHERE kind='meal' AND id IN "
                     "(SELECT photo_id FROM diary WHERE profile_id=?)", (to, pid))
@@ -6572,7 +7085,9 @@ def prices_stores(body: dict):
 
 @app.post("/api/scan", dependencies=auth,
           summary="What's in this photo: groceries to stock, or a meal to log. Saves nothing; the app reviews first")
-async def scan_photo(request: Request, file: UploadFile = File(...), mode: str = Form("auto"), day: str = Form("")):
+async def scan_photo(request: Request, file: UploadFile = File(...), mode: str = Form("auto"), day: str = Form(""),
+                     profile_id: Optional[int] = Form(None)):
+    """profile_id: whose meal it is, when it is for someone without the app: their usual changes count, not yours."""
     dev = _scan_device(request.headers.get("X-Scan-Token"))
     if not dev:
         raise HTTPException(401, "Photo scanning isn't turned on for this device. Ask the owner to turn it on.")
@@ -6581,6 +7096,8 @@ async def scan_photo(request: Request, file: UploadFile = File(...), mode: str =
         raise HTTPException(400, "unsupported image type (JPEG, PNG, WebP or GIF)")
     if (file.size or 0) > MAX_SCAN:
         raise HTTPException(413, "photo too large to scan (5 MB max)")
+    with db() as con:
+        _act_for(con, request, profile_id)
     _hh_hit("scan")
     blob = await file.read()
     day = day or date.today().isoformat()
@@ -6605,8 +7122,8 @@ async def scan_photo(request: Request, file: UploadFile = File(...), mode: str =
             meal["recipe_id"] = None
         else:  # nutrition from the recipe, scaled by the estimated portion
             meal["recipe_title"] = r["title"]
-            with db() as con:  # with the changes this person makes to it; the app sends them back with the entry
-                mods = _parse_mods(_mods_json(_start_mods(con, _me(request), r["id"])))
+            with db_snap() as con:  # with the changes this person makes to it; the app sends them back with the entry
+                mods = _parse_mods(_mods_json(_start_mods(con, _act_for(con, request, profile_id), r["id"])))
                 got = _recipe_nutrition(con, r["id"], meal.get("servings") or 1, mods)
             meal.update({k: got[k] for k in ("kcal", "protein_g", "carbs_g", "fat_g") if k in got})
             if mods:
@@ -6986,13 +7503,19 @@ def items_lookup(body: dict):
 @app.get("/api/export", dependencies=auth)
 def export_all(request: Request):
     """This household's data, plus the recipes it added (the whole library is the owner's backup's job).
-    Other people's diaries, weights and details only as far as they share them (SHARE_COLS)."""
+    Other people's diaries, weights and details only as far as they share them or don't have the app (_open_people)."""
     h = hh()
     me = _me(request)
     mine_r = "SELECT id FROM recipes WHERE household_id=?"
-    dpl, wpl = _visible(request, "diary"), _visible(request, "weight")
-    people, wpeople = (",".join(str(int(i)) for i in x) or "-1" for x in (dpl, wpl))
-    queries = {
+    with db_snap() as con:
+        people, wpeople = (",".join(str(int(i)) for i in _visible(con, w)) or "-1" for w in ("diary", "weight"))
+        out = {t: rows(con.execute(q, a)) for t, (q, a) in _export_queries(h, me, mine_r, people, wpeople).items()}
+    out["profiles"] = [_public(p, me) for p in out["profiles"]]
+    return out
+
+
+def _export_queries(h: int, me: Optional[int], mine_r: str, people: str, wpeople: str) -> dict:
+    return {
         "profiles": ("SELECT * FROM profiles WHERE household_id=?", (h,)),
         "weight_log": (f"SELECT * FROM weight_log WHERE profile_id IN ({wpeople})", ()),
         "water_log": ("SELECT * FROM water_log WHERE profile_id=?", (me or -1,)),  # your own only, whoever shares what
@@ -7016,10 +7539,6 @@ def export_all(request: Request):
         "favorites": ("SELECT recipe_id FROM recipe_fav WHERE household_id=?", (rh(),)),
         "foods": (f"SELECT * FROM {_foods_of(_food_scope())}", ()),
     }
-    with db() as con:
-        out = {t: rows(con.execute(q, a)) for t, (q, a) in queries.items()}
-    out["profiles"] = [_public(p, me) for p in out["profiles"]]
-    return out
 
 
 @app.api_route("/api/{path:path}", methods=["GET", "POST", "PUT", "DELETE"], include_in_schema=False, dependencies=auth_account)

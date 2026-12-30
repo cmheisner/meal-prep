@@ -94,8 +94,8 @@ def new_server(s):
     o = s.join_with(codes[0], "otto@example.com", "")
     same("an invite made for them makes them that person", s.ok("GET", "/api/auth/me", tok=o)["profile"], {"id": otto, "name": "Otto"})
     same("with the diary they had", [d["text"] for d in s.ok("GET", f"/api/diary?profile_id={otto}&start=2026-01-01&end=2026-01-31", tok=o)], ["Toast"])
-    late = s.signup("late@example.com", code=codes[1])
-    same("nobody else can be them", s.call("POST", "/api/invites/join", {"code": codes[1], "name": "Otto"}, late)[0], 409)
+    same("nobody else can be them: the other invite made for them is gone", s.call("POST", "/api/auth/signup", {
+        "email": "late@example.com", "password": PASSWORD, "code": codes[1]})[0], 404)
     same("nor can one more invite be made for them", s.call("POST", "/api/household/invites", {"profile_id": otto}, tok)[0], 404)
 
 

@@ -82,7 +82,9 @@ def recipes(s, other):
     kitchen = lambda: {i["name"]: i["recipe_description"] for i in s.ok("GET", "/api/fridge", tok=other)}
     same("on a cooked meal in the kitchen, not on what was bought for one", kitchen(), {"zz cooked soup": SOUP, "zz lentils": None, "zz salt": None})
     s.ok("PUT", f"/api/recipes/{rid}", {"library": 0}, OWNER)
-    same("not once the recipe is private again", (planned(), set(kitchen().values())), (None, {None}))
+    same("still once the recipe is private again, as long as they have it on their plan", (planned(), kitchen()["zz cooked soup"]), (SOUP, SOUP))
+    s.ok("DELETE", f"/api/plan/{s.ok('GET', '/api/plan?start=2030-01-01&end=2030-01-01', tok=other)[0]['id']}", tok=other)
+    same("and then not", (set(kitchen().values()), s.call("GET", f"/api/recipes/{rid}", tok=other)[0]), ({None}, 404))
     same("in the export", {r["id"]: r["description"] for r in s.ok("GET", "/api/export", tok=other)["recipes"]}, {mine: "Our own."})
     return rid
 
