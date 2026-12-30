@@ -16,7 +16,7 @@ food looks or smells off, throw it out.
 
 ## 2. Your account
 
-You must be at least 13 (16 in the EU) to use the app. Keep your sign-in safe; you are responsible for what
+You must be at least 13 (16 in the EU) to have an account. Keep your sign-in safe; you are responsible for what
 happens in your account. A household's members can see what the app shares within that household (see the
 Privacy Policy).
 
@@ -40,7 +40,7 @@ someone reports as infringing their rights ([CONTACT EMAIL] for copyright notice
 
 Recipes, text and design in the app are ours or used under licence. Some photos come from third parties
 under their licences; see Credits in the app. You may use the app's recipes for your own cooking, but not
-copy or republish them in bulk.
+copy or republish them in bulk. This doesn't cover food data from Open Food Facts, which you may use under its own licence (see Credits).
 
 ## 6. Acceptable use
 
@@ -50,8 +50,8 @@ resell it, or automate scanning beyond normal personal use.
 ## 7. Availability and changes
 
 We work to keep the app running but cannot promise it will always be available or error-free. We may
-change or stop features. If we shut the app down, we will give at least 30 days' notice and a way to export
-your data.
+change or stop features. If we shut the app down, we will give at least 30 days' notice; you can download your data at any time in
+Settings → Backup (without the pictures).
 
 ## 8. Limitation of liability
 
@@ -62,7 +62,8 @@ limits, so they may not apply to you.
 
 ## 9. Ending your account
 
-You can delete your account at any time (Settings → Account → Delete account). We may suspend accounts
+You can delete your account at any time (Settings → You → Delete my account, or without the app at
+https://cmheisner.github.io/meal-prep/delete-account.html). The Privacy Policy says what is deleted and what stays. We may suspend accounts
 that break these terms.
 
 ## 10. Law

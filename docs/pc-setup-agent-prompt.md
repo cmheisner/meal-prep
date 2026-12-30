@@ -33,7 +33,7 @@ Read `README.md`, `docs/architecture.md` and `docs/setup.md` in the repo before 
   The repo is **public**. Never ask me for my Meal Prep password: I type it myself.
 - Don't change code unless something is actually broken. If you must, keep the fix small, add an
   entry to `docs/changelog.md`, commit, and push to `main`.
-- If a step fails, read the logs (`data\server.log`, `data\tunnel.log`, `data\cloudflared.log`)
+- If a step fails, read the logs (`data\logs\`, `data\tunnel.log`, `data\cloudflared.log`)
   and fix the cause. Don't just retry.
 
 ## Steps

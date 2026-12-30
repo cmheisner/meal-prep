@@ -163,6 +163,12 @@ Deleting an account ("deleting an account" in `app.py`): `GET /api/auth/delete` 
 - A request that was under way when its account went is refused (`_still_here`, in `db(True)`). `secure_delete` is on, so
   deleted rows don't stay readable in the file. The server log gets one line with ids only ("account 7 deleted: person 9,
   household 4 erased"), to delete them again after restoring an older backup (`_delete_account(7)`, docs/setup.md).
+- *Without the app*: `web/delete-account.html` + `delete-account.js`, for the store page and the privacy policy. It uses the same routes and, through
+  `web/shared.js` (`Shared.leaving`), the same words as the app. Its sign-in is its own: `brief: true` on `/api/auth/login` and `/reset` (`BRIEF_MINUTES`,
+  never prolonged), token and password in memory only, ended on Cancel, on leaving the page and by the deletion; the app's sign-in on the device
+  isn't touched unless it is the deleted account's. Where the server is: its own origin under `/app/`, else `<meta name="mealprep-server">` (empty until
+  release), else what the app saved on the device, else an invite link the person pastes. Never from the page's own address: whoever made such a link
+  would get the password. `mealprep-contact` is who to write to. An open app in another tab notices (`storage` event on `mp.authToken`) and shows its sign-in page.
 - `gone_files` (filled by triggers on `photos`) lists photo files deleted on purpose in the last 90 days, for the backup;
   a new photo never gets the id of a deleted one, because browsers keep a photo for a day.
 
@@ -352,7 +358,8 @@ Online lookup (`server/online_foods.py`, `GET /api/foods/online?q=`): only when 
 hour), else Open Food Facts' search service (every word, then any word). `_rank` puts foods whose name ends in the
 last word typed first. Results have the catalog's shape and nothing is saved until one is logged: the app then
 posts it to `POST /api/foods/label` with `online: true` (`source='online'`: found by search, never an
-ingredient's match, so it can't change recipe estimates). `GET /api/foods` also unjumbles a word found
+ingredient's match, so it can't change recipe estimates). `foods.origin` says where it was found ('fdc', 'off'; '' = saved before 2026-12-29), and the app credits
+it: `foodOrigin` in rows, `foodCredit` under results and where it is logged (Open Food Facts' licence, ODbL 4.3, asks for that). `GET /api/foods` also unjumbles a word found
 nowhere ('begal' → bagel). Upstream failures are 424. Answers are cached in
 memory.
 The add fields (My kitchen, recipe ingredients) use `foodSuggest` in `web/app.js`: a dropdown
@@ -747,11 +754,22 @@ The app promises that deleted things leave the backups after about 30 days, so n
   the remote's photos if that is more, move at all.
   Dated folders are deleted `KEEP_BACKUPS` days later, past Google Drive's bin.
 - `--check` counts what is where and what would go, changing nothing. `--remove-anyway` is one run past the limits.
-- Hand-made copies (`pre-*` in `data` or `data\backups`) don't expire; the log warns about old ones.
+- Hand-made copies directly in `data` named `mealprep.pre-<what>.db` go too (`one_offs`), with their own `-wal`/`-shm`, by the time they were last written to
+  (a copy that is written to later lives longer), and stay while the copies above stay. Others (`data\backups\pre-*`) don't expire; the log warns about old ones.
+
+## Server log (`server/serve.py`)
+
+`run_api.ps1` starts `python -m server.serve uvicorn server.app:app ...`: it puts a `Log` in place of stdout and stderr before uvicorn takes them, so prints,
+access lines and tracebacks all go to `data\logs\server-<date>.log` (UTF-8, a time on every line, a new file each day). Files are deleted by the date in their
+name after `KEEP_BACKUPS` days, never under 30: at the start, with each new day and by the nightly backup. The part of an address after `?` isn't written: it holds
+searches. A log that can't be written or tidied never stops the server: lines wait in memory. A `data\server.log` from before is moved there whole at the first
+start (its lines have no dates) and goes 30 days after its last line. `logs\start.txt` is the raw output of the last start, for when Python itself fails.
+`cloudflared.log` names pages asked for while the tunnel had trouble: the nightly backup blanks its old lines in place, since the running tunnel holds the file. `tunnel.log`
+and `backup.log` hold nothing about people. The rest of `uvicorn`'s own arguments stay in the command line: `run_api.ps1` finds its older run by them.
 
 ## Web (`web/`)
 
-Single `app.js` (plus `receipt.js`, `varieties.js`, `recipeparse.js`, `reheat.js`), hash routes (`#/diary` = home: the Food diary, which took over the old Today page; `#/diary/2026-12-10` for another day; the 30-day calorie chart is on Health (`last30`); old `#/today` links redirect; `#/recipes`, `#/recipe/12`, `#/recipe/12/edit`,
+Single `app.js` (plus `shared.js`, which `delete-account.html` uses too, `receipt.js`, `varieties.js`, `recipeparse.js`, `reheat.js`), hash routes (`#/diary` = home: the Food diary, which took over the old Today page; `#/diary/2026-12-10` for another day; the 30-day calorie chart is on Health (`last30`); old `#/today` links redirect; `#/recipes`, `#/recipe/12`, `#/recipe/12/edit`,
 `#/grocery`, `#/plan`, `#/health`, `#/photos`, `#/notes`, `#/settings`).
 Settings in `localStorage` (`mp.*`). Invite links (`#setup=<base64url {gist,base,code}>`, `inviteURL`, made in
 Settings → Invite someone) store the connection and open `#/join`; `code` is a new single-use code from `POST /api/household/invites`.
@@ -818,8 +836,10 @@ Fonts: Nunito (`--font`) and Fredoka (`--serif`, the display face) are self-host
 No test suite; scripts in `tools/`, each on its own scratch server (`scratch_server.py`: never the live port or data, nothing sent out).
 Run them with an empty scratch folder after a change in their area; each prints what it checked and exits 1 on a problem:
 - `delete_check.py`: deleting accounts, and the owner removing a household. Fills every table, then compares everything left, row by row and file by file.
+  Also the short sign-in of the web page.
+- `log_check.py`: the server's log: a day's file, what isn't written in it, 30 days, an old log, files that can't be written or deleted; on Windows also `run_api.ps1` (a copy, with its own port).
 - `mail_check.py`: the mailer against a made-up mail server that fails in every way, and every flow with a code.
-- `backup_check.py`: `backup.py` with rclone on local folders, with lost, empty and half-empty photo folders.
+- `backup_check.py`: `backup.py` with rclone on local folders, with lost, empty and half-empty photo folders, and copies made by hand (which go, which must not).
 - `content_check.py`: a recipe taken out of the starter library, no TheMealDB lookups, `swap.py` and `gen.py --redo-marked`
   on made-up pictures (nothing is generated).
 - `plus_check.py`: water, planning previews against what planning then does (also with made-up mixes of amounts), Undo row by row, what is free in the

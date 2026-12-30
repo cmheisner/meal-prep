@@ -150,7 +150,7 @@ sign-in page, which says so. Nothing of anyone's is lost.
 
 | Task | How |
 |---|---|
-| Server log | `Get-Content data\server.log -Tail 30` |
+| Server log | One file a day in `data\logs`, kept 30 days (`KEEP_BACKUPS`, never less than 30): `Get-Content (Get-ChildItem data\logs\server-2*.log \| Sort-Object Name \| Select-Object -Last 1) -Tail 30 -Encoding UTF8`. If the server doesn't start at all: `data\logs\start.txt` |
 | Restart the server | `Stop-ScheduledTask MealPrepAPI; Start-ScheduledTask MealPrepAPI` |
 | See the current public URL | `Get-Content data\tunnel.log -Tail 3` or http://localhost:8770/tunnel-url (on the PC or the home network only) |
 | Update after a code change | `git pull`, then restart MealPrepAPI (the website itself updates on push) |
@@ -159,8 +159,9 @@ sign-in page, which says so. Nothing of anyone's is lost.
 | Check the backups | `venv\Scripts\python.exe server\backup.py --check` counts what is here and on Drive and what would go; it changes nothing |
 | "they stay" or "no old copy is removed" in the backup log | What is here doesn't match the copy on Drive, so nothing was removed there. Run the `--check` above. If what is here is right, run `venv\Scripts\python.exe server\backup.py --remove-anyway` once; if photos are lost, get them back (next row) |
 | Get lost photos back | `rclone copy gdrive-mealprep:photos data\photos --ignore-existing`. One that was deleted in the last 30 days: `rclone lsf -R gdrive-mealprep:photos-removed` to find it, then `rclone copy gdrive-mealprep:photos-removed/<date>/<file> data\photos` (the app shows it only if the database still lists it, so a photo deleted in the app also needs the database from before) |
-| After restoring an older database | Accounts deleted since then are back. Before you start MealPrepAPI again (after that a new account can get the same number): `Select-String "account \d+ deleted" data\server.log` lists them; for each one newer than the backup: `venv\Scripts\python.exe -c "from server.app import _delete_account; _delete_account(<number>)"`. The same for households you removed: look for `household \d+ removed`, and use `_remove_household(<number>)` |
-| Copies you made by hand | `data\mealprep.pre-*.db` and `data\backups\pre-*` are never deleted by themselves. Delete the ones over 30 days old: they still hold what people deleted |
+| After restoring an older database | Accounts deleted since then are back. Before you start MealPrepAPI again (after that a new account can get the same number): `Select-String "account \d+ deleted" data\logs\*.log` lists them; for each one newer than the backup: `venv\Scripts\python.exe -c "from server.app import _delete_account; _delete_account(<number>)"`. The same for households you removed: look for `household \d+ removed`, and use `_remove_household(<number>)` |
+| Copies you made by hand | `data\mealprep.pre-<what>.db` is deleted by the nightly backup once it is over 30 days old (`KEEP_BACKUPS`), by the time it was last written to. Want to keep one longer? Give it another name or folder, and remember that it still holds what people deleted. Everything else you made, such as `data\backups\pre-*`, is never deleted by itself: delete what is over 30 days old |
+| Someone asks you to delete their account | They can do it themselves: Settings → You → Delete my account, or https://cmheisner.github.io/meal-prep/delete-account.html. Can't sign in at all: check that they really are who they say (a message from that email address), set a password with `venv\Scripts\python.exe tools\set_password.py their@email`, sign in with it on that page yourself, and tell them when it's done |
 | API docs | Off by default: put `API_DOCS=1` in `.env`, restart MealPrepAPI, open http://localhost:8770/docs |
 | Let anyone sign up without an invite | `SIGNUP=open` in `.env`, restart MealPrepAPI (default: an invite code is needed) |
 | Can't sign in | Section 4 above |

@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-29: Deleting an account without the app, and logs that expire
+
+- New page **delete-account.html**: sign in with email and password, see what will be deleted and what stays, confirm. For someone who no longer has the app, and for the store page. Also in Settings → About.
+- It signs in only for that: signed out again on Cancel, on leaving the page and after deleting. It doesn't touch the app on the same device, unless that is the account you deleted; then the app shows its sign-in page.
+- Forgot the password? Reset it right there. On a device that never had the app, paste your invite link (until the server has a fixed address).
+- The server's log is now one file a day in `data\logs`, with the time on every line, and is deleted after 30 days. What people search for is no longer written in it. The old `server.log` is moved there at the first start and goes 30 days later.
+- Database copies made by hand before a change (`data\mealprep.pre-*.db`) are deleted by the nightly backup once they are over 30 days old. `backup.py --check` names the next ones.
+- Foods from **Open Food Facts** say so, with its licence, in the results, in your food list and when you log them. New ones are saved with where they were found.
+- Settings → Devices no longer lists sign-ins that have ended.
+- Privacy policy, terms and credits checked line by line against what the app does, and corrected (still drafts).
+- Tools: `log_check.py` is new. `backup_check.py`, `delete_check.py` and `describe_check.py` check the above.
+- Cache v177. Server change: pull and restart `MealPrepAPI`. The restart has to be of the scheduled task, since its script changed too.
+
 ## 2026-12-29: People without the app, and who ate it
 
 - Settings → **People**: add someone who doesn't use the app, with just a name. Everyone in the household can open their diary and log for them. Height, weight and goal are optional and can be cleared.
