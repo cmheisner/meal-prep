@@ -9,7 +9,7 @@ The icons for everything else are checked by tools/foodicons_check.js.
 """
 import io
 import sys
-import urllib.request
+from types import SimpleNamespace
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -133,12 +133,12 @@ def no_lookups(s):
         asked.append(req.full_url)
         return io.BytesIO(b'{"query": {"pages": {}}}')
 
-    real, urllib.request.urlopen = urllib.request.urlopen, net
+    real, images.opener = images.opener, lambda *_, **__: SimpleNamespace(open=net)
     try:
         same("no cover found", images.find_photo("Zz banana bread", "Baking"), None)
         same("covers are looked up on Commons only", sorted({u.split("/")[2] for u in asked}), ["commons.wikimedia.org"])
     finally:
-        urllib.request.urlopen = real
+        images.opener = real
 
 
 def food_pictures(s):
