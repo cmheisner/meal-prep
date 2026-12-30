@@ -764,9 +764,42 @@ def _authenticate(request: Request, need_household: bool) -> None:
         _SCOPE.set(_scope_for(r["household_id"]))
 
 
+# The longest text a request may send. What is short in the app is looked through with patterns that take far longer the
+# longer it is, while everybody else waits.
+SHORT_TEXT, LONG_TEXT = 500, 50_000
+SHORT_KEYS = {"title", "item", "name", "qty", "unit", "prep", "section", "variety", "aisle", "brand", "serving", "size", "package"}
+
+
+async def _check_request(request: Request) -> None:
+    """400 for a text that is far too long, or a number that isn't one (NaN, 1e999) or doesn't fit the database."""
+    if len(request.url.query) > 4000:
+        raise HTTPException(400, "That's too much text to search for.")
+    if "json" not in (request.headers.get("content-type") or "") or not await request.body():
+        return
+    try:
+        todo: list = [("", await request.json())]  # (kept by the request: it isn't read twice)
+    except (ValueError, RecursionError):
+        raise HTTPException(400, "That isn't JSON.")
+    while todo:
+        k, v = todo.pop()
+        if isinstance(v, dict):
+            for x in v:
+                if len(x) > SHORT_TEXT:
+                    raise HTTPException(400, f"That's too long: {x[:40]}...")
+            todo += v.items()
+        elif isinstance(v, list):
+            todo += [(k, x) for x in v]
+        elif isinstance(v, str):
+            if len(v) > (SHORT_TEXT if k in SHORT_KEYS else LONG_TEXT):
+                raise HTTPException(400, f"That's too long: {v[:40]}...")
+        elif isinstance(v, (int, float)) and not abs(v) < 2 ** 63:  # (NaN isn't either)
+            raise HTTPException(400, "One of the numbers can't be right.")
+
+
 async def require_auth(request: Request):
     """Every data route: a signed-in account that belongs to a household."""
     _authenticate(request, True)
+    await _check_request(request)
 
 
 async def require_account(request: Request):
@@ -856,7 +889,23 @@ class BodyLimit:
         await self.app(scope, counted, send)
 
 
-app = FastAPI(title="Meal Prep API", version="1.0", docs_url="/docs" if API_DOCS else None,
+def _finite(x):
+    if isinstance(x, float):
+        return x if abs(x) < float("inf") else None
+    return {k: _finite(v) for k, v in x.items()} if isinstance(x, dict) else [_finite(v) for v in x] if isinstance(x, (list, tuple)) else x
+
+
+class Answer(JSONResponse):
+    """One stored number that isn't one (JSON has no infinity) must not keep a whole page from opening: it goes out as none."""
+
+    def render(self, content) -> bytes:
+        try:
+            return super().render(content)
+        except ValueError:
+            return super().render(_finite(content))
+
+
+app = FastAPI(title="Meal Prep API", version="1.0", default_response_class=Answer, docs_url="/docs" if API_DOCS else None,
               redoc_url="/redoc" if API_DOCS else None, openapi_url="/openapi.json" if API_DOCS else None)
 app.add_middleware(BodyLimit)
 app.add_middleware(  # added last, so it is outermost: the app can read a refusal too
@@ -883,9 +932,41 @@ def _clean(body: dict, allowed: set[str]) -> dict:
     return {k: v for k, v in body.items() if k in allowed}
 
 
+_number_cols: dict[str, set] = {}
+DAY_COLS = {"date", "start", "expires_at", "purchased_at", "frozen_at", "opened_at", "birthdate"}
+_DAY = re.compile(r"\d{4}-\d\d-\d\d(?:[T ][\d:.]{1,15}(?:Z|[+-][\d:]{2,5})?)?")
+
+
+def _check_values(con, table: str, data: dict) -> None:
+    """400 when a number column gets something else, or a day column something that isn't a day: the pages that read it
+    later count on it. None and '' are none."""
+    if table not in _number_cols:
+        _number_cols[table] = {r[1] for r in con.execute(f"PRAGMA table_info({table})") if r[2].upper() in ("REAL", "INTEGER")}
+    for k, v in data.items():
+        if v is None or v == "":
+            continue
+        if k in DAY_COLS:
+            try:
+                ok = _DAY.fullmatch(v) and datetime.fromisoformat(v)
+            except (TypeError, ValueError):
+                ok = False
+            if not ok:
+                raise HTTPException(400, "That isn't a day.")
+        if k in _number_cols[table]:
+            try:
+                ok = abs(float(v)) < 2 ** 63
+            except (TypeError, ValueError, OverflowError):
+                ok = False
+            if not ok:
+                raise HTTPException(400, f"That isn't a number: {str(v)[:40]}")
+        elif isinstance(v, (dict, list)):
+            raise HTTPException(400, f"{k} has to be text.")
+
+
 def _insert(con, table: str, data: dict) -> int:
     if not data:
         raise HTTPException(400, "empty body")
+    _check_values(con, table, data)
     if table in HH_TABLES:  # always this request's household, whatever the body said
         data = {**data, "household_id": _scope_of(table)}
     if table == "photos":  # never the id of a deleted one: browsers keep a photo for a day (photo_file)
@@ -900,6 +981,7 @@ def _update(con, table: str, id_: int, data: dict) -> None:
     if not data:
         return
     data = {k: v for k, v in data.items() if k != "household_id"}
+    _check_values(con, table, data)
     sets = ",".join(f"{k}=?" for k in data)
     if table == "recipes":
         g = rgroup()
@@ -1013,8 +1095,10 @@ def _seen_photo(con, pid) -> Optional[dict]:
 def _check_cover(con, data: dict, old: Optional[dict] = None) -> None:
     """A cover is seen by everyone who sees the recipe, so it must be a photo this household can see itself."""
     pid = data.get("cover_photo_id")
-    if pid and pid != (old or {}).get("cover_photo_id") and not _seen_photo(con, pid):
-        raise HTTPException(404, "photo not found")
+    if pid and pid != (old or {}).get("cover_photo_id"):
+        p = _seen_photo(con, pid)
+        if not p or p["kind"] == "meal":  # a diary's picture: whoever keeps the diary shares it (photo_share), nobody else
+            raise HTTPException(404, "photo not found")
 
 
 # ---------------------------------------------------------------- health / sync
@@ -1122,6 +1206,8 @@ def _own_stats(p: dict) -> dict:
         h_cm = float(p["height_in"]) * 2.54
         w_kg = float(p["weight_lb"]) * 0.453592
     except (TypeError, ValueError, KeyError):
+        return out
+    if h_cm <= 0 or w_kg <= 0:
         return out
     # Birthday is optional: without it assume age 30 (each year moves BMR by only 5 kcal).
     age_assumed = False
@@ -1343,10 +1429,15 @@ def _ip(request: Request) -> str:
     CF-Connecting-IP; that header is believed only from loopback."""
     host = request.client.host if request.client else ""
     if host in ("127.0.0.1", "::1"):
-        fwd = request.headers.get("cf-connecting-ip")
-        if fwd:
-            return fwd.strip()[:64]
-    return host or "?"
+        host = (request.headers.get("cf-connecting-ip") or "").strip()[:64] or host
+    try:
+        ip = ipaddress.ip_address(host.split("%")[0])
+    except ValueError:
+        return host or "?"
+    if ip.version == 6 and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    # one connection has 2^64 IPv6 addresses to try from: they count as one
+    return str(ip) if ip.version == 4 else str(ipaddress.ip_network((ip, 64), strict=False))
 
 
 def _rate_check(key: str, limit: int, window: int, msg: str = "Too many tries. Wait a while and try again.") -> None:
@@ -1363,10 +1454,28 @@ def _rate_add(key: str) -> None:
         con.execute("INSERT INTO rate_limits(key, at) VALUES(?,?)", (key, time.time()))
 
 
+def _rate_take(*limits: tuple) -> list[int]:
+    """Count one try for each (key, limit, seconds, message), or refuse and count none. Counted before anything is looked at,
+    in one go, so tries that come in together can't all get in on the same count. For _rate_back()."""
+    t = time.time()
+    with db_quiet() as con:
+        con.execute("BEGIN IMMEDIATE")
+        con.execute("DELETE FROM rate_limits WHERE at<?", (t - 86400,))
+        for key, limit, window, msg in limits:
+            if con.execute("SELECT COUNT(*) FROM rate_limits WHERE key=? AND at>?", (key, t - window)).fetchone()[0] >= limit:
+                raise HTTPException(429, msg)
+        return [con.execute("INSERT INTO rate_limits(key, at) VALUES(?,?)", (x[0], t)).lastrowid for x in limits]
+
+
+def _rate_back(taken: list[int]) -> None:
+    """It wasn't a wrong try: take the count back."""
+    with db_quiet() as con:
+        con.execute(f"DELETE FROM rate_limits WHERE rowid IN ({_in(taken)})", taken)
+
+
 def _rate_hit(key: str, limit: int, window: int, msg: str = "Too many tries. Wait a while and try again.") -> None:
     """Count this try, and refuse once there have been `limit` in `window` seconds."""
-    _rate_check(key, limit, window, msg)
-    _rate_add(key)
+    _rate_take((key, limit, window, msg))
 
 
 def _rate_clear(key: str) -> None:
@@ -1592,8 +1701,8 @@ def auth_login(request: Request, body: dict):
     email = str(body.get("email") or "").strip().lower()[:254]
     pw = str(body.get("password") or "")[:256]
     ek, ik = f"login-email:{email}", f"login-ip:{_ip(request)}"
-    _rate_check(ek, 5, 600, "Too many wrong passwords. Wait 10 minutes.")
-    _rate_check(ik, 30, 600, "Too many wrong passwords from here. Wait 10 minutes.")
+    taken = _rate_take((ek, 5, 600, "Too many wrong passwords. Wait 10 minutes."),
+                       (ik, 30, 600, "Too many wrong passwords from here. Wait 10 minutes."))
     with db() as con:
         a = one(con.execute("SELECT id, pass_hash FROM accounts WHERE email=?", (email,)))
     if a:
@@ -1604,9 +1713,8 @@ def auth_login(request: Request, body: dict):
         passwords.fits(pw, _dummy_hash[0])
         ok = False
     if not ok:
-        _rate_add(ek)
-        _rate_add(ik)
         raise HTTPException(401, "That email and password don't match.")
+    _rate_back(taken)
     _rate_clear(ek)
     newh = passwords.make(pw) if passwords.stale(a["pass_hash"]) else None
     with db_quiet() as con:
@@ -2743,8 +2851,8 @@ def _num(t: str) -> float:
         return float(w) + _num(f)
     if "/" in t:
         a, b = t.split("/")
-        return float(a) / float(b)
-    return float(t)
+        return min(float(a), 1e12) / (float(b) or 1)  # ('1/0 cup' can be typed, and so can 400 digits)
+    return min(float(t), 1e12)
 
 
 def _fmt(x: float) -> str:
@@ -3374,7 +3482,7 @@ def fridge_batch(body: dict):
             for r in body.get("rows") or []:
                 _restore_fridge_row(con, {k: r.get(k) for k in FRIDGE_RESTORE_COLS if k in r})
             for u in body.get("uses") or []:  # meal set-asides that went with a delete
-                if not one(con.execute("SELECT id FROM plan_use WHERE id=?", (int(u["id"]),))) \
+                if (uid := _old_id(con, "plan_use", u["id"])) and not one(con.execute("SELECT id FROM plan_use WHERE id=?", (uid,))) \
                         and one(con.execute("SELECT id FROM plan WHERE id=? AND household_id=?", (int(u["plan_id"]), hh()))) \
                         and one(con.execute("SELECT id FROM fridge WHERE id=? AND household_id=?", (int(u["fridge_id"]), kh()))):
                     _insert(con, "plan_use", {k: u.get(k) for k in ("id", "plan_id", "fridge_id", "qty")})
@@ -3450,9 +3558,19 @@ def fridge_update(fid: int, body: dict):
     return {"ok": True}
 
 
+def _old_id(con, table: str, id_) -> int:
+    """The number a removed row had, for an Undo that puts it back; 0 when it can't be one. The database numbers new rows
+    from the highest there is, for every household: a made-up high one would leave it only numbers the app can't use."""
+    try:
+        n = int(id_ or 0)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+    return n if 0 < n <= con.execute(f"SELECT COALESCE(MAX(id), 0) FROM {table}").fetchone()[0] + 1000 else 0
+
+
 def _restore_fridge_row(con, data: dict) -> None:
     """Undo: put a fridge row back as it was. A row id another household now uses gets a new id."""
-    fid = int(data.get("id") or 0)
+    fid = _old_id(con, "fridge", data.get("id"))
     rest = {k: v for k, v in data.items() if k != "id"}
     if fid and one(con.execute("SELECT id FROM fridge WHERE id=? AND household_id=?", (fid, kh()))):
         _update(con, "fridge", fid, rest)
@@ -4919,7 +5037,12 @@ def _plan_meal(con, body: dict, lines: Optional[dict] = None, me: Optional[int] 
     if body.get("repeat") == "daily":  # every day from this date; only the first day is shopped for
         if not data.get("recipe_id") or not data.get("date"):
             raise HTTPException(400, "a repeating meal needs a recipe and a date")
-        date.fromisoformat(data["date"])
+        try:
+            ok = abs((date.fromisoformat(data["date"]) - date.today()).days) <= 366
+        except ValueError:
+            ok = False
+        if not ok:  # every day since then would be put on the plan and taken out of the kitchen
+            raise HTTPException(400, "A meal that repeats has to start within a year from today.")
         if _repeats_due(con):  # what the other ones have waiting isn't this meal's (or its Undo's)
             _run_repeats(con)
         data["repeat_id"] = _insert(con, "plan_repeat", {
@@ -6513,11 +6636,11 @@ def item_photos(name: str, request: Request):
 def _check_pin(pin) -> None:
     if not ADMIN_PIN:
         raise HTTPException(412, "Set ADMIN_PIN in the PC's .env first (then restart MealPrepAPI).")
-    _rate_check("pin", 5, 600, "Too many wrong PINs. Wait 10 minutes.")
+    taken = _rate_take(("pin", 5, 600, "Too many wrong PINs. Wait 10 minutes."))
     if not secrets.compare_digest(str(pin or "").strip().encode(), ADMIN_PIN.encode()):
-        _rate_add("pin")
         time.sleep(1)
         raise HTTPException(401, "Wrong PIN")
+    _rate_back(taken)
 
 
 def _scan_device(token: Optional[str]) -> Optional[dict]:
@@ -6686,6 +6809,8 @@ def household_invite(hid: int, body: dict):
         _other_household(con, hid)
         if one(con.execute("SELECT id FROM profiles WHERE household_id=? AND account_id IS NOT NULL LIMIT 1", (hid,))):
             raise HTTPException(409, "Its people invite others themselves, from their own Settings.")
+        # only the newest code works: once its first person is in, nobody else comes in with one the operator made
+        con.execute("DELETE FROM invites WHERE household_id=? AND used_at IS NULL", (hid,))
         return {"id": hid, "code": _new_invite(con, hid, None)["code"]}
 
 
@@ -7383,10 +7508,18 @@ def import_recipe(body: dict):
         raise HTTPException(422, str(e))
 
 
+def _site(url: str) -> str:
+    try:
+        return re.sub(r"^www\.", "", urllib.parse.urlsplit(url).hostname or "")
+    except ValueError:
+        return ""
+
+
 @app.post("/api/recipes/{rid}/photo-url", dependencies=auth,
           summary="Download a picture from a link and make it the recipe's cover (the importer's photo)")
 def recipe_photo_from_url(rid: int, body: dict):
     url, page = str(body.get("url") or ""), str(body.get("page") or body.get("url") or "")
+    host = _site(page)
     with db() as con:
         _own_recipe(con, rid)
     _hh_hit("photo-link")
@@ -7398,7 +7531,6 @@ def recipe_photo_from_url(rid: int, body: dict):
         _photo_room(con, len(blob))
     name = f"{int(time.time())}_{secrets.token_hex(4)}{recipe_import.IMAGE_TYPES[ctype]}"
     (PHOTO_DIR / name).write_bytes(blob)
-    host = re.sub(r"^www\.", "", urllib.parse.urlsplit(page).hostname or "")
     with _new_file(name), db(True) as con:
         pid = _insert(con, "photos", {"recipe_id": rid, "kind": "professional", "caption": f"Photo: {host}" if host else "",
                                       "filename": name, "content_type": ctype, "created_at": now(), "source_url": page,
@@ -7413,7 +7545,7 @@ def recipe_photo_from_url(rid: int, body: dict):
           summary="Download the imported page's step pictures onto the recipe's steps (by position)")
 def recipe_step_photos(rid: int, body: dict):
     page = str(body.get("page") or "")
-    host = re.sub(r"^www\.", "", urllib.parse.urlsplit(page).hostname or "")
+    host = _site(page)
     with db() as con:
         _own_recipe(con, rid)
     done = 0
@@ -7600,6 +7732,9 @@ def export_all(request: Request):
         people, wpeople = (",".join(str(int(i)) for i in _visible(con, w)) or "-1" for w in ("diary", "weight"))
         out = {t: rows(con.execute(q, a)) for t, (q, a) in _export_queries(h, me, mine_r, people, wpeople).items()}
     out["profiles"] = [_public(p, me) for p in out["profiles"]]
+    for u in out["recipe_usual"]:  # what somebody always uses is theirs alone (get_usual)
+        if u["profile_id"] != me:
+            u["mods"] = _mods_json(u["mods"])
     return out
 
 
