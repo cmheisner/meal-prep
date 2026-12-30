@@ -362,6 +362,17 @@ ingredient's match, so it can't change recipe estimates). `foods.origin` says wh
 it: `foodOrigin` in rows, `foodCredit` under results and where it is logged (Open Food Facts' licence, ODbL 4.3, asks for that). `GET /api/foods` also unjumbles a word found
 nowhere ('begal' → bagel). Upstream failures are 424. Answers are cached in
 memory.
+Barcodes (`web/barcode.js`, `server/barcodes.py`, `barcodeSheet` and `productSheet` in `web/app.js`): Scan barcode in the +, or Barcode under "What is it?" for a
+picture. Read on the device: the browser's `BarcodeDetector` when it knows EAN-13, EAN-8, UPC-A and UPC-E, else zxing-wasm from `web/vendor/`
+(pinned; its README has source, hashes and licences), loaded when scanning starts and not in the shell cache. The camera wants two readings that agree. It goes off
+before any next sheet, on Back and Cancel, and when the page is hidden (`visibilitychange`, `pagehide`); a permission given after that is ended at once.
+`GET /api/foods/barcode?code=&kind=`: only the number is sent. `barcodes.number` checks the check digit and makes every form 13 digits (UPC-A one 0 in front, UPC-E written
+out, EAN-8 five 0s; `kind` settles 8 digits when a scanner read them). Then this household's own food with it (`_own_barcode`, strictly `hh()`, also when recipes are shared),
+else Open Food Facts' product by number: 10 seconds, 1 MB, no redirects, found kept 6 hours in memory and not found 10 minutes, 100 an hour for a household and 14 a minute for
+everyone together (theirs is 15 for one address). `down: true` = nobody knows, never "not found". Values that can't be true come back as None and named in `food.odd`; missing ones are None, never 0.
+`productSheet` has it to check, then Log it / Kitchen / Groceries, each of which first saves it: `POST /api/foods/label` with `barcode`, `source` 'online' or 'typed' as below (so never an
+ingredient's match) and `source_id` `gtin:<13 digits>` in place of name|brand. There is no column for it. `OFF_BASE` is only for the checks: `scratch_server.py` points it at nothing.
+
 The add fields (My kitchen, recipe ingredients) use `foodSuggest` in `web/app.js`: a dropdown
 of catalog matches under the field. Picking one in Grocery/My kitchen opens `foodQtySheet` (name made
 plain by `shortFood`, size from the package/measures, how many, and where for the kitchen);
@@ -856,6 +867,8 @@ Run them with an empty scratch folder after a change in their area; each prints 
 - `isolation_check.py`: one household can't read or change another's private rows, foods, food pictures and private recipes'
   pictures, its foods don't change a library recipe's calories, and sign-up needs an unused invite. Nor can somebody in the same household read or
   change what a person with an account keeps private: every GET route of the app is asked, so a new one is covered by itself.
+- `barcode_check.py`: every form of a number, missing and impossible values, saving and finding it again in one household only, Open Food Facts failing in every
+  way (a stand-in, `--serve <port>` runs it alone), and the limits.
 - `people_check.py`: people without the app (who may write, before and after a claim, also with requests under way), their invites, and Made it with
   Who ate it: sent twice, two people at once, Undo after somebody changed something, and the kitchen, plan and grocery list back as they were.
 

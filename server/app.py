@@ -14,6 +14,7 @@ import contextvars
 import os
 import re
 import hashlib
+import http.client
 import ipaddress
 import json
 import secrets
@@ -32,7 +33,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
-from server import images, mailer, online_foods, packages, passwords, places, recipe_import, seed_foods, shelf_life, sugar, swaps, units, vision
+from server import barcodes, images, mailer, online_foods, packages, passwords, places, recipe_import, seed_foods, shelf_life, sugar, swaps, units, vision
 from server.foodwords import DESCRIPTORS, clean_item, item_key
 from server.foodwords import words as _words
 
@@ -1381,6 +1382,7 @@ HH_LIMITS = {
     "import": (60, 3600, "That's a lot of recipe links at once. Try again in an hour."),
     "photo-link": (200, 3600, "That's a lot of pictures at once. Try again in an hour."),
     "online": (60, 3600, "That's a lot of online searches at once. Try again in an hour."),
+    "barcode": (100, 3600, "That's a lot of barcodes at once. Try again in an hour."),
 }
 
 
@@ -5308,6 +5310,54 @@ def foods_online(q: str = ""):
     return found
 
 
+# Open Food Facts lets one address (this server, for every household) look up 15 products a minute.
+BARCODES_A_MINUTE = 14
+
+
+def _barcode(body: dict, name: str = "code") -> str:
+    code = barcodes.number(body.get(name), str(body.get("kind") or ""))
+    if not code:
+        raise HTTPException(400, "That isn't a product's barcode number. Check the digits.")
+    return code
+
+
+def _own_barcode(con, code: str) -> Optional[dict]:
+    """The food this household saved with that number. Never another's, also not of a household it shares recipes with."""
+    return one(con.execute("SELECT * FROM foods WHERE household_id=? AND source IN ('online', 'typed') AND source_id=? "
+                           "ORDER BY id DESC LIMIT 1", (hh(), f"gtin:{code}")))
+
+
+def _barcode_food(f: dict) -> dict:
+    """A saved one in the shape of a product found online."""
+    portions = parseJSON(f["portions"]) or []
+    serving = next((p["label"] for p in portions if p["label"] != "100 g"), "" if f["serving_g"] else f["serving"])
+    brand = "" if f["food_group"] in ("Added by hand", "From a label") else f["food_group"]
+    return {k: f.get(k) for k in ("id", "name", "description", "source", "origin", "food_group", "serving", "serving_g",
+                                  "per100", "portions", "package", *LABEL_KEYS)} | {"serving_label": serving, "brand": brand}
+
+
+@app.get("/api/foods/barcode", dependencies=auth, summary="The product with this barcode number: this household's own, else Open Food Facts'")
+def food_barcode(code: str = "", kind: str = ""):
+    """from: 'yours' (saved here before), 'off', or '' = not found; down: Open Food Facts didn't answer, so nobody knows.
+    kind: 'upc_e' or 'ean_8', when a scanner read it. Nothing is saved. food.odd = numbers left out as impossible."""
+    code = _barcode({"code": code, "kind": kind})
+    with db() as con:
+        own = _own_barcode(con, code)
+    if own:
+        return {"code": code, "from": "yours", "food": _barcode_food(own), "down": False}
+    _hh_hit("barcode")
+    food, down = None, False
+    try:
+        if not barcodes.known(code):
+            _rate_hit("barcode-all", BARCODES_A_MINUTE, 60)
+        food = barcodes.product(code)
+    except (OSError, ValueError, http.client.HTTPException, HTTPException):  # no answer, or everyone's turns are used up
+        down = True
+    if food:
+        food = {**food, "package": _label_package(food["package"])}
+    return {"code": code, "from": "off" if food else "", "food": food, "down": down}
+
+
 @app.get("/api/foods/groups", dependencies=auth, summary="The groups of restaurant meals and snacks, to browse")
 def food_groups():
     with db() as con:
@@ -7198,7 +7248,12 @@ def add_label_food(body: dict):
     dish (source 'restaurant', brand = cuisine): found in the diary's Food list, never matched to an ingredient.
     `online: true` (picked from /api/foods/online; `origin` = the `source` it had there) is source 'online' and `typed: true` (entered by hand in Log
     food) is source 'typed': both searchable, never matched either. The food is this household's own; the owner can
-    add one for everyone with `shared: true`."""
+    add one for everyone with `shared: true`.
+    `barcode`: the number it was scanned with. That is then what it goes by (source_id 'gtin:...') in place of its name, so
+    the next scan finds it (/api/foods/barcode), in this household only; the saved `food` is in the answer."""
+    code = _barcode(body, "barcode") if body.get("barcode") else ""
+    if code:
+        body = {**body, "shared": False, "restaurant": False, "typed": not body.get("online")}
     src = next((k for k in NOT_INGREDIENTS if body.get(k)), "label")
     name = str(body.get("name") or "").strip()[:120]
     if not name:
@@ -7220,6 +7275,12 @@ def add_label_food(body: dict):
     _describe(row, body)
     sugar.fill(row)  # a label from before 2020 has no added sugars line: worked out from the total
     owner = _food_owner(body)
+    if code:
+        row["source_id"] = f"gtin:{code}"
+        with db(True) as con:
+            old = _own_barcode(con, code)
+            fid = _save_food(con, old, row)["id"] if old else _insert(con, "foods", {**row, "household_id": owner})
+            return {"id": fid, "updated": bool(old), "food": _barcode_food(one(con.execute("SELECT * FROM foods WHERE id=?", (fid,))))}
     with db(True) as con:
         # its own food by that name and brand, else the shared one (then this is an edit of it: see _save_food)
         F = _foods_of(_food_scope()) if owner else "(SELECT * FROM foods WHERE household_id IS NULL)"

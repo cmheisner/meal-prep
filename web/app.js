@@ -43,6 +43,7 @@ const AISLES = ['Produce', 'Meat & Seafood', 'Dairy & Eggs', 'Bakery & Bread', '
 const P = 'M'; // svg path shorthand guard
 const ICONS = {
   user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5"/>',
+  barcode: '<path d="M3 5v14M7 5v14M11 5v14M14 5v14M17.5 5v14M21 5v14"/>',
   tag: '<path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
   home: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
   book: '<path d="M4 4.5A2.5 2.5 0 0 1 6.5 2H20v17H6.5A2.5 2.5 0 0 0 4 21.5z"/><path d="M4 21.5A2.5 2.5 0 0 1 6.5 19H20v3H6.5"/>',
@@ -753,7 +754,7 @@ function addBadge(n = state.addCount || 0) {
 const tile = (id, label, ic, cls = '') => `<button type="button" class="tile ${cls}" id="${id}">${icon(ic)}${label}</button>`;
 function addMenu() {
   const today = todayISO(), pid = diaryOf(), first = pid ? esc(personOf(pid).name.split(' ')[0]) : '';
-  const s = sheet(`<h2 class="sr">Add</h2><div id="ad-wait"></div><div class="tiles"><div class="snaprow">${tile('ad-snap', 'Snap', 'camera', 'snap')}<button type="button" class="tile" id="ad-gal" aria-label="Choose from your photos">${icon('image')}Photos</button></div>${tile('ad-food', pid ? `Food for ${first}` : 'Food', 'fork', 'food')}${tile('ad-water', 'Water', 'drop', 'water')}${tile('ad-recipe', 'Recipe', 'book', 'recipe')}${tile('ad-plan', 'Plan a meal', 'cal', 'meal')}${tile('ad-groc', 'Groceries', 'cart')}${tile('ad-kit', 'Kitchen', 'fridge')}${tile('ad-rec', 'Receipt', 'receipt', 'recipe')}${tile('ad-ready', 'Ready-made meal', 'box', 'span2')}</div>
+  const s = sheet(`<h2 class="sr">Add</h2><div id="ad-wait"></div><div class="tiles"><div class="snaprow">${tile('ad-snap', 'Snap', 'camera', 'snap')}<button type="button" class="tile" id="ad-gal" aria-label="Choose from your photos">${icon('image')}Photos</button></div>${tile('ad-food', pid ? `Food for ${first}` : 'Food', 'fork', 'food')}${tile('ad-water', 'Water', 'drop', 'water')}${tile('ad-recipe', 'Recipe', 'book', 'recipe')}${tile('ad-plan', 'Plan a meal', 'cal', 'meal')}${tile('ad-groc', 'Groceries', 'cart')}${tile('ad-kit', 'Kitchen', 'fridge')}${tile('ad-rec', 'Receipt', 'receipt', 'recipe')}${tile('ad-bar', 'Scan barcode', 'barcode', 'meal')}${tile('ad-ready', 'Ready-made meal', 'box')}</div>
     <div class="row end"><button type="button" class="btn" data-close>Cancel</button></div>`);
   const on = (id, run) => { $('#ad-' + id, s.el).onclick = run; };
   on('snap', () => snapNow(s, true, pid));
@@ -766,6 +767,7 @@ function addMenu() {
   on('groc', () => groceriesSheet(s));
   on('kit', () => kitchenSheet(s));
   on('rec', () => receiptImport(s));
+  on('bar', () => barcodeSheet(s, pid));
   on('ready', () => readySheet({ from: s }));
 }
 // The rows of the + sheets: a picture, a name, a line under it, and what a tap does: PLUS = done at once, GO = the
@@ -2137,7 +2139,7 @@ function putDesc(s, text, still = false) {
 const mealDesc = (s, x, name, opt) => (x.recipe_id ? putDesc(s, x.recipe_description) : rowDesc(s, name, opt));
 
 // A catalog or online food as a row in a pick list
-const foodRow = (f, attr) => `<li ${attr} style="cursor:pointer"><div class="grow">${esc(f.name)}<div class="sub">${esc(f.serving || '1 serving')} · ${round(f.kcal)} kcal${f.protein_g != null ? ' · ' + round(f.protein_g) + ' g protein' : ''}${f.food_group ? ' · ' + esc(f.food_group) : ''}${foodOrigin(f) === 'off' ? ' · Open Food Facts' : ''}</div>${f.package ? `<div class="sub muted">Package: ${esc(f.package)}</div>` : ''}${descLine(f.description, 'one')}</div>${GO}</li>`;
+const foodRow = (f, attr) => `<li ${attr} style="cursor:pointer"><div class="grow">${esc(f.name)}<div class="sub">${esc(f.serving || '1 serving')} · ${f.kcal == null ? 'no calories yet' : `${round(f.kcal)} kcal`}${f.protein_g != null ? ' · ' + round(f.protein_g) + ' g protein' : ''}${f.food_group ? ' · ' + esc(f.food_group) : ''}${foodOrigin(f) === 'off' ? ' · Open Food Facts' : ''}</div>${f.package ? `<div class="sub muted">Package: ${esc(f.package)}</div>` : ''}${descLine(f.description, 'one')}</div>${GO}</li>`;
 
 // A plain name for a catalog food: USDA's 'Sauce, pasta, spaghetti/marinara, ready-to-serve' ->
 // 'Pasta sauce', 'Beans, black, mature seeds, canned' -> 'Black beans', 'Bananas, raw' -> 'Bananas'.
@@ -5286,12 +5288,20 @@ function quickSheet({ title, top = '', foot = '', cam = null, none, from, sugges
   suggest().then((xs) => { known = xs; draw(); }).catch(() => { known = []; draw(); });
   return s;
 }
+// One food from the food list or a barcode: how much of it, then on the list or in the kitchen.
+const groceryFood = (f, s) => foodQtySheet(f, { title: 'Add to the grocery list', from: s }, async (x) => { listed(await POST('/api/grocery', { name: x.name, qty: x.qty, note: x.note }), `${x.name} on the list`, s.shot); refresh(); });
+const kitchenFood = (f, s) => foodQtySheet(f, { title: 'Put in my kitchen', withLoc: true, from: s }, async (x) => {
+  const r = await POST('/api/fridge', x);
+  shotUsed(s.shot);
+  toast(`${x.name} put away`, 6000, undoBtn(async () => { await DEL(`/api/fridge/${r.id}`); shotUsed(s.shot, false); }), '#/fridge');
+  refresh();
+});
 // + > Groceries: what's running out or bought often and isn't on the list yet.
 function groceriesSheet(from) {
   const put = (body) => async (s) => { const r = await POST('/api/grocery', body); s.close(); listed(r, `${body.name} on the list`); refresh(); };
   const s = quickSheet({ title: 'Groceries', from, none: 'Type what to buy.', suggest: () => buyAgain(put), add: (name, s) => put({ name })(s),
     foot: `<button type="button" class="btn sm qx" id="q-list">${icon('copy')}Add a list</button>`,
-    food: (f, s) => foodQtySheet(f, { title: 'Add to the grocery list', from: s }, async (x) => { listed(await POST('/api/grocery', { name: x.name, qty: x.qty, note: x.note }), `${x.name} on the list`); refresh(); }),
+    food: groceryFood,
     // With the photo scan on it sees food or a written list; without it, a list is read on the device.
     cam: (s) => pickPhoto(false).then((file) => { if (!file) return; if (canScan()) return foodsPhoto(file, s, 'buy'); const p = newShot(file); readPhoto(p, 'list', s, listShow(p)); }) });
   $('#q-list', s.el).onclick = () => listSheet('', s);
@@ -5319,7 +5329,7 @@ function kitchenSheet(from) {
         run: async (s) => { await stockItem(i.id, kindInfo(i.name, i.variety, prefs).kind); s.close(); refresh(); } }));
     },
     add: async (name, s) => { const r = await POST('/api/fridge', { name }); s.close(); toast(`${name} put away`, 6000, undoBtn(() => DEL(`/api/fridge/${r.id}`)), '#/fridge'); refresh(); },
-    food: (f, s) => foodQtySheet(f, { title: 'Put in my kitchen', withLoc: true, from: s }, async (x) => { const r = await POST('/api/fridge', x); toast(`${x.name} put away`, 6000, undoBtn(() => DEL(`/api/fridge/${r.id}`)), '#/fridge'); refresh(); }),
+    food: kitchenFood,
     // A dish they cooked: one of their recipes, or just its name.
     more: async (t) => [...recipeMatches(t, await GET('/api/recipes'), true).slice(0, 3).map((r) => ({ name: r.title, sub: 'A meal you cooked', pic: recipePic(r), go: true, run: (s) => mealSheet({ name: r.title, recipe_id: r.id, from: s }) })),
       { name: `“${capFirst(t)}” as a meal`, sub: 'Something you cooked', pic: `<span class="ithumb qpic" aria-hidden="true">${icon('fork')}</span>`, go: true, run: (s) => mealSheet({ name: capFirst(t), from: s }) }] });
@@ -6516,6 +6526,7 @@ const READS = {
   groceries: { title: 'Grocery photo', say: 'Looking at your photo', light: true, run: readScan('groceries') },
   receipt: { title: 'Receipt', say: 'Reading the receipt', run: (p, tick) => readReceipt(p.file, tick) },
   label: { title: 'Label', say: 'Reading the label', run: (p, tick) => { const file = p.file; return Label.readLabel(file, tick, (up) => { if (p.file === file) Object.assign(p, { file: up, small: null, url: '' }); }); } },
+  barcode: { title: 'Barcode', say: 'Looking for the barcode', light: true, run: (p) => Barcode.read(p.file) },
   list: { title: 'List', say: 'Reading the list', run: (p, tick) => Receipt.readList(p.file, tick) },
   shot: { title: 'Picture', say: 'Reading your picture', run: async (p, tick, got) => {
     const r = await Label.readShot(p.file, tick);
@@ -6576,7 +6587,7 @@ function whatSheet(p, from = null) {
       ${none ? '<p class="muted" style="margin:-6px 0 10px">No food found in it.</p>' : ''}
       ${scan && !none ? big('wh-id', 'Identify it', 'spark') : big('wh-log', 'Log it', 'fork')}
       ${scan && (none ? tried.length < 2 : p.failed) ? `<div class="row whmore">${none ? `<button type="button" class="btn sm" id="wh-re">${icon('spark')}It’s a meal: look again</button>` : `<button type="button" class="btn sm" id="wh-log">${icon('edit')}Type it in</button>`}</div>` : ''}
-      <div class="tiles">${tile('wh-rec', 'Receipt', 'receipt', 'recipe')}${tile('wh-lab', 'Food label', 'tag', 'meal')}${scan ? tile('wh-groc', 'Groceries', 'cart') : ''}${tile('wh-list', 'Shopping list', 'list', 'water')}${tile('wh-pic', 'My photo', 'image', 'food')}${tile('wh-late', 'Later', 'clock')}${tile('wh-ready', 'Ready-made meal', 'box', 'wide')}</div>`;
+      <div class="tiles">${tile('wh-rec', 'Receipt', 'receipt', 'recipe')}${tile('wh-lab', 'Food label', 'tag', 'meal')}${tile('wh-bar', 'Barcode', 'barcode')}${scan ? tile('wh-groc', 'Groceries', 'cart') : ''}${tile('wh-list', 'Shopping list', 'list', 'water')}${tile('wh-pic', 'My photo', 'image', 'food')}${tile('wh-late', 'Later', 'clock')}${tile('wh-ready', 'Ready-made meal', 'box', scan ? 'span2' : 'wide')}</div>`;
     const on = (id, run) => { const b = $('#wh-' + id, s.el); if (b) b.onclick = run; };
     const look = (kind) => async () => { if (await scanNotice() && s.open) readPhoto(p, kind, s, scanShow(p)); };
     on('id', look('auto')); on('groc', look('groceries'));
@@ -6584,6 +6595,7 @@ function whatSheet(p, from = null) {
     on('log', () => typePhoto(p, s));
     on('rec', () => readPhoto(p, 'receipt', s, receiptShow(p)));
     on('lab', () => readPhoto(p, 'label', s, labelShow(p)));
+    on('bar', () => readPhoto(p, 'barcode', s, productSheet));
     on('list', () => readPhoto(p, 'list', s, listShow(p)));
     on('pic', () => photoOfSheet(p, s));
     on('ready', () => readySheet({ from: s, shot: p }));
@@ -6596,6 +6608,115 @@ function whatSheet(p, from = null) {
   };
   s.onBack = draw; draw();
   return s;
+}
+// ------------------------------------------------------------------ BARCODES
+// Read on this device (web/barcode.js), from the camera, a photo or typed. Only the number goes to the server, which knows this
+// household's own foods and else asks Open Food Facts. What the product is for is chosen after that (productSheet).
+const SCAN_SAY = {
+  start: 'Starting the camera…', on: 'Hold the barcode in the frame.', off: 'The camera is off.', dark: 'It’s dark. Get more light on it.',
+  slow: 'Nothing yet. Hold it closer, flat and steady, or use a photo or the number.',
+  refused: 'The camera isn’t allowed here. Allow it in your browser’s settings for this site, or use a photo or the number.',
+  none: 'No camera found. Use a photo or the number.', busy: 'The camera won’t start. Another app may be using it. Use a photo or the number.',
+  insecure: 'The camera only works on a secure (https) page. Use a photo or the number.',
+  reader: 'The barcode reader couldn’t be loaded. Check your connection, or type the number.',
+};
+function barcodeSheet(from = null, pid = 0) {
+  let last = null; // what was scanned: its number stays in the box, to try again
+  const s = sheet(`<h2>Scan a barcode</h2><div class="stack">
+    <div class="scanbox" id="sc-box"><video id="sc-v" playsinline muted aria-label="Camera"></video><span class="scanaim" aria-hidden="true"></span><button type="button" class="btn sm" id="sc-light" aria-pressed="false" hidden>${icon('bolt')}Light</button></div>
+    <p class="scansay" id="sc-m" role="status"></p>
+    <div class="row scanways"><button type="button" class="btn" id="sc-cam" hidden>${icon('camera')}Use the camera</button><button type="button" class="btn" id="sc-pic">${icon('image')}Use a photo</button></div>
+    <form id="sc-f"><label class="f"><span>Or type the number under the bars</span><input type="text" inputmode="numeric" id="sc-n" maxlength="20" autocomplete="off"></label></form></div>
+    <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" id="sc-go">Look it up</button></div>`, { from, pid, onClose: () => cam.close() });
+  const at = (id) => $('#sc-' + id, s.el), box = at('n');
+  let lit = false, photo = false; // photo: a picture is being read, so the camera stays off when that sheet goes
+  const cam = Barcode.camera(at('v'), {
+    onCode: (x) => { navigator.vibrate?.(60); next(x); },
+    onState: (name, torch) => {
+      const live = ['on', 'dark', 'light', 'slow'].includes(name);
+      at('m').textContent = SCAN_SAY[name === 'light' ? 'on' : name];
+      at('box').hidden = !live && name !== 'start';
+      at('cam').hidden = live || name === 'start' || name === 'insecure';
+      if (name === 'on') { lit = false; at('light').hidden = !torch; at('light').setAttribute('aria-pressed', 'false'); }
+    },
+  });
+  const start = () => { at('m').textContent = SCAN_SAY.start; at('box').hidden = false; at('cam').hidden = true; at('light').hidden = true; cam.start(); };
+  const off = () => { cam.stop(); at('m').textContent = SCAN_SAY.off; at('box').hidden = true; at('cam').hidden = false; };
+  const next = (x) => { last = x; box.value = x.code; off(); productSheet(x, s); };
+  at('cam').onclick = start;
+  at('light').onclick = async () => { try { await cam.light(!lit); lit = !lit; at('light').setAttribute('aria-pressed', String(lit)); } catch { toast('The light can’t be turned on here'); } };
+  // The camera goes off first: a phone's own camera app needs it, and a photo that isn't taken never answers.
+  at('pic').onclick = () => { off(); pickPhoto(false).then((file) => { 
+    if (!file || !s.open) return;
+    const p = newShot(file, { pid });
+    off(); photo = true;
+    readPhoto(p, 'barcode', s, (x) => (s.open ? next(x) : productSheet(x, null, p)), () => {});
+  }); };
+  const typed = () => {
+    const code = box.value.replace(/[\s-]/g, ''), kind = last && last.code === code ? last.kind : '';
+    if (!Barcode.valid(code, kind)) { toast(code ? 'That number isn’t right. Check the digits under the bars.' : 'Type the number under the bars'); box.focus(); return; }
+    next({ code, kind });
+  };
+  at('go').onclick = typed;
+  at('f').onsubmit = (e) => { e.preventDefault(); typed(); };
+  s.onBack = () => { if (photo) photo = false; else start(); };
+  start();
+}
+// The product with that number: its name and numbers to check or fill in, then what it's for. It is saved on the food list with
+// its number (this household's only), so the next scan finds it, corrections and all. What isn't known stays empty: never a 0.
+const PRODUCT_MAIN = ['kcal', 'protein_g', 'carbs_g', 'fat_g'];
+async function productSheet({ code, kind }, from, shot) {
+  const s = sheet(`<div id="pr"><h2 class="row"><span class="spinner"></span><span>Looking it up</span></h2></div><div class="row end"><button type="button" class="btn" data-close>Cancel</button></div>`, { from, shot });
+  let res;
+  try { res = await api(`/api/foods/barcode?code=${encodeURIComponent(code)}&kind=${encodeURIComponent(kind || '')}`, { nocache: true, timeout: 25000 }); }
+  catch (e) {
+    if (!s.open) return;
+    s.leave();
+    return e.network ? toast('No connection to your Meal Prep server. Try again when it’s back.', 4000) : fail(e);
+  }
+  if (!s.open) return;
+  const f = res.food, odd = f?.odd || [], named = (ks) => ks.map((k) => LABEL_FIELDS.find((x) => x[0] === k)[1].toLowerCase()).join(', ');
+  const gone = f ? PRODUCT_MAIN.filter((k) => f[k] == null && !odd.includes(k)) : [];
+  const theirs = f && f.source !== 'typed', shown = (k, v) => (k === 'kcal' ? Math.round(v) : Math.round(v * 10) / 10);
+  const nf = (k) => { const [, l, u] = LABEL_FIELDS.find((x) => x[0] === k), v = f?.[k]; return `<label class="f"><span>${l}${u ? ' ' + u : ''}</span><input type="number" inputmode="decimal" step="any" min="0" data-k="${k}" value="${v == null ? '' : shown(k, v)}"></label>`; };
+  const credit = `<a href="https://world.openfoodfacts.org/product/${encodeURIComponent(code)}" target="_blank" rel="noopener">Open Food Facts</a> (<a href="https://opendatacommons.org/licenses/odbl/1-0/" target="_blank" rel="noopener">ODbL</a>)`;
+  $('#pr', s.el).innerHTML = `<h2>${f ? 'Check it' : res.down ? 'Add it yourself' : 'Not found: add it'}</h2><div class="stack">
+    <p class="muted" style="margin:0">${res.from === 'yours' ? `You saved this one before.${theirs ? ` Numbers from ${credit}.` : ''}` : f ? `From ${credit}, entered by volunteers. Check it against your package.`
+    : `${res.down ? 'Open Food Facts isn’t answering now. Go back to try again, or fill' : 'Fill'} it in from the package. The next scan then finds it.`}</p>
+    ${gone.length ? `<p class="pnote" id="pr-gone">Missing: ${named(gone)}. Fill in from the package.</p>` : ''}${odd.length ? `<p class="pnote" id="pr-odd">Left out, it can’t be right: ${named(odd)}.</p>` : ''}
+    <div class="grid2"><label class="f"><span>Food</span><input type="text" id="pr-n" maxlength="120" value="${esc(f?.name || '')}"></label>
+      <label class="f"><span>Brand (optional)</span><input type="text" id="pr-b" maxlength="60" value="${esc(f?.brand || '')}"></label></div>
+    <div class="grid2"><label class="f"><span>Serving size</span><input type="text" id="pr-s" maxlength="60" placeholder="1 bar" value="${esc(f?.serving_label || '')}"></label>
+      <label class="f"><span>Serving weight g</span><input type="number" inputmode="decimal" step="any" min="0" id="pr-g" placeholder="55" value="${f?.serving_g ?? ''}"></label></div>
+    <b>Per serving</b><div class="grid2 g4">${PRODUCT_MAIN.map(nf).join('')}</div>
+    <details class="mods"><summary><span class="grow"><b>More numbers</b></span>${icon('down')}</summary><div class="grid2 g4">${LABEL_FIELDS.map((x) => x[0]).filter((k) => !PRODUCT_MAIN.includes(k)).map(nf).join('')}</div></details>
+    <h3 style="margin:4px 0 0">What is it for?</h3>
+    <div class="tiles">${tile('pr-log', 'Log it', 'fork', 'food')}${tile('pr-kit', 'Kitchen', 'fridge')}${tile('pr-groc', 'Groceries', 'cart')}</div>
+    <small class="muted">Barcode ${esc(code)}</small></div>`;
+  const at = (id) => $('#pr-' + id, s.el), boxes = $$('[data-k]', s.el), exact = {}, per100 = parseJSON(f?.per100, null);
+  // A box holds a rounded number; the exact one is saved while it isn't changed.
+  boxes.forEach((i) => { exact[i.dataset.k] = [i.value, f?.[i.dataset.k] ?? null]; });
+  // Another serving weight: the numbers nobody typed go with it.
+  at('g').onchange = () => {
+    const g = Number(at('g').value); if (!per100 || !(g > 0)) return;
+    boxes.forEach((i) => { const k = i.dataset.k; if (i.value !== exact[k][0] || per100[k] == null) return; const v = per100[k] * g / 100; i.value = shown(k, v); exact[k] = [i.value, v]; });
+  };
+  const read = () => {
+    const b = { barcode: res.code, name: at('n').value.trim(), brand: at('b').value.trim(), serving: at('s').value.trim(), serving_g: at('g').value || null, package: f?.package || '', ...(!f || f.source === 'typed' ? { typed: true } : { online: true, origin: 'off' }) };
+    boxes.forEach((i) => { const [v, x] = exact[i.dataset.k]; b[i.dataset.k] = i.value === v ? x : i.value === '' ? null : Number(i.value); });
+    return b;
+  };
+  let kept = res.from === 'yours' ? f : null, was = kept ? JSON.stringify(read()) : ''; // saved already, as it is here
+  const go = (run, eat) => () => once('product', async () => {
+    const b = read(), now = JSON.stringify(b);
+    if (!b.name) { toast('Give the food a name'); return at('n').focus(); }
+    if (eat && b.kcal == null) { toast('Type the calories first'); return $('[data-k=kcal]', s.el).focus(); }
+    if (now !== was) { try { kept = (await POST('/api/foods/label', b)).food; was = now; } catch (e) { return fail(e); } }
+    if (s.open) await run(kept);
+  });
+  at('log').onclick = go((food) => logSheet({ date: s.shot?.date || todayISO(), slot: s.shot?.slot, food, from: s }), true);
+  at('kit').onclick = go((food) => { kitchenFood(food, s); });
+  at('groc').onclick = go((food) => { groceryFood(food, s); });
 }
 // Typed in, with the picture on the entry.
 async function typePhoto(p, from) { logSheet({ date: p.date || todayISO(), slot: p.slot, custom: { photo: await shotSmall(p) }, shot: p, from }); }

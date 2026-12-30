@@ -38,7 +38,7 @@ def scratch_env(folder: Path, **more) -> dict:
         sys.exit("Give a scratch folder, not the real data folder.")
     env = {**os.environ, "MEALPREP_DATA_DIR": str(folder), "ADMIN_PIN": "1234", "OPERATOR_EMAILS": OPERATOR,
            "AUTO_PHOTOS": "0", "API_DOCS": "1", "BACKUP_DIR": str(folder / "backups"), "RCLONE_CONFIG": str(folder / "rclone.conf"),
-           "PYTHONUNBUFFERED": "1"}
+           "PYTHONUNBUFFERED": "1", "OFF_BASE": "http://127.0.0.1:9"}  # nobody there: barcodes never ask the real Open Food Facts
     # API_KEY and LEGACY_AUTH: settings of the old sign-in that a real .env can still have
     for k in ("ANTHROPIC_API_KEY", "GITHUB_TOKEN", "GIST_ID", "SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "SMTP_FROM",
               "SMTP_PORT", "SMTP_TLS", "RCLONE_REMOTE", "API_KEY", "LEGACY_AUTH", "REQUIRE_EMAIL_VERIFY", "SIGNUP", "KEEP_BACKUPS",

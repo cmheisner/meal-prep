@@ -49,9 +49,9 @@ def _tidy(text: str) -> str:
     return t.title().replace("'S ", "'s ") if t.isupper() else t
 
 
-def _food(name, brand, serving, g, per100: dict, source: str) -> dict | None:
+def _food(name, brand, serving, g, per100: dict, source: str, need_kcal: bool = True) -> dict | None:
     name, brand = _tidy(name), _tidy(str(brand or "").split(",")[0])
-    if not name or per100.get("kcal") is None:
+    if not name or need_kcal and per100.get("kcal") is None:
         return None
     # 'Everything Bagels, Everything': a flavor already in the name isn't repeated
     head, _, tail = name.rpartition(", ")

@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-29: Scan a barcode
+
+- **Scan barcode** in the + menu: hold a product in front of the camera, use a photo you have, or type the number under the bars. A picture from **Snap** has **Barcode** under "What is it?" too.
+- The barcode is read on your phone. The picture stays there; only the number goes to the Meal Prep server, which asks Open Food Facts when your household doesn't have the product yet.
+- You get its name, brand, serving and numbers to check first. What is missing or can't be right is left empty and said, never filled in as 0.
+- Then you choose: **Log it**, **Kitchen** or **Groceries**. The product stays in your food list with its number, so the next scan has it at once, with your corrections.
+- Not found? Fill it in once, and the next scan in your household finds it. Other households don't see it.
+- The camera goes off when you close the sheet, go back, or leave the app. No camera, or not allowed: it says so, and the photo and the number still work.
+- In the food list, a food without calories says "no calories yet".
+- Tools: `barcode_check.py` is new. New: `web/vendor/zxing-wasm-3.1.9` (MIT and Apache 2.0), only loaded when a browser can't read barcodes itself.
+- Cache v178. Server change: pull and restart `MealPrepAPI`.
+
 ## 2026-12-29: Deleting an account without the app, and logs that expire
 
 - New page **delete-account.html**: sign in with email and password, see what will be deleted and what stays, confirm. For someone who no longer has the app, and for the store page. Also in Settings → About.
