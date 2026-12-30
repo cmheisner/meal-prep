@@ -6629,7 +6629,7 @@ function barcodeSheet(from = null, pid = 0) {
     <form id="sc-f"><label class="f"><span>Or type the number under the bars</span><input type="text" inputmode="numeric" id="sc-n" maxlength="20" autocomplete="off"></label></form></div>
     <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" id="sc-go">Look it up</button></div>`, { from, pid, onClose: () => cam.close() });
   const at = (id) => $('#sc-' + id, s.el), box = at('n');
-  let lit = false, photo = false; // photo: a picture is being read, so the camera stays off when that sheet goes
+  let lit = false;
   const cam = Barcode.camera(at('v'), {
     onCode: (x) => { navigator.vibrate?.(60); next(x); },
     onState: (name, torch) => {
@@ -6637,19 +6637,18 @@ function barcodeSheet(from = null, pid = 0) {
       at('m').textContent = SCAN_SAY[name === 'light' ? 'on' : name];
       at('box').hidden = !live && name !== 'start';
       at('cam').hidden = live || name === 'start' || name === 'insecure';
-      if (name === 'on') { lit = false; at('light').hidden = !torch; at('light').setAttribute('aria-pressed', 'false'); }
+      if (name === 'on' || name === 'start') { lit = false; at('light').hidden = !torch; at('light').setAttribute('aria-pressed', 'false'); }
     },
   });
-  const start = () => { at('m').textContent = SCAN_SAY.start; at('box').hidden = false; at('cam').hidden = true; at('light').hidden = true; cam.start(); };
   const off = () => { cam.stop(); at('m').textContent = SCAN_SAY.off; at('box').hidden = true; at('cam').hidden = false; };
   const next = (x) => { last = x; box.value = x.code; off(); productSheet(x, s); };
-  at('cam').onclick = start;
+  at('cam').onclick = () => cam.start();
   at('light').onclick = async () => { try { await cam.light(!lit); lit = !lit; at('light').setAttribute('aria-pressed', String(lit)); } catch { toast('The light can’t be turned on here'); } };
   // The camera goes off first: a phone's own camera app needs it, and a photo that isn't taken never answers.
   at('pic').onclick = () => { off(); pickPhoto(false).then((file) => { 
     if (!file || !s.open) return;
     const p = newShot(file, { pid });
-    off(); photo = true;
+    off();
     readPhoto(p, 'barcode', s, (x) => (s.open ? next(x) : productSheet(x, null, p)), () => {});
   }); };
   const typed = () => {
@@ -6659,8 +6658,8 @@ function barcodeSheet(from = null, pid = 0) {
   };
   at('go').onclick = typed;
   at('f').onsubmit = (e) => { e.preventDefault(); typed(); };
-  s.onBack = () => { if (photo) photo = false; else start(); };
-  start();
+  // Back from the product leaves the camera off: it is still pointed at the same barcode and would read it again at once.
+  cam.start();
 }
 // The product with that number: its name and numbers to check or fill in, then what it's for. It is saved on the food list with
 // its number (this household's only), so the next scan finds it, corrections and all. What isn't known stays empty: never a 0.

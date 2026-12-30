@@ -365,7 +365,8 @@ memory.
 Barcodes (`web/barcode.js`, `server/barcodes.py`, `barcodeSheet` and `productSheet` in `web/app.js`): Scan barcode in the +, or Barcode under "What is it?" for a
 picture. Read on the device: the browser's `BarcodeDetector` when it knows EAN-13, EAN-8, UPC-A and UPC-E, else zxing-wasm from `web/vendor/`
 (pinned; its README has source, hashes and licences), loaded when scanning starts and not in the shell cache. The camera wants two readings that agree. It goes off
-before any next sheet, on Back and Cancel, and when the page is hidden (`visibilitychange`, `pagehide`); a permission given after that is ended at once.
+before any next sheet, on Back and Cancel, and when the page is hidden (`visibilitychange`, `pagehide`); a permission given after that is ended at once. Back from the
+product leaves it off, or it would read the same barcode again.
 `GET /api/foods/barcode?code=&kind=`: only the number is sent. `barcodes.number` checks the check digit and makes every form 13 digits (UPC-A one 0 in front, UPC-E written
 out, EAN-8 five 0s; `kind` settles 8 digits when a scanner read them). Then this household's own food with it (`_own_barcode`, strictly `hh()`, also when recipes are shared),
 else Open Food Facts' product by number: 10 seconds, 1 MB, no redirects, found kept 6 hours in memory and not found 10 minutes, 100 an hour for a household and 14 a minute for

@@ -68,9 +68,18 @@
   }
 
   const NONE = 'No barcode found in that photo. Try closer and straight, or type the number under it.';
+  async function viaImage(file) {
+    const x = new Image(), url = URL.createObjectURL(file);
+    try {
+      x.src = url; await x.decode();
+      const cv = document.createElement('canvas'); cv.width = x.naturalWidth; cv.height = x.naturalHeight;
+      cv.getContext('2d').drawImage(x, 0, 0);
+      return cv;
+    } catch { throw new Error('That photo can’t be opened here.'); } finally { URL.revokeObjectURL(url); }
+  }
   async function read(file) {
     let img;
-    try { img = await createImageBitmap(file, { imageOrientation: 'from-image' }); } catch { throw new Error('That photo can’t be opened here.'); }
+    try { img = await createImageBitmap(file, { imageOrientation: 'from-image' }); } catch { img = await viaImage(file); } // an older Safari
     try {
       const all = [0, 0, img.width, img.height], big = Math.max(img.width, img.height);
       const width = (max) => Math.max(1, Math.round(img.width * Math.min(1, max / big)));
@@ -78,12 +87,12 @@
       const tries = [[all, width(1600), 0], [all, width(2600), 0], [all, width(900), 0], [mid, width(1600), 0],
         ...[25, -25, 45, -45].map((t) => [all, width(1600), t]), [all, width(500), 0]];
       for (const [part, w, turn] of tries) { const x = await look(cut(img, part, w, turn)); if (x) return x; }
-    } finally { img.close(); }
+    } finally { img.close?.(); }
     throw new Error(NONE);
   }
 
   // The live camera. onCode({ code, kind }) once, with the camera stopped, after two readings that agree. onState(name):
-  // 'on', 'off', 'dark', 'light' (bright enough again), 'slow' (nothing after a while), or why there is no camera:
+  // 'start', 'on', 'off', 'dark', 'light' (bright enough again), 'slow' (nothing after a while), or why there is no camera:
   // 'refused', 'none', 'busy', 'insecure', 'reader' (the library didn't load).
   // Whoever opens it stops it; it also stops when the page is put away, and starts again when the page is back.
   function camera(video, { onCode, onState }) {
@@ -97,6 +106,7 @@
     async function start() {
       stop();
       if (!video.isConnected) return; // its sheet is gone
+      onState('start');
       const my = run, mine = () => my === run && video.isConnected;
       if (!root.isSecureContext || !navigator.mediaDevices?.getUserMedia) return onState('insecure');
       back = true; // hidden while the question is up: asked again when the page is back
