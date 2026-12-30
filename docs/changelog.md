@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-29: Backlog brought up to date
+
+- `backlog.md`: what is built is cut down to what is left of it.
+
 ## 2026-12-29: A security and data check of the whole server
 
 - **My kitchen and Plan open again** when a meal in the kitchen has no amount.

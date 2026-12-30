@@ -1,121 +1,28 @@
 # Backlog
 
-Saved ideas, not started. Read `architecture.md` and plan with the user before building any of them.
+Saved ideas, and what is left of the ones that are built. Read `architecture.md` and plan with the user before building any of them.
 
 ## 1. Cooking for more than yourself (family and guests)
 
-> Some people cook for more than just themselves when they have a spouse or family. Need a way to deduct the meals
-> from the kitchen but not assign all the food as being eaten by just the user. Maybe set up a family household
-> thing. Also needs to handle when I cook/share with guests.
+**Done 2026-12-29** (`architecture.md`, Households and Made it): people without the app, invites that hand their diary over, Who ate it,
+guests, leftovers. Left:
 
-- Cooking takes the full amount out of the kitchen; each diary gets only what that person ate.
-- Family members: log their servings to them (or to nobody, if they don't track).
-- Guests: servings that leave the kitchen and go in no diary.
-- Starting point: households and people already exist (`architecture.md`, "Households"). Check what they and
-  the cooking / Log food flow already do before adding anything.
-- Decided (2026-12-17): family members don't need an account. If someone already tracks what they eat, it should
-  be easy for them to turn into an app user later. Leftovers: Claude's recommendation below.
-
-What already works: **Made it** takes the whole recipe out of the kitchen, each person logs their own diary, and
-`leftoversSheet` offers to save the servings made minus one per person in the household as a kitchen meal.
-What's missing: logging for people who don't use the app, guests, and an accurate leftover count.
-
-Proposed design:
-
-- **People without the app**: a profile with just a name (no password), added under Settings → People, with
-  optional height, weight and goals for a calorie target. It lives in the household only. Anyone signed in to the
-  household may write to the diary of a person with no password (`_require_me` exception). Diaries of people with a
-  password stay theirs alone.
-- **Easy upgrade**: that person later picks their name in Join and sets a password. The first sign-in already sets
-  one (`/api/login`), and the diary they already have stays theirs. Settings → People gets an **Invite** button on
-  each person without the app that shares a join link with their name filled in. Once they have a password, others
-  can no longer log for them.
-- **Who ate it** (replaces the guess in `leftoversSheet` after Made it): one row per household person, with
-  servings (0, ½, 1, 1½...). The cook starts at 1 and the others start at what they had last time. A **Guests**
-  row shows a count only. The **Leftovers** line works itself out: made − eaten − guests, and you can change it.
-  - The cook's servings go in their diary, as Log food does with the person's usual mods.
-  - People without the app: their servings go in their diary.
-  - People with the app: no diary entry. Their next Log food puts "*Cook* made *recipe* today" at the top, so they
-    log it in one tap. Nobody writes another app user's diary.
-  - Guests: nothing is logged; the servings just leave the kitchen.
-- **Leftovers (recommendation)**: they stay one shared kitchen meal row and belong to nobody, as now. Whoever
-  eats them logs it at that time, through Ate it or Log food, which already deducts the kitchen row. Splitting
-  leftovers up front guesses who eats what later and goes wrong once someone else takes a portion.
-- **Order (decided 2026-12-17)**: item 2 (real accounts) gets overhauled first; build this after. Re-check the
-  design above against the new account model then, especially "people without the app", the upgrade/Invite step
-  and the `_require_me` exception.
+- Two people can't be merged: someone who joins as a new person instead of using their own invite doesn't get the diary kept for them.
 
 ## 2. Real user accounts
 
-> Need to make the user account a legit app user account, with security and stuff.
+**Done**: email sign-in, the old sign-in is out of the code (2026-12-29), and a removed household's recipes and photos are
+deleted, except recipes other households planned or copied. Left:
 
-- Starting point: today's access is household keys and per-person tokens (`architecture.md`, "Households").
-- To decide: sign-in method (email + password, passkeys, Google), account recovery, how existing households and
-  data move over, and whether the app will be open to the public (that changes hosting and privacy needs).
-- Do this as its own project with a security review. It comes before item 1 (decided 2026-12-17), since both
-  change how people and households are modeled.
-- Item 1 needs from it: a person in a household with no sign-in (name only, others can log for them) who can later
-  claim that profile and keep its diary.
-
-Step 3 ("household 1 made ordinary + isolation fixes"), checked 2026-12-20 by Claude:
-
-- **Isolation**: `tools/isolation_check.py` makes two households and has the second read every GET route and try
-  to change the first's rows by id. Nothing household-private reached the other household (grocery, kitchen,
-  plan, notes, diary, weights, profile, prices, stores, invites). Only the shared-by-design parts showed: every
-  recipe is readable by everyone, and any household can edit a catalog food.
-- **Fixed**: Settings showed the "Other households" admin card to household 1, but on an account the admin is the
-  operator (`OPERATOR_EMAILS`), wherever they live. `GET /api/household`'s `owner` now follows that.
-- **Still special about household 1, to decide before building:**
-  1. Recipes: decided 2026-12-21, private to each household plus a starter library everyone reads. Built:
-     `recipes.library`; the owner's existing recipes are the library, and the owner adds others with "In the
-     starter library" on the recipe page. Per-recipe sharing with other households is still to come.
-  2. Sharing a kitchen, grocery list or recipes works only with household 1 (your family's setup). Suggested:
-     keep it for your own households until launch, then make it a link between any two households that both
-     accept, or drop it.
-  3. Catalog foods: done 2026-12-22. A household's foods are its own, its edit of a shared one makes its own copy, and
-     only the owner changes the shared catalog. Food pictures work the same way.
-  4. A removed household's recipes and photos go to household 1. Suggested: delete them, except recipes other
-     households have planned or copied, which become library-owned (no household).
-     When people delete their own account (2026-12-22) nothing goes to household 1: everything is erased, and other
-     households keep the recipe's name in their plan and diary. The owner's own **Remove** still works the old way.
-
-Steps 5 and 6, 2026-12-22: deleting your account, email that really sends (a Gmail app password is enough for now), and
-everything needed to turn the old household key off are built. Still to do: set up the mail account, move the three people of household 1
-over, set `LEGACY_AUTH=0` (docs/setup.md, "Turning off the old key"), and after a few quiet weeks take the old sign-in
-out of the code.
+- Sharing a kitchen, grocery list or recipes works only with household 1. Before launch: make it a link between any two
+  households that both accept, or drop it.
 
 ## 3. A description on every item
 
-> Add description to all items (meals/recipes, drinks, ingredients, etc).
+**Done 2026-12-29**: recipes and foods have one, imports fill it, and every recipe in the library has one. Foods are left empty
+unless someone writes one. Left:
 
-- Covers recipes and meals, drinks, ingredients, catalog foods and other items in the app.
-- Starting point: no item table in `server/app.py` has a description field. Recipes have `notes` (a recipe
-  import puts the page's description there), and kitchen and grocery rows have `note`. Catalog foods have neither.
-- To decide: which items count, whether the description is separate from those notes, who writes it (typed,
-  imported or filled in for existing items) and where it shows.
-
-Proposed plan (2026-12-20, Claude; not decided yet):
-
-- **What gets one**: recipes (meals and drinks are recipes) and catalog foods (`foods`: ingredients, drinks and
-  single foods). Kitchen, grocery and plan rows are copies of a recipe or a food, so they show its description
-  instead of keeping their own; their `note` stays for "on the top shelf"-type notes.
-- **Separate from notes**: a new `description` column (one or two plain sentences, about 200 characters: what it
-  is and why you'd pick it). Recipe `notes` stay for cooking notes. From now on a recipe import puts the page's
-  description in `description`, not `notes`.
-- **Where it shows**: under the title on the recipe page, one line on recipe cards and in Log food results, and in
-  the food and item sheets. Edited in the recipe editor and Edit food.
-- **Shared library**: the catalog is global and recipes are read by everyone, so the description follows the same
-  rule as the rest of the item (only the recipe's owner group, or anyone for catalog foods, can change it).
-- **Existing items**: left empty unless filled. The recipes and foods live only in the PC's database, so filling
-  ~700 recipes and the catalog has to run on the PC (a script that writes them in the app's own style, which also
-  serves item 5's "own words" rule for the public library).
-
-Questions for Curtis:
-1. Recipes and catalog foods only, with kitchen and grocery rows showing the food's description: is that the
-   right list, or should anything else get its own?
-2. Keep it separate from recipe notes (and move import descriptions there from now on)?
-3. Fill in the existing recipes and foods: leave them empty, or run a fill on the PC (written in the app's style,
-   checked by you before it's saved)?
+- In the kitchen and grocery sheets the note field is also called "Description": rename one of them.
 
 ## 4. Pre-release: paid setup (do in the pre-release phase)
 
@@ -151,14 +58,10 @@ Drafts of the privacy policy, terms and credits are in `docs/legal/` (see its RE
 
 What was checked (2026-12-17), and what's left:
 
-- **Recipe text**: 682 of 694 recipes are written in the app's own style ("Classic recipe", "Home version of a
-  restaurant dish"), not copied, and no title uses a restaurant brand. Left to do:
-  - Rewrite in our own words, or drop, the recipes that came from other people: ids 1–14 (Google Sheet), 15
-    (YouTube video), 19 (copied from a recipe site) and 16–18, 20, 176–183 (no source). The owner checks each.
-  - Ids 14 and 20 have a person's name in the title: rename for the public library.
-  - Those to be reviewed (28 recipes: ids 1–20 and 176–183) are now out of the starter library, seen by the owner's
-    household only, until rewritten.
-  - Recipe id 19's cover photo came from that recipe site: remove it.
+- **Recipe text**: done 2026-12-29. The 28 recipes that came from other people or had no source are rewritten in our own words, with
+  plain titles, and the copied pictures are gone. Left to do:
+  - The owner puts them back in the starter library one by one ("In the starter library" on the recipe page).
+  - Titles that still name a brand: rename them before the library is public.
   - The starter library ships with "source" set to the app, not to the original sites.
 - **Photos**: 550 Wikimedia Commons covers all have licences that allow commercial use, credited under the
   picture. Done in code: the photo finder now skips non-commercial / no-derivative / unknown licences. Left to do:
@@ -171,12 +74,13 @@ What was checked (2026-12-17), and what's left:
   Built 2026-12-21: Settings → About (the line and the three links, to the drafts on GitHub until the app has its
   own domain) and the line at sign-up with Privacy and Terms. Already there: "A guide, not medical advice" on Daily
   targets and "Amounts are estimates from the photo" on scan results. Built 2026-12-22: account deletion in the app
-  (Settings → You → Delete my account). Still to do: a way to ask for it on the web, which Play also wants, and the
-  privacy policy's words for it (its place in the app, 30 days in the backups).
+  (Settings → You → Delete my account). Built 2026-12-29: `delete-account.html`, the same on the
+  web, and the policy's words for it. At release, fill in its two empty meta tags (`docs/legal/README.md`, "To fill in at release").
 - **Play Console**: Data Safety form (health and fitness data, photos, purchase history, no ads, no selling), the
   Health apps declaration, content rating, and the privacy policy URL.
-- **Food data**: check whether Open Food Facts data is saved into our own food catalog. If it is, its share-alike
-  licence (ODbL) applies to that part.
+- **Food data**: checked 2026-12-29. Foods found on Open Food Facts are saved in a household's own list, marked with where they
+  came from and credited. For a lawyer: whether that part has to be offered under its licence (ODbL).
+- **Also for a lawyer**: a minimum age, a diary kept for a child, and the place stored inside photos.
 
 ## 6. Paid features: photo scanning
 
@@ -184,7 +88,7 @@ What was checked (2026-12-17), and what's left:
 > filling out recipes/what it is, etc. since that has an actual cost to run).
 
 - **Free**: everything that runs on the phone or costs nothing: receipts, nutrition labels, barcode scanning
-  (new: on-phone scanner + Open Food Facts), recipes, diary, lists.
+  (built 2026-12-29: read on the phone, looked up at Open Food Facts), recipes, diary, lists.
 - **Paid**: AI photo scanning (meal and grocery photos), later recipe-from-photo / recipe-from-link import.
 - Every user gets a few free scans a month (5–10) so they find out the feature exists. Counts and limits live on
   the server, per account, never on the phone.
@@ -265,17 +169,8 @@ Decided (2026-12-17): this is a rule for every feature, not a one-off. Build it 
 
 ## 9. Short, simple cooking instructions
 
-> We need to simplify the cooking instructions for all meals before committing them to our cooking list. For example
-> see attached, it's entirely too much text.
+**Done 2026-12-29**: at most 25 words a step, also on import and paste; the editor marks a longer one. The long recipes
+were rewritten. Left:
 
-- Every recipe's steps get simplified: the ones already saved, and new ones before they're saved to the list
-  (imports included).
-- Seen on a phone in cook mode (a sandwich recipe, 6 steps): step 1 is about 90 words and step 4 about 100, so the
-  text fills the screen and pushes the timer button and **You'll need** to the bottom or off it.
-- Aim: short plain steps, one action or a few per step, readable at a glance. Keep what matters for cooking
-  (temperatures, times, amounts, doneness cues, so timers still work) and drop the explaining.
-- Same screen: an ingredient line reads "(not thick cut, SEE NOTES)". Drop leftovers like that from ingredients too.
-- To decide: a length limit per step, how existing recipes get rewritten (they live only in the PC's database;
-  an on-PC script first, paid AI only as a last resort), whether someone checks each one
-  before it's saved, and whether the original wording is kept.
-- Goes with item 5 (starter library text in our own words): rewrite once for both.
+- Some desserts and drinks have a chill or cooling step without a time, and a few recipes and beers have no saved times.
+
