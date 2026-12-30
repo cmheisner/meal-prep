@@ -212,7 +212,7 @@ returns the old rows for undo. The kitchen is used once, by Made it, whoever ate
 Who ate it: Made it on a meal that is cooked (not on a leftover, a drink, an every-day meal or a plain note: those keep `POST /api/plan/{id}/made` and `/api/recipes/{id}/made`, one tap) goes through
 `GET /api/made/who` (who is here, what each starts at: the cook 1, others what they had last time, or what is in their diary that day already) and `POST /api/made`, one transaction: `_consume` for the whole
 recipe; a diary entry for the cook (this time's changes) and for each person without the app (their usual changes, else this time's skips and swaps); a `made_offer` for people with the app, who log it
-themselves; one kitchen meal row with the leftovers, or none. Guests are only counted in the app, nothing is kept. `servings` with a `plan_id` = made another number than was planned. Who has the app is looked up then, not taken from the request.
+themselves; one kitchen meal row with the leftovers, or none. Guests are only counted in the app, nothing is stored about them. What Keep some put in the kitchen that day before Made it (`kept`, `_kept_already`) isn't left over again. `servings` with a `plan_id` = made another number than was planned. Who has the app is looked up then, not taken from the request.
 - `key` comes from the app, one per Made it: the same key again gives the first answer (`again`) and does nothing. A plan row that is made already answers `already`.
 - Day: the plan's, but never a later one than today; the app's today otherwise.
 - `made.did` = the rows it wrote with a hash of each. `POST /api/made/undo {undo: {made: id}}`, only for the one who tapped it and for `MADE_DAYS`: takes back what is still as it was; what somebody changed since stays, and

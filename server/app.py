@@ -4351,20 +4351,36 @@ def _cooked(con, plan_id, recipe_id, servings) -> tuple[Optional[dict], dict, fl
     return p, r, _amount(servings or p and p["servings"] or r["servings"] or 1)
 
 
+def _kept_already(con, rid: int) -> float:
+    """Servings of this recipe put in the kitchen today as a meal ("Keep some") that no Made it has counted yet: they are
+    part of what was made just now. A container counts as one."""
+    since, own = min(date.today().isoformat(), (datetime.now() - timedelta(hours=6)).isoformat(timespec="seconds")), set()
+    for m in rows(con.execute("SELECT created_at, did FROM made WHERE household_id=? AND recipe_id=? AND undone_at IS NULL", (hh(), rid))):
+        since = max(since, m["created_at"])
+        own.add(((parseJSON(m["did"]) or {}).get("left") or {}).get("id"))
+    n = 0.0
+    for f in rows(con.execute("SELECT id, qty FROM fridge WHERE household_id=? AND meal=1 AND recipe_id=? AND purchased_at>?",
+                              (kh(), rid, since))):
+        t = _term(f["qty"]) if f["id"] not in own else None
+        n += t["amt"] / t["f"] if t and t["key"] not in ("wt", "vol") else 0
+    return round(n, 2)
+
+
 @app.get("/api/made/who", dependencies=auth,
          summary="For the Who ate it sheet: the household, the asking person first, with the servings each starts at")
 def made_who(request: Request, plan_id: Optional[int] = None, recipe_id: Optional[int] = None,
              servings: Optional[float] = None, day: str = ""):
     """The cook starts at 1; the others at what they had last time, 1 when that isn't known or they keep their diary to
     themselves; nobody at more than what is left of it. logged = the servings of it in their diary that day already: they start
-    at those, and the app sends only what comes on top."""
+    at those, and the app sends only what comes on top. kept = what is in the kitchen already (_kept_already): not left again."""
     me, out = _require_me(request), []
     with db_snap() as con:
         p, r, made = _cooked(con, plan_id, recipe_id, servings)
         if p and p["made_at"]:
             return {"already": True}
         day = min(_iso_day(day), p["date"][:10]) if p else _iso_day(day)
-        seen, left = set(_visible(con, "diary")), made
+        kept = _kept_already(con, r["id"])
+        seen, left = set(_visible(con, "diary")), max(0, round(made - kept, 2))
         for q in rows(con.execute("SELECT id, name, account_id FROM profiles WHERE household_id=? ORDER BY id<>?, id", (hh(), me))):
             last, logged = None, 0
             if q["id"] in seen:
@@ -4377,7 +4393,7 @@ def made_who(request: Request, plan_id: Optional[int] = None, recipe_id: Optiona
             left = round(left - n, 2)
             out.append({"id": q["id"], "name": q["name"], "me": q["id"] == me, "app": q["account_id"] is not None,
                         "servings": n, "logged": logged})
-    return {"title": r["title"], "servings": made, "date": day, "people": out}
+    return {"title": r["title"], "servings": made, "date": day, "kept": kept, "people": out}
 
 
 def _log_made(con, pid: int, day: str, slot: str, r: dict, n: float, mods) -> int:

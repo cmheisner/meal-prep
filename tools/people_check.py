@@ -503,6 +503,32 @@ def undo_spares(s, w):
             change(s, "DELETE FROM diary WHERE id=?", e["id"])
 
 
+def kept_some(s, w):
+    print("Put in the kitchen before Made it (Keep some)", flush=True)
+    a, b, c, rid = w["a"], w["b"], w["c"], w["stew"]
+    ann = me(s, a)
+    ask = lambda n=6: (lambda r: (r["kept"], [p["servings"] for p in r["people"]][:1], sum(p["servings"] for p in r["people"])))(
+        s.ok("GET", f"/api/made/who?recipe_id={rid}&servings={n}", tok=a))
+    keep = lambda qty: s.ok("POST", "/api/fridge", {"name": "Zz stew", "qty": qty, "meal": True, "recipe_id": rid, "location": "freezer"}, a)["id"]
+    qty = lambda: sorted(f["qty"] for f in s.ok("GET", "/api/fridge", tok=a) if f["name"] == "Zz stew")
+    for e in entries(s, a, ann):
+        if e["recipe_id"] == rid:
+            s.ok("DELETE", f"/api/diary/{e['id']}", tok=a)
+    old = keep("2 servings")
+    change(s, "UPDATE fridge SET purchased_at='2026-01-02T12:00:00' WHERE id=?", old)
+    same("leftovers of another day aren't of this one", ask()[:2], (0, [1]))
+    keep("3 containers")
+    same("three containers of it are", ask()[:2], (3, [1]))
+    same("nobody starts at more than what is left", (ask(3.5)[2], ask(3)[2], ask(1)[2]), (0.5, 0, 0))
+    r = s.ok("POST", "/api/made", {"key": "kept-some-1", "recipe_id": rid, "servings": 6, "date": TODAY, "who": [{"id": ann, "servings": 1}], "leftovers": {"servings": 2}}, a)
+    same("the next time it is made they are counted already", (ask()[0], qty()), (0, ["2 servings", "2 servings", "3 containers"]))
+    s.ok("POST", "/api/made/undo", {"undo": {"made": r["id"]}}, a)
+    same("Undo takes its own leftovers, not the others", (ask()[0], qty()), (3, ["2 servings", "3 containers"]))
+    for f in s.ok("GET", "/api/fridge", tok=a):
+        if f["name"] == "Zz stew":
+            s.ok("DELETE", f"/api/fridge/{f['id']}", tok=a)
+
+
 def planned(s, w):
     print("Made it on a planned meal", flush=True)
     a, b, c, rid = w["a"], w["b"], w["c"], w["stew"]
@@ -596,7 +622,7 @@ def run(s):
         {"item": "zzbeef", "qty": "1 1/2", "unit": "lb"}, {"item": "zzonion", "qty": "12", "unit": "oz"}, {"item": "zzsalt", "qty": "1", "unit": "tsp"}]}, w["a"])["id"]
     w["soup"] = s.ok("POST", "/api/recipes", {"title": "Zz soup", "servings": 2, "ingredients": [{"item": "zzleek", "qty": "1", "unit": ""}]}, w["a"])["id"]
     w["zrecipe"] = s.ok("POST", "/api/recipes", {"title": "Zz egg", "servings": 1, "ingredients": [{"item": "egg", "qty": "1", "unit": ""}]}, w["z"])["id"]
-    for part in (people, rights, invites, claim, who_ate, undo_spares, planned, running_low, alone):
+    for part in (people, rights, invites, claim, who_ate, undo_spares, kept_some, planned, running_low, alone):
         part(s, w)
 
 

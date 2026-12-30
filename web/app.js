@@ -4362,19 +4362,19 @@ const madeKeys = {}; // one key per Made it, kept until the PC answers: tried ag
 async function whoAte(q, { slot = '', more = {}, from = null } = {}) {
   const w = await api(`/api/made/who?${new URLSearchParams({ ...q, day: todayISO() })}`, { nocache: true });
   if (w.already) { if (from) from.close(); toast('Already marked as made'); return render(); }
-  const made = w.servings, alone = w.people.length < 2, r2 = (v) => Math.round(v * 100) / 100;
+  const made = w.servings, had0 = w.kept || 0, alone = w.people.length < 2, r2 = (v) => Math.round(v * 100) / 100;
   const what = JSON.stringify([q, w.date]), key = madeKeys[what] ||= [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, '0')).join('');
   const n = Object.fromEntries(w.people.map((p) => [p.id, p.servings])), had = Object.fromEntries(w.people.map((p) => [p.id, p.logged || 0]));
   const more1 = (id) => Math.max(0, r2(n[id] - had[id])); // what isn't in their diary yet
   let guests = 0, kept = null, loc = 'fridge', stored = ''; // kept: the leftovers, once changed by hand
   const eaten = () => Object.values(n).reduce((a, b) => a + b, 0) + guests;
-  const left = () => kept ?? Math.max(0, r2(made - eaten()));
+  const left = () => kept ?? Math.max(0, r2(made - had0 - eaten())); // had0: put in the kitchen with Keep some already
   const send = async (leftovers = {}) => {
     const a = await POST('/api/made', { key, ...q, ...more, date: todayISO(), slot, who: w.people.map((p) => ({ id: p.id, servings: more1(p.id) })), guests, leftovers });
     delete madeKeys[what];
     return a;
   };
-  if (alone && made <= 1) { const a = await send(); if (from) from.close(); madeSaid(a); return render(); }
+  if (alone && made <= 1 && !had0) { const a = await send(); if (from) from.close(); madeSaid(a); return render(); }
   const row = (k, name, sub) => `<div class="whorow" data-w="${k}"><div class="grow"><b>${esc(name)}</b><div class="sub">${sub}</div></div><div class="stepper"><button type="button" data-d="-1" aria-label="Less for ${esc(name)}">−</button>${stepInp(`wa-${k}`, `Servings, ${esc(name)}`)}<button type="button" data-d="1" aria-label="More for ${esc(name)}">+</button></div></div>`;
   const under = (p) => { // what the number does: in whose diary it goes, or has gone already
     const to = p.me ? 'your diary' : p.app ? 'their diary' : `${esc(p.name)}'s diary`, x = more1(p.id);
@@ -4384,7 +4384,7 @@ async function whoAte(q, { slot = '', more = {}, from = null } = {}) {
   const s = sheet(`<h2>Who ate it?</h2><p class="muted whotop">${esc(w.title)} · ${numText(made)} serving${made === 1 ? '' : 's'}${slot ? ` · ${esc(slot)}` : ''}${w.date !== todayISO() ? ` · ${fmtDay(w.date)}` : ''}</p>
     <div class="who">${w.people.map((p) => row(p.id, p.me ? 'You' : p.name, under(p))).join('')}${alone ? '' : row('g', 'Guests', 'Only counted')}</div>
     ${alone ? `<div style="margin-top:8px"><button type="button" class="btn sm" id="wa-g">${icon('plus')}Guests</button></div>` : ''}
-    <div class="who" id="wa-lo">${row('l', 'Leftovers', 'Go in your kitchen')}</div>
+    <div class="who" id="wa-lo">${row('l', 'Leftovers', had0 ? `${numText(had0)} kept already` : 'Go in your kitchen')}</div>
     <div class="stack" id="wa-kit"><div class="seg" id="wa-loc">${[['fridge', 'Fridge'], ['freezer', 'Freezer']].map(([k, l]) => `<button type="button" data-l="${k}">${l}</button>`).join('')}</div>
       <details class="mods"><summary><span class="grow"><b>How is it put away?</b> <span class="muted">(optional)</span></span>${icon('down')}</summary><div class="stack"><div class="seg wrap" id="wa-st">${Reheat.STORED.map(([k, l]) => `<button type="button" data-st="${k}">${l}</button>`).join('')}</div>
         <label class="f"><span>Description</span><input type="text" id="wa-d" placeholder="e.g. with a little sauce, no pasta"></label></div></details></div>
@@ -4398,7 +4398,7 @@ async function whoAte(q, { slot = '', more = {}, from = null } = {}) {
     box.onclick = (e) => { const b = e.target.closest('[data-d]'); if (!b) return; const v = get(k); // to the next half: 1.33 goes to 1½ or 1
       set(k, b.dataset.d > 0 ? Math.floor(v * 2 + 1.001) / 2 : Math.ceil(v * 2 - 1.001) / 2); shows[k](); }; };
   const upd = (typing) => {
-    const all = r2(eaten() + left());
+    const all = r2(eaten() + left() + had0);
     if (typing !== 'l' && shows.l) shows.l();
     $('#wa-kit', el).hidden = $('#wa-plan', el).hidden = !left();
     $('#wa-say', el).hidden = all <= made + 0.01;

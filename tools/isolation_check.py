@@ -270,6 +270,36 @@ def check_housemate(tag, A, rid, leaks):
     leaks.extend(f"a housemate changed Cat's {p}: {was[p]} -> {now[p]}" for p in pages if was[p] != now[p])
 
 
+def check_planned(M, B, rid, leaks):
+    """What is on a household's plan it may read, so B tries to get A's private recipe on theirs by every way there is."""
+    box = {"name": "zzbox", "qty": "3 servings", "meal": True, "location": "fridge", "recipe_id": rid}
+    s, r = call("POST", "/api/plan", {"date": "2026-01-08", "slot": "Lunch", "note": "zzown"}, tok=B)
+    if s != 200:
+        sys.exit(f"setup: B's own planned meal failed ({s}): {r[:150]}")
+    day = {"date": "2026-01-08", "slot": "Dinner"}
+    tries = [("PUT", f"/api/plan/{js(r)['id']}", {"recipe_id": rid}), ("POST", "/api/plan", {**day, "recipe_id": rid, "repeat": "daily"}),
+             ("POST", "/api/made", {"key": "b-tries-to-cook-it", "recipe_id": rid, "leftovers": {"servings": 2}}),
+             ("GET", f"/api/made/who?recipe_id={rid}", None), ("POST", "/api/diary", {**day, "recipe_id": rid})]
+    for m, p, b in tries:
+        s, r = call(m, p, b, tok=B)
+        if s < 400 or s >= 500:
+            leaks.append(f"{m} {p} with A's private recipe: {s}")
+    # as leftovers in B's kitchen that say they are of A's recipe (added, or put back with either Undo), then planned
+    call("POST", "/api/fridge", box, tok=B)
+    call("POST", "/api/made/undo", {"undo": {"fridge": [{"id": 990001, **box}]}}, tok=B)
+    call("POST", "/api/fridge/batch", {"action": "restore", "rows": [{"id": 990002, **box}]}, tok=B)
+    boxes = [f for f in js(call("GET", "/api/fridge", tok=B)[1]) if f["name"] == "zzbox"]
+    if len(boxes) != 3:
+        leaks.append(f"setup: B should have three meals to plan, not {len(boxes)}")
+    for f in boxes:
+        for b in ({}, {"recipe_id": rid}):
+            call("POST", "/api/plan", {**day, "leftover_id": f["id"], "servings": 1, **b}, tok=B)
+    for p in ("/api/plan?start=2026-01-01&end=2026-01-31", "/api/fridge", "/api/recipes", f"/api/recipes/{rid}"):
+        s, r = call("GET", p, tok=B)
+        if M.lower() in r.lower() or p.endswith(f"/{rid}") and s != 404:
+            leaks.append(f"GET {p} shows B A's private recipe once B has tried to plan it ({s})")
+
+
 def check():
     tag = uuid.uuid4().hex[:6]
     M = "ZZA" + tag  # A's marker
@@ -422,6 +452,7 @@ def check():
     for p in before:
         if before[p] != after[p]:
             leaks.append(f"B changed A's {p}")
+    check_planned(M, B, ids["rid"], leaks)
     s, r = call("PUT", f"/api/foods/{ids['foodid']}", {"name": M + " food (edited by B)"}, tok=B)
     if s == 200:
         leaks.append("PUT /api/foods/{fid}: B edited a food A added")

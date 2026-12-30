@@ -11,7 +11,7 @@
 - People with the app get the meal on top of **Food**: "Ann made chili today", one tap to log. It is gone once it's logged, dismissed, or the next morning.
 - Alone and one serving made: no question, it goes straight in your diary. Drinks, leftovers and every-day meals stay one tap.
 - **Undo** takes back all of it: diary, kitchen, leftovers, plan and list. What somebody changed since stays, and it says so.
-- Leftovers can be half servings now. A Made it that is sent twice counts once.
+- Leftovers can be half servings now. What you put away with **Keep some** just before is counted ("3 kept already"), so it isn't in the kitchen twice. A Made it that is sent twice counts once.
 - Fixed: when a recipe left the starter library, a household that had it as an every-day meal couldn't open its plan or kitchen. What is on your plan stays readable for you.
 - Meal photos are as private as the diary they are in, also for someone who has the picture's address.
 - Tools: `people_check.py` is new; `isolation_check.py` also checks what people in one household can see of each other.
