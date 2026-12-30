@@ -7,8 +7,8 @@
   server at `/app/`. Use relative paths only. No build step.
 - The server runs on the user's Windows PC (scheduled tasks `MealPrepAPI`, `MealPrepTunnel`,
   `MealPrepBackup`). After a server change, tell the user to `git pull` and restart `MealPrepAPI`.
-- Local test: `MEALPREP_DATA_DIR=<scratch> API_KEY=x python3 -m uvicorn server.app:app --port 8771`,
-  then open http://localhost:8771/app/#setup=<base64 of {"key":"x","base":"http://localhost:8771"}>.
+- Local test: `venv\Scripts\python.exe tools\scratch_server.py <scratch folder> [port, default 8771]` starts a throwaway
+  server with a made-up owner and prints the address, email and password to sign in with.
   Never test on 8770: the live API and the tunnel use it. Stop only the test server's own process.
 
 ## UI style rules

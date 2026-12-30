@@ -16,8 +16,8 @@ on the PC and it does sections 1 and 2 for you.
    ```powershell
    powershell -ExecutionPolicy Bypass -File scripts\windows\install.ps1
    ```
-   It creates a `venv`, installs the Python packages and cloudflared, creates `.env` with a random `API_KEY`, and opens
-   it in Notepad. Fill in `GIST_ID`, `GITHUB_TOKEN` and `DEFAULT_PROFILES` (e.g. `Alex:female,Jordan:male`).
+   It creates a `venv`, installs the Python packages and cloudflared, creates `.env` and opens it in Notepad. Fill in
+   `GIST_ID`, `GITHUB_TOKEN`, `OPERATOR_EMAILS` (the email you will sign in with) and `ADMIN_PIN` (a PIN only you know).
    Then it installs cloudflared and rclone, and registers and starts the `MealPrepAPI`,
    `MealPrepTunnel` and `MealPrepBackup` tasks.
 5. Google Drive backup (rclone, the same method as the emusync repo; no Drive for desktop needed):
@@ -31,6 +31,19 @@ on the PC and it does sections 1 and 2 for you.
 6. Check: http://localhost:8770/app/ opens the site straight from the PC, and `data\tunnel.log`
    shows `published https://....trycloudflare.com to gist` within about 30 seconds.
 
+## 1b. Your account (once)
+
+The first account is the owner's. Until it exists nobody else can make one.
+
+1. On the PC open http://localhost:8770/app/, tap **New account**, and use the email you put in `OPERATOR_EMAILS`.
+2. Type your name and tap **Start my household**. It asks for a 6-digit code, to be sure the address is yours. With a mail
+   service (2c) it is in your email; without one it is the last line of `data\mail.log`.
+3. On your phone: open `https://cmheisner.github.io/meal-prep/`, tap **Set up by hand**, paste the gist link
+   (`https://gist.github.com/<you>/<id>`), save, and sign in.
+4. Sign the PC's own tools in (recipe import, nutrition audit). It asks for your email and password and keeps only a
+   sign-in, which you can end under Settings → You → Devices:
+   `venv\Scripts\python.exe tools\sign_in.py`
+
 ## 2. Import the recipe sheet (once)
 
 In Google Sheets open "Meal Prep, Juicin'! Blendin' + Food Recipes" → File → Download →
@@ -41,9 +54,8 @@ venv\Scripts\python importer\import_sheet.py "$HOME\Downloads\Meal Prep, Juicin'
 venv\Scripts\python importer\import_sheet.py "$HOME\Downloads\Meal Prep, Juicin'! Blendin' + Food Recipes.xlsx" --api http://localhost:8770
 ```
 
-The first command only previews into `data\seed.json`. The second signs in with `API_KEY` from `.env`; once the old key is
-turned off, run `venv\Scripts\python.exe tools\sign_in.py` once before it. Running the import again skips recipes
-that already exist. The "my dimensions" tab is skipped.
+The first command only previews into `data\seed.json`. The second uses the sign-in from 1b, step 4.
+Running the import again skips recipes that already exist. The "my dimensions" tab is skipped.
 
 ## 2b. Photo scanning (optional)
 
@@ -110,41 +122,31 @@ To turn the search off again, empty the line and restart.
 
 ## 3. Phones and other computers
 
-1. On a device that's already connected: Settings → **Invite someone** → **Share invite link**
-   (or Copy). Send it privately; it contains the API key. For someone outside your household (say a tester), tick
-   **For someone outside your household** first: that link holds a one-time code instead of the key. They make an account
-   with it and pick **Start my own**. From an account (email sign-in) every invite link is a code link.
-2. The new person opens the link. It connects in the background and asks only for a name and
-   sex to make their profile (or lets them pick an existing one).
+1. On your phone (or on the website; not at `localhost`): Settings → **Invite someone** → **Share invite link**, or Copy.
+   Send it to one person. It holds a code that works once, for 7 days, and no password or key.
+2. They open the link, make an account with their own email, and choose: **Join a household** (yours: you share the
+   kitchen, grocery list and plan) or **Start my own**.
 3. Chrome menu → **Add to Home screen** makes it open like an app. If the link opened inside a chat
    app's own browser, open the site in Chrome and paste the link into **Got an invite link?**.
-4. By hand instead: open https://cmheisner.github.io/meal-prep/ → **Set up by hand**, paste the gist
-   link (`https://gist.github.com/cmheisner/<id>`) and the API key.
+4. Your own other devices need no invite: do step 3 of 1b there.
 
-## 4. Turning off the old key (once everyone has an email sign-in)
+Invite links and devices from before 2026-12-29 used a household key or just a name. Those don't work any more: they open the
+sign-in page, which says so. Nothing of anyone's is lost.
 
-At first people sign in with a name and the household's key from the invite link (`API_KEY`). Anyone who has that key can get
-in, so it goes off once everyone in your household has moved over. Nobody loses anything: same diary, weights, kitchen, plan and recipes.
+## 4. When someone can't get in
 
-1. In `.env`: `OPERATOR_EMAILS=<the email you will sign in with>`, and email as in 2c. Restart MealPrepAPI.
-2. Each person, on their own phone: Settings → You → **Use an email sign-in**. You use the email from step 1. On their other
-   devices they then sign in with that email.
-3. You: Settings → You → **Confirm my email**. From then on your account is the owner's: shared foods, the starter library, households.
-4. On the PC, sign its tools in (nutrition audit, importer) with your account:
-   `venv\Scripts\python.exe tools\sign_in.py`
-5. Ask whether it is safe. This only reads, and says YES or what is still missing:
-   `venv\Scripts\python.exe tools\legacy_check.py`
-   (someone in your household who never uses the app: add `--without-app 1`).
-6. It says YES: put `LEGACY_AUTH=0` in `.env` and restart MealPrepAPI.
+1. **Forgot your password?** on the sign-in page sends a 6-digit code to the account's email. Without a mail service, or when the
+   mail doesn't arrive, look in `data\mail.log` on the PC: without `SMTP_HOST` the code is there, with it the reason it wasn't sent.
+2. If mail doesn't work at all, set a new password on the PC itself. This works for any account, also yours:
+   ```powershell
+   venv\Scripts\python.exe tools\set_password.py you@example.com
+   ```
+   It asks for the new password twice, doesn't show it, and signs that account out everywhere. If it was yours, run
+   `tools\sign_in.py` again after it (1b, step 4).
+3. If you no longer have that mailbox: get in with step 2, then Settings → You → **Change email**. For your own account, put the
+   new address in `OPERATOR_EMAILS` too, restart MealPrepAPI, and confirm it in Settings → You.
 
-A device that still had the old sign-in now opens on the sign-in page and asks for the email. Old invite links stop working: send
-new ones from Settings → Invite someone. If somebody turns out to be locked out, set `LEGACY_AUTH=1`, restart, let them do step 2, and
-turn it off again.
-
-To rehearse it on a copy of your data first (a minute or two; the copy is deleted afterwards):
-`venv\Scripts\python.exe tools\legacy_off_check.py <an empty folder> --copy-of data\mealprep.db`
-
-## Day to day
+## Day to day## Day to day
 
 | Task | How |
 |---|---|
@@ -161,3 +163,4 @@ To rehearse it on a copy of your data first (a minute or two; the copy is delete
 | Copies you made by hand | `data\mealprep.pre-*.db` and `data\backups\pre-*` are never deleted by themselves. Delete the ones over 30 days old: they still hold what people deleted |
 | API docs | Off by default: put `API_DOCS=1` in `.env`, restart MealPrepAPI, open http://localhost:8770/docs |
 | Let anyone sign up without an invite | `SIGNUP=open` in `.env`, restart MealPrepAPI (default: an invite code is needed) |
+| Can't sign in | Section 4 above |

@@ -4,9 +4,9 @@
 
 - **Data stays on the home PC.** SQLite file plus a photos folder, nightly copies in Google Drive.
 - **The site is static on GitHub Pages**, so it costs nothing and needs no server of its own. The
-  repo is public (free Pages), so it must never contain data, the API key, or `.env`
+  repo is public (free Pages), so it must never contain data, keys, or `.env`
   (see `.gitignore`).
-- **Same remote-access pattern as SmartCamper:** FastAPI + `X-API-Key` + cloudflared quick tunnel
+- **Same remote-access pattern as SmartCamper:** FastAPI + cloudflared quick tunnel
   + tunnel URL published to a Gist. Tailscale was considered, but a page on github.io (HTTPS)
   can't call a plain `http://100.x` Tailscale address (browsers block mixed content), and every
   phone would need the Tailscale app.
@@ -22,17 +22,15 @@ badges stay right even when only the date moved. CORS allows `ALLOWED_ORIGINS` o
 New columns on existing tables go through `_add_column` (`CREATE TABLE IF NOT EXISTS` doesn't
 alter a live table).
 
-Households: `households` (id 1 = the owner's, authenticated by `API_KEY`; others by the SHA-256 of their own
-key). `require_key` (async, so the value reaches the endpoint's worker thread) maps the `X-API-Key` to a household
-and sets the `_HH` context var; `hh()` reads it and fails closed. `profiles`, `grocery`, `fridge`, `plan`, `notes`
+Households: `households` (id 1 = the owner's). `require_auth` (async, so the values reach the endpoint's worker thread; see
+Accounts) turns the sign-in into a household and sets the `_HH` context var; `hh()` reads it and fails closed. `profiles`, `grocery`, `fridge`, `plan`, `notes`
 and `recipes` carry `household_id` (`HH_TABLES`): `_insert` always stamps the request's household, `_update`
 only touches its rows, `_own()` returns 404 for another household's row. Diary and weights belong through the
 profile; `plan_use` through plan + fridge; `item_pref` and `recipe_fav` are keyed by household. Recipes are
 private to their household and its recipe-sharing group (`rgroup()`), except the starter library (`recipes.library`
 = 1), which everyone reads: `_rvis()` is the SQL for "may see", `_seen_recipe()` 404s any other (list, ideas,
 categories, opening, copy, plan, shop, made, diary, photos, scan matching). The owner's recipes became the library
-once (meta `recipe_library`); after that the owner (`_library_keeper()`: the operator account, or household 1 on the
-old key sign-in) ticks "In the starter library" on a recipe. `_own_recipe()` (409, not 403, which the app reads as a bad key) guards
+once (meta `recipe_library`); after that the owner (`_library_keeper()`: the operator's account) ticks "In the starter library" on a recipe. `_own_recipe()` (409) guards
 changes, `/copy` makes an editable copy. Photos: `household_id` NULL = found online, `shared` = 1 = its household shares
 it (`profile_id` = who). `_pvis()` is the SQL for "may see", used by every route that lists, serves or takes a photo id
 (`_seen_photo`): its household's own; food pictures that are found online or shared; and what belongs to a recipe the
@@ -45,12 +43,9 @@ and deleting one clears the diary row or step that showed it.
 Every picture is for something: `POST /api/photos` wants a visible recipe or an item (meal and step pictures are linked when
 saved), `PUT` moves one between recipes but never to none, and `_sweep_unlinked` (at start, then daily) deletes what
 nothing links to after a day, except household 1's and ones found online. See Item pictures and Photo votes. Household admin
-endpoints need household 1 plus `ADMIN_PIN`, except `POST /api/households/start`: any valid key, no PIN, makes a
-household (nothing shared) with its first person and returns its key (max 10 a day). `viewJoin` offers it to a new
-user as "Start my own": preselected after an ordinary invite (`mp.invite`), "Join" preselected for a household's own
-invite (`join` in the link) or a device already in one, no choice in an empty household. `mp.ownKey` lets the device
-get back to the household it started after an invite link is opened again.
-Sharing with the owner: `households.share_kitchen/share_grocery/share_recipes`. `require_key` also sets `_SCOPE`
+endpoints need the operator's account plus `ADMIN_PIN` (`_owner`); the first person of an added household gets an invite code
+(`household_add`, and `/api/households/{id}/invite` for a new one while nobody there has an account).
+Sharing with the owner: `households.share_kitchen/share_grocery/share_recipes`. `require_auth` also sets `_SCOPE`
 (`_scope_for`): `kh()` / `gh()` are 1 when the household shares its kitchen / grocery list, else `hh()`, and every
 fridge / grocery / `item_pref` query uses them (`_insert`/`_update`/`_own` pick the scope by table). So shared rows
 are stored as household 1's; plan, notes, people and diaries stay per household, and a shared kitchen shows every
@@ -70,8 +65,6 @@ else while it comes in, before anything is stored; for `/api/photos` and `/api/s
 because FastAPI reads a form to the end before the route's own check runs. Everything but an upload is limited to 4 MB.
 `/docs`, `/redoc` and `/openapi.json` are off unless `API_DOCS=1`; `/tunnel-url` answers only this PC and the home network
 (cloudflared also connects from this PC, so a request with its headers counts as remote).
-People sign in with name + password (`profiles.pass_hash`, PBKDF2; '' = not set, the first `/api/login` sets it;
-the owner's reset clears it). A sign-in creates a `sessions` row (token hash); the app sends `X-Person-Token`.
 `GET /api/diary` rows carry the recipe's `recipe_servings` and `serving_size`, so the app can say what "1 serving" is.
 What another person in the household may see follows their own switches (`profiles.share_diary`, `share_weight`,
 `share_profile`, all 0 until they turn one on in Settings → Privacy): `_need_visible` answers 409 for another's
@@ -81,30 +74,24 @@ targets unless they share them; `/api/export` keeps to `_visible`. The app's nam
 Water (`water_log`, one row per tap; `profiles.water_on`, off by default; `water_goal_oz`, NULL = by weight, `stats.water_oz`, else
 64) is nobody else's, whatever the switches say: `GET`/`POST /api/water` and `DELETE /api/water/{id}` only take the signed-in
 person (409 / 404), `_public` drops `WATER_COLS` for anyone else (a goal by weight would give the weight away), and the export has only your own.
-`_require_me(request, pid)` lets only that person write their diary, weights and profile (428 = sign in, which the
-app answers by forgetting the token and opening `#/join`; 409 = someone else's). Reading another person's diary in
-the household is allowed (view only) when they share it. In the app, `mp.profileId` + `mp.personToken` are the device's person;
-`profileId()` is null (→ `#/join`) without a token or if that person is gone. The name dropdown sets `viewPid` (memory
+`_require_me(request, pid)` lets only that person write their diary, weights and profile (409 = someone else's). Reading another person's diary in
+the household is allowed (view only) when they share it. In the app, `mp.profileId` + `mp.authToken` are the device's person;
+`profileId()` is null (→ `#/join`) without a sign-in or if that person is gone. The name dropdown sets `viewPid` (memory
 only): `viewedId()` is shown, logging always uses `profileId()`.
 
-Accounts (backlog 2, being built in steps; the household-key sign-in above works while `LEGACY_AUTH` is on; the app's
-side is under Web): `accounts` (email
-lowercased + PBKDF2 hash, 600,000 rounds; older hashes are redone at the next sign-in), `auth_sessions` (SHA-256 of a
+Accounts, the only way in: `accounts` (email lowercased + PBKDF2 hash, 600,000 rounds, `server/passwords.py`; older hashes are
+redone at the next sign-in), `auth_sessions` (SHA-256 of a
 random token sent as `Authorization: Bearer`, 180 days, slides once an hour), `auth_codes` (6-digit reset / email
 codes: 15 minutes, 5 tries, one per purpose), `rate_limits` (key + time: sign-up, sign-in, forgot, join, PIN and the
 limits per household; a table so several servers could share it) and `invites`. `profiles.account_id` (unique) says which account signs in as a
 person; NULL = a person without the app (item 1). `require_auth` (every data route, `auth`) resolves Bearer → account
-→ person → household into `_ACCT`/`_ME`/`_HH`; 401 = sign in, 412 `no_household` / `verify_email` = signed in but not
-ready (`require_account`, `auth_account`, is enough for the account and household-setup routes). Without a Bearer it
-falls back to the old `X-API-Key` while `LEGACY_AUTH` (`_household_for` fails closed: an empty `API_KEY` no longer
-means household 1). `_me`/`_require_me` use the account's person on the Bearer path. `/api/auth/*`: `signup`, `login`,
+→ person → household into `_ACCT`/`_ME`/`_HH` (and `_OPERATOR`); 401 = sign in, 412 `no_household` / `verify_email` = signed in but not
+ready (`require_account`, `auth_account`, is enough for the account and household-setup routes). `/api/auth/*`: `signup`, `login`,
 `logout`, `me`, `forgot` + `reset` (the code proves the mailbox, ends every session), `password`, `email`, `verify`,
-`sessions`, `logout-all`, and `link` (a person signed in the old way, with `X-Person-Token`, gets an account; their old
-sessions end and the household-name sign-in is refused for that person). Households: `POST /api/household` (start one),
+`sessions`, `logout-all`, `delete`. Households: `POST /api/household` (start one),
 `PUT` (rename), `/api/household/invites` (single-use 7-day codes, only the hash stored; with `profile_id` the joiner
 claims that person-without-the-app), `POST /api/invites/join`. Sign-up needs an invite (`SIGNUP=invite`, the default; `open` =
-anyone, needed for the very first account when `LEGACY_AUTH=0`): `POST /api/auth/signup` takes the same `code`, or, while `LEGACY_AUTH`, a household's
-`X-API-Key` instead. The code then belongs to that account (`invites.account_id`), so one code makes one account, and is
+anyone): `POST /api/auth/signup` takes the same `code`. The code then belongs to that account (`invites.account_id`), so one code makes one account, and is
 used up when they join that household or start their own; someone who stops in between signs in again and goes on
 (7 more days). A bad, used or expired code is always the same 404, counted per address. `/health` says `signup`, so
 the app knows whether to ask. Operators: accounts in `OPERATOR_EMAILS` **with a verified email** plus `ADMIN_PIN` (`_owner`);
@@ -112,23 +99,36 @@ the household list gives them no names, only counts and what is shared. Changing
 address (it proves nothing about the new one, which could be an operator's). Never call `_rate_*` or `db_quiet()` inside `db(True)`: both take `_lock`,
 which isn't reentrant.
 
+A new server: while there are no accounts, an address in `OPERATOR_EMAILS` signs up without a code (`_first_account`). While nobody in
+household 1 has an account, that person's "Start my own" is household 1, once the email is confirmed (412 `verify_email`; the app
+then asks for the code and comes back): a person already there with that name is claimed, with their diary.
+
+The way back in without mail: `tools/set_password.py <email>`, only on the PC (it opens the database itself). It ends that account's
+sign-ins and codes and never shows or logs the password.
+
+The sign-in from before accounts (a key per household in `X-API-Key`, a name with a password, `X-Person-Token`) was taken out on
+2026-12-29. What is left of it:
+- A request without a Bearer that still sends one of those headers gets 428 "The old sign-in is turned off. Sign in with your
+  email.", on every path that needs a sign-in (also ones that are gone), whatever the key. An app from before, still
+  open or cached, answers that by signing out and showing its email sign-in page. CORS still lets the two headers through for this.
+- `_forget_old_sign_in` runs at every start: it empties `profiles.pass_hash` and `households.key_hash`, drops the `sessions` table and
+  checkpoints the WAL, so no unused secret stays in the file, also after an old backup is put back. The two empty columns stay
+  in databases that had them; new ones don't get them.
+- `API_KEY`, `LEGACY_AUTH` and `DEFAULT_PROFILES` in an old `.env` are not read.
+
+The PC's own tools use `tools/sign_in.py`: a normal account sign-in kept in `data/tool-sign-in.json` per server
+address, with `headers()` for scripts.
+
 Mail (`server/mailer.py`): SMTP if `SMTP_HOST`, sent from a thread so a slow or broken mail server never holds up or fails
 a request; else the message goes to `data/mail.log`, where lines are dropped after 7 days. TLS is always checked against the
 server's name (`ssl.create_default_context()`), and a password is never sent without it. One more try after a passing
 problem; what still fails is logged with the reason and a shortened address, never the code. `python server/mailer.py
 you@example.com` sends a test and says in plain words what is wrong.
 
-Turning the old sign-in off (`LEGACY_AUTH=0`): any `X-API-Key` then gets 428 "The old sign-in is turned off...", right or
-wrong, which the app (also one from before this) answers with its email sign-in page; nothing about anyone's data changes, and setting it
-back to 1 brings the old way back. An added household gets a single-use invite code instead of a key (`_code_only`), and
-`POST /api/households/{id}/key` too, while nobody in it has an account. `tools/legacy_check.py` says whether it is safe yet
-(read-only). The PC's own tools use `tools/sign_in.py`: a normal account sign-in kept in `data/tool-sign-in.json` per server
-address, with `headers()` for scripts (else `API_KEY` while the old way is on).
-
 Deleting an account ("deleting an account" in `app.py`): `GET /api/auth/delete` says what would go (`_leaving`),
 `POST /api/auth/delete {password, erase_household}` does it, all rows in one transaction and the files after it commits.
 `erase_household` is what the person was shown; if that isn't true any more the answer is 409 and nothing happens.
-- *Someone else in the household can still sign in* (has an account, or could still use the household's key): the person goes (`_erase_person`: profile,
+- *Someone else in the household can still sign in* (has an account): the person goes (`_erase_person`: profile,
   diary, weights, usual changes and what they always use, votes, meal photos and loose photos, unused invites they made), the household keeps its
   kitchen, lists, plan, notes, foods and recipes. Their recipe, step and food photos stay with `profile_id` cleared; ones shared
   with everyone are unshared and leave the covers of library recipes and other households' copies.
@@ -352,8 +352,7 @@ upstream) because the app treats 502/503 as "PC offline".
 Scanning is opt-in per device: `scan_devices` holds a label, the SHA-256 of a random token and the person who uses it
 (`profile_id`, filled in when the device next asks for its status), so it goes when they delete their account.
 `POST /api/scan/devices` (needs `ADMIN_PIN` from `.env`) makes one; the app keeps it in
-`mp.scanToken` and sends it as `X-Scan-Token`. `/api/scan` returns 401 without a known token (not 403,
-which the app reads as a wrong API key), and the app then forgets the token and hides the buttons.
+`mp.scanToken` and sends it as `X-Scan-Token`. `/api/scan` returns 401 without a known token, and the app then forgets the token and hides the buttons.
 An invite link can carry a `scan` token. PIN guesses: 1 s delay, lockout after 5 wrong in 10 min. `SCAN_MODEL` in `.env` overrides the model.
 
 Receipt import (`web/receipt.js`, + → Receipt): no AI. Tesseract.js (loaded from jsDelivr on
@@ -712,28 +711,26 @@ The app promises that deleted things leave the backups after about 30 days, so n
 
 Single `app.js` (plus `receipt.js`, `varieties.js`, `recipeparse.js`, `reheat.js`), hash routes (`#/diary` = home: the Food diary, which took over the old Today page; `#/diary/2026-12-10` for another day; the 30-day calorie chart is on Health (`last30`); old `#/today` links redirect; `#/recipes`, `#/recipe/12`, `#/recipe/12/edit`,
 `#/grocery`, `#/plan`, `#/health`, `#/photos`, `#/notes`, `#/settings`).
-Settings in `localStorage` (`mp.*`). Invite links (`#setup=<base64url {gist,key,base}>`, made in
-Settings → Invite someone) store the connection and open `#/join`, where the person creates or
-picks a profile; any connected device with no `mp.profileId` is sent there once.
-Sign-in (accounts step 2): `mp.authToken` is an account's token; with it `rawFetch` sends
-`Authorization: Bearer` and no `X-API-Key` / `X-Person-Token`. `signedIn()` = an account token or the old
-`mp.personToken`; the router sends a device with neither to `#/join`. `viewJoin` asks `GET /api/auth/me`
-(`accountState`: 404 = a server from before accounts → only the old name form, `joinLegacy`): signed in with a
+Settings in `localStorage` (`mp.*`). Invite links (`#setup=<base64url {gist,base,code}>`, `inviteURL`, made in
+Settings → Invite someone) store the connection and open `#/join`; `code` is a new single-use code from `POST /api/household/invites`.
+`takeInvite` reads one at the start and on `hashchange` (a link opened in an open page), and takes it out of the address.
+A link without a code only connects a device (docs/setup.md); on a device that is signed in it does nothing.
+Sign-in: `mp.authToken` is the account's token, sent by `rawFetch` as `Authorization: Bearer`. `signedIn()` = there is one; the
+router sends a device without it to `#/join`. `viewJoin` asks `GET /api/auth/me` (`whoAmI`): signed in with a
 person → in; signed in with none → `joinHousehold` (invite code, or start one); else `joinAccount` (Sign in / New
-account, Forgot password by emailed code), with "Sign in with my name" (`mp.legacyJoin`) while the device has a
-household key the PC still takes (`keyOff`: it answered 428). A 401 "Sign in…" on the Bearer path, or a 428, signs the device
-out (`noSignOut` skips the 401); a 412 sends it to `#/join` (no household, or `verify_email` → `joinVerify`, where a mistyped
+account, Forgot password by emailed code). A 401 "Sign in…" signs the device
+out (`noSignOut` skips that); a 412 sends it to `#/join` (no household, or `verify_email` → `joinVerify`, where a mistyped
 email can be changed). Signing out also drops the cached answers (`dropCopies`). `deleteAccountSheet` (Settings → You, the join pages) shows the server's
 preview, then `forgetDevice` clears everything but the connection and the theme and reloads on `#/join`; the person's
-other devices sign out at their next request. Settings → You: an account's email (confirm), password,
-email change and Devices (`/api/auth/sessions`); a person on the old sign-in gets "Use an email sign-in"
-(`/api/auth/link`). From an account, an invite link carries a new single-use code (`code`, from
-`POST /api/household/invites`) and no key; opening it stores `mp.inviteCode`, which fills in the New account form's Invite code
-(`joinAccount`; shown when the server asks for one and the device has no household key) and `joinHousehold`, where the person
-picks Join or Start my own. On the old sign-in the link carries the household's key, unless **For someone outside your
-household** is ticked: then it is a code link too. GET responses are cached in `localStorage` so the last copy
+other devices sign out at their next request. Settings → You: the account's email (confirm), password,
+email change and Devices (`/api/auth/sessions`). Opening an invite link stores `mp.inviteCode`, which fills in the New account form's Invite code
+(`joinAccount`; shown when the server asks for one) and `joinHousehold`, where the person
+picks Join or Start my own.
+From before accounts: `forgetOldSignIn` runs at the start and removes a saved household key and person token. A device that had no
+account signs out with it, and `mp.oldSignIn` ('device', or 'link' for an old invite link with a key) makes the sign-in page say
+why, until someone signs in there or opens a link with a code. GET responses are cached in `localStorage` so the last copy
 shows when the PC is off. On a network failure the app re-reads the Gist (GitHub API, not the CDN
-raw URL, which caches for minutes) and retries once. Photos are fetched with the key and shown as
+raw URL, which caches for minutes) and retries once. Photos are fetched with the sign-in and shown as
 blob URLs. Ingredient quantities scale by parsing numbers/fractions in the qty text.
 
 Bottom bar (`TABS`: Diary, Recipes, Plan, the round +, Grocery, Kitchen, More) under 900 px, sidebar above with Add on top (each page has its own colour, `.nav-<route>` sets `--nc`). The + and Add open `addMenu()`, the one place for Snap, Receipt and Ready-made meal (My kitchen has no buttons of its own for them); `addBadge(n)` puts a count on them.
@@ -791,11 +788,12 @@ Run them with an empty scratch folder after a change in their area; each prints 
   counts, which milk in the kitchen is used, and which food an ingredient is matched to. `usda_sample.json` has the USDA foods it needs.
 - `swap_rules_check.py` (no server) and `swaps_check.js` (Node): made-up recipes for where swaps are offered, amounts, and the notes on steps.
 - `recipeparse_check.js` (Node, no server): splitting long steps without losing a word or number, cleaning ingredient lines, and a pasted description.
-- `legacy_off_check.py`: the move to email sign-ins and `LEGACY_AUTH=0`; `--copy-of data\mealprep.db` rehearses it on a copy.
+- `sign_in_check.py`: a new server and its first account, claiming a person without the app, what requests with the old
+  headers get, the PC's tools, a database from before (cleared once, twice, and after an old backup is put back; nothing else
+  changes), `set_password.py`, and the operator's rights.
+- `isolation_check.py`: one household can't read or change another's private rows, foods, food pictures and private recipes'
+  pictures, its foods don't change a library recipe's calories, and sign-up needs an unused invite.
 
-`tools/isolation_check.py <scratch server> <its API_KEY> [<its data folder>]` checks that one household can't
-read or change another's private rows, foods, food pictures and private recipes' pictures, that its foods don't change a
-library recipe's calories, and that sign-up needs an unused invite (exit 1 on a leak). Run it on a fresh scratch data
-folder (sign-ups are rate limited) with `API_DOCS=1`, which it reads the routes from. What was run: every endpoint with `curl`, the sheet import twice (second run
+To try something by hand: `tools/scratch_server.py <scratch folder>` runs such a server and says how to sign in. What was run at the start: every endpoint with `curl`, the sheet import twice (second run
 adds nothing), `backup.py` restore check, and a jsdom run of every route plus scale → grocery,
 log-a-recipe and week → grocery flows with zero console errors.

@@ -23,9 +23,7 @@ $venvPy = Join-Path $root "venv\Scripts\python.exe"
 
 if (-not (Test-Path .env)) {
     Copy-Item .env.example .env
-    $key = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')  # 64 random hex chars
-    (Get-Content .env) -replace '^API_KEY=.*', "API_KEY=$key" | Set-Content .env
-    Write-Host "==> Created .env with a new API key. Edit it now: set GIST_ID, GITHUB_TOKEN (and GDRIVE_CLIENT_ID/SECRET for backups)." -ForegroundColor Yellow
+    Write-Host "==> Created .env. Edit it now: set GIST_ID, GITHUB_TOKEN, OPERATOR_EMAILS (the email you will sign in with), ADMIN_PIN (and GDRIVE_CLIENT_ID/SECRET for backups)." -ForegroundColor Yellow
     notepad .env
     Read-Host "Press Enter when .env is saved"
 }
@@ -71,4 +69,5 @@ Start-Sleep -Seconds 6
 try { Invoke-RestMethod http://localhost:8770/health | Out-Null; Write-Host "==> API is up: http://localhost:8770/app/" -ForegroundColor Green }
 catch { Write-Host "==> API did not answer yet; check Task Scheduler > MealPrepAPI" -ForegroundColor Yellow }
 Write-Host "Logs: data\server.log (API), data\tunnel.log (public URL appears within ~30s), data\backup.log"
+Write-Host "Next: make your account at http://localhost:8770/app/ (docs\setup.md, 1b)"
 Write-Host "Google Drive backup: fill GDRIVE_CLIENT_ID/SECRET in .env, then run scripts\windows\setup_drive.ps1"

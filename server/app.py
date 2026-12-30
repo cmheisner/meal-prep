@@ -6515,7 +6515,7 @@ def prices_stores(body: dict):
           summary="What's in this photo: groceries to stock, or a meal to log. Saves nothing; the app reviews first")
 async def scan_photo(request: Request, file: UploadFile = File(...), mode: str = Form("auto"), day: str = Form("")):
     dev = _scan_device(request.headers.get("X-Scan-Token"))
-    if not dev:  # 401, not 403: the app reads 403 as "wrong API key"
+    if not dev:
         raise HTTPException(401, "Photo scanning isn't turned on for this device. Ask the owner to turn it on.")
     media = file.content_type or ""
     if media not in ("image/jpeg", "image/png", "image/webp", "image/gif"):

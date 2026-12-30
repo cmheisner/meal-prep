@@ -11,7 +11,7 @@ meal plan, a food diary per person, calorie and portion targets, and photos.
   checked off on one phone disappears on the other.
 - **Reaching the PC from anywhere:** same setup as SmartCamper. A cloudflared quick tunnel
   gives the PC a public HTTPS address, the PC writes that address into a GitHub Gist, and the
-  site reads the Gist whenever the address stops working. Every request carries an API key.
+  site reads the Gist whenever the address stops working. People sign in with an email and a password.
 
 ```
 Phone / PC browser  ──HTTPS──>  https://<random>.trycloudflare.com  ──>  PC: FastAPI :8770 ──> SQLite + photos
@@ -35,8 +35,8 @@ Phone / PC browser  ──HTTPS──>  https://<random>.trycloudflare.com  ─�
 
 PC setup is in [docs/setup.md](docs/setup.md). To have an agent do it all, paste
 [docs/pc-setup-agent-prompt.md](docs/pc-setup-agent-prompt.md) into Claude Code on the PC. Short version: clone on the PC, run
-`scripts\windows\install.ps1` as admin, fill in `.env`, import the recipe sheet, then open the
-site and paste the Gist link and API key into Settings.
+`scripts\windows\install.ps1` as admin, fill in `.env`, make your account, import the recipe sheet, then open the
+site on your phone, paste the Gist link under **Set up by hand** and sign in.
 
 ## Repo layout
 
