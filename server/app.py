@@ -5974,7 +5974,8 @@ def households_list(body: dict):
     _owner(body)
     with db() as con:
         return rows(con.execute("SELECT h.id, h.created_at, h.share_kitchen, h.share_grocery, h.share_recipes, "
-                                "(SELECT COUNT(*) FROM profiles p WHERE p.household_id=h.id) AS people "
+                                "(SELECT COUNT(*) FROM profiles p WHERE p.household_id=h.id) AS people, "
+                                "EXISTS(SELECT 1 FROM profiles p WHERE p.household_id=h.id AND p.account_id IS NOT NULL) AS has_account "
                                 "FROM households h ORDER BY h.id"))
 
 

@@ -155,7 +155,7 @@ main { padding: 16px 16px calc(var(--tabbar-h) + var(--plus-up) + 24px); max-wid
   cursor: pointer; font-weight: 500; text-decoration: none; white-space: nowrap;
 }
 .btn:hover { border-color: var(--ink-2); }
-.btn[hidden], .row[hidden] { display: none; }
+.btn[hidden], .linkbtn[hidden], .row[hidden] { display: none; }
 .btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 .btn.warm { background: var(--warm); color: #fff; border-color: var(--warm); }
 .btn.ghost { background: transparent; border-color: transparent; }

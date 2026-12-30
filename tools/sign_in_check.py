@@ -251,7 +251,7 @@ def operator(s):
     same("then they invite the others themselves", s.call("POST", f"/api/households/{h['id']}/invite", PIN, OWNER)[0], 409)
     row = next(x for x in s.ok("POST", "/api/households/list", PIN, OWNER) if x["id"] == h["id"])
     same("the list says what it shares and how many they are, and no names", (sorted(row), row["people"], row["share_grocery"]),
-         (["created_at", "id", "people", "share_grocery", "share_kitchen", "share_recipes"], 1, 1))
+         (["created_at", "has_account", "id", "people", "share_grocery", "share_kitchen", "share_recipes"], 1, 1))
 
 
 def pc_tools(s):

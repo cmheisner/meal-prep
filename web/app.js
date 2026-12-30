@@ -122,12 +122,9 @@ class ApiError extends Error { constructor(msg, status, network) { super(msg); t
 async function rawFetch(base, path, opts = {}) {
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), opts.timeout || 15000);
-  // An account's device sends its sign-in token (Authorization: Bearer); the server then ignores the household
-  // key, so it isn't sent. Devices still on the old household-key sign-in send the key and their person token.
   const bearer = S.get('authToken');
-  const headers = bearer ? { Authorization: 'Bearer ' + bearer } : { 'X-API-Key': S.get('apiKey', '') };
+  const headers = bearer ? { Authorization: 'Bearer ' + bearer } : {};
   if (S.get('scanToken')) headers['X-Scan-Token'] = S.get('scanToken');
-  if (!bearer && S.get('personToken')) headers['X-Person-Token'] = S.get('personToken');
   let body = opts.body;
   if (body && !(body instanceof FormData)) { headers['Content-Type'] = 'application/json'; body = JSON.stringify(body); }
   let res;
@@ -141,16 +138,12 @@ async function rawFetch(base, path, opts = {}) {
   if (!res.ok) {
     let msg = res.statusText;
     try { msg = (await res.json()).detail || msg; } catch { /* not json */ }
-    // Signed out (password reset, moved, or the PC stopped taking the old sign-in). Not if a new sign-in just happened
-    // here, and Settings stays open on a device nobody is signed in on.
-    const mine = bearer === S.get('authToken') && signedIn();
-    if (res.status === 428 && mine) { signOut(); setTimeout(() => { location.hash = '#/join'; }, 0); }
-    // The account's sign-in ended (signed out from another device, password reset, account deleted, 180 days unused).
-    // Other 401s (a wrong owner PIN, a scan token turned off) are not about the sign-in.
-    if (res.status === 401 && bearer && mine && /^sign in/i.test(msg) && !opts.noSignOut && !state.leaving) { signOut(); setTimeout(() => { location.hash = '#/join'; }, 0); msg = 'Signed out. Sign in again.'; }
+    // The account's sign-in ended (signed out from another device, password reset, account deleted, 180 days unused), and
+    // no new one just happened here. Other 401s (a wrong owner PIN, a scan token turned off) are not about the sign-in.
+    if (res.status === 401 && bearer && bearer === S.get('authToken') && /^sign in/i.test(msg) && !opts.noSignOut && !state.leaving) { signOut(); setTimeout(() => { location.hash = '#/join'; }, 0); msg = 'Signed out. Sign in again.'; }
     // Signed in, but not in a household yet (or the email isn't confirmed): the Join page finishes that.
     if (res.status === 412 && !opts.noSignOut) setTimeout(() => { location.hash = '#/join'; }, 0);
-    throw new ApiError(res.status === 403 ? 'Wrong API key (check Settings)' : msg, res.status, false);
+    throw new ApiError(msg, res.status, false);
   }
   if (opts.blob) return res.blob();
   return res.json();
@@ -229,7 +222,7 @@ function setConnected(ok) {
 }
 const connBadge = () => state.connected ? '<span class="dot ok" title="Connected to the home PC"></span><span class="sr">Connected</span>' : `<span class="dot ${state.connected === false ? 'bad' : ''}"></span>${state.connected === false ? 'Offline' : '...'}`;
 
-// photos need the API key header, so they are fetched as blobs
+// photos need the sign-in header, so they are fetched as blobs
 const photoCache = new Map();
 async function photoURL(id) {
   if (!id) return null;
@@ -787,7 +780,7 @@ async function render() {
   }
 }
 window.render = render;
-window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); });
+window.addEventListener('hashchange', () => { takeInvite(); render(); window.scrollTo(0, 0); });
 
 // live updates: poll the change counter, re-render when someone else edits
 async function poll() {
@@ -817,23 +810,19 @@ function viewWelcome(main) {
     <details class="card"><summary>Set up by hand</summary><div class="stack" style="margin-top:12px">${settingsForm()}</div></details></div>`;
   bindSettingsForm(main);
   $('#w-join', main).onclick = () => {
-    if (applyInvite($('#w-inv', main).value)) { location.hash = '#/join'; render(); } else toast('That is not an invite link');
+    if (applyInvite($('#w-inv', main).value)) { location.hash = '#/join'; render(); } else toast('That isn\'t an invite link');
   };
 }
 
 // ------------------------------------------------------------------ join (after an invite link)
-// Signing in. Accounts (email + password, accounts step 2) are the main way in; the old household key + name
-// sign-in stays for people who haven't moved yet, until it's retired (accounts step 6). A PC server from before
-// accounts (GET /api/auth/me is 404) only offers the old way.
+// Signing in, with an account (email + password).
 async function viewJoin(main) {
   main.innerHTML = `<div class="join stack"><h1>Meal Prep</h1><p class="muted">Connecting to the home PC...</p></div>`;
-  let acct, keyOff = false;
+  let me;
   try {
     gistMisses = 0;
     if (!apiBase()) await refreshFromGist({ force: true });
-    acct = await accountState();
-    // 428 to the household key: the PC only takes email sign-ins now (LEGACY_AUTH=0)
-    if (S.get('apiKey') && !onAccount()) await loadProfiles().catch((e) => { keyOff = e.status === 428; });
+    me = await whoAmI();
   } catch (e) {
     main.innerHTML = `<div class="join stack"><h1>Meal Prep</h1><div class="card stack"><h2>Can't reach the home PC</h2>
       <p class="muted">${esc(e.message)}. The PC may be off or restarting. Your invite is saved on this device, so just try again in a minute.</p>
@@ -841,28 +830,20 @@ async function viewJoin(main) {
     $('#j-retry', main).onclick = () => render();
     return;
   }
-  if (!acct.on) return joinLegacy(main);
-  if (acct.me) {
-    if (!acct.me.profile) return joinHousehold(main, acct.me);
-    signInAccount(acct.me);
-    if (await needsVerify()) return joinVerify(main, acct.me);
-    await loadProfiles().catch(() => {});
-    location.hash = '#/diary';
-    return;
-  }
-  if (S.get('legacyJoin') && S.get('apiKey') && !keyOff) return joinLegacy(main);
-  joinAccount(main, keyOff);
+  if (!me) return joinAccount(main);
+  if (!me.profile) return joinHousehold(main, me);
+  signInAccount(me);
+  if (await needsVerify()) return joinVerify(main, me);
+  await loadProfiles().catch(() => {});
+  location.hash = '#/diary';
 }
-// Does the server have accounts, and who is signed in on this device? Network errors throw (can't reach the PC).
-async function accountState() {
-  try {
-    const me = await api('/api/auth/me', { nocache: true, timeout: 20000, noSignOut: true });
-    return { on: true, me };
-  } catch (e) {
-    if (e.network) throw e;
-    if (e.status === 404) return { on: false, me: null }; // the PC runs a server from before accounts
-    if (e.status === 401 && onAccount()) signOut(); // that sign-in ended
-    return { on: true, me: null };
+// Who is signed in on this device, or null. Anything but a "not signed in" throws (can't reach the PC).
+async function whoAmI() {
+  try { return await api('/api/auth/me', { nocache: true, timeout: 20000, noSignOut: true }); }
+  catch (e) {
+    if (e.status !== 401) throw e;
+    if (signedIn()) signOut(); // that sign-in ended
+    return null;
   }
 }
 // After joining a household: a server that wants confirmed emails (REQUIRE_EMAIL_VERIFY) answers 412 verify_email.
@@ -875,15 +856,17 @@ const deviceLabel = () => {
   const os = /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iPhone' : /Windows/.test(ua) ? 'Windows' : /Mac OS/.test(ua) ? 'Mac' : /Linux/.test(ua) ? 'Linux' : '';
   return os ? `${b} on ${os}` : b;
 };
+// Said on the sign-in page of a device, or after opening a link, from before accounts (mp.oldSignIn, see forgetOldSignIn).
+const OLD_SIGN_IN = {
+  device: 'Signing in with just your name has ended. Sign in with your email and password; everything of yours is still there. No email sign-in yet? Ask the person who runs your Meal Prep for an invite link.',
+  link: 'That invite link is an old one, and doesn\'t work any more. Have an account? Sign in here. New? Ask for a new link.',
+};
 // Sign in, or make an account. A new account then picks or joins a household (joinHousehold).
-// keyOff: this device has a household key from before, and the PC doesn't take those any more.
-function joinAccount(main, keyOff) {
-  const byName = S.get('apiKey') && !keyOff;
+function joinAccount(main) {
   let mode = S.get('inviteCode') ? 'new' : 'in';
-  let askCode = !!S.get('inviteCode') || !byName; // an old invite link's household key serves instead of a code
+  let askCode = true;
   main.innerHTML = `<div class="join stack"><h1>Welcome to Meal Prep</h1>
-    <p class="muted">${keyOff ? 'Signing in with just your name has ended. Sign in with the email and password you chose when you moved over; everything of yours is still there. No email sign-in yet? Ask the person who runs your Meal Prep.'
-    : "You're connected. Sign in with your email and password, so your food diary and calorie targets are your own."}</p>
+    <p class="${OLD_SIGN_IN[S.get('oldSignIn')] ? 'card' : 'muted'}" id="j-say">${OLD_SIGN_IN[S.get('oldSignIn')] || "You're connected. Sign in with your email and password, so your food diary and calorie targets are your own."}</p>
     <form class="card stack" id="j-form">
       <div class="seg" id="j-mode"><button type="button" data-mode="in">Sign in</button><button type="button" data-mode="new">New account</button></div>
       <label class="f"><span>Email</span><input type="email" name="email" autocomplete="username" inputmode="email" required></label>
@@ -891,10 +874,7 @@ function joinAccount(main, keyOff) {
       <label class="f" id="j-codef" hidden><span>Invite code</span><input type="text" name="code" value="${esc(S.get('inviteCode') || '')}" autocomplete="off" autocapitalize="off" spellcheck="false"><small class="muted">From the person who invited you. Opening their invite link fills it in.</small></label>
       <button class="btn primary" id="j-go"></button>
       <button type="button" class="linkbtn" id="j-forgot">Forgot your password?</button>
-      <small class="muted" id="j-legal" hidden>${NOT_ADVICE} ${legalLinks()}</small></form>
-    ${byName ? `<div class="card stack"><p class="muted" style="margin:0">Still signing in with your name? That keeps working for now. Once you're in, Settings → You moves you to an email sign-in.</p>
-      <div><button class="btn" id="j-old">Sign in with my name</button></div></div>` : ''}
-  </div>`;
+      <small class="muted" id="j-legal" hidden>${NOT_ADVICE} ${legalLinks()}</small></form></div>`;
   const form = $('#j-form', main);
   const upd = () => {
     const isNew = mode === 'new';
@@ -908,10 +888,9 @@ function joinAccount(main, keyOff) {
   };
   $('#j-mode', main).onclick = (e) => { const b = e.target.closest('[data-mode]'); if (!b) return; mode = b.dataset.mode; upd(); form.email.focus(); };
   upd();
-  // A server that lets anyone sign up (SIGNUP=open), or one from before invites were needed, doesn't ask for a code.
+  // A server that lets anyone sign up (SIGNUP=open), or a new one that waits for its owner, doesn't ask for a code.
   api('/health', { nocache: true, noSignOut: true }).then((h) => { if (h.signup !== 'invite' && !S.get('inviteCode')) { askCode = false; upd(); } }).catch(() => {});
   $('#j-forgot', main).onclick = () => forgotPassword(form.email.value.trim());
-  if ($('#j-old', main)) $('#j-old', main).onclick = () => { S.set('legacyJoin', true); render(); };
   form.onsubmit = async (e) => {
     e.preventDefault();
     const email = form.email.value.trim(), password = form.password.value;
@@ -930,7 +909,7 @@ function joinAccount(main, keyOff) {
     }
   };
 }
-// A sign-in (or sign-up, reset, link) answered with { token, account, profile, household }.
+// A sign-in (or sign-up, reset) answered with { token, account, profile, household }.
 async function accountSignedIn(main, r, msg) {
   signInAccount(r);
   if (!r.profile) return joinHousehold(main, r);
@@ -940,12 +919,12 @@ async function accountSignedIn(main, r, msg) {
   location.hash = '#/diary';
 }
 // A signed-in account with no person yet: join a household with an invite code, or start one.
-function joinHousehold(main, me) {
+function joinHousehold(main, me, name0 = '') {
   const code = S.get('inviteCode') || '';
   main.innerHTML = `<div class="join stack"><h1>Almost there</h1>
     <p class="muted">Signed in as <b>${esc(me.account.email)}</b>. Now pick your household: the people you share a kitchen, grocery list and meal plan with.</p>
     <form class="card stack" id="h-form">
-      <label class="f"><span>Your name</span><input type="text" name="name" autocomplete="given-name" maxlength="60" required><small class="muted">What the others in your household see.</small></label>
+      <label class="f"><span>Your name</span><input type="text" name="name" autocomplete="given-name" maxlength="60" value="${esc(name0)}" required><small class="muted">What the others in your household see.</small></label>
       <label class="row" style="gap:8px;align-items:flex-start;flex-wrap:nowrap"><input type="radio" name="hh" value="join" required><span><b>Join a household</b><br><small class="muted">The one of the person who invited you: you share their kitchen, grocery list and meal plan.</small></span></label>
       <label class="f" id="h-codef"><span>Invite code</span><input type="text" name="code" value="${esc(code)}" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
       <label class="row" style="gap:8px;align-items:flex-start;flex-wrap:nowrap"><input type="radio" name="hh" value="own"><span><b>Start my own</b><br><small class="muted">Your own kitchen, grocery list and meal plan. You can invite people from Settings.</small></span></label>
@@ -972,13 +951,19 @@ function joinHousehold(main, me) {
       const r = join ? await POST('/api/invites/join', { code: form.code.value.trim(), name }) : await POST('/api/household', { name });
       S.set('inviteCode', null);
       await accountSignedIn(main, r, join ? `Welcome to ${r.household.name}, ${r.profile.name}!` : `Welcome, ${r.profile.name}! Fill in your details on Health for your calorie targets.`);
-    } catch (err) { $('#h-go', main).disabled = false; fail(err); }
+    } catch (err) {
+      $('#h-go', main).disabled = false;
+      if (err.message !== 'verify_email') return fail(err);
+      // The first household is the owner's, who proves the address first: a code, then back here.
+      try { await POST('/api/auth/verify/send', {}); joinVerify(main, me, name); } catch (e2) { fail(e2); }
+    }
   };
 }
-// Only when the PC asks for confirmed emails (REQUIRE_EMAIL_VERIFY=1): a 6-digit code by email.
-function joinVerify(main, me) {
+// When the PC asks for confirmed emails (REQUIRE_EMAIL_VERIFY=1), or this is its owner on a new server (owner: the name
+// they typed): a 6-digit code by email.
+function joinVerify(main, me, owner = '') {
   main.innerHTML = `<div class="join stack"><h1>Confirm your email</h1>
-    <p class="muted">Type the 6-digit code we emailed to <b>${esc(me.account.email)}</b>. It works for 15 minutes; if it's older or never came, send a new one. Look in your spam folder too.</p>
+    <p class="muted">Type the 6-digit code we emailed to <b>${esc(me.account.email)}</b>. It works for 15 minutes; if it's older or never came, send a new one. Look in your spam folder too.${owner ? ' No mail set up on the PC yet? Then it is in data\\mail.log there.' : ''}</p>
     <form class="card stack" id="v-form">
       <label class="f"><span>Code</span><input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required></label>
       <div class="row"><button class="btn primary">Confirm</button><button type="button" class="btn" id="v-again">Send a new code</button></div></form>
@@ -990,7 +975,7 @@ function joinVerify(main, me) {
   $('#v-del', main).onclick = () => deleteAccountSheet();
   form.onsubmit = async (e) => {
     e.preventDefault();
-    try { await POST('/api/auth/verify', { code: form.code.value.trim() }); await loadProfiles().catch(() => {}); toast('Email confirmed'); location.hash = '#/diary'; } catch (err) { fail(err); }
+    try { await POST('/api/auth/verify', { code: form.code.value.trim() }); if (owner) return joinHousehold(main, me, owner); await loadProfiles().catch(() => {}); toast('Email confirmed'); location.hash = '#/diary'; } catch (err) { fail(err); }
   };
 }
 // Forgotten password: a 6-digit code by email, then a new password. Every other device is signed out.
@@ -1016,93 +1001,20 @@ function forgotPassword(email0) {
     } catch (e) { fail(e); }
   };
 }
-// The old sign-in: the household key (from the invite link) plus a name and password.
-async function joinLegacy(main) {
-  if (!state.profiles.length) await loadProfiles().catch(() => {});
-  // Everyone signs in with their name and their own password: nobody can pick someone else from a list.
-  const done = (r, msg) => { signIn(r.id, r.token); toast(msg, 3500); location.hash = '#/diary'; };
-  // One card with a Sign in / New user toggle. Sex and the rest are set on the Health page.
-  let mode = state.profiles.length && !S.get('invite') ? 'in' : 'new';
-  main.innerHTML = `<div class="join stack"><h1>Welcome to Meal Prep</h1>
-    <p class="muted">You're connected. Sign in with your name and password, so your food diary and calorie targets are your own.</p>
-    <form class="card stack" id="j-form">
-      <div class="seg" id="j-mode"><button type="button" data-mode="in">Sign in</button><button type="button" data-mode="new">New user</button></div>
-      <label class="f"><span>Your name</span><input type="text" name="name" autocomplete="username" required></label>
-      <label class="f"><span>Password</span><input type="password" name="password" required><small class="muted" id="j-hint"></small></label>
-      <fieldset id="j-hh" class="stack" style="border:0;padding:0;margin:0;gap:8px" hidden><b>Your household</b>
-        <label class="row" style="gap:8px;align-items:flex-start;flex-wrap:nowrap"><input type="radio" name="hh" value="own"><span><b>Start my own</b><br><small class="muted">Your own kitchen, grocery list and meal plan.</small></span></label>
-        <label class="row" style="gap:8px;align-items:flex-start;flex-wrap:nowrap"><input type="radio" name="hh" value="join"><span><b id="j-hhname">Join theirs</b><br><small class="muted">For people who live together: one kitchen, grocery list and meal plan with ${esc(state.profiles.map((p) => p.name).join(', '))}.</small></span></label></fieldset>
-      <button class="btn primary" id="j-go"></button></form>
-    ${S.get('ownKey') && S.get('ownKey') !== S.get('apiKey') ? '<button class="linkbtn" id="j-own">Back to the household I started</button>' : ''}
-    ${S.get('legacyJoin') ? '<button class="linkbtn" id="j-acct">Sign in with my email instead</button>' : ''}
-  </div>`;
-  const form = $('#j-form', main);
-  // A new person picks a household. From an ordinary invite it starts on "my own"; an invite made for
-  // one household, or adding a person on a device already in one, starts on "join". An empty household
-  // was made for them, so there's nothing to pick.
-  const pickHh = state.profiles.length > 0;
-  form.hh.value = pickHh && S.get('invite') === 'own' ? 'own' : 'join';
-  if (pickHh) api('/api/household', { nocache: true }).then((h) => { if (h.name && $('#j-hhname', main)) $('#j-hhname', main).textContent = `Join ${h.name}`; }).catch(() => {});
-  if ($('#j-own', main)) $('#j-own', main).onclick = () => { useKey(S.get('ownKey')); S.set('invite', null); render(); };
-  if ($('#j-acct', main)) $('#j-acct', main).onclick = () => { S.set('legacyJoin', null); render(); };
-  const upd = () => {
-    const isNew = mode === 'new';
-    $$('#j-mode button', main).forEach((x) => x.classList.toggle('on', x.dataset.mode === mode));
-    $('#j-go', main).textContent = isNew ? 'Create my profile' : 'Sign in';
-    form.password.autocomplete = isNew ? 'new-password' : 'current-password';
-    $('#j-hint', main).textContent = isNew ? "At least 4 characters. You'll need it on any new device."
-      : 'First time since passwords were added? Type the one you want to use from now on. Forgot it? Ask the owner to reset it.';
-    $('#j-hh', main).hidden = !(isNew && pickHh);
-  };
-  $('#j-mode', main).onclick = (e) => { const b = e.target.closest('[data-mode]'); if (!b) return; mode = b.dataset.mode; upd(); form.name.focus(); };
-  upd();
-  form.onsubmit = async (e) => {
-    e.preventDefault();
-    const name = form.name.value.trim(), password = form.password.value;
-    if (!name) return;
-    try {
-      if (mode === 'in') {
-        const r = await POST('/api/login', { name, password });
-        await loadProfiles(); done(r, r.password_set ? `Welcome, ${r.name}! Your password is set; use it on other devices too.` : `Welcome back, ${r.name}!`);
-      } else if (pickHh && form.hh.value === 'own') {
-        $('#j-go', main).disabled = true; // a second tap would start a second household
-        const r = await POST('/api/households/start', { name, password });
-        useKey(r.key); S.set('ownKey', r.key);
-        signIn(r.id, r.token); // before loading, so the router doesn't send us back here
-        await loadProfiles().catch(() => {});
-        done(r, `Welcome, ${name}! Fill in your details on Health for your calorie targets.`);
-      } else {
-        const r = await POST('/api/profiles', { name, password }); // 409 if taken: switch to Sign in
-        await loadProfiles(); done(r, `Welcome, ${name}! Fill in your details on Health for your calorie targets.`);
-      }
-    } catch (err) { $('#j-go', main).disabled = false; fail(err); }
-  };
-}
-// Point this device at another household: forget the old one's person and cached copies.
-function useKey(key) {
-  if (key !== S.get('apiKey', '') && !onAccount()) { // an account's sign-in doesn't use the key
-    signOut(); state.profiles = [];
-    for (const k of Object.keys(localStorage)) if (k.startsWith('mp.cache.')) localStorage.removeItem(k);
-  }
-  S.set('apiKey', key);
-}
-// This device's person and their sign-in token; signOut forgets both (the router then asks again).
-// signIn is the old household-key sign-in (X-Person-Token); signInAccount an account's (Authorization: Bearer).
-function signIn(id, token) { S.set('authToken', null); S.set('profileId', id); S.set('personToken', token); S.set('invite', null); S.set('legacyJoin', null); viewPid = null; forgetChanges(); }
+// This device's sign-in: an account's token and its person. signOut forgets both (the router then asks again).
 function signInAccount(r) {
   if (r.token) {
     if (r.token !== S.get('authToken')) for (const k of Object.keys(localStorage)) if (k.startsWith('mp.cache.')) localStorage.removeItem(k);
     S.set('authToken', r.token);
   }
-  S.set('personToken', null);
   S.set('profileId', r.profile ? r.profile.id : null);
   S.set('account', r.account ? { email: r.account.email, verified: !!r.account.email_verified } : null);
-  S.set('invite', null); S.set('legacyJoin', null);
+  localStorage.removeItem('mp.oldSignIn');
   viewPid = null; forgetChanges();
 }
 // Signing out also drops this device's copies of what the person could see.
 function signOut() {
-  S.set('profileId', null); S.set('personToken', null); S.set('authToken', null); S.set('account', null); viewPid = null;
+  S.set('profileId', null); S.set('authToken', null); S.set('account', null); viewPid = null;
   dropCopies();
 }
 function dropCopies() {
@@ -1121,18 +1033,17 @@ function forgetDevice(msg) {
   history.replaceState(null, '', location.pathname + '#/join');
   Promise.race([lateClear().catch(() => {}), new Promise((r) => setTimeout(r, 1500))]).then(() => location.reload());
 }
-const onAccount = () => !!S.get('authToken');
+const signedIn = () => !!S.get('authToken');
 // Is this the owner (GET /api/household)? Only the owner changes the food pictures and foods every household sees.
 // Asked once per sign-in; offline counts as no.
 let ownerIs = null;
 async function isOwner() {
-  const who = S.get('authToken') || S.get('apiKey') || '';
+  const who = S.get('authToken') || '';
   if (!ownerIs || ownerIs.who !== who) {
     try { ownerIs = { who, yes: !!(await api('/api/household', { nocache: true })).owner }; } catch { return false; }
   }
   return ownerIs.yes;
 }
-const signedIn = () => !!(S.get('authToken') || S.get('personToken'));
 // Sign this device out of its account (the server forgets the token), then back to the sign-in page.
 async function accountSignOut() {
   try { await POST('/api/auth/logout', {}); } catch { /* offline: forget it here anyway */ }
@@ -1144,14 +1055,12 @@ function settingsForm() {
   return `<label class="f"><span>Gist with the server address</span><input type="url" id="s-gist" placeholder="https://gist.github.com/you/abc123" value="${esc(S.get('gistUrl', ''))}">
     <small>The PC writes its current tunnel address here whenever it changes.</small></label>
     <label class="f"><span>Server address (optional, filled in from the Gist)</span><input type="url" id="s-base" placeholder="https://xxxx.trycloudflare.com" value="${esc(S.get('apiBase', ''))}"></label>
-    <label class="f"><span>API key</span><input type="password" id="s-key" autocomplete="current-password" value="${esc(S.get('apiKey', ''))}"></label>
     <div class="row"><button class="btn primary" id="s-save">Save and connect</button><span id="s-msg" class="muted"></span></div>`;
 }
 function bindSettingsForm(root) {
   $('#s-save', root).onclick = async () => {
     S.set('gistUrl', $('#s-gist', root).value.trim());
     S.set('apiBase', $('#s-base', root).value.trim().replace(/\/+$/, ''));
-    useKey($('#s-key', root).value.trim()); // another key can be another household
     const msg = $('#s-msg', root); msg.textContent = 'Connecting...';
     gistMisses = 0;
     if (!S.get('apiBase')) await refreshFromGist({ force: true });
@@ -1163,32 +1072,28 @@ function bindSettingsForm(root) {
       if (['', '#/', '#/diary', '#/today'].includes(location.hash)) render(); else location.hash = '#/diary';
     } catch (e) {
       msg.textContent = e.message;
-      if ([401, 428].includes(e.status)) location.hash = '#/join'; // connected: what's left is signing in
+      if (e.status === 401) location.hash = '#/join'; // connected: what's left is signing in
     }
   };
 }
 function viewSettings(main) {
   main.innerHTML = topbar('Settings') + `<div class="stack" style="max-width:640px">
     <div class="card stack"><h2>Connection</h2>${settingsForm()}<small class="muted">Now using: <code>${esc(apiBase() || 'not set')}</code></small></div>
-    ${currentProfile() && onAccount() ? `<div class="card stack"><h2>You</h2><p class="muted" style="margin:0">Signed in as <b>${esc(currentProfile().name)}</b> with <b id="ac-email">${esc((S.get('account') || {}).email || '')}</b>.</p>
+    ${currentProfile() ? `<div class="card stack"><h2>You</h2><p class="muted" style="margin:0">Signed in as <b>${esc(currentProfile().name)}</b> with <b id="ac-email">${esc((S.get('account') || {}).email || '')}</b>.</p>
       <p class="muted" style="margin:0" id="ac-unverified" hidden>Your email isn't confirmed yet. Confirming it makes sure a password reset code can reach you.</p>
       <div class="row"><button class="btn" id="ac-verify" hidden>Confirm my email</button><button class="btn" id="ac-pw">Change password</button><button class="btn" id="ac-email-ch">Change email</button><button class="btn" id="ac-dev">Devices</button><button class="btn" id="ac-out">Sign out</button></div>
       <div><button class="btn ghost danger" id="ac-del">Delete my account</button></div></div>`
-    : currentProfile() ? `<div class="card stack"><h2>You</h2><p class="muted" style="margin:0">Signed in as <b>${esc(currentProfile().name)}</b> on this device.</p>
-      <div id="ac-move" class="stack" hidden><p class="muted" style="margin:0">Move to an email sign-in: you'd sign in with your email and a password on every device, and could reset a forgotten password yourself. Your diary, weights and details stay as they are.</p>
-        <div><button class="btn primary" id="ac-link">Use an email sign-in</button></div></div>
-      <div class="row"><button class="btn" id="pw-ch">Change password</button><button class="btn" id="sign-out">Sign out</button></div></div>` : ''}
+    : ''}
     ${currentProfile() ? `<div class="card stack" id="privacy"><h2>Privacy</h2><p class="muted" style="margin:0">What the others in your household can see. Everything is off until you turn it on, and turning it off hides it straight away.</p>
       ${[['share_diary', 'My food diary', 'What I eat, day by day'], ['share_weight', 'My weight log', 'The weights I log and the chart'], ['share_profile', 'My details and targets', 'Height, weight, goal and calorie targets']].map(([k, l, d]) => `<label class="row" style="gap:8px;align-items:flex-start;flex-wrap:nowrap"><input type="checkbox" data-share="${k}" ${currentProfile()[k] ? 'checked' : ''}><span><b>${l}</b><br><small class="muted">${d}</small></span></label>`).join('')}</div>` : ''}
     ${hasWater() ? `<div class="card stack" id="wset"><h2>Water</h2><p class="muted" style="margin:0">${currentProfile().water_on ? `On: the goal is ${ozText(currentProfile().water_goal_oz || (currentProfile().stats || {}).water_oz || 64)} oz a day.` : 'Off.'} Only you see it.</p>
       <div><button class="btn" id="w-set">${currentProfile().water_on ? 'Change or turn off' : 'Turn on'}</button></div></div>` : ''}
     ${currentProfile() ? '<div class="card stack" id="always" hidden><h2>What I always use</h2><div id="al-l"></div></div>' : ''}
-    <div class="card stack"><h2>Invite someone<span class="muted" id="hh-name" style="font-weight:400;font-size:.9rem"></span></h2><p class="muted">${onAccount() ? "Send this link to one person. It holds a code that lets them join your household, to share your kitchen, grocery list and plan; it works once, for 7 days. They can start their own household instead. For your own other device, open the link there and sign in with your email." : "Send this link to someone new, or to your own other device (tap Sign in there). A new person starts their own household, or joins yours to share your kitchen, grocery list and plan. It contains your household's key, so send it privately (a direct text, not a group chat)."}</p>
+    ${currentProfile() ? `<div class="card stack"><h2>Invite someone<span class="muted" id="hh-name" style="font-weight:400;font-size:.9rem"></span></h2><p class="muted">Send this link to one person. It holds a code that lets them join your household, to share your kitchen, grocery list and plan; it works once, for 7 days. They can start their own household instead. For your own other device, open the link there and sign in with your email.</p>
       <p class="muted" id="hh-shared" style="margin:0" hidden></p>
-      ${!onAccount() && currentProfile() ? '<label class="row" style="gap:8px;align-items:flex-start;flex-wrap:nowrap"><input type="checkbox" id="inv-code"><span>For someone outside your household: send a one-time code, not your household\'s key<br><small class="muted">They make an account and start their own household, or join yours. It works once, for 7 days.</small></span></label>' : ''}
       <label class="row" style="gap:8px"><input type="checkbox" id="inv-scan"> Let them use photo scanning (needs the owner PIN)</label>
-      <div class="row"><button class="btn primary" id="share">${icon('upload')}Share invite link</button><button class="btn" id="copy-inv">${icon('copy')}Copy</button></div></div>
-    <div class="card stack" id="hh-card" hidden><h2>Other households</h2><p class="muted">A family that doesn't live with you gets its own household, with its own people, plan, notes, photos and diaries. You choose whether it shares your kitchen, grocery list and recipes, and you can invite its people or move yours there. New people can also start their own from any invite link. Everyone sees every recipe. Sharing recipes lets both households edit each other's and keep one set of stars. Needs the owner PIN.</p>
+      <div class="row"><button class="btn primary" id="share">${icon('upload')}Share invite link</button><button class="btn" id="copy-inv">${icon('copy')}Copy</button></div></div>` : ''}
+    <div class="card stack" id="hh-card" hidden><h2>Other households</h2><p class="muted">A family that doesn't live with you gets its own household, with its own people, plan, notes, photos and diaries. You choose whether it shares your kitchen, grocery list and recipes, and you can invite its people or move yours there. New people can also start their own from any invite link. Everyone sees the starter library; other recipes are only their household's. Sharing recipes lets both households edit each other's and keep one set of stars. Needs the owner PIN.</p>
       <div class="row"><button class="btn primary" id="hh-add">${icon('plus')}Add a household</button><button class="btn" id="hh-man">Manage households</button></div></div>
     <div class="card stack"><h2>Photo scanning</h2><p class="muted">Snap (in the + menu) uses the owner's Claude account, so finding what's in a picture only works on devices the owner turns on.</p>
       <p style="margin:0" id="scan-st">${canScan() ? 'On for this device.' : 'Off for this device.'}</p>
@@ -1235,18 +1140,7 @@ function viewSettings(main) {
   if ($('#scan-off')) $('#scan-off').onclick = () => { S.set('scanToken', null); toast('Photo scanning is off here'); render(); };
   $('#scan-man').onclick = manageScanDevices;
   $('#scan-what').onclick = () => scanNotice(false);
-  if (onAccount()) bindAccountCard(main);
-  else if ($('#ac-move')) api('/api/auth/me', { nocache: true, noSignOut: true }).catch((e) => { if (e.status === 401 && $('#ac-move')) { $('#ac-move').hidden = false; $('#ac-link').onclick = linkAccount; } });
-  if ($('#sign-out')) $('#sign-out').onclick = async () => { try { await POST('/api/logout', {}); } catch { /* offline: forget it here anyway */ } signOut(); toast('Signed out'); location.hash = '#/join'; };
-  if ($('#pw-ch')) $('#pw-ch').onclick = () => {
-    const s = sheet(`<h2>Change password</h2><div class="stack">
-      <label class="f"><span>Current password</span><input type="password" id="pw-o" autocomplete="current-password"></label>
-      <label class="f"><span>New password</span><input type="password" id="pw-n" autocomplete="new-password" minlength="4"><small class="muted">Your other devices will need to sign in again.</small></label>
-      <div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary" id="pw-ok">Save</button></div></div>`);
-    $('#pw-ok', s.el).onclick = async () => {
-      try { await POST('/api/password', { old: $('#pw-o', s.el).value, new: $('#pw-n', s.el).value }); s.close(); toast('Password changed'); } catch (e) { fail(e); }
-    };
-  };
+  if (currentProfile()) bindAccountCard(main);
   api('/api/household', { nocache: true }).then((h) => {
     if ($('#hh-name')) $('#hh-name').textContent = h.name ? ` · ${h.name}` : '';
     if ((h.shared || []).length && $('#hh-shared')) {
@@ -1260,37 +1154,34 @@ function viewSettings(main) {
     if (canScan() && !r.enabled) { S.set('scanToken', null); $('#scan-st').textContent = 'Off for this device (the owner turned it off).'; }
     else if (r.enabled) $('#scan-st').textContent = `On for this device (${r.label}).`;
   }).catch(() => {});
-  // A ticked "photo scanning" box makes a fresh scan token for the invite (asks for the PIN once).
-  // On an account, each link carries a new single-use invite code (POST /api/household/invites); copying and
-  // sharing the same link twice reuses it.
+  // Each link carries a new single-use invite code (POST /api/household/invites); copying and sharing the same link
+  // twice reuses it. A ticked "photo scanning" box makes a fresh scan token for it (asks for the PIN once).
   let invScan = null, invCode = null;
   const inviteLink = async () => {
-    const extra = {}, coded = onAccount() || $('#inv-code')?.checked;
-    if (coded) {
-      try { invCode = invCode || (await POST('/api/household/invites', {})).code; } catch (e) { fail(e); throw e; }
-      extra.code = invCode; extra.key = undefined; // the code stands in for the household's key
-    }
+    try { invCode = invCode || (await POST('/api/household/invites', {})).code; } catch (e) { fail(e); throw e; }
     if ($('#inv-scan').checked) {
       invScan = invScan || await newScanToken('');
       if (!invScan) throw new Error('cancelled');
-      extra.scan = invScan;
     }
-    return baseInviteLink(extra);
+    return inviteURL(invCode, $('#inv-scan').checked && invScan);
   };
-  $('#inv-scan').onchange = () => { invScan = null; };
   const copyInvite = async () => {
     let link; try { link = await inviteLink(); } catch { return; }
-    const msg = onAccount() || $('#inv-code')?.checked ? 'Invite link copied. Send it to one person; its code works once, for 7 days.' : 'Invite link copied. Send it privately; it contains the key.';
-    try { await navigator.clipboard.writeText(link); toast(msg, 3500); } catch { prompt('Copy this link', link); }
+    try { await navigator.clipboard.writeText(link); toast('Invite link copied. Send it to one person; its code works once, for 7 days.', 3500); } catch { prompt('Copy this link', link); }
   };
-  $('#copy-inv').onclick = copyInvite;
-  $('#share').onclick = async () => {
-    if (!navigator.share) return copyInvite();
-    let url; try { url = await inviteLink(); } catch { return; }
-    try { await navigator.share({ title: 'Meal Prep', text: 'Try Meal Prep: open this link and make your profile.', url }); }
-    catch (e) { if (e.name !== 'AbortError') copyInvite(); }
-  };
+  if ($('#share')) {
+    $('#inv-scan').onchange = () => { invScan = null; };
+    $('#copy-inv').onclick = copyInvite;
+    $('#share').onclick = async () => {
+      if (!navigator.share) return copyInvite();
+      let url; try { url = await inviteLink(); } catch { return; }
+      try { await navigator.share({ title: 'Meal Prep', text: 'Try Meal Prep: open this link and make your account.', url }); }
+      catch (e) { if (e.name !== 'AbortError') copyInvite(); }
+    };
+  }
   $('#export').onclick = downloadData;
+  // Opened straight on this page: who is signed in isn't loaded yet, and nobody waits for the PC to change its address
+  if (signedIn() && !state.profiles.length) loadProfiles().then((l) => { if (l.length && location.hash === '#/settings' && !document.activeElement.matches('input')) render(); }).catch(() => {});
 }
 async function downloadData() {
   try {
@@ -1402,24 +1293,6 @@ async function manageAccountDevices() {
   });
   if ($('#ad-all', s.el)) $('#ad-all', s.el).onclick = async () => {
     try { await POST('/api/auth/logout-all', { keep_current: true }); s.close(); toast('Your other devices are signed out'); } catch (e) { fail(e); }
-  };
-}
-// Moving over: a person signed in the old way (household key + name) gets an account on the same profile.
-// Their old sign-in ends, here and on their other devices, and the name can't be used with the key any more.
-function linkAccount() {
-  const me = currentProfile();
-  const s = sheet(`<h2>Use an email sign-in</h2><div class="stack">
-    <p class="muted" style="margin:0">${esc(me ? me.name : 'You')} keeps the same diary, weights and details. After this, sign in with this email on your other devices; your name and old password stop working.</p>
-    <label class="f"><span>Email</span><input type="email" id="al-e" autocomplete="username" inputmode="email"></label>
-    <label class="f"><span>New password</span><input type="password" id="al-p" autocomplete="new-password"><small class="muted">At least 8 characters.</small></label>
-    <div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary" id="al-ok">Move me over</button></div></div>`);
-  $('#al-ok', s.el).onclick = async () => {
-    $('#al-ok', s.el).disabled = true;
-    try {
-      const r = await POST('/api/auth/link', { email: $('#al-e', s.el).value.trim(), password: $('#al-p', s.el).value, label: deviceLabel() });
-      signInAccount(r); s.close();
-      toast(`Done. From now on, sign in with ${r.account.email}.`, 4000); render();
-    } catch (e) { $('#al-ok', s.el).disabled = false; fail(e); }
   };
 }
 function viewMore(main) {
@@ -6119,7 +5992,6 @@ async function manageScanDevices() {
   };
 }
 // ------------------------------------------------------------------ HOUSEHOLDS (owner only, with the PIN)
-// Each household has its own key; its invite link carries that key, so its devices only ever see its data.
 // What a household can share with yours. Shared = one list both households see and change.
 const SHARES = [
   ['kitchen', 'Kitchen', 'one fridge, freezer and pantry list'],
@@ -6129,15 +6001,12 @@ const SHARES = [
 const shareBoxes = (h = {}) => SHARES.map(([k, l, d]) => `<label class="row" style="gap:8px;align-items:flex-start"><input type="checkbox" data-share="${k}"${h['share_' + k] ? ' checked' : ''}><span><b>${l}</b> <span class="muted">· ${d}</span></span></label>`).join('');
 const readShares = (el) => Object.fromEntries($$('[data-share]', el).map((b) => [b.dataset.share, b.checked]));
 const shareText = (h) => SHARES.filter(([k]) => h['share_' + k]).map(([, l]) => l.toLowerCase()).join(', ');
-// Each household's link carries its key, so one link serves the whole family; it is only shown now. A PC that doesn't
-// take keys any more (LEGACY_AUTH=0) answers with an invite code for the first person instead. way: { key } or { code }.
-function householdInvite(name, way, from) {
-  const own = way.code ? { code: way.code, key: undefined, join: 1 } : { key: way.key, join: 1 };
-  const link = baseInviteLink(own);
+// The way into a household nobody can sign in to yet: an invite code for its first person.
+function householdInvite(name, code, from) {
+  const link = inviteURL(code);
   const s = sheet(`<h2>Invite people to ${esc(name)}</h2><div class="stack">
-    <p class="muted" style="margin:0">${way.code ? `Send this link privately to one person in ${esc(name)}. It works once, for 7 days: they make an account, pick <b>Join a household</b>, and then invite the rest from their own Settings → Invite someone.`
-    : `Send this link privately to each person in ${esc(name)} (a direct text, not a group chat). Opening it, they make their own profile and password. Once one of them has joined, they can invite the rest from their own Settings → Invite someone (those people pick Join).`}</p>
-    <p class="muted" style="margin:0">It won't be shown again. Manage households can make a new one${way.code ? '' : ' (the old one then stops working)'}.</p>
+    <p class="muted" style="margin:0">Send this link privately to one person in ${esc(name)}. It works once, for 7 days: they make an account, pick <b>Join a household</b>, and then invite the rest from their own Settings → Invite someone.</p>
+    <p class="muted" style="margin:0">It won't be shown again. Manage households can make a new one.</p>
     <label class="row" style="gap:8px"><input type="checkbox" id="hi-scan"> Let them use photo scanning</label>
     <input type="text" readonly value="${esc(link)}" id="hi-l">
     <div class="row end"><button class="btn" data-close>Close</button><button class="btn ${navigator.share ? '' : 'primary'}" id="hi-c">${icon('copy')}Copy</button>${navigator.share ? `<button class="btn primary" id="hi-s">${icon('upload')}Share</button>` : ''}</div></div>`, { from });
@@ -6145,11 +6014,11 @@ function householdInvite(name, way, from) {
   $('#hi-scan', s.el).onchange = async (e) => {
     if (!e.target.checked) { url = link; $('#hi-l', s.el).value = url; return; }
     if (scanUrl) { url = scanUrl; $('#hi-l', s.el).value = url; return; }
-    try { const r = await POST('/api/scan/devices', { pin: adminPin, label: `${name} invite` }); url = scanUrl = baseInviteLink({ ...own, scan: r.token }); $('#hi-l', s.el).value = url; }
+    try { const r = await POST('/api/scan/devices', { pin: adminPin, label: `${name} invite` }); url = scanUrl = inviteURL(code, r.token); $('#hi-l', s.el).value = url; }
     catch (err) { e.target.checked = false; if (err.status === 401) adminPin = ''; fail(err); }
   };
   $('#hi-c', s.el).onclick = async () => { try { await navigator.clipboard.writeText(url); toast('Invite link copied'); } catch { $('#hi-l', s.el).select(); } };
-  if ($('#hi-s', s.el)) $('#hi-s', s.el).onclick = () => navigator.share({ title: 'Meal Prep', text: `Join ${name} on Meal Prep: open this link and make your profile.`, url }).catch(() => {});
+  if ($('#hi-s', s.el)) $('#hi-s', s.el).onclick = () => navigator.share({ title: 'Meal Prep', text: `Join ${name} on Meal Prep: open this link and make your account.`, url }).catch(() => {});
 }
 async function addHousehold() {
   let mine = state.profiles || [];
@@ -6158,8 +6027,8 @@ async function addHousehold() {
   try { home = (await api('/api/household', { nocache: true })).name || home; } catch { /* keep the generic name */ }
   const s = sheet(`<h2>Add a household</h2><div class="stack">
     <label class="f"><span>Name</span><input type="text" id="hn" placeholder="The Smiths"></label>
-    <div class="stack" style="gap:6px"><b>Share with ${esc(home)}</b><small class="muted" style="margin-top:-4px">Ticked lists are one list for you and every household that shares it. Unticked ones are its own. Everyone always sees every recipe. You can change this later under Manage households.</small>${shareBoxes()}</div>
-    ${mine.length ? `<div class="stack" style="gap:6px"><b>Move people there</b><small class="muted" style="margin-top:-4px">Optional. Their diary and weights go with them. They open the new invite link to sign in there.</small>
+    <div class="stack" style="gap:6px"><b>Share with ${esc(home)}</b><small class="muted" style="margin-top:-4px">Ticked lists are one list for you and every household that shares it. Unticked ones are its own. You can change this later under Manage households.</small>${shareBoxes()}</div>
+    ${mine.length ? `<div class="stack" style="gap:6px"><b>Move people there</b><small class="muted" style="margin-top:-4px">Optional. Their diary and weights go with them.</small>
       ${mine.map((p) => `<label class="row" style="gap:8px"><input type="checkbox" data-mv="${p.id}"> ${esc(p.name)}</label>`).join('')}</div>` : ''}
     <label class="f"><span>Owner PIN</span><input type="password" id="hn-pin" inputmode="numeric" autocomplete="off" value="${esc(adminPin)}"><small class="muted">ADMIN_PIN from the PC's .env.</small></label>
     <div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary" id="hn-ok">${icon('plus')}Add household</button></div></div>`);
@@ -6176,8 +6045,8 @@ async function addHousehold() {
     for (const pid of moves) {
       try { await POST(`/api/profiles/${pid}/move`, { pin, household_id: h.id }); moved.push(pid); } catch (e) { fail(e); }
     }
-    if (moved.length) { await loadProfiles(); if (moved.includes(S.get('profileId'))) signOut(); render(); }
-    householdInvite(h.name, h);
+    if (moved.length) { if (moved.includes(S.get('profileId'))) dropCopies(); await loadProfiles().catch(() => {}); render(); }
+    householdInvite(h.name, h.code);
   };
 }
 function householdSharing(h, pin, from, done) {
@@ -6195,33 +6064,27 @@ async function manageHouseholds() {
   if (!a) return;
   let list;
   try { list = await POST('/api/households/list', { pin: a.pin }); } catch (e) { if (e.status === 401) adminPin = ''; return fail(e); }
-  for (const h of list) h.name = h.name || `Household ${h.id}`; // an operator account isn't told names
+  for (const h of list) h.name = `Household ${h.id}`; // the operator isn't told names
   const others = list.filter((h) => h.id !== 1);
   const mine = state.profiles;
-  const people = (h) => !h.members ? (h.people ? `${h.people} ${h.people === 1 ? 'person' : 'people'}` : '') : h.members.map((m) => `<span class="tag">${esc(m.name)}${m.has_password ? '' : ' (no password yet)'} <button class="linkbtn" data-hreset="${m.id}" data-hname="${esc(m.name)}">reset password</button></span>`).join(' ');
+  const people = (h) => (h.people ? `${h.people} ${h.people === 1 ? 'person' : 'people'}` : '');
   const shares = (h) => (shareText(h) ? `Shares ${shareText(h)} with you` : 'Shares nothing with you');
   const s = sheet(`<h2>Households</h2><ul class="list">${list.map((h) => `<li style="flex-wrap:wrap"><div class="grow" style="flex:1 1 200px">${esc(h.name)}${h.id === 1 ? ' (yours)' : ''}<div class="sub">${people(h) || 'No people yet'}</div>${h.id === 1 ? '' : `<div class="sub" data-hshares="${h.id}">${shares(h)}</div>`}</div>
-      ${h.id === 1 ? '' : `<button class="btn sm" data-hshare="${h.id}">Sharing</button><button class="btn sm" data-hkey="${h.id}">New invite link</button>${mine.length ? `<button class="btn sm" data-hmove="${h.id}">Move a person here</button>` : ''}<button class="btn sm danger" data-hdel="${h.id}">Remove</button>`}</li>`).join('')}</ul>
+      ${h.id === 1 ? '' : `<button class="btn sm" data-hshare="${h.id}">Sharing</button>${h.has_account ? '' : `<button class="btn sm" data-hkey="${h.id}">New invite link</button>`}${mine.length ? `<button class="btn sm" data-hmove="${h.id}">Move a person here</button>` : ''}<button class="btn sm danger" data-hdel="${h.id}">Remove</button>`}</li>`).join('')}</ul>
     ${others.length ? '' : '<p class="muted">No other households yet.</p>'}
     <div class="row end" style="margin-top:12px"><button class="btn" data-close>Close</button></div>`);
   const byId = (id) => others.find((h) => h.id === Number(id));
   s.el.onclick = async (e) => {
-    const k = e.target.closest('[data-hkey]'), m = e.target.closest('[data-hmove]'), d = e.target.closest('[data-hdel]'), r = e.target.closest('[data-hreset]'), sh = e.target.closest('[data-hshare]');
+    const k = e.target.closest('[data-hkey]'), m = e.target.closest('[data-hmove]'), d = e.target.closest('[data-hdel]'), sh = e.target.closest('[data-hshare]');
     if (sh) {
       const h = byId(sh.dataset.hshare);
       householdSharing(h, a.pin, s, (share) => {
         for (const [key, on] of Object.entries(share)) h['share_' + key] = on ? 1 : 0;
         const el = $(`[data-hshares="${h.id}"]`, s.el); if (el) el.textContent = shares(h);
       });
-    } else if (r) {
-      // Clears it and signs them out everywhere; their next sign-in sets a new one, so tell them to sign in right away.
-      if (!(await confirmSheet(`Reset ${r.dataset.hname}'s password? They're signed out, and the next sign-in with their name sets a new one, so ask them to sign in right away.`, 'Reset'))) return;
-      try { await POST(`/api/profiles/${r.dataset.hreset}/reset-password`, { pin: a.pin }); toast(`Reset. ${r.dataset.hname} can sign in with a new password now.`, 3500); r.closest('.tag').firstChild.textContent = `${r.dataset.hname} (no password yet) `; } catch (err) { fail(err); }
     } else if (k) {
       const h = byId(k.dataset.hkey);
-      // key: devices there still sign in with its old key, which a new link replaces (a PC from before says nothing)
-      if (h.key !== false && !(await confirmSheet(`Make a new invite link for ${h.name}? Their devices keep working only after they open the new link.`, 'New link'))) return;
-      try { const r = await POST(`/api/households/${h.id}/key`, { pin: a.pin }); householdInvite(h.name, r, s); } catch (err) { fail(err); }
+      try { householdInvite(h.name, (await POST(`/api/households/${h.id}/invite`, { pin: a.pin })).code, s); } catch (err) { fail(err); }
     } else if (m) {
       const h = byId(m.dataset.hmove);
       const ps = sheet(`<h2>Move a person to ${esc(h.name)}</h2><p class="muted">Their diary and weights go with them. Kitchen, grocery and plan items stay here.</p>
@@ -6231,8 +6094,9 @@ async function manageHouseholds() {
         const pid = Number($('#mv-p', ps.el).value);
         try {
           await POST(`/api/profiles/${pid}/move`, { pin: a.pin, household_id: h.id }); ps.close();
-          await loadProfiles(); if (pid === S.get('profileId')) signOut();
-          toast(`Moved to ${h.name}.${(mine.find((p) => p.id === pid) || {}).has_account ? '' : ` Send them ${h.name}'s invite link.`}`, 3500); render();
+          if (pid === S.get('profileId')) dropCopies();
+          await loadProfiles().catch(() => {});
+          toast(`Moved to ${h.name}`); render();
         } catch (err) { fail(err); }
       };
     } else if (d) {
@@ -7546,7 +7410,7 @@ function detailsSheet(p, other) {
           <label class="f"><span>Activity</span><select name="activity">${ACTIVITIES.map(([v, l]) => `<option value="${v}" ${p.activity === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         </div>
         </fieldset>
-        ${other ? '' : `<div><button type="button" class="btn ghost danger" id="dp">Delete my ${onAccount() ? 'account' : 'profile'}</button></div>`}
+        ${other ? '' : '<div><button type="button" class="btn ghost danger" id="dp">Delete my account</button></div>'}
       </form>
       <div class="row end">${other ? '<button class="btn" data-close>Close</button>' : '<button class="btn" data-close>Cancel</button><button class="btn primary" type="submit" form="hf">Save</button>'}</div>`, { wide: true });
   const hf = $('#hf', s.el);
@@ -7584,9 +7448,7 @@ function detailsSheet(p, other) {
       s.close(); toast('Saved'); render();
     } catch (err) { fail(err); }
   };
-  // Only your own profile (the server checks): afterwards this device signs in again.
-  if ($('#dp', s.el) && onAccount()) $('#dp', s.el).onclick = () => deleteAccountSheet(s);
-  else if ($('#dp', s.el)) $('#dp', s.el).onclick = async () => { if (await confirmSheet(`Delete your profile, ${p.name}, with your food diary and weights?`)) { try { await DEL(`/api/profiles/${p.id}`); s.close(); signOut(); state.profiles = []; toast('Profile deleted'); location.hash = '#/join'; } catch (e) { fail(e); } } };
+  if ($('#dp', s.el)) $('#dp', s.el).onclick = () => deleteAccountSheet(s);
 }
 function weightChart(ws, goal) {
   if (ws.length < 2) return `<p class="muted">${ws.length ? `Logged ${ws[0].weight_lb} lb on ${fmtDay(ws[0].date)}. ` : ''}Weigh yourself every few days and log it below to see a trend.</p>`;
@@ -7894,12 +7756,10 @@ function noteSheet(n) {
 }
 
 // ------------------------------------------------------------------ boot
-// Invite link: #setup=<base64url of {"gist":..,"key":..,"base":..}> (Settings > Invite someone).
-// From a device signed in with an account it carries a single-use invite code ("code") instead of the key.
-// Opening one stores the connection settings and lands on #/join, where the person makes a profile.
-function baseInviteLink(extra = {}) {
-  const cfg = { gist: S.get('gistUrl', ''), ...(onAccount() ? {} : { key: S.get('apiKey', '') }), base: apiBase(), ...extra };
-  const b64 = btoa(JSON.stringify(cfg)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+// Invite link: #setup=<base64url of {"gist":..,"base":..,"code":..}>, with a single-use invite code (Settings > Invite
+// someone), and "scan" when it lets them scan photos. Opening one stores the connection and lands on #/join.
+function inviteURL(code, scan) {
+  const b64 = btoa(JSON.stringify({ gist: S.get('gistUrl', ''), base: apiBase(), code, ...(scan ? { scan } : {}) })).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   return location.origin + location.pathname + '#setup=' + b64;
 }
 function applyInvite(text) {
@@ -7907,24 +7767,33 @@ function applyInvite(text) {
   if (!m) return false;
   try {
     const cfg = JSON.parse(atob(m[1].replace(/-/g, '+').replace(/_/g, '/')));
-    if (!(cfg.key || cfg.code) || !(cfg.gist || cfg.base)) return false;
-    S.set('apiKey', cfg.key || ''); // an account's link has no key: the person signs in with an email
+    if (!(cfg.gist || cfg.base)) return false;
+    // Without a code there is nobody to join: a link from before accounts, which held the household's key ("key"), or one
+    // that only connects a device to the PC. Whoever is signed in here stays that, and connected as they are.
+    if (!cfg.code && signedIn()) { toast('You\'re signed in already. That link has nothing new.', 4000); return true; }
+    signOut(); // whoever opened the link signs in as themselves
     S.set('inviteCode', cfg.code || null); // joinHousehold fills it in
-    S.set('legacyJoin', null);
+    if (cfg.key && !cfg.code) S.set('oldSignIn', 'link'); else if (cfg.code) localStorage.removeItem('mp.oldSignIn');
     S.set('gistUrl', cfg.gist || '');
     S.set('apiBase', (cfg.base || '').replace(/\/+$/, '')); // the gist corrects it if the tunnel moved
-    signOut(); // whoever opened the link signs in as themselves
-    S.set('invite', cfg.join ? 'join' : 'own'); // which household a new person starts on (viewJoin)
     S.set('scanToken', cfg.scan || null); // photo scanning only if the owner allowed it in this invite
-    for (const k of Object.keys(localStorage)) if (k.startsWith('mp.cache.')) localStorage.removeItem(k);
-    state.profiles = [];
     return true;
   } catch { return false; }
 }
-if (/^#(setup|invite)=/.test(location.hash)) {
+// Opened with an invite link, or one pasted in the address bar of a page that is open.
+function takeInvite() {
+  if (!/^#(setup|invite)=/.test(location.hash)) return;
   const ok = applyInvite(location.hash);
-  history.replaceState(null, '', location.pathname + (ok ? '#/join' : '#/diary')); // keep the key out of history
+  history.replaceState(null, '', location.pathname + (ok ? '#/join' : '#/diary')); // keep the code out of history
 }
+// Before accounts a device kept its household's key, and a token for the person who signed in with their name. Neither opens
+// anything now. A device that was signed in that way drops its copies, as when signing out, and is told on the sign-in page.
+function forgetOldSignIn() {
+  if (!signedIn() && (S.get('personToken') || S.get('apiKey'))) { signOut(); S.set('oldSignIn', 'device'); }
+  for (const k of ['apiKey', 'personToken', 'ownKey', 'legacyJoin', 'invite']) localStorage.removeItem('mp.' + k);
+}
+forgetOldSignIn();
+takeInvite();
 // Shared from another app (phone Share -> Meal Prep, manifest share_target): a recipe link opens the importer.
 {
   const q = new URLSearchParams(location.search);
