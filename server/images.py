@@ -15,6 +15,8 @@ import urllib.parse
 import urllib.error
 import urllib.request
 
+from server.deadline import Deadline, opener
+
 UA = "MealPrepHomeApp/1.0 (personal recipe app; image lookup)"
 API = "https://commons.wikimedia.org/w/api.php"
 # Commons licences a paid app may use (with the credit shown). Non-commercial, no-derivatives, fair use
@@ -28,6 +30,9 @@ CATEGORY_HINT = {"Smoothies": "smoothie", "Desserts": "cake", "Baking": "baked",
                  "Cocktails": "cocktail", "Drinks": "drink", "Snacks": "snack"}
 
 
+MAX_ANSWER = 15_000_000  # bytes, a picture
+
+
 class RateLimited(Exception):
     """The image site asked us to slow down (HTTP 429)."""
 
@@ -35,8 +40,11 @@ class RateLimited(Exception):
 def _get(url: str, timeout: int = 20) -> bytes:
     req = urllib.request.Request(url, headers={"User-Agent": UA})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return r.read()
+        with Deadline(timeout + 20) as d, opener(d).open(req, timeout=timeout) as r:
+            blob = r.read(MAX_ANSWER + 1)
+        if len(blob) > MAX_ANSWER:
+            raise ValueError("too big")
+        return blob
     except urllib.error.HTTPError as e:
         if e.code == 429:
             raise RateLimited() from e
@@ -91,7 +99,7 @@ def _commons(q: str, need: int, must: set[str] = frozenset()) -> list[dict]:
         if w < 500 or h < 350 or w / max(h, 1) > 2.2 or h / max(w, 1) > 1.6:
             continue
         meta = ii.get("extmetadata") or {}
-        val = lambda k: re.sub(r"<[^>]+>", "", (meta.get(k) or {}).get("value", "")).strip()
+        val = lambda k: re.sub(r"<[^<>]+>", "", (meta.get(k) or {}).get("value", "")).strip()
         if not OK_LICENCE.match(val("LicenseShortName")):  # see OK_LICENCE
             continue
         out.append({

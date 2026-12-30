@@ -411,6 +411,9 @@ def _amount_cups(i: dict) -> float:
     return n * {"cup": 1, "tbsp": 1 / 16, "tsp": 1 / 48, "g": 1 / 120, "oz": 28.35 / 120, "lb": 453.6 / 120, "kg": 1000 / 120}.get(u, 0)
 
 
+MAX_STEPS, MAX_SENTENCE = 15_000, 400  # characters
+
+
 def about(r: dict) -> dict:
     """What the rules need to know about a recipe, from its title, category, ingredients and steps."""
     title = re.sub(r"[^\w%&'’ -]+", " ", (r.get("title") or "").lower())
@@ -418,7 +421,10 @@ def about(r: dict) -> dict:
     rows = [i for i in r.get("ingredients") or [] if not i.get("is_alt")]
     names = [clean_item(i.get("item") or "").lower() for i in rows]
     all_names = " | ".join(names)
-    steps = " ".join((s.get("text") if isinstance(s, dict) else str(s)) or "" for s in r.get("steps") or []).lower()
+    steps = " ".join((s.get("text") if isinstance(s, dict) else str(s)) or "" for s in r.get("steps") or []).lower()[:MAX_STEPS]
+    # The rules look for words that stand in one sentence. Without a full stop in it a long text would keep them busy for
+    # minutes, and the whole server with them.
+    steps = ".".join(s[n:n + MAX_SENTENCE] for s in steps.split(".") for n in range(0, len(s) or 1, MAX_SENTENCE))
     flour = sum(_amount_cups(i) for i, n in zip(rows, names) if re.search(r"\b(flour|cornmeal|bisquick|pancake mix|cake mix)\b", n) and "tortilla" not in n)
     leaven, yeast = bool(_LEAVEN.search(all_names)), bool(_YEAST.search(all_names)) and "nutritional" not in all_names
     drink = cat in ("drinks", "cocktails", "smoothies") or (not flour and bool(_DRINK.search(title)))

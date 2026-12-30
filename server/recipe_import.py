@@ -6,8 +6,10 @@ schema.org JSON-LD for search engines. We read that; pages without it fall back 
 the editor and saves it like a typed-in recipe. Ingredient lines go back as text; the app splits them
 (web/recipeparse.js), so pasted and imported lines are read the same way.
 
-`fetch()` only goes to public http(s) addresses, checked again on every redirect, so a link can't make
-the PC read its own router or local services.
+`fetch()` only goes to public http(s) addresses, on every redirect too, so a link can't make the PC read its own router or
+local services. It connects to the very address it checked: a name that is looked up twice can point somewhere else the
+second time. The whole of it has a time limit (server/deadline.py), and the page is read with plain searches: one pattern
+that runs over all of a page made for it can take hours, and holds up every other request meanwhile.
 """
 from __future__ import annotations
 
@@ -17,8 +19,11 @@ import json
 import re
 import socket
 import urllib.error
+import http.client
 import urllib.parse
 import urllib.request
+
+from server.deadline import Deadline, opener
 
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
       "Chrome/131.0 Safari/537.36")
@@ -27,40 +32,63 @@ MAX_IMAGE = 15_000_000
 MAX_DESCRIPTION = 200  # characters; web/recipeparse.js cuts pasted text the same way (shortText)
 
 
+NOT_FOUND = "Couldn't find a recipe on that page. Copy the recipe text and use “Paste the recipe text” instead."
+
+
 class ImportError_(Exception):
     """A reason to show the person (bad link, blocked, no recipe found)."""
 
 
-def _check_host(url: str) -> None:
-    p = urllib.parse.urlsplit(url)
-    if p.scheme not in ("http", "https") or not p.hostname:
-        raise ImportError_("That doesn't look like a web link (it should start with https://).")
+def _check_link(url: str) -> None:
     try:
-        infos = socket.getaddrinfo(p.hostname, p.port or (443 if p.scheme == "https" else 80))
-    except socket.gaierror:
-        raise ImportError_(f"Couldn't find the site {p.hostname}.")
-    for info in infos:
-        ip = ipaddress.ip_address(info[4][0].split("%")[0])
+        p = urllib.parse.urlsplit(url)
+        ok = p.scheme in ("http", "https") and p.hostname and (p.port is None or p.port > 0)
+    except ValueError:
+        ok = False
+    if not ok:
+        raise ImportError_("That doesn't look like a web link (it should start with https://).")
+
+
+def _addresses(host: str, port: int) -> list[str]:
+    """Where a site is. All of its addresses have to be public ones."""
+    try:
+        found = list(dict.fromkeys(i[4][0].split("%")[0] for i in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)))
+    except (OSError, UnicodeError):
+        found = []
+    if not found:
+        raise ImportError_(f"Couldn't find the site {host}.")
+    for a in found:
+        ip = ipaddress.ip_address(a)
         if not ip.is_global or ip.is_multicast:
             raise ImportError_("That link points inside your home network, so it isn't fetched.")
+    return found
+
+
+def _connect(address: tuple, timeout=None, source_address=None) -> socket.socket:
+    """socket.create_connection, to an address that was checked."""
+    err: OSError = OSError("no connection")
+    for a in _addresses(*address)[:3]:
+        try:
+            return socket.create_connection((a, address[1]), timeout)
+        except OSError as e:
+            err = e
+    raise err
 
 
 class _SafeRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        _check_host(newurl)
+        _check_link(newurl)
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-_opener = urllib.request.build_opener(_SafeRedirect)
-
-
 def fetch(url: str, limit: int = MAX_PAGE, accept: str = "text/html,application/xhtml+xml,*/*;q=0.8",
-          timeout: int = 20) -> tuple[bytes, str, str]:
-    """(body, content type, charset). No Accept-Encoding header, so the body is never gzipped."""
-    _check_host(url)
-    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": accept, "Accept-Language": "en-US,en;q=0.9"})
+          timeout: int = 20, seconds: float = 40) -> tuple[bytes, str, str]:
+    """(body, content type, charset). No Accept-Encoding header, so the body is never gzipped. timeout = of silence,
+    seconds = for all of it."""
+    _check_link(url)
     try:
-        with _opener.open(req, timeout=timeout) as r:
+        req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": accept, "Accept-Language": "en-US,en;q=0.9"})
+        with Deadline(seconds) as d, opener(d, _SafeRedirect, connect=_connect).open(req, timeout=timeout) as r:
             body = r.read(limit + 1)
             if len(body) > limit:
                 raise ImportError_("That page is too big to read.")
@@ -72,7 +100,7 @@ def fetch(url: str, limit: int = MAX_PAGE, accept: str = "text/html,application/
         if e.code == 404:
             raise ImportError_("That page wasn't found (404).")
         raise ImportError_(f"The site answered with an error ({e.code}).")
-    except (urllib.error.URLError, TimeoutError, OSError) as e:
+    except (OSError, http.client.HTTPException, ValueError) as e:  # (URLError is an OSError)
         raise ImportError_(f"Couldn't open the page ({getattr(e, 'reason', e)}).")
 
 
@@ -87,7 +115,7 @@ def _text(v) -> str:
     if isinstance(v, dict):
         return _text(v.get("text") or v.get("name") or v.get("@value") or "")
     s = re.sub(r"<br\s*/?>|</p>|</li>", "\n", str(v), flags=re.I)
-    s = html.unescape(re.sub(r"<[^>]+>", " ", s))
+    s = html.unescape(re.sub(r"<[^<>]+>", " ", s))
     s = html.unescape(s)  # some sites escape twice (&amp;#39;)
     return "\n".join(re.sub(r"[ \t ]+", " ", ln).strip() for ln in s.splitlines()).strip()
 
@@ -151,18 +179,38 @@ def _find_recipe(node):
     return None
 
 
+MAX_TAG = 5000  # characters of a tag that are looked at
+
+
+def _tags(page: str, name: str):
+    """Every <name ...> in a page: (where it starts, where it ends)."""
+    start, pos = re.compile(rf"<{name}\b", re.I), 0
+    while m := start.search(page, pos):
+        pos = page.find(">", m.end()) + 1
+        if not pos:
+            return
+        yield m.start(), pos
+
+
 def _json_ld(page: str):
-    for m in re.finditer(r"<script[^>]+type=[\"']application/ld\+json[\"'][^>]*>(.*?)</script>", page, re.S | re.I):
-        raw = m.group(1).strip()
+    close, after = re.compile("</script>", re.I), 0
+    for start, end in _tags(page, "script"):
+        if start < after or not re.search(r"\stype=[\"']application/ld\+json[\"']", page[start:min(end, start + MAX_TAG)], re.I):
+            continue
+        m = close.search(page, end)
+        if not m:
+            break
+        after = m.end()
+        raw = page[end:m.start()].strip()
         raw = re.sub(r"^<!--|-->$", "", raw).strip().rstrip(";")
         try:
-            data = json.loads(raw)
-        except ValueError:
-            try:  # stray control characters inside strings
+            try:
+                data = json.loads(raw)
+            except ValueError:  # stray control characters inside strings
                 data = json.loads(re.sub(r"[\x00-\x1f]+", " ", raw))
-            except ValueError:
-                continue
-        r = _find_recipe(data)
+            r = _find_recipe(data)
+        except (ValueError, RecursionError):
+            continue
         if r:
             return r
     return None
@@ -260,14 +308,25 @@ def _list(v) -> list[str]:
 
 
 def _meta(page: str, prop: str) -> str:
-    m = (re.search(rf"<meta[^>]+(?:property|name)=[\"']{prop}[\"'][^>]*content=[\"']([^\"']*)", page, re.I)
-         or re.search(rf"<meta[^>]+content=[\"']([^\"']*)[\"'][^>]*(?:property|name)=[\"']{prop}[\"']", page, re.I))
-    return html.unescape(m.group(1)).strip() if m else ""
+    for start, end in _tags(page, "meta"):
+        tag = page[start:min(end, start + MAX_TAG)]
+        if re.search(rf"\s(?:property|name)=[\"']{prop}[\"']", tag, re.I) and (m := re.search(r"\scontent=[\"']", tag, re.I)):
+            at = start + m.end()  # what it says can hold a '>'
+            return html.unescape(re.match(r"[^\"']*", page[at:at + MAX_TAG]).group()).strip()
+    return ""
 
 
 def _microdata(page: str, prop: str) -> list[str]:
-    found = (_text(m.group("x")) for m in re.finditer(
-        rf"<(?P<t>\w+)[^>]*itemprop=[\"']{prop}[\"'][^>]*>(?P<x>.*?)</(?P=t)>", page, re.S | re.I))
+    found, after = [], 0
+    for t in re.finditer(r"<(\w+)\b[^<>]*>", page):
+        if t.start() < after or not re.search(rf"\sitemprop=[\"']{prop}[\"']", t.group()[:MAX_TAG], re.I):
+            continue
+        m = re.compile(f"</{t.group(1)}>", re.I).search(page, t.end(), t.end() + 100_000)
+        if m:
+            after = m.end()
+            found.append(_text(page[t.end():m.start()]))
+        if len(found) >= 500:
+            break
     return [t for t in found if t]
 
 
@@ -283,8 +342,7 @@ def parse(page: str, url: str) -> dict:
             steps = [{"text": t, "section": ""} for t in _microdata(page, "recipeInstructions")]
     title = _text(r.get("name")) or _meta(page, "og:title")
     if not ings:
-        raise ImportError_("Couldn't find a recipe on that page. Copy the recipe text and use "
-                           "“Paste the recipe text” instead.")
+        raise ImportError_(NOT_FOUND)
     nut = r.get("nutrition") if isinstance(r.get("nutrition"), dict) else {}
     yields = r.get("recipeYield")
     servings = None
@@ -338,7 +396,10 @@ def import_url(url: str) -> dict:
         page = body.decode(charset, errors="replace")
     except LookupError:
         page = body.decode("utf-8", errors="replace")
-    return parse(page, url)
+    try:
+        return parse(page, url)
+    except (ValueError, OverflowError, RecursionError, AttributeError, TypeError):  # a page that says odd things about itself
+        raise ImportError_(NOT_FOUND) from None
 
 
 IMAGE_TYPES = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}

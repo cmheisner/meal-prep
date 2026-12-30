@@ -15,9 +15,12 @@ import urllib.parse
 import urllib.request
 from functools import lru_cache
 
+from server.deadline import Deadline, opener
+
 UA = "MealPrepHomeApp/1.0 (personal recipe app; food lookup)"
 FDC_URL = "https://api.nal.usda.gov/fdc/v1/foods/search"
 OFF_SEARCH_URL = "https://search.openfoodfacts.org/search"
+MAX_ANSWER = 10_000_000  # bytes: a longer one is cut, so it isn't JSON any more
 OFF_FIELDS = "product_name,brands,serving_size,serving_quantity,nutriments"
 # our column: (FoodData Central nutrient number, Open Food Facts nutriment, factor from OFF's unit)
 NUTRIENTS = {
@@ -31,8 +34,8 @@ NUTRIENTS = {
 
 def _get_json(url: str, params: dict) -> dict:
     req = urllib.request.Request(f"{url}?{urllib.parse.urlencode(params)}", headers={"User-Agent": UA})
-    with urllib.request.urlopen(req, timeout=12) as r:
-        return json.load(r)
+    with Deadline(20) as d, opener(d).open(req, timeout=12) as r:
+        return json.loads(r.read(MAX_ANSWER))
 
 
 def _num(v):

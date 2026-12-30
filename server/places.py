@@ -21,9 +21,10 @@ import re
 import socket
 import ssl
 import struct
-import threading
 import time
 import urllib.parse
+
+from server.deadline import Deadline
 
 API_HOST = "places.googleapis.com"
 SHORT_HOSTS = ("maps.app.goo.gl", "goo.gl")
@@ -187,7 +188,7 @@ def _https(host: str, method: str, path: str, headers: dict, body: bytes | None 
            limit: int = 0) -> tuple[int, str, bytes]:
     """One request, straight to an address that was checked (the certificate still has to be the host's), never following a
     redirect: (status, Location, the first `limit` bytes). All of it within `seconds`."""
-    con, stop = http.client.HTTPSConnection(host, context=_tls), None
+    con = http.client.HTTPSConnection(host, context=_tls)
     try:
         end, sock = time.monotonic() + seconds, None
         for a in _addresses(host):
@@ -199,27 +200,17 @@ def _https(host: str, method: str, path: str, headers: dict, body: bytes | None 
         if sock is None:
             raise Unreachable("no connection")
         con.sock = sock
-
-        def cut():  # an answer that comes in drop by drop keeps the socket's own timeout from ever running out
-            try:
-                sock.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                pass
-        stop = threading.Timer(max(0.1, end - time.monotonic()), cut)
-        stop.daemon = True
-        stop.start()
-        con.sock = _tls.wrap_socket(sock, server_hostname=host)
-        con.request(method, path, body=body, headers={"User-Agent": UA, "Connection": "close", **headers})
-        r = con.getresponse()
-        data = r.read(limit + 1) if limit else b""
+        with Deadline(end - time.monotonic()) as d:  # (an answer drop by drop never runs into the socket's own timeout)
+            con.sock = d.tls(_tls, sock, host)
+            con.request(method, path, body=body, headers={"User-Agent": UA, "Connection": "close", **headers})
+            r = con.getresponse()
+            data = r.read(limit + 1) if limit else b""
         if len(data) > limit:
             raise Unreachable("too much")
         return r.status, r.getheader("Location") or "", data
     except (OSError, http.client.HTTPException, ValueError) as e:  # (ValueError: its text can hold the header, so the key)
         raise Unreachable(type(e).__name__) from None
     finally:
-        if stop:
-            stop.cancel()
         con.close()
 
 
