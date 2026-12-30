@@ -161,25 +161,9 @@ async function refreshFromGist({ force = false } = {}) {
   if (!g || (!force && Date.now() - gistRefreshAt < wait)) return false;
   gistRefreshAt = Date.now();
   try {
-    let url = '';
-    const m = g.match(/gist\.github\.com\/([^/]+)\/([0-9a-f]+)/i);
-    const id = (m && m[2]) || (g.match(/^([0-9a-f]{20,})$/i) || [])[1];
-    if (id) {
-      // The API is not CDN-cached, so it sees a new URL right away.
-      const res = await fetch(`https://api.github.com/gists/${id}`, { cache: 'no-store' });
-      if (res.ok) {
-        const j = await res.json();
-        const file = Object.values(j.files || {}).find((f) => /meal/i.test(f.filename)) || Object.values(j.files || {})[0];
-        url = (file && file.content || '').trim();
-      } else if (m) {
-        // Rate limited: the raw URL (no commit id) can lag a few minutes but has no limit.
-        url = (await (await fetch(`https://gist.githubusercontent.com/${m[1]}/${id}/raw/mealprep-url.txt?t=${Date.now()}`, { cache: 'no-store' })).text()).trim();
-      }
-    } else {
-      url = (await (await fetch(g + (g.includes('?') ? '&' : '?') + 't=' + Date.now(), { cache: 'no-store' })).text()).trim();
-    }
-    if (/^https?:\/\//.test(url) && url.replace(/\/+$/, '') !== apiBase()) {
-      S.set('apiBase', url.replace(/\/+$/, ''));
+    const url = await Shared.gistAddress(g);
+    if (url && url !== apiBase()) {
+      S.set('apiBase', url);
       gistMisses = 0;
       return true;
     }
@@ -1126,12 +1110,18 @@ function forgetChanges() { Object.assign(state, { cookMods: {}, cookTouched: {},
 // The account is deleted: this device keeps only how to reach the PC and the look. The reload drops what is in memory
 // (pictures, label reads, requests under way) and lands on the join page with the message.
 function forgetDevice(msg) {
-  for (const k of Object.keys(localStorage)) if (k.startsWith('mp.') && !['mp.gistUrl', 'mp.apiBase', 'mp.theme'].includes(k)) localStorage.removeItem(k);
+  Shared.forgetSaved();
   try { sessionStorage.setItem('mp.said', msg); } catch { /* private window */ }
   history.replaceState(null, '', location.pathname + '#/join');
   Promise.race([lateClear().catch(() => {}), new Promise((r) => setTimeout(r, 1500))]).then(() => location.reload());
 }
 const signedIn = () => !!S.get('authToken');
+// Signed out in another tab, or the account deleted on the page for that (delete-account.html): this tab goes along.
+window.addEventListener('storage', (e) => {
+  if (e.key !== 'mp.authToken' || !e.oldValue || e.oldValue === 'null' || signedIn() || state.leaving) return;
+  signOut();
+  if (location.hash === '#/join') render(); else location.hash = '#/join';
+});
 // Is this the owner (GET /api/household)? Only the owner changes the food pictures and foods every household sees.
 // Asked once per sign-in; offline counts as no.
 let ownerIs = null;
@@ -1204,7 +1194,7 @@ function viewSettings(main) {
       <div><button class="btn" id="export">Download data (JSON)</button></div></div>
     <div class="card stack"><h2>Install on your phone</h2><p class="muted">In Chrome, open the menu and choose <b>Add to Home screen</b>. It opens full screen like an app.</p></div>
     <div class="card stack" id="about"><h2>About</h2><p class="muted" style="margin:0">${NOT_ADVICE}</p>
-      <p style="margin:0">${legalLinks(true)}</p>
+      <p style="margin:0">${legalLinks(true)} · <a href="delete-account.html" target="_blank" rel="noopener">Delete an account on the web</a></p>
       <small class="muted">These pages are drafts until the app's public release.</small></div>
   </div>`;
   bindSettingsForm(main);
@@ -1422,25 +1412,12 @@ async function deleteAccountSheet(from = null) {
   let w;
   try { w = await api('/api/auth/delete', { nocache: true }); } catch (e) { return fail(e); }
   if (w.blocked) return void sheet(`<h2>Delete my account</h2><p>${esc(w.blocked)}</p><div class="row end"><button class="btn" data-close>Close</button></div>`, { from });
-  const names = (l) => l.map((n) => `<b>${esc(n)}</b>`).join(', ').replace(/, (?=[^,]*$)/, ' and ');
-  const c = w.counts, n = (x, one, many) => `${x.toLocaleString()} ${x === 1 ? one : many}`, li = (x) => (x ? `<li>${x}</li>` : '');
-  const all = w.erases_household, hh = w.household && `<b>${esc(w.household.name)}</b>`;
-  const goes = li(`Your account, <b>${esc((S.get('account') || {}).email || '')}</b>, and its sign-in on all your devices`)
-    + (w.person ? li(`Your food diary (${n(c.diary, 'entry', 'entries')}), your weights (${c.weights.toLocaleString()}), your details, your votes, your usual changes to recipes and what you always use`)
-      + li('Your meal photos, and photos you added that aren\'t of a recipe or a food') : '')
-    + (all ? li(`Your whole household, ${hh}, since nobody else in it can sign in: its ${[['kitchen', 'kitchen'], ['grocery', 'grocery list and prices']].filter(([k]) => !w.shared_lists.includes(k)).map(([, t]) => t + ', ').join('')}meal plan, notes and foods, ${n(c.recipes, 'recipe', 'recipes')} and ${n(c.photos, 'photo', 'photos')}, also what you shared with everyone`)
-      + li(w.without_app.length && `${names(w.without_app)}, who ${w.without_app.length === 1 ? 'doesn\'t' : 'don\'t'} sign in to the app: their diary and weights go too`) : '');
-  const stays = (w.stays_for.length ? li(`For ${names(w.stays_for)} in ${hh}: the kitchen, grocery list, meal plan, notes, prices, foods and recipes`)
-      + li('Photos you added to a recipe or a food, without your name. The ones you shared with everyone stop being shared') : '')
-    + (all ? li(w.shared_lists.length && `The ${w.shared_lists.join(' and ')}${w.shared_lists[1] ? ' lists' : w.shared_lists[0] === 'grocery' ? ' list' : ''} you share with the owner's household: they are that household's`)
-      + li('If another household planned, logged or copied one of your recipes: its name in their plan and diary, and their own copy, without your photos') : '');
+  const all = w.erases_household, say = Shared.leaving(w, (S.get('account') || {}).email || '');
   const s = sheet(`<h2>Delete my account</h2><div class="stack">
-    <div><b>This is deleted for good:</b><ul style="margin:4px 0 0;padding-left:20px">${goes}</ul></div>
-    ${stays ? `<div><b>This stays:</b><ul style="margin:4px 0 0;padding-left:20px">${stays}</ul></div>` : ''}
-    <p style="margin:0"><b>It can't be undone.</b> <span class="muted">Copies stay in the nightly backups for up to about ${w.backup_days} days, then they are gone too.</span></p>
+    ${say.html}
     ${w.person ? '<div class="row"><button class="btn" id="ad-dl">Download my data first</button><small class="muted">Everything but the pictures.</small></div>' : ''}
     <label class="f"><span>Your password</span><input type="password" id="ad-p" autocomplete="current-password"></label>
-    <div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary danger" id="ad-ok">${all ? 'Delete everything' : 'Delete my account'}</button></div></div>`, { from });
+    <div class="row end"><button class="btn" data-close>Cancel</button><button class="btn primary danger" id="ad-ok">${say.button}</button></div></div>`, { from });
   if ($('#ad-dl', s.el)) $('#ad-dl', s.el).onclick = downloadData;
   $('#ad-ok', s.el).onclick = async () => {
     const pw = $('#ad-p', s.el), ok = $('#ad-ok', s.el);
@@ -2080,7 +2057,16 @@ function entrySheet(e) {
 
 // Food catalog pick: choose a measure (1 cup, 1 container, 100 g) and how many, see the nutrition.
 // USDA foods carry per-100 g values and gram weights; foods typed in by hand only have one serving.
-const FOOD_CREDIT = { usda: 'USDA FoodData Central (SR Legacy)', fdc: 'USDA FoodData Central (from the maker’s label)', off: 'Open Food Facts (entered by volunteers: check it against your package)' };
+// Where a food's numbers come from, said where the food is shown. Open Food Facts asks for this notice, with both links (ODbL 4.3).
+// A food found online and saved since has its `origin`; one from before that has none, and could be from either.
+const credLink = (url, t) => `<a href="${url}" target="_blank" rel="noopener">${t}</a>`;
+const FDC_LINK = credLink('https://fdc.nal.usda.gov', 'USDA FoodData Central'), OFF_LINK = credLink('https://openfoodfacts.org', 'Open Food Facts');
+const ODBL_LINK = credLink('https://opendatacommons.org/licenses/odbl/1-0/', 'Open Database License (ODbL)');
+const FOOD_CREDIT = { usda: `Nutrition: ${FDC_LINK} (SR Legacy).`, fdc: `Nutrition: ${FDC_LINK} (from the maker’s label).`,
+  off: `Contains information from ${OFF_LINK}, which is made available here under the ${ODBL_LINK}. Volunteers enter it: check it against your package.`,
+  online: `Found online: ${FDC_LINK} or ${OFF_LINK} (${ODBL_LINK}).` };
+const foodOrigin = (f) => (f ? f.origin || f.source : '');
+const foodCredit = (f) => (FOOD_CREDIT[foodOrigin(f)] ? `<div class="sub muted">${FOOD_CREDIT[foodOrigin(f)]}</div>` : '');
 function parseJSON(t, d) { try { return t ? JSON.parse(t) : d; } catch { return d; } }
 const NUTR_ROWS = [['kcal', 'Calories', ''], ['protein_g', 'Protein', 'g'], ['carbs_g', 'Carbs', 'g'], ['fiber_g', 'Fiber', 'g'],
   ['sugar_g', 'Sugars', 'g'], ['added_sugar_g', 'Added sugars', 'g'], ['fat_g', 'Fat', 'g'], ['sat_fat_g', 'Saturated fat', 'g'], ['cholesterol_mg', 'Cholesterol', 'mg'],
@@ -2103,7 +2089,7 @@ function foodPortion(body, f, save, foot) {
     ${portions.length > 1 ? `<label class="f"><span>Measure</span><select id="fp-p">${portions.map((p, i) => `<option value="${i}">${esc(p.label)}${p.label === '100 g' ? '' : ` (${Math.round(p.g)} g)`}</option>`).join('')}</select></label>` : ''}
     <div class="modserv"><div class="grow"><b>How many</b><div class="sub muted" id="fp-l"></div></div><div class="stepper"><button id="m" aria-label="Less">−</button>${stepInp('sv', 'How many')}<button id="p" aria-label="More">+</button></div></div>
     <details class="mods"><summary><span class="grow"><b>Nutrition</b></span>${icon('down')}</summary><table id="fp-n" class="nutri"></table></details>
-    ${FOOD_CREDIT[f.source] ? `<div class="sub muted">Nutrition: ${FOOD_CREDIT[f.source]}.</div>` : ''}</div>`;
+    ${foodCredit(f)}</div>`;
   const upd = () => {
     $('#fp-l', body).textContent = `× ${label()}`;
     const n = nutr();
@@ -2151,7 +2137,7 @@ function putDesc(s, text, still = false) {
 const mealDesc = (s, x, name, opt) => (x.recipe_id ? putDesc(s, x.recipe_description) : rowDesc(s, name, opt));
 
 // A catalog or online food as a row in a pick list
-const foodRow = (f, attr) => `<li ${attr} style="cursor:pointer"><div class="grow">${esc(f.name)}<div class="sub">${esc(f.serving || '1 serving')} · ${round(f.kcal)} kcal${f.protein_g != null ? ' · ' + round(f.protein_g) + ' g protein' : ''}${f.food_group ? ' · ' + esc(f.food_group) : ''}</div>${f.package ? `<div class="sub muted">Package: ${esc(f.package)}</div>` : ''}${descLine(f.description, 'one')}</div>${GO}</li>`;
+const foodRow = (f, attr) => `<li ${attr} style="cursor:pointer"><div class="grow">${esc(f.name)}<div class="sub">${esc(f.serving || '1 serving')} · ${round(f.kcal)} kcal${f.protein_g != null ? ' · ' + round(f.protein_g) + ' g protein' : ''}${f.food_group ? ' · ' + esc(f.food_group) : ''}${foodOrigin(f) === 'off' ? ' · Open Food Facts' : ''}</div>${f.package ? `<div class="sub muted">Package: ${esc(f.package)}</div>` : ''}${descLine(f.description, 'one')}</div>${GO}</li>`;
 
 // A plain name for a catalog food: USDA's 'Sauce, pasta, spaghetti/marinara, ready-to-serve' ->
 // 'Pasta sauce', 'Beans, black, mature seeds, canned' -> 'Black beans', 'Bananas, raw' -> 'Bananas'.
@@ -2761,7 +2747,7 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
     if (f && (f.source === 'fdc' || f.source === 'off')) {
       const { name, brand, serving_label: serving, serving_g } = f;
       const nut = Object.fromEntries(NUTR_ROWS.map(([k]) => [k, f[k]]));
-      try { await POST('/api/foods/label', { ...nut, name, brand, serving, serving_g, online: true }); } catch (e) { return fail(e); }
+      try { await POST('/api/foods/label', { ...nut, name, brand, serving, serving_g, online: true, origin: f.source }); } catch (e) { return fail(e); }
     }
     await save(payload);
   };
@@ -2932,7 +2918,7 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
       const o = opts[ko], n = nut();
       $('#k-of', body).textContent = `${o.portion ? '× ' : ''}${o.text}${o.have != null ? ` · ${numText(r3(o.have))} in the kitchen` : ''}`;
       $('#k-part', body).hidden = !(o.have > 0);
-      $('#k-src', body).innerHTML = f ? `Nutrition: <b>${esc(f.name)}</b>` : 'No nutrition found for it yet';
+      $('#k-src', body).innerHTML = f ? `Nutrition: <b>${esc(f.name)}</b>${['off', 'online'].includes(foodOrigin(f)) ? foodCredit(f) : ''}` : 'No nutrition found for it yet';
       if (n) {
         $('#k-nut', body).innerHTML = `<details class="mods"><summary><span class="grow"><b>Nutrition</b></span>${icon('down')}</summary><table class="nutri">${NUTR_ROWS.filter(([k]) => n[k] != null).map(([k, l, u]) =>
           `<tr class="${k === 'kcal' ? 'kc' : ''}"><td>${l}</td><td><b>${k === 'kcal' ? round(n[k]) : Math.round(n[k] * 10) / 10}</b> ${u || 'kcal'}</td></tr>`).join('')}</table></details>`;
@@ -3042,7 +3028,7 @@ async function logSheet({ date, slot, recipe, mods, custom, cooking, food: food0
       let web = '';
       if (v !== 'recipes' && typed.length >= 2) {
         if (loading) web = '<li class="muted"><span class="spinner"></span> Searching online...</li>';
-        else if (online?.q === typed) web = head('Found online') + (online.list.map((f, i) => foodRow(f, `data-o="${i}"`)).join('') || '<li class="muted">Nothing found online.</li>');
+        else if (online?.q === typed) web = head('Found online') + (online.list.map((f, i) => foodRow(f, `data-o="${i}"`)).join('') || '<li class="muted">Nothing found online.</li>') + (online.list.length ? `<li class="muted"><div class="sub">${FOOD_CREDIT[online.list.some((f) => f.source === 'off') ? 'off' : 'fdc']}</div></li>` : '');
         else web = row('data-online', `Search online for “${esc(typed)}”`, 'Brand-name foods. Try the brand and the food.');
       }
       const own = cooking ? '' : row('data-own', typed ? `Add “${esc(typed)}” yourself` : 'Type it in yourself', 'Enter the calories by hand');
@@ -8092,11 +8078,9 @@ function inviteURL(code, scan) {
   return location.origin + location.pathname + '#setup=' + b64;
 }
 function applyInvite(text) {
-  const m = String(text || '').match(/#(?:setup|invite)=([A-Za-z0-9+/=_-]+)/);
-  if (!m) return false;
+  const cfg = Shared.readInvite(text);
+  if (!cfg) return false;
   try {
-    const cfg = JSON.parse(atob(m[1].replace(/-/g, '+').replace(/_/g, '/')));
-    if (!(cfg.gist || cfg.base)) return false;
     // Without a code there is nobody to join: a link from before accounts, which held the household's key ("key"), or one
     // that only connects a device to the PC. Whoever is signed in here stays that, and connected as they are.
     if (!cfg.code && signedIn()) { toast('You\'re signed in already. That link has nothing new.', 4000); return true; }

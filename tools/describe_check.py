@@ -173,6 +173,32 @@ def imports():
     same("both", steps("1. Chop. 2. 1.5 cups of zz go in. 3. Stir."), ["Chop.", "1.5 cups of zz go in.", "Stir."])
 
 
+def origins(s, other):
+    """Which online source a food came from: Open Food Facts has to be credited, and its rows told apart (ODbL)."""
+    print("Where foods found online come from")
+    get = lambda name, tok: next((f for f in s.ok("GET", f"/api/foods?q={name}", tok=tok) if f["name"] == name), {}).get("origin")
+    add = lambda name, tok, **more: s.ok("POST", "/api/foods/label", {"name": name, **FOOD, **more}, tok)["id"]
+    fid = add("zzbar", other, online=True, origin="off")
+    add("zzbun", other, online=True, origin="fdc")
+    add("zzold", other, online=True)
+    add("zzodd", other, online=True, origin="<b>x</b>")
+    add("zzpack", other, origin="off")  # read from a package: not from there, whatever it says
+    add("zztyped", other, typed=True, origin="off")
+    same("saved with the food", [get(n, other) for n in ("zzbar", "zzbun", "zzold", "zzodd", "zzpack", "zztyped")], ["off", "fdc", "", "", "", ""])
+    s.ok("PUT", f"/api/foods/{fid}", {"name": "zzbar", "serving": "1 bar", "serving_g": 40, "kcal": 111}, other)
+    same("still known after changing its numbers", get("zzbar", other), "off")
+    add("zzbar", other, online=True, origin="fdc")
+    same("found again in the other source", get("zzbar", other), "fdc")
+    add("zzshared", OWNER, online=True, origin="off", shared=True)
+    shared = next(f for f in s.ok("GET", "/api/foods?q=zzshared", tok=other) if f["name"] == "zzshared")
+    mine = s.ok("PUT", f"/api/foods/{shared['id']}", {"name": "zzshared", "serving": "1 cup", "serving_g": 90, "kcal": 5}, other)["id"]
+    same("a household's own version of one", (mine != shared["id"], get("zzshared", other)), (True, "off"))
+    s.ok("POST", "/api/foods", {"name": "zzplain", "kcal": 5, "origin": "off'"}, other)
+    same("anything else is left out", get("zzplain", other), "")
+    same("in the download", {f["name"]: f["origin"] for f in s.ok("GET", "/api/export", tok=other)["foods"] if f["name"] in ("zzbar", "zzshared")},
+         {"zzbar": "fdc", "zzshared": "off"})
+
+
 def main():
     if len(sys.argv) < 2:
         print(__doc__)
@@ -185,6 +211,7 @@ def main():
         rid = recipes(s, other)
         fid = foods(s, other)
         usda(s)
+        origins(s, other)
         old_database(s, rid, fid)
     imports()
     sys.exit(report(problems, "Descriptions are kept, cut to length, copied, private where they should be, and filled in from a page."))

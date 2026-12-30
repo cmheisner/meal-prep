@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#c95a43" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#1d1613" media="(prefers-color-scheme: dark)">
+  <meta name="robots" content="noindex">
+  <!-- To fill in at release (docs/legal/README.md): the server's own address, and where to write to. While the server has no
+       address that stays, someone who opens this page on a device without the app pastes their invite link. -->
+  <meta name="mealprep-server" content="">
+  <meta name="mealprep-contact" content="">
+  <title>Delete your Meal Prep account</title>
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <main class="join stack" style="margin-bottom:6vh">
+    <h1>Delete your Meal Prep account</h1>
+    <p class="muted" style="margin:0" id="lead">You don't need the app for this. Sign in, look at what will be deleted, then confirm.</p>
+    <noscript><p class="banner">This page needs JavaScript. Turn it on for this page, or delete your account in the app: Settings, You, Delete my account.</p></noscript>
+
+    <form class="card stack" id="where" hidden>
+      <h2>Your invite link</h2>
+      <p class="muted" style="margin:0">This device doesn't know your Meal Prep yet. Paste the link you were invited with; an old one works too.</p>
+      <label class="f"><span>Invite link</span><input type="text" name="link" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://.../#setup=..." required></label>
+      <p class="muted" style="margin:0" data-contact>No link any more? Ask the person who invited you.</p>
+      <button class="btn primary">Continue</button>
+    </form>
+
+    <form class="card stack" id="in">
+      <h2>Sign in</h2>
+      <label class="f"><span>Email</span><input type="email" name="email" autocomplete="username" inputmode="email" required></label>
+      <label class="f"><span>Password</span><input type="password" name="password" autocomplete="current-password" required></label>
+      <p class="banner" style="margin:0" id="say" role="alert" hidden></p>
+      <button class="btn primary" id="go">See what will be deleted</button>
+      <button type="button" class="linkbtn" id="forgot">Forgot your password?</button>
+      <small class="muted">Nothing is deleted until you confirm on the next screen.</small>
+    </form>
+
+    <div class="card stack" id="done" role="status" hidden></div>
+
+    <div class="card stack" id="facts">
+      <h2>What is deleted</h2>
+      <ul style="margin:0;padding-left:20px">
+        <li>Your account and its sign-in on every device</li>
+        <li>Your food diary, weights, water, details, votes, and what you usually change or always use in recipes</li>
+        <li>Your meal photos</li>
+        <li>If nobody else in your household has an account: the whole household, with its kitchen, lists, plan, notes, foods, recipes, photos and the people without the app</li>
+      </ul>
+      <h2>What stays</h2>
+      <p style="margin:0">If someone else in your household has an account, they keep what you share: the kitchen, lists, plan, notes, foods and recipes with their photos, without your name. Another household keeps its own copy of a recipe it copied from you, without your photos.</p>
+      <h2>For how long</h2>
+      <p style="margin:0">It is deleted right away. Backups are kept for about 30 days, then it is gone from those too. The server's log keeps the time and address of requests for 30 days.</p>
+      <p style="margin:0"><a href="https://github.com/cmheisner/meal-prep/blob/main/docs/legal/privacy-policy.md" target="_blank" rel="noopener">Privacy policy</a></p>
+    </div>
+
+    <details class="card" id="cant"><summary>Can't sign in at all?</summary><div class="stack" style="margin-top:12px">
+      <p style="margin:0"><b>Forgot your password:</b> use the button above. A code comes to your email, and with it you set a new one.</p>
+      <p style="margin:0"><b>No code, or no way into that email:</b> <span data-help>ask the person who runs your Meal Prep, usually whoever invited you. They can help you back in, or delete the account for you.</span></p>
+    </div></details>
+  </main>
+  <script src="shared.js"></script>
+  <script src="delete-account.js"></script>
+</body>
+</html>

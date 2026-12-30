@@ -407,7 +407,11 @@ FOOD_COLUMNS = {
     "per100": "TEXT DEFAULT ''", "portions": "TEXT DEFAULT ''", "package": "TEXT DEFAULT ''",
     "edited": "INTEGER DEFAULT 0",  # changed by hand (Edit food): the USDA importer leaves it alone
     "description": "TEXT DEFAULT ''",  # what it is and why you'd pick it (recipe_import.short_text)
+    # Where a food found online is from: 'fdc' (USDA FoodData Central) or 'off' (Open Food Facts, under the ODbL: it has to be
+    # credited, and this tells those rows apart). '' for any other food, and for online ones saved before 2026-12-30.
+    "origin": "TEXT DEFAULT ''",
 }
+ORIGINS = ("fdc", "off")
 
 
 # Catalog foods that never stand in for a recipe's ingredient: whole restaurant dishes, and foods someone only
@@ -717,7 +721,7 @@ def _scope_for(hid: int) -> dict:
             "recipes": 1 if in_circle else hid, "rgroup": circle if in_circle else (hid,)}
 
 
-SESSION_DAYS = 180
+SESSION_DAYS, BRIEF_MINUTES = 180, 30
 
 
 def _session_account(token: str) -> Optional[dict]:
@@ -1438,12 +1442,14 @@ def _check_password(pw) -> str:
     return pw
 
 
-def _new_auth_session(con, aid: int, label: str = "") -> str:
+def _new_auth_session(con, aid: int, label: str = "", brief: bool = False) -> str:
+    """brief: for a page that needs the sign-in for one thing (web/delete-account.html). It ends by itself after half an hour:
+    _session_account only makes one last longer when it is more than an hour old."""
     token = secrets.token_urlsafe(32)
+    ends = datetime.now() + (timedelta(minutes=BRIEF_MINUTES) if brief else timedelta(days=SESSION_DAYS))
     con.execute("INSERT INTO auth_sessions(token_hash, account_id, created_at, last_used, expires_at, label) "
                 "VALUES(?,?,?,?,?,?)",
-                (_token_hash(token), aid, now(), now(),
-                 (datetime.now() + timedelta(days=SESSION_DAYS)).isoformat(timespec="seconds"), label[:80]))
+                (_token_hash(token), aid, now(), now(), ends.isoformat(timespec="seconds"), label[:80]))
     return token
 
 
@@ -1499,7 +1505,7 @@ def _account_json(con, aid: int) -> dict:
 
 
 def _signed_in(con, aid: int, request: Request, body: dict) -> dict:
-    return {"token": _new_auth_session(con, aid, _label(request, body)), **_account_json(con, aid)}
+    return {"token": _new_auth_session(con, aid, _label(request, body), body.get("brief") is True), **_account_json(con, aid)}
 
 
 BAD_INVITE = "That invite doesn't work. Ask for a new one."
@@ -1736,7 +1742,7 @@ def auth_sessions(request: Request):
     cur = _current_token_hash(request)
     with db() as con:
         rs = rows(con.execute("SELECT token_hash, label, created_at, last_used FROM auth_sessions WHERE account_id=? "
-                              "ORDER BY last_used DESC", (aid,)))
+                              "AND expires_at>? ORDER BY last_used DESC", (aid, now())))
     return [{"id": r["token_hash"][:16], "label": r["label"], "created_at": r["created_at"],
              "last_used": r["last_used"], "current": r["token_hash"] == cur} for r in rs]
 
@@ -1971,7 +1977,7 @@ def _leaving(con, aid: int) -> dict:
             out["blocked"] = ("Nobody else in your household can sign in yet, and this server's own household can't be "
                               "emptied. Someone else in it needs an account first.")
     if a["email"] in OPERATOR_EMAILS:  # confirmed or not. An operator is also who keeps the library (_library_keeper)
-        out["blocked"] = "This account runs this Meal Prep server, so it can't be deleted in the app."
+        out["blocked"] = "This account runs this Meal Prep server, so it can't be deleted."
     return out
 
 
@@ -2460,6 +2466,7 @@ def _daily_tidy() -> None:
             _sweep_unlinked()
             with db_quiet() as con:
                 _old_made(con)
+                con.execute("DELETE FROM auth_sessions WHERE expires_at<?", (now(),))
         except Exception as e:  # tried again tomorrow
             print(f"photo tidy failed: {e}", flush=True)
         time.sleep(86400)
@@ -5336,6 +5343,8 @@ def _save_food(con, f: dict, row: dict) -> dict:
 def add_food(body: dict):
     data = _clean(body, {"name", "food_group", "serving", "kcal", "carbs_g", "protein_g", "fat_g", *FOOD_COLUMNS})
     _describe(data, body)
+    if data.get("origin") not in ORIGINS:
+        data.pop("origin", None)
     sugar.fill(data)
     data["household_id"] = _food_owner(body)
     try:
@@ -7186,7 +7195,7 @@ def add_label_food(body: dict):
     """Stored like a USDA food (per100 + portions) so `_grams`/`estimate_nutrition` can weigh it. A label
     food with the same name and brand is updated instead of added twice. `restaurant: true` stores a restaurant
     dish (source 'restaurant', brand = cuisine): found in the diary's Food list, never matched to an ingredient.
-    `online: true` (picked from /api/foods/online) is source 'online' and `typed: true` (entered by hand in Log
+    `online: true` (picked from /api/foods/online; `origin` = the `source` it had there) is source 'online' and `typed: true` (entered by hand in Log
     food) is source 'typed': both searchable, never matched either. The food is this household's own; the owner can
     add one for everyone with `shared: true`."""
     src = next((k for k in NOT_INGREDIENTS if body.get(k)), "label")
@@ -7202,6 +7211,7 @@ def add_label_food(body: dict):
         "name": name, "food_group": brand or ("Added by hand" if src == "typed" else "From a label"), "source": src, "source_id": f"{name.lower()}|{brand.lower()}",
         "serving": f"{serving} ({fmt_g(g)} g)" if serving and g else serving or (f"{fmt_g(g)} g" if g else ""),
         "serving_g": g, "package": _label_package(body.get("package")),
+        "origin": body["origin"] if src == "online" and body.get("origin") in ORIGINS else "",
         "per100": json.dumps({k: round(v * 100 / g, 3) for k, v in nut.items() if v is not None}) if g else "",
         "portions": json.dumps(([{"label": serving, "g": g}] if serving and g else []) + ([{"label": "100 g", "g": 100}] if g else [])),
         **nut,
@@ -7231,7 +7241,7 @@ def food_match(item: str = "", prep: str = "", unit: str = ""):
 
 
 def _food_public(f: dict) -> dict:
-    return {k: f.get(k) for k in ("id", "name", "description", "food_group", "source", "serving", "serving_g", "package", "edited", *LABEL_KEYS)} | {
+    return {k: f.get(k) for k in ("id", "name", "description", "food_group", "source", "origin", "serving", "serving_g", "package", "edited", *LABEL_KEYS)} | {
         "shared": f.get("household_id") is None}
 
 

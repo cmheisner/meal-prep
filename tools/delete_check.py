@@ -16,6 +16,7 @@ import sqlite3
 import subprocess
 import sys
 import threading
+import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -784,7 +785,7 @@ def owners_household(s, other: World):
         pic = make(con, s, "photos", m, mark="KEPT-food", item_key="zzplum", shared=1, recipe_id=None, caption="")
     con.close()
     for body in ({}, {"erase_household": True}):
-        same("an operator", delete(s, s.op, **body), (409, {"detail": "This account runs this Meal Prep server, so it can't be deleted in the app."}))
+        same("an operator", delete(s, s.op, **body), (409, {"detail": "This account runs this Meal Prep server, so it can't be deleted."}))
     same("an operator's preview", bool(s.ok("GET", "/api/auth/delete", tok=s.op.tok)["blocked"]), True)
     before, pts = snapshot(s)
     same("a member of household 1", delete(s, m)[0], 200)
@@ -853,6 +854,31 @@ def odd_cases(s):
     got = [s.call("POST", "/api/auth/delete", {"password": "wrong"}, tok)[0] for _ in range(6)]
     got += [s.call("POST", "/api/auth/password", {"old": "wrong", "new": "somethinglong"}, tok)[0] for _ in range(4)]
     same("ten wrong passwords, then the right one", (got, s.call("POST", "/api/auth/delete", {"password": PASSWORD}, tok)[0]), ([401] * 10, 429))
+    # the page for it on the web (web/delete-account.html) signs in for half an hour, beside the devices that are signed in
+    tok = s.household("wendy@example.com", "Wendy")
+    into = {"email": "wendy@example.com", "password": PASSWORD, "label": "Delete account page"}
+    web = s.ok("POST", "/api/auth/login", {**into, "brief": True}, tok)["token"]
+    ends = lambda: sorted(r[0] for r in con.execute("SELECT expires_at FROM auth_sessions s JOIN accounts a ON a.id=s.account_id WHERE email=?", (into["email"],)))
+    soon = lambda minutes: (datetime.now() + timedelta(minutes=minutes)).isoformat()
+    same("web page: its sign-in is short, the other isn't", (len(ends()), soon(28) < ends()[0] < soon(31), ends()[1] > soon(60 * 24 * 170)), (2, True, True))
+    s.ok("GET", "/api/auth/delete", tok=web)
+    same("web page: using it doesn't make it longer", ends()[0] < soon(31), True)
+    s.ok("POST", "/api/auth/logout", {}, web)
+    same("web page: cancelled", (len(ends()), s.call("GET", "/api/auth/delete", tok=web)[0], s.call("GET", "/api/auth/me", tok=tok)[0]), (1, 401, 200))
+    web = s.ok("POST", "/api/auth/login", {**into, "brief": True})["token"]
+    con.execute("UPDATE auth_sessions SET expires_at=? WHERE expires_at<?", (soon(-1), soon(31)))
+    con.commit()
+    same("web page: over by itself", (s.call("GET", "/api/auth/delete", tok=web)[0], len(s.ok("GET", "/api/auth/sessions", tok=tok))), (401, 1))
+    s.restart()
+    for _ in range(50):  # it is taken out just after the start
+        if len(ends()) == 1:
+            break
+        time.sleep(0.1)
+    same("web page: and nothing of it is kept", len(ends()), 1)
+    web = s.ok("POST", "/api/auth/login", {**into, "brief": True})["token"]
+    same("web page: deleted", s.call("POST", "/api/auth/delete", {"password": PASSWORD, "erase_household": True}, web), (200, {"ok": True, "household_erased": True}))
+    same("web page: everyone is signed out, and it is gone", ([s.call("GET", "/api/auth/me", tok=t)[0] for t in (web, tok)], ends(),
+         s.call("POST", "/api/auth/login", into)[0]), ([401, 401], [], 401))
     # someone in the household who has no account can't sign in, so they don't keep it going
     kim = s.household("kim@example.com", "Kim")
     con.execute("INSERT INTO profiles(name, household_id) VALUES('Kay', ?)", (s.ok("GET", "/api/household", tok=kim)["id"],))
