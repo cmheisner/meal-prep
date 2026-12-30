@@ -22,8 +22,8 @@ badges stay right even when only the date moved. CORS allows `ALLOWED_ORIGINS` o
 New columns on existing tables go through `_add_column` (`CREATE TABLE IF NOT EXISTS` doesn't
 alter a live table).
 What comes in is checked in two places, so a route doesn't have to: `_check_request` (part of `require_auth`) refuses numbers that aren't one
-or don't fit the database, and texts over `LONG_TEXT`, or over `SHORT_TEXT` for the short fields (`SHORT_KEYS`: names, amounts, units...),
-because patterns run over those while everybody else waits; `_check_values` (in `_insert` and `_update`) wants a number in a number column and a
+or don't fit the database, and texts that are too long: `SHORT_TEXT` for names, amounts, units (`SHORT_KEYS`), `LONG_TEXT` for what people write at
+length (`LONG_KEYS`: add a new long field there), `ANY_TEXT` for the rest, because patterns run over them while everybody else waits; `_check_values` (in `_insert` and `_update`) wants a number in a number column and a
 day in a day column (`DAY_COLS`). Both answer 400. `Answer` is the last net: a stored number that isn't one goes out as null. An Undo gets a
 removed row's number back only when it can have been one (`_old_id`), and a meal that repeats starts within a year from today.
 

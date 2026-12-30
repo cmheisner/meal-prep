@@ -21,14 +21,16 @@ from scratch_server import OWNER, PNG, Scratch, report
 PIN = "1234"
 TODAY, MARK = date.today().isoformat(), "ZZSAM"
 problems: list[str] = []
-# The server with a photo scan that sees 1 serving of the recipe in a file, after as many seconds as another file says
+# The server with a photo scan that sees 1 serving of the recipe in a file, as soon as another file says 0
 STUB = """import os, time
 from pathlib import Path
 from server import vision
 D = Path(os.environ["MEALPREP_DATA_DIR"])
 def scan(*a, **k):
     (D / "scanning").write_text("1")
-    time.sleep(float((D / "scan_wait").read_text()))
+    end = time.time() + 60
+    while (D / "scan_wait").read_text() == "1" and time.time() < end:
+        time.sleep(0.05)
     return {"kind": "meal", "items": [], "meal": {"description": "Zz", "servings": 1, "kcal": 1, "portion_note": "",
         "recipe_id": int((D / "scan_recipe").read_text())}}
 vision.scan = scan
@@ -289,7 +291,7 @@ def claim(s, w):
                                       "who": [{"id": me(s, a), "servings": 1}, {"id": sam, "servings": 1}]}, a)
     kept = entries(s, a, sam)
     # writes, a scan and Made it that are under way when Sam's account claims the profile
-    (s.folder / "scan_wait").write_text("2")
+    (s.folder / "scan_wait").write_text("1")
     (s.folder / "scanning").unlink(missing_ok=True)
     stop, tries, late = threading.Event(), [], {}
 
@@ -305,6 +307,7 @@ def claim(s, w):
         time.sleep(0.02)
     c = s.signup("samantha@example.com", code=w["first"])
     r = s.ok("POST", "/api/invites/join", {"code": w["first"]}, c)
+    (s.folder / "scan_wait").write_text("0")
     done, n = time.time(), len(query(s, "SELECT id FROM diary WHERE profile_id=? AND date='2026-01-02'", sam))
     time.sleep(0.5)
     stop.set()

@@ -204,6 +204,8 @@ def odd_values(s, a, mate, kid):
         got = s.call(m, p, tok=a, data=text.encode())
         broken = [g for g in pages if s.call("GET", g, tok=a)[0] != 200]
         true(f"{m} {p} {text}: refused, and every page still opens", got[0] == 400 and not broken, f"{got[0]} {broken}")
+    mods = {"add": [{"item": "tea", "food_id": "9" * 30}], "swap": {"oats": {"item": "rye", "fridge_id": "\u00b2"}}}
+    same("changes that point at a food with an impossible number", s.call("PUT", f"/api/plan/{plan}", {"mods": mods}, a)[0], 200)
     for text in ('{"store":"Zz","items":[{"name":"oats","paid":"1e999","qty":1}]}', '{"store":"Zz","items":[{"name":"oats","paid":2,"qty":"1e999"}]}'):
         s.call("POST", "/api/prices/receipt", tok=a, data=text.encode())
     for i in range(2):  # the second one is added to the first
@@ -219,13 +221,20 @@ def odd_values(s, a, mate, kid):
 
     long = "(" * 100_000
     for m, p, b in (("POST", "/api/grocery", {"name": "x", "qty": long}), ("POST", "/api/fridge", {"name": long, "location": "fridge"}), ("PUT", f"/api/recipes/{rid}", {"ingredients": [{"item": "x", "prep": long}]}),
-                    ("PUT", f"/api/recipes/{rid}/usual", {"mods": {"swap": {long: {"item": "x"}}}}), ("GET", "/api/foods?q=" + long[:50000], None)):
+                    ("PUT", f"/api/recipes/{rid}/usual", {"mods": {"swap": {long: {"item": "x"}}}}), ("PUT", f"/api/recipes/{rid}/usual", {"mods": {"skip": [long[:9000]]}}),
+                    ("POST", "/api/recipes/import", {"url": long[:40000]}), ("POST", "/api/items/lookup", {"names": [long[:9000]]}), ("GET", "/api/foods?q=" + long[:50000], None)):
         t = time.monotonic()
         got = s.call(m, p, b, a)[0]
         true(f"{m} {p[:30]} with a text of {len(long):,} characters: refused at once", got == 400 and time.monotonic() - t < 3, f"{got}, {time.monotonic() - t:.1f} s")
+    t = time.monotonic()
+    s.ok("PUT", f"/api/recipes/{rid}/usual", {"mods": json.dumps({"skip": ["1 (" * 15000]})}, a)
+    true("changes sent as one text are looked at in a moment", time.monotonic() - t < 3, f"{time.monotonic() - t:.1f} s")
     body = "Long and fine. " * 2000
     nid = s.ok("POST", "/api/notes", {"title": "n", "body": body}, a)["id"]
     same("a long note is kept whole", next(n["body"] for n in s.ok("GET", "/api/notes", tok=a) if n["id"] == nid), body)
+    s.ok("PUT", f"/api/recipes/{rid}", {"reheat": body, "notes": body, "steps": [{"text": body}]}, a)
+    r = s.ok("GET", f"/api/recipes/{rid}", tok=a)
+    true("so are a long step, tip and way to reheat", all(len(x) >= len(body.strip()) for x in (r["reheat"], r["notes"], r["steps"][0]["text"])), str([len(x or "") for x in (r["reheat"], r["notes"], r["steps"][0]["text"])]))
 
 
 def undo_and_repeat(s, a, other):

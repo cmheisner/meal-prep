@@ -764,10 +764,11 @@ def _authenticate(request: Request, need_household: bool) -> None:
         _SCOPE.set(_scope_for(r["household_id"]))
 
 
-# The longest text a request may send. What is short in the app is looked through with patterns that take far longer the
-# longer it is, while everybody else waits.
-SHORT_TEXT, LONG_TEXT = 500, 50_000
-SHORT_KEYS = {"title", "item", "name", "qty", "unit", "prep", "section", "variety", "aisle", "brand", "serving", "size", "package"}
+# The longest text a request may send: names and amounts, what people write at length, and anything else. Most of it is looked
+# through with patterns that take far longer the longer it is, while everybody else waits.
+SHORT_TEXT, ANY_TEXT, LONG_TEXT = 500, 2_000, 50_000
+SHORT_KEYS = {"title", "item", "name", "names", "qty", "unit", "prep", "section", "variety", "aisle", "brand", "serving", "size", "package"}
+LONG_KEYS = {"body", "notes", "note", "text", "description", "reheat", "tags", "mods", "per100", "portions"}
 
 
 async def _check_request(request: Request) -> None:
@@ -790,7 +791,7 @@ async def _check_request(request: Request) -> None:
         elif isinstance(v, list):
             todo += [(k, x) for x in v]
         elif isinstance(v, str):
-            if len(v) > (SHORT_TEXT if k in SHORT_KEYS else LONG_TEXT):
+            if len(v) > (SHORT_TEXT if k in SHORT_KEYS else LONG_TEXT if k in LONG_KEYS else ANY_TEXT):
                 raise HTTPException(400, f"That's too long: {v[:40]}...")
         elif isinstance(v, (int, float)) and not abs(v) < 2 ** 63:  # (NaN isn't either)
             raise HTTPException(400, "One of the numbers can't be right.")
@@ -5988,7 +5989,7 @@ def estimate_nutrition(r: dict) -> dict:
 # although they always use something else. Only recipe_usual keeps "own"; nothing keeps "always".
 
 def _ing_key(item: str) -> str:
-    return clean_item(item or "").lower()
+    return clean_item((item or "")[:SHORT_TEXT]).lower()
 
 
 def _parse_mods(m) -> dict:
@@ -5998,8 +5999,8 @@ def _parse_mods(m) -> dict:
         return {}
 
     def part(x, swap=False):
-        p = {k: str(x.get(k) or "").strip() for k in ("item", "qty", "unit")} | \
-            {k: int(x[k]) for k in ("food_id", "fridge_id") if str(x.get(k) or "").isdigit()}
+        p = {k: str(x.get(k) or "").strip()[:SHORT_TEXT] for k in ("item", "qty", "unit")} | \
+            {k: int(x[k]) for k in ("food_id", "fridge_id") if re.fullmatch(r"[0-9]{1,15}", str(x.get(k) or ""))}
         if swap and (pick := swaps.valid_pick(x.get("pick"), p["item"])):
             p |= {"pick": pick, **({"always": 1} if x.get("always") else {})}
         return p

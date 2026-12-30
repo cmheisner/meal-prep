@@ -42,7 +42,7 @@ class ImportError_(Exception):
 def _check_link(url: str) -> None:
     try:
         p = urllib.parse.urlsplit(url)
-        ok = p.scheme in ("http", "https") and p.hostname and (p.port is None or p.port > 0)
+        ok = len(url) < 4000 and p.scheme in ("http", "https") and p.hostname and (p.port is None or p.port > 0)
     except ValueError:
         ok = False
     if not ok:
