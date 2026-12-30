@@ -6115,7 +6115,7 @@ function removeHousehold(h, pin, done) {
     <div><b>This is deleted for good:</b>${ul([
     h.people ? `${h.people === 1 ? 'Its person' : `Its ${h.people} people`}, with ${h.people === 1 ? 'a' : 'their'} food ${h.people === 1 ? 'diary' : 'diaries'}, weights and details` : '',
     `Its ${lists.filter(([k]) => !h['share_' + k]).map(([, t]) => t + ', ').join('')}meal plan, notes and foods`,
-    'Its recipes and all its photos'])}</div>
+    'Its recipes, also those in the starter library, and all its photos'])}</div>
     <div><b>This stays:</b>${ul([
     'Recipes of theirs that another household has planned or copied. That household can still open them, without the photos this one added. Only you can change them.',
     shared.length ? `The ${shared.join(' and ')} it shares with you: ${shared.length > 1 || shared[0] !== 'kitchen' ? 'they are' : 'it is'} yours` : '',
