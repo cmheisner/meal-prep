@@ -98,6 +98,7 @@ saving.
 | Google Play | Purchase status | Payments |
 | Google Maps | The store name or street you search for, and the short Google Maps links you paste. It comes from our server, without your name or IP address. Opening a store in Google Maps is between you and Google | Finding a store on the map |
 | USDA FoodData Central, Open Food Facts | The food name you search for, only when you tap **Search online**. It comes from our server, without your name or IP address | Online food search |
+| Open Food Facts | The number of a barcode you scan, when your household hasn't saved that product yet. Your phone reads the barcode and the picture stays on your phone; the number goes to our server, which asks without your name or IP address. Products you save are kept with their number, for your household only | Barcode scanning |
 | Wikimedia Commons | The names of recipes without a photo, also of ones you added. They come from our server, without your name or IP address | Finding pictures |
 | A website you import a recipe or picture from | A visit from our server, for the link you gave | Reading the recipe |
 | YouTube, Vimeo, or the site a recipe's video is on | Your IP address, when a video is shown | Recipe videos (YouTube in its privacy-enhanced mode) |

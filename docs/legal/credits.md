@@ -14,7 +14,7 @@
 
 - **USDA FoodData Central**: most nutrition numbers. U.S. Department of Agriculture, Agricultural Research Service. FoodData Central.
   https://fdc.nal.usda.gov. Public domain (CC0 1.0).
-- **Open Food Facts**: some packaged foods found with **Search online**. Contains information from
+- **Open Food Facts**: some packaged foods found with **Search online** or **Scan barcode**. Contains information from
   Open Food Facts (https://openfoodfacts.org), which is made available here under the Open Database License (ODbL)
   (https://opendatacommons.org/licenses/odbl/1-0/); individual contents under the Database Contents License
   (https://opendatacommons.org/licenses/dbcl/1-0/). We use the name, brand, serving and nutrition, and no pictures. The app
@@ -28,6 +28,7 @@
 ## Software
 
 - **Tesseract.js**: on-phone text reading for receipts and labels (Apache 2.0).
+- Barcode reading, where the browser can't do it itself: zxing-wasm 3.1.9 (MIT, Ze-Zheng Wu) with ZXing-C++ (Apache 2.0).
 - [List the other open-source libraries and their licences before release.]
 
 ## AI
