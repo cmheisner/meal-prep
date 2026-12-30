@@ -226,6 +226,26 @@ def odd_values(s, a, mate, kid):
         t = time.monotonic()
         got = s.call(m, p, b, a)[0]
         true(f"{m} {p[:30]} with a text of {len(long):,} characters: refused at once", got == 400 and time.monotonic() - t < 3, f"{got}, {time.monotonic() - t:.1f} s")
+    for kind in ("application/JSON", "Application/x+Json", "text/plain", ""):
+        t = time.monotonic()
+        got = s.call("POST", "/api/grocery", tok=a, data=json.dumps({"name": "x", "qty": long}).encode(), ctype=kind)[0]
+        true(f"the same sent as {kind or 'nothing in particular'}: refused at once", got in (400, 422) and time.monotonic() - t < 3, f"{got}, {time.monotonic() - t:.1f} s")
+    for field, value in (("item", long), ("item", "1 (" * 20000), ("caption", long)):
+        t, got = time.monotonic(), 200
+        try:
+            s.upload(a, kind="food", **{"item": "zz", field: value})
+        except AssertionError as e:
+            got = str(e)
+        except OSError as e:
+            got = type(e).__name__
+        true(f"a picture whose {field} is a text of {len(value):,} characters: refused at once", "-> 400" in str(got) and time.monotonic() - t < 3, f"{str(got)[:80]}, {time.monotonic() - t:.1f} s")
+    half = '"\\ud800"'
+    for m, p, text, tok in (("POST", "/api/grocery", f'{{"name":{half}}}', a), ("PUT", f"/api/plan/{plan}", f'{{"mods":{{"add":[{{"item":{half}}}]}}}}', a), ("POST", "/api/auth/login", f'{{"email":{half},"password":"x"}}', None),
+                            ("POST", "/api/auth/forgot", f'{{"email":{half}}}', None), ("POST", "/api/auth/verify", f'{{"code":{half}}}', a)):
+        same(f"{m} {p[:20]} with half a character", s.call(m, p, tok=tok, data=text.encode())[0], 400)
+    s.call("PUT", f"/api/plan/{plan}", {"mods": f'{{"add":[{{"item":{half},"qty":"1"}}]}}'}, a)  # inside a text, where it looks harmless
+    s.call("PUT", f"/api/recipes/{rid}/usual", {"mods": f'{{"add":[{{"item":{half},"qty":"1"}}]}}'}, a)
+    same("pages that don't open after half a character", [g for g in pages if s.call("GET", g, tok=a)[0] != 200], [])
     t = time.monotonic()
     s.ok("PUT", f"/api/recipes/{rid}/usual", {"mods": json.dumps({"skip": ["1 (" * 15000]})}, a)
     true("changes sent as one text are looked at in a moment", time.monotonic() - t < 3, f"{time.monotonic() - t:.1f} s")

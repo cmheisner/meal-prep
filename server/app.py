@@ -770,27 +770,36 @@ SHORT_TEXT, ANY_TEXT, LONG_TEXT = 500, 2_000, 50_000
 SHORT_KEYS = {"title", "item", "name", "names", "qty", "unit", "prep", "section", "variety", "aisle", "brand", "serving", "size", "package"}
 LONG_KEYS = {"body", "notes", "note", "text", "description", "reheat", "tags", "mods", "per100", "portions"}
 
+_HALF = re.compile("[\ud800-\udfff]")  # half a character: no database or answer takes it
+
 
 async def _check_request(request: Request) -> None:
-    """400 for a text that is far too long, or a number that isn't one (NaN, 1e999) or doesn't fit the database."""
+    """400 for a text that is far too long or can't be written, or a number that isn't one (NaN, 1e999) or doesn't fit the
+    database. For JSON however its type is spelled, and for the texts in a form."""
     if len(request.url.query) > 4000:
         raise HTTPException(400, "That's too much text to search for.")
-    if "json" not in (request.headers.get("content-type") or "") or not await request.body():
+    kind = (request.headers.get("content-type") or "").lower()
+    if request._form is not None:  # the route takes a form: FastAPI has read it by now
+        todo: list = [(k, v) for k, v in request._form.multi_items() if isinstance(v, str)]
+    elif ("json" in kind or not kind) and await request.body():
+        try:
+            todo = [("", await request.json())]  # (kept by the request: it isn't read twice)
+        except (ValueError, RecursionError):
+            raise HTTPException(400, "That isn't JSON.")
+    else:
         return
-    try:
-        todo: list = [("", await request.json())]  # (kept by the request: it isn't read twice)
-    except (ValueError, RecursionError):
-        raise HTTPException(400, "That isn't JSON.")
     while todo:
         k, v = todo.pop()
         if isinstance(v, dict):
             for x in v:
-                if len(x) > SHORT_TEXT:
-                    raise HTTPException(400, f"That's too long: {x[:40]}...")
+                if len(x) > SHORT_TEXT or _HALF.search(x):
+                    raise HTTPException(400, "One of the names in that is too long, or can't be read.")
             todo += v.items()
         elif isinstance(v, list):
             todo += [(k, x) for x in v]
         elif isinstance(v, str):
+            if _HALF.search(v):
+                raise HTTPException(400, "Part of that text can't be read.")
             if len(v) > (SHORT_TEXT if k in SHORT_KEYS else LONG_TEXT if k in LONG_KEYS else ANY_TEXT):
                 raise HTTPException(400, f"That's too long: {v[:40]}...")
         elif isinstance(v, (int, float)) and not abs(v) < 2 ** 63:  # (NaN isn't either)
@@ -806,6 +815,7 @@ async def require_auth(request: Request):
 async def require_account(request: Request):
     """Account routes: a signed-in account is enough (it may not be in a household yet)."""
     _authenticate(request, False)
+    await _check_request(request)
 
 
 def hh() -> int:
@@ -918,6 +928,7 @@ app.add_middleware(  # added last, so it is outermost: the app can read a refusa
 )
 auth = [Depends(require_auth)]
 auth_account = [Depends(require_account)]
+anyone = [Depends(_check_request)]  # no account needed
 
 
 def rows(cur) -> list[dict]:
@@ -1668,7 +1679,7 @@ def _invites_done(con, aid: int) -> None:
     con.execute("UPDATE invites SET used_at=? WHERE account_id=? AND used_at IS NULL", (now(), aid))
 
 
-@app.post("/api/auth/signup", summary="Create an account (email + password, and an invite `code`: see _signup_invite); signs this device in")
+@app.post("/api/auth/signup", dependencies=anyone, summary="Create an account (email + password, and an invite `code`: see _signup_invite); signs this device in")
 def auth_signup(request: Request, body: dict):
     """The invite becomes this account's (invites.account_id), so one code makes one account. It is used up when they
     join its household or start their own; if they stop before that, they sign in again and go on (7 more days)."""
@@ -1697,7 +1708,7 @@ def auth_signup(request: Request, body: dict):
     return out
 
 
-@app.post("/api/auth/login", summary="Sign in with email + password")
+@app.post("/api/auth/login", dependencies=anyone, summary="Sign in with email + password")
 def auth_login(request: Request, body: dict):
     email = str(body.get("email") or "").strip().lower()[:254]
     pw = str(body.get("password") or "")[:256]
@@ -1746,7 +1757,7 @@ def auth_me():
         return _account_json(con, aid)
 
 
-@app.post("/api/auth/forgot", summary="Email a 6-digit code to reset the password (same answer for any address)")
+@app.post("/api/auth/forgot", dependencies=anyone, summary="Email a 6-digit code to reset the password (same answer for any address)")
 def auth_forgot(request: Request, body: dict):
     email = _norm_email(body.get("email"))
     _rate_hit(f"forgot-ip:{_ip(request)}", 10, 3600)
@@ -1761,7 +1772,7 @@ def auth_forgot(request: Request, body: dict):
     return {"ok": True}
 
 
-@app.post("/api/auth/reset", summary="Set a new password with the emailed code; signs out every other device")
+@app.post("/api/auth/reset", dependencies=anyone, summary="Set a new password with the emailed code; signs out every other device")
 def auth_reset(request: Request, body: dict):
     email = _norm_email(body.get("email"))
     pw = _check_password(body.get("password"))
