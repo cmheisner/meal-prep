@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-30: What happens to copies of an unshared recipe
+
+- `backlog.md`, item 8: decided that when a shared recipe is unshared or deleted, copies other people already made stay, without the original photos or the sharer's name. Only the decision, no change to the app.
+
 ## 2026-12-29: Note, and the missing times
 
 - The note field of kitchen and grocery items, cooked meals and leftovers is called **Note** (it said Description, as a food's own description does).

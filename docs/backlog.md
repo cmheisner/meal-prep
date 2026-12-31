@@ -152,9 +152,9 @@ Decided (2026-12-17): this is a rule for every feature, not a one-off. Build it 
 - **Household sharing becomes opt-in**: today any household member can view another's diary. Change it to off
   by default, with separate switches for diary, weight and profile. Built 2026-12-20 (accounts step 4): Settings → Privacy.
 - **Public sharing**: recipes and photos are private by default. Sharing with the household or with everyone
-  is a choice for each item, and **Unshare** / **Delete** always works and removes it from others' view. To
-  decide: what happens to copies other people already made with "Copy" (suggest: their copies stay, without the
-  original photos or the sharer's name).
+  is a choice for each item, and **Unshare** / **Delete** always works and removes it from others' view.
+  Decided (2026-12-30): copies other people already made with "Copy" stay, without the original photos or the
+  sharer's name.
 - **Photo scanning**: off until turned on, with a one-screen explanation of where the photo goes before the first
   scan. Built 2026-12-21: the notice before a device's first scan, and Settings → Photo scanning → What a
   scan sends. (Scanning was already off until the owner turns it on for a device.)
