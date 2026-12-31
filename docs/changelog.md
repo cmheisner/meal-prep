@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-30: Sharing between households goes before launch
+
+- `backlog.md`, item 2: decided to drop sharing a kitchen, grocery list or recipes between households before launch, instead of letting any two link. Only the decision, no change to the app: today's sharing with household 1 still works.
+
 ## 2026-12-30: What happens to copies of an unshared recipe
 
 - `backlog.md`, item 8: decided that when a shared recipe is unshared or deleted, copies other people already made stay, without the original photos or the sharer's name. Only the decision, no change to the app.

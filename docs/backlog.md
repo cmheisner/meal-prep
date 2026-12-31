@@ -14,8 +14,8 @@ guests, leftovers. Left:
 **Done**: email sign-in, the old sign-in is out of the code (2026-12-29), and a removed household's recipes and photos are
 deleted, except recipes other households planned or copied. Left:
 
-- Sharing a kitchen, grocery list or recipes works only with household 1. Before launch: make it a link between any two
-  households that both accept, or drop it.
+- Sharing a kitchen, grocery list or recipes works only with household 1. Decided (2026-12-30): drop it before
+  launch, no links between households. Not removed yet: households sharing with household 1 can still do so until then.
 
 ## 3. A description on every item
 
